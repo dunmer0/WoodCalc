@@ -460,6 +460,7 @@ fn rafter_wind_cases(
                         action: a,
                         load: LoadSpec::LineRange {
                             value: q(s),
+                            value_end: None,
                             x1: s.x1,
                             x2: s.x2,
                             direction: LoadDirection::Perpendicular,
@@ -587,6 +588,7 @@ fn pair_wind_cases(
                 action: a,
                 load: LoadSpec::LineRange {
                     value: q,
+                    value_end: None,
                     x1: s.x1,
                     x2: s.x2,
                     direction: LoadDirection::Perpendicular,

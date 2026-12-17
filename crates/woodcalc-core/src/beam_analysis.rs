@@ -35,9 +35,12 @@ pub enum LoadSpec {
         value: f64,
         direction: LoadDirection,
     },
-    /// Încărcare liniară [kN/m] doar între abscisele x1 și x2 [m, pe proiecție, de la capătul din stânga]
+    /// Încărcare liniară [kN/m] doar între abscisele x1 și x2 [m, pe proiecție, de la capătul din stânga];
+    /// cu `value_end`, variază liniar de la `value` (la x1) la `value_end` (la x2): trapez / triunghi
     LineRange {
         value: f64,
+        #[serde(default)]
+        value_end: Option<f64>,
         x1: f64,
         x2: f64,
         direction: LoadDirection,
@@ -523,13 +526,15 @@ pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisErr
             },
             LoadSpec::LineRange {
                 value,
+                value_end,
                 x1,
                 x2,
                 direction,
-            } => BeamLoad::UniformRange {
+            } => BeamLoad::LinearRange {
                 x1: m(x1),
                 x2: m(x2),
-                q: kn_per_m(value),
+                q1: kn_per_m(value),
+                q2: kn_per_m(value_end.unwrap_or(value)),
                 direction,
             },
             LoadSpec::Point {
@@ -965,6 +970,33 @@ mod tests {
         // 420 kg/m³ · 9,81 · 0,02 m² = 82,4 N/m
         assert!((wc_common::units::in_kn_per_m(r.self_weight) - 0.082404).abs() < 1e-6);
         assert_eq!(r.actions.len(), 1);
+    }
+
+    #[test]
+    fn triangular_range_from_json() {
+        // triunghi 0 → 3 kN/m pe x ∈ [1, 4] (G), L = 4 m: rezultanta 4,5 kN la x = 3 m
+        // → R_A = 4,5·1/4 = 1,125 (caracteristic, din acțiunea G)
+        let loads: Vec<ElementLoad> = serde_json::from_str(
+            r#"[{"action":0,"load":{"type":"line_range","value":0,"value_end":3,"x1":1,"x2":4,"direction":"gravity_length"}},
+                {"action":0,"load":{"type":"line_range","value":0,"x1":0,"x2":1,"direction":"gravity_length"}}]"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            loads[1].load,
+            LoadSpec::LineRange {
+                value_end: None,
+                ..
+            }
+        ));
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: element(BeamModel::simple(m(4.0)), loads),
+            actions: vec![Action::new("G", ActionKind::Permanent)],
+            snow: None,
+            wind: None,
+        })
+        .unwrap();
+        assert!((in_kn(r.action_reactions[0][0].fz) - 1.125).abs() < 1e-9);
+        assert!((in_kn(r.action_reactions[0][1].fz) - 3.375).abs() < 1e-9);
     }
 
     #[test]

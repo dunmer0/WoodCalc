@@ -94,6 +94,8 @@ export interface BeamModel {
 export type LoadSpec =
   | { type: "area"; value: number; direction: LoadDirection }
   | { type: "line"; value: number; direction: LoadDirection }
+  /** Liniară pe porțiunea x1–x2 [m, pe proiecție]; cu value_end variază liniar (trapez / triunghi) */
+  | { type: "line_range"; value: number; value_end?: number | null; x1: number; x2: number; direction: LoadDirection }
   | { type: "point"; value: number; x: number; direction: LoadDirection }
   /** Zăpadă CR 1-1-3: q = γIs·μ1·factor·Ce·Ct·sk·lățime; alpha_deg = null → panta elementului */
   | { type: "snow"; alpha_deg: number | null; factor: number };

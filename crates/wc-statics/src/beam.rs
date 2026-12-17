@@ -109,6 +109,19 @@ pub enum BeamLoad {
         q: LineLoad,
         direction: LoadDirection,
     },
+    /// Liniar variabilă (trapez / triunghi) între abscisele `x1` (valoarea `q1`) și `x2`
+    /// (valoarea `q2`), pe proiecție, de la capătul din stânga
+    LinearRange {
+        #[serde(with = "serde_m")]
+        x1: Length,
+        #[serde(with = "serde_m")]
+        x2: Length,
+        #[serde(with = "serde_kn_per_m")]
+        q1: LineLoad,
+        #[serde(with = "serde_kn_per_m")]
+        q2: LineLoad,
+        direction: LoadDirection,
+    },
     /// Forță concentrată la abscisa `x` (pe proiecție, de la capătul din stânga)
     Point {
         #[serde(with = "serde_kn")]
@@ -287,6 +300,46 @@ impl BeamModel {
         (0..self.supports.len()).map(|i| first + i).collect()
     }
 
+    /// Încărcare liniar variabilă între două abscise (pe proiecție), împărțită pe porțiunile grinzii.
+    fn range_loads(
+        &self,
+        parts: &[BeamPart],
+        lc: &mut LoadCase,
+        (x1, q1): (Length, LineLoad),
+        (x2, q2): (Length, LineLoad),
+        direction: LoadDirection,
+    ) {
+        let c = self.cos();
+        let ((lo, qlo), (hi, qhi)) = if x1.value <= x2.value {
+            ((x1.value, q1), (x2.value, q2))
+        } else {
+            ((x2.value, q2), (x1.value, q1))
+        };
+        let q_at = |x: f64| {
+            if hi - lo < 1e-12 {
+                qlo
+            } else {
+                qlo + (qhi - qlo) * ((x - lo) / (hi - lo))
+            }
+        };
+        for p in parts {
+            let (x0, xe) = (p.x_start.value, (p.x_start + p.projected).value);
+            let (a, b) = (lo.max(x0), hi.min(xe));
+            if b - a > 1e-9 {
+                lc.member_loads.push((
+                    p.member,
+                    MemberLoad::Distributed {
+                        q_start: q_at(a),
+                        q_end: q_at(b),
+                        a: m((a - x0) / c),
+                        b: Some(m((b - x0) / c)),
+                        direction,
+                    },
+                ));
+            }
+        }
+    }
+
     /// Transformă încărcările utilizatorului în încărcări pe barele modelului.
     pub fn load_case(&self, loads: &[BeamLoad]) -> Result<LoadCase, BeamError> {
         let parts = self.parts();
@@ -310,25 +363,14 @@ impl BeamModel {
                     x2,
                     q,
                     direction,
-                } => {
-                    let (lo, hi) = (x1.value.min(x2.value), x1.value.max(x2.value));
-                    for p in &parts {
-                        let (x0, xe) = (p.x_start.value, (p.x_start + p.projected).value);
-                        let (a, b) = (lo.max(x0), hi.min(xe));
-                        if b - a > 1e-9 {
-                            lc.member_loads.push((
-                                p.member,
-                                MemberLoad::Distributed {
-                                    q_start: q,
-                                    q_end: q,
-                                    a: m((a - x0) / c),
-                                    b: Some(m((b - x0) / c)),
-                                    direction,
-                                },
-                            ));
-                        }
-                    }
-                }
+                } => self.range_loads(&parts, &mut lc, (x1, q), (x2, q), direction),
+                BeamLoad::LinearRange {
+                    x1,
+                    x2,
+                    q1,
+                    q2,
+                    direction,
+                } => self.range_loads(&parts, &mut lc, (x1, q1), (x2, q2), direction),
                 BeamLoad::Point { p, x, direction } => {
                     let part = parts
                         .iter()
@@ -481,6 +523,31 @@ mod tests {
         assert!(in_knm(at_hinge.m).abs() < 1e-9);
         // capătul de la reazemul din dreapta primește R = 1,5
         assert!((in_kn(r.reactions[2].fz) - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn linear_range_across_support() {
+        // triunghi 0 → 4 pe x ∈ [0, 8] (q = x/2), articulație pe reazemul din mijloc:
+        // stânga: q 0→2 pe 4 m → R = 4/3 și 8/3; dreapta: trapez 2→4 = 2 uniform + triunghi 0→2
+        // → R mijloc += 4 + 4/3, R dreapta = 4 + 8/3
+        let b = two_spans(vec![4.0]);
+        let lc = b
+            .load_case(&[BeamLoad::LinearRange {
+                x1: m(8.0),
+                x2: m(0.0),
+                q1: kn_per_m(4.0),
+                q2: kn_per_m(0.0),
+                direction: LoadDirection::GravityLength,
+            }])
+            .unwrap();
+        let r = solve(&b.to_frame(stiff()).unwrap(), &lc).unwrap();
+        let rz: Vec<f64> = r.reactions.iter().map(|x| in_kn(x.fz)).collect();
+        for (a, e) in rz
+            .iter()
+            .zip([4.0 / 3.0, 8.0 / 3.0 + 4.0 / 3.0 + 4.0, 4.0 + 8.0 / 3.0])
+        {
+            assert!((a - e).abs() < 1e-9, "{rz:?}");
+        }
     }
 
     #[test]
