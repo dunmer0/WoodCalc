@@ -45,6 +45,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Transmiterea încărcărilor în lanț pe acțiuni: căprior → pană → pop / contrafișă, apoi combinații CR 0 pentru fiecare element
 - [x] Desen schematic al secțiunii transversale, cu utilizarea pe elemente
 - [x] Căpriori din bucăți: înnădire pe pană (articulație pe reazem), articulație Gerber în deschidere, petrecere peste pană (continuu; îmbinarea în etapa 5)
+- [x] Vedere în lung: popi în poziții alese, contrafișe pe fiecare parte a popului, console la capetele penei, căpriori ca forțe concentrate pe pană; toate elementele calculate, cele care nu trec marcate
 - [ ] Clești și sprijinirea reciprocă a căpriorilor la coamă (acum: capăt liber, acoperitor)
 - [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
