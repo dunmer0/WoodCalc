@@ -262,7 +262,7 @@ export function newPaecoRoof(name: string): RoofState {
 export function defaultCollarWall(): CollarWall {
   const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
   return {
-    stud: m(100, 100), stud_height: 0.5, depth: 0.075, top_plate: m(100, 50),
+    stud: m(100, 100), stud_height: 0.5, depth: 0.25, top_plate: m(100, 50),
     top_fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, top_count: 4,
     collar_fastener: { ...defaultFastener("screw"), d: 8, length: 140 }, collar_count: 4,
   };
