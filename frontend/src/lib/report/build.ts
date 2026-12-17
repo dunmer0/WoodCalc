@@ -312,7 +312,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const source = wallSourceInput(p, ws.source);
   const a = await analyzeWall({ ...w, source, ...site });
   const dbl = w.frame?.kind === "double";
-  s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
+  s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
   s.data.push(
     ["Geometrie", `L = ${f2(w.length)} m · h = ${f2(w.height)} m · montanți la ${f2(w.stud_spacing, 3)} m · ${w.end_studs} montanți la capete`],
     dbl && w.frame?.kind === "double"

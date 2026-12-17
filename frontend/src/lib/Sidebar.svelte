@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newBeam, newJoint, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
+  import { newBeam, newJoint, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -46,10 +46,10 @@
     p.joints.splice(i, 1);
     store.selectedJoint = null; store.selectedWall = null;
   }
-  const isPaeco = (w: (typeof p.walls)[number]) => w.wall.frame?.kind === "double";
-  function addWall(paeco = false) {
-    const n = p.walls.filter((w) => isPaeco(w) === paeco).length + 1;
-    p.walls.push(paeco ? newPaecoWall(`Panou PAECO PP${n}`) : newWall(`Perete P${n}`));
+  const isPaeco = (w: (typeof p.walls)[number]) => w.wall.frame?.kind === "double" || w.group === "paeco";
+  function addWall(kind: "tf" | "paeco" | "partition" = "tf") {
+    const n = p.walls.filter((w) => (kind === "partition" ? w.group === "paeco" && w.wall.frame?.kind !== "double" : kind === "paeco" ? w.wall.frame?.kind === "double" : !isPaeco(w))).length + 1;
+    p.walls.push(kind === "paeco" ? newPaecoWall(`Panou PAECO PP${n}`) : kind === "partition" ? newPaecoPartition(`Compartimentare PC${n}`) : newWall(`Perete P${n}`));
     store.selectedWall = p.walls.length - 1;
     store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null;
   }
@@ -136,7 +136,7 @@
     {/if}
   {/each}
   <div class="side-actions">
-    <button class="dashed" onclick={() => addWall(false)}>+ Perete</button>
+    <button class="dashed" onclick={() => addWall("tf")}>+ Perete</button>
   </div>
 
   <div class="side-title spaced">Panouri PAECO</div>
@@ -152,7 +152,8 @@
     {/if}
   {/each}
   <div class="side-actions">
-    <button class="dashed" onclick={() => addWall(true)}>+ Perete din panouri PAECO</button>
+    <button class="dashed" onclick={() => addWall("paeco")}>+ Perete PAECO</button>
+    <button class="dashed" onclick={() => addWall("partition")}>+ Compartimentare</button>
   </div>
 
   <div class="side-title spaced">

@@ -77,6 +77,8 @@ export interface WallState {
   /** Încărcările de pe talpa superioară luate dintr-o șarpantă / fermă din proiect */
   source: WallSourceRef | null;
   lastUtil: number | null;
+  /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
+  group?: "paeco";
 }
 
 export interface JointState {
@@ -335,6 +337,31 @@ export function newPaecoWall(name: string): WallState {
     fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false },
     fastener_count: 4,
   };
+  return ws;
+}
+
+/**
+ * Perete de compartimentare din sistemul PAECO: timberframe fără plăci, montanți din dulapi
+ * 50×200 (50 în planul peretelui), interior (fără vânt), fără diafragmă.
+ */
+export function newPaecoPartition(name: string): WallState {
+  const ws = newWall(name);
+  const w = ws.wall;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  ws.group = "paeco";
+  w.height = 2.5;
+  w.length = 4;
+  w.stud_spacing = 0.625;
+  w.members = { stud: { ...m(50, 200), k_sys: 1.1 }, top_plate: m(200, 50), bottom_plate: m(200, 50), lintel: m(100, 200) };
+  w.end_studs = 1;
+  w.sheathing.sides = 0;
+  w.nogging_spacing = 1.25;
+  w.dead_load = 0.5;
+  w.top_loads = [{ action: 0, value: 2 }];
+  w.auto_wind = false;
+  w.openings = [{ x: 1, width: 0.9, height: 2.1, king_studs: 1, jack_studs: 1, vierendeel: null }];
+  w.racking.enabled = false;
+  w.racking.facade_area = 0;
   return ws;
 }
 
