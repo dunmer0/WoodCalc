@@ -27,6 +27,7 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement,
     ElementLoad, ElementWind, LoadSpec, SlsOptions,
 };
+use crate::purlin_lateral::{apply_lateral, PurlinLateral};
 use crate::sill::{check_post_on_sill, SillResult};
 use crate::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
@@ -110,6 +111,10 @@ pub struct RoofGeometry {
     /// Popii reazemă pe tălpi de lemn (se verifică strivirea tălpii sub pop)
     #[serde(default = "yes")]
     pub post_sills: bool,
+    /// Căpriorii sunt fixați pe pana intermediară (chertați, bătuți în cuie): pana preia și
+    /// componenta orizontală, iar capetele popilor se țin transversal (clești / contrafișe)
+    #[serde(default)]
+    pub rafters_fixed_on_purlins: bool,
 }
 
 fn default_batten_spacing() -> Option<f64> {
@@ -337,6 +342,9 @@ pub struct PurlinResult {
     pub rafters: f64,
     pub posts: Vec<AxialMember>,
     pub braces: Vec<AxialMember>,
+    /// Componenta orizontală preluată de pană (căpriori fixați pe pana intermediară)
+    #[serde(default)]
+    pub lateral: Option<PurlinLateral>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -816,6 +824,9 @@ pub fn rafter_model(
     let spans: Vec<_> = xs.windows(2).map(|w| m(w[1] - w[0])).collect();
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, xs.len() - 1));
+    if let (Some(i), true) = (purlin_idx, g.rafters_fixed_on_purlins) {
+        supports[i] = SupportKind::Pinned;
+    }
     let top_free = half - xs.last().copied().unwrap_or(half);
     let hinges = rafter_hinges(g, &xs, purlin_idx)?;
     Ok((
@@ -1313,6 +1324,31 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             snow: None,
             wind: None,
         })?;
+        let mut analysis = analysis;
+        let lateral = if g.rafters_fixed_on_purlins && Some(idx) == purlin_idx {
+            let h: Vec<f64> = analysis
+                .actions
+                .iter()
+                .map(|a| {
+                    src.actions
+                        .iter()
+                        .position(|b| b.name == a.name)
+                        .map(|k| in_kn(src.action_reactions[k][idx].fx) * count)
+                        .unwrap_or(0.0)
+                })
+                .collect();
+            let posts_x: Vec<f64> = layout.posts.iter().map(|p| p.x).collect();
+            apply_lateral(
+                &mut analysis,
+                &inp.members.purlin,
+                layout.purlin_length,
+                &posts_x,
+                &layout.rafters,
+                h,
+            )
+        } else {
+            None
+        };
         let pa = &analysis.actions;
 
         // Popi și contrafișe
@@ -1401,6 +1437,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             rafters: count,
             posts,
             braces,
+            lateral,
         });
     }
 
@@ -1532,6 +1569,7 @@ mod tests {
             eave_snow: false,
             batten_spacing: None,
             post_sills: true,
+            rafters_fixed_on_purlins: false,
         }
     }
 
@@ -2139,5 +2177,33 @@ mod tests {
         );
         assert!((in_m(st.l_ef_y.unwrap()) - 1.0).abs() < 1e-9);
         assert!(st.l_ef_z.is_none());
+    }
+
+    #[test]
+    fn rafters_fixed_on_purlin_take_horizontal() {
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.purlin_x = Some(2.0);
+        g.post_height_purlin = Some(2.0);
+        let free = analyze_purlin_roof(&input(g.clone())).unwrap();
+        g.rafters_fixed_on_purlins = true;
+        let fixed = analyze_purlin_roof(&input(g)).unwrap();
+        assert!(free.purlins[0].lateral.is_none());
+        let p = &fixed.purlins[0];
+        let lat = p.lateral.as_ref().unwrap();
+        // forța orizontală de pe pană = reacțiunea orizontală a căpriorului la pană
+        let rx = |i: usize| in_kn(fixed.rafter.action_reactions[0][i].fx);
+        assert!((lat.h_per_action[0] - rx(1)).abs() < 1e-9);
+        // echilibru pe orizontală sub G (fără încărcări orizontale): cosoroabă + pană = 0
+        assert!((rx(0) + rx(1)).abs() < 1e-9, "{} {}", rx(0), rx(1));
+        assert!(rx(1).abs() > 1e-6);
+        assert!((lat.h_d - 1.35 * rx(1).abs()).abs() < 1e-9);
+        // capul popilor primește forța orizontală; pana se verifică la încovoiere oblică
+        assert!(lat.post_top_d.iter().any(|f| *f > 0.0));
+        let gc = &p.analysis.combos[p.analysis.governing.unwrap()];
+        assert!(gc.report.checks.iter().any(|c| c
+            .values
+            .iter()
+            .any(|v| v.symbol == "σm,z,d" && v.value > 0.0)));
     }
 }

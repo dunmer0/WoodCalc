@@ -12,6 +12,7 @@ pub use wc_statics as statics;
 
 pub mod beam_analysis;
 pub mod catalog;
+pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;
 pub mod sill;

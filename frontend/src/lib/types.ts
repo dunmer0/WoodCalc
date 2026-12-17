@@ -223,6 +223,8 @@ export interface RoofGeometry {
   batten_spacing?: number | null;
   /** Popii reazemă pe tălpi de lemn */
   post_sills?: boolean;
+  /** Căpriorii fixați pe pana intermediară: pana preia și componenta orizontală */
+  rafters_fixed_on_purlins?: boolean;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }
@@ -239,7 +241,8 @@ export interface RoofSpec {
 }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
-export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
+export interface PurlinLateral { h_per_action: number[]; h_d: number; post_top_d: number[] }
+export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[]; lateral?: PurlinLateral | null }
 export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
 export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[] }
 export interface WallPlateResult {

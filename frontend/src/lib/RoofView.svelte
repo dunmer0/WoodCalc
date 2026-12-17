@@ -259,6 +259,11 @@
             <Diagram title="V" unit="kN" color="#b85c1a" fill="#fde7d6" {total} supports={current.beam.support_x}
               series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.v })))} />
           </div>
+        {#if current?.key.startsWith("purlin:") && analysis.purlins[Number(current.key.split(":")[1])]?.lateral}
+          {@const lat = analysis.purlins[Number(current.key.split(":")[1])].lateral!}
+          <p class="hint">Pana preia și forța orizontală de la căpriori: H<sub>d</sub> = {fmtNum(lat.h_d)} kN pe căprior, verificată la încovoiere oblică (pe orizontală pana reazemă doar pe popi).
+            Forța orizontală de calcul la capul popilor: {#each lat.post_top_d as f, i}{i ? " · " : ""}pop {i + 1}: {fmtNum(f)} kN{/each}; trebuie preluată cu clești sau contrafișe transversale.</p>
+        {/if}
         {#if (current?.key === "rafter" || current?.key === "rafter_right") && analysis.rafter_wind.length}
           {@const f = beamCombo?.combination.factors ?? []}
           <h3 class="sub">Vânt pe căprior, toate pozițiile (CR 1-1-4{analysis.wind_e ? `, e = ${fmtNum(analysis.wind_e.e0)} m la 0°, ${fmtNum(analysis.wind_e.e90)} m la 90°` : ""})</h3>
@@ -315,7 +320,8 @@
           </div>
           <div class="grid">
             <label class="inline"><input type="checkbox" checked={g.purlin_x !== null} onchange={(e) => togglePurlin(e.currentTarget.checked)} /> Pane intermediare</label>
-            {#if g.purlin_x !== null}<label><span>Pana intermediară, de la cosoroabă [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.purlin_x} /></label>{/if}
+            {#if g.purlin_x !== null}<label><span>Pana intermediară, de la cosoroabă [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.purlin_x} /></label>
+              <label class="inline" title="Căpriorii chertați și bătuți în cuie pe pană: pana preia și forța orizontală (încovoiere oblică), iar capetele popilor trebuie ținute transversal cu clești sau contrafișe transversale. Nebifat: pana preia doar vertical și tot orizontalul merge în cosoroabă (acoperitor pentru cosoroabă)."><input type="checkbox" bind:checked={g.rafters_fixed_on_purlins} /> Căpriorii fixați pe pana intermediară (preia și orizontal)</label>{/if}
             <label class="inline"><input type="checkbox" bind:checked={g.ridge_purlin} /> Pană de coamă</label>
           </div>
           {#if g.purlin_x !== null && g.ridge_purlin}
