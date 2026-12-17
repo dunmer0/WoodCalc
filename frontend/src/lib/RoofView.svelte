@@ -407,12 +407,13 @@
                     <label><span>Cleștele sub talpa de sus [m]</span><input type="number" step="0.05" min="0.05" bind:value={cw.depth} /></label>
                     <label><span>Tije montant → talpa de sus</span><input type="number" step="1" min="1" bind:value={cw.top_count} /></label>
                     <label><span>Tije clește → montant (la fiecare clește)</span><input type="number" step="1" min="1" bind:value={cw.collar_count} /></label>
+                    <label><span>Frecare talpă–montant μ (0 = fără)</span><input type="number" step="0.05" min="0" max="0.6" bind:value={cw.friction} /></label>
                   </div>
                   <MemberForm bind:member={cw.stud} {materials} legend="Montantul (grupul de la un modul; h = pe grosimea peretelui)" stability={false} bearing={false} />
                   <MemberForm bind:member={cw.top_plate} {materials} legend="Talpa de sus (h = grosimea străpunsă de tije)" stability={false} bearing={false} />
                   <FastenerForm bind:fastener={cw.top_fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
                   <FastenerForm bind:fastener={cw.collar_fastener} kinds={["screw", "bolt", "nail_ring"]} />
-                  <p class="hint">Montantul e articulat jos și primește împingerea H sus; cleștele îl ține la e sub talpa de sus. Rezultă M = H·e în montant, iar forța din clește crește la H·L/(L−e). Tijele din capul montantului lucrează în lemn de capăt (capacitate laterală 1/3). Compresiunea din montant se verifică la perete.</p>
+                  <p class="hint">Montantul e articulat jos și primește împingerea H sus; cleștele îl ține la e sub talpa de sus. Rezultă M = H·e în montant, iar forța din clește crește la H·L/(L−e). Tijele din capul montantului lucrează în lemn de capăt (capacitate laterală 1/3); frecarea μ·V_G (doar permanentă, talpa dublată și căpriorul apasă peste prindere) se scade din H la aceste tije. Compresiunea din montant se verifică la perete.</p>
                 {/if}
               </fieldset>
             {/if}

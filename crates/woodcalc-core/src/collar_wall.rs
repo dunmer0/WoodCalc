@@ -36,6 +36,11 @@ pub struct CollarWall {
     /// Prinderea cleștelui de montant (tije în forfecare)
     pub collar_fastener: Fastener,
     pub collar_count: usize,
+    /// Frecarea talpă–montant sub reazemul căpriorului (talpa dublată, șarpanta apasă peste
+    /// prindere): μ·V_G,k (doar încărcarea permanentă, γ = 1,0) se scade din H la tijele din capul
+    /// montantului. 0 = fără frecare.
+    #[serde(default)]
+    pub friction: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,6 +67,7 @@ pub fn analyze_collar_wall(
     cw: &CollarWall,
     collar: &MemberDesign,
     thrust: &[f64],
+    vertical: &[f64],
     actions: &[Action],
     collars: f64,
 ) -> Result<CollarWallResult, String> {
@@ -144,6 +150,20 @@ pub fn analyze_collar_wall(
         })
         .collect();
     let mut cases = cases_from_actions(actions, &forces);
+    // frecarea din încărcarea permanentă (favorabilă, γ = 1,0)
+    let v_g: f64 = actions
+        .iter()
+        .zip(vertical)
+        .filter(|(a, _)| a.kind == wc_actions::ActionKind::Permanent)
+        .map(|(_, v)| v)
+        .sum::<f64>()
+        .max(0.0);
+    let f_mu = cw.friction.max(0.0) * v_g;
+    if f_mu > 0.0 {
+        for c in cases.iter_mut() {
+            c.v = c.v.signum() * (c.v.abs() - f_mu).max(0.0);
+        }
+    }
     cases.retain(|c| c.v.abs() > 1e-9);
     let mut report = check_joint(&spec, &cases);
     // tije în lemnul de capăt al montantului: capacitatea laterală se ia 1/3
@@ -173,8 +193,13 @@ pub fn analyze_collar_wall(
     joints.push(RoofJointResult {
         name: "Prinderea montantului de talpa de sus".into(),
         description: format!(
-            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitatea laterală 1/3)",
-            cw.top_count
+            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitatea laterală 1/3){}",
+            cw.top_count,
+            if f_mu > 0.0 {
+                format!("; frecare μ·V_G,k = {:.2}·{v_g:.2} = {f_mu:.2} kN scăzută din H", cw.friction)
+            } else {
+                String::new()
+            }
         ),
         report,
         spec,

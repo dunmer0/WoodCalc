@@ -284,7 +284,7 @@ export interface RoofSpec {
 }
 export interface CollarWall {
   stud: MemberDesign; stud_height: number; depth: number; top_plate: MemberDesign;
-  top_fastener: Fastener; top_count: number; collar_fastener: Fastener; collar_count: number;
+  top_fastener: Fastener; top_count: number; collar_fastener: Fastener; collar_count: number; friction: number;
 }
 export interface CollarWallResult { stud: WallMemberResult; collar_factor: number; base_factor: number; joints: RoofJointResult[]; max_utilization: number }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }

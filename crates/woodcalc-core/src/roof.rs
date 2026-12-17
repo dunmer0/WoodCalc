@@ -1605,11 +1605,17 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         (Some(cw), Some(c)) => {
             let f = cw.stud_height / (cw.stud_height - cw.depth).max(1e-9);
             let h: Vec<f64> = c.n_per_action.iter().map(|n| n / f).collect();
+            // reazemul vertical al căpriorului (modulului) pe talpă
+            let v = wall_plates
+                .first()
+                .map(|w| w.v_per_action.clone())
+                .unwrap_or_default();
             Some(
                 crate::collar_wall::analyze_collar_wall(
                     cw,
                     &inp.members.collar,
                     &h,
+                    &v,
                     &rafter.actions,
                     collar_faces,
                 )
@@ -2082,9 +2088,20 @@ mod tests {
             top_count: 4,
             collar_fastener: sc(8.0, 140.0),
             collar_count: 4,
+            friction: 0.0,
         });
         let r = analyze_purlin_roof(&inp).unwrap();
         let cw = r.collar_wall.as_ref().unwrap();
+        // frecarea sub reazemul căpriorului descarcă tijele din capul montantului
+        let mut fr = inp.clone();
+        fr.collar_wall.as_mut().unwrap().friction = 0.25;
+        let rf = analyze_purlin_roof(&fr).unwrap();
+        let top = |r: &RoofAnalysis| {
+            r.collar_wall.as_ref().unwrap().joints[0]
+                .report
+                .max_utilization
+        };
+        assert!(top(&rf) < top(&r));
         // R_c = H·L/(L−e) = 1,5·H; M = H·e
         assert!((cw.collar_factor - 1.5).abs() < 1e-12);
         assert!((r.collar.as_ref().unwrap().n_per_action[0] - 1.5 * h).abs() < 1e-9);
