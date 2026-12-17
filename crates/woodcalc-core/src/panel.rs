@@ -45,11 +45,15 @@ pub struct PanelGirder {
     pub post: MemberDesign,
     /// Distanța dintre traverse [m]
     pub post_spacing: f64,
-    /// Tijele din fiecare capăt de traversă (prin traversă, în latul tălpii)
+    /// Cum e prinsă traversa de talpă
+    #[serde(default)]
+    pub joint_kind: PanelJointKind,
+    /// Tijele din fiecare capăt de traversă
     pub fastener: Fastener,
     #[serde(default = "two")]
     pub count: usize,
-    /// Distanța dintre tije, în lungul traversei [mm]
+    /// Lateral: distanța dintre tije, în lungul traversei; axial: distanța dintre cele două
+    /// rânduri de șuruburi, în lungul tălpii (brațul cuplului) [mm]
     pub a1: f64,
     /// Distanța de la ultima tijă la capătul traversei [mm]
     pub a3: f64,
@@ -63,6 +67,18 @@ pub struct PanelGirder {
     /// Densitatea paielor presate [kg/m³] (0 = fără); greutatea intră la acțiunea permanentă
     #[serde(default)]
     pub straw_density: f64,
+}
+
+/// Prinderea traversă–talpă.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelJointKind {
+    /// Traversa e între tălpi, în planul lor: șuruburi prin talpă, în capul traversei (axial,
+    /// în lungul fibrelor traversei); momentul din nod = cuplu de forțe axiale pe două rânduri
+    #[default]
+    Axial,
+    /// Traversa e alăturată tălpii (suprapusă lateral): tije în forfecare prin traversă
+    Lateral,
 }
 
 fn two() -> usize {
@@ -129,7 +145,12 @@ pub struct PanelResult {
     pub top_chord: WallMemberResult,
     pub bottom_chord: WallMemberResult,
     pub post: WallMemberResult,
-    pub joint: RoofJointResult,
+    /// Prinderea laterală (tije în forfecare)
+    #[serde(default)]
+    pub joint: Option<RoofJointResult>,
+    /// Prinderea axială (șuruburi în capul traversei)
+    #[serde(default)]
+    pub screws: Option<crate::vierendeel::VierendeelJointResult>,
     pub notes: Vec<String>,
     pub max_utilization: f64,
 }
@@ -142,6 +163,16 @@ fn top_bottom(pg: &PanelGirder, top: &MemberDesign) -> (MemberDesign, MemberDesi
 
 /// Rigiditatea nodului din tije [kNm/rad], pe un nod.
 pub fn joint_k_r(pg: &PanelGirder, chord: &MemberDesign) -> f64 {
+    if pg.joint_kind == PanelJointKind::Axial {
+        if pg.count < 2 {
+            return 0.0;
+        }
+        let per_row = (pg.count / 2) as f64;
+        let t_pen = (pg.fastener.length - in_mm(chord.section.h)).max(0.0);
+        let k = crate::vierendeel::screw_axial_k_ser(&pg.fastener, t_pen) * 2.0 / 3.0;
+        let r = pg.a1 / 2.0;
+        return 2.0 * per_row * k * r * r / 1e6;
+    }
     let rho1 = in_kg_m3(pg.post.material.props().rho_mean);
     let rho2 = in_kg_m3(chord.material.props().rho_mean);
     let ku = wc_connections::slip::k_ser(&pg.fastener, rho1, Some(rho2)) * 2.0 / 3.0;
@@ -385,7 +416,11 @@ pub fn check_posts(
     top: &MemberDesign,
     model: &PanelModel,
     combos: &[(Combination, f64)],
-) -> (WallMemberResult, RoofJointResult) {
+) -> (
+    WallMemberResult,
+    Option<RoofJointResult>,
+    Option<crate::vierendeel::VierendeelJointResult>,
+) {
     let lines = pg.lines.max(1) as f64;
     let (t, _) = top_bottom(pg, top);
     let mut post = pg.post.clone();
@@ -398,6 +433,22 @@ pub fn check_posts(
     post.bearing = None;
     let mut best: Option<WallMemberResult> = None;
     let mut cases = Vec::new();
+    let mut axial_best: Option<crate::vierendeel::VierendeelJointResult> = None;
+    let vspec = VierendeelSpec {
+        depth: model.depth / 1000.0,
+        panels: model.panels,
+        chord: t.clone(),
+        chord_layers: 1,
+        post: pg.post.clone(),
+        joint: VierendeelJoint::Screwed,
+        screws: Some(crate::vierendeel::VierendeelScrews {
+            fastener: pg.fastener,
+            per_row: (pg.count / 2).max(1),
+            lever: pg.a1,
+        }),
+        diagonals: None,
+        bottom_chord: None,
+    };
     for (c, v_max) in combos {
         let s = v_max / lines / model.v_unit.max(1e-9);
         let (pn, pv, pm) = (
@@ -412,6 +463,7 @@ pub fn check_posts(
             ..Default::default()
         };
         let rep = check_member(&post, &f, c.duration);
+        // la prinderea axială, traversa e între tălpi: N > 0 = întindere (smulge șuruburile)
         if best
             .as_ref()
             .is_none_or(|b| rep.max_utilization > b.max_utilization)
@@ -432,6 +484,21 @@ pub fn check_posts(
                 report: rep,
             });
         }
+        if pg.joint_kind == PanelJointKind::Axial {
+            // N din traversă: + întindere (cuplul + întinderea smulg șuruburile)
+            let checks = crate::vierendeel::joint_checks(&vspec, c, pn, pm);
+            let u = checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
+            if axial_best.as_ref().is_none_or(|b| u > b.max_utilization) {
+                axial_best = Some(crate::vierendeel::VierendeelJointResult {
+                    combination: c.name.clone(),
+                    m: pm,
+                    n: pn,
+                    v: pv,
+                    checks,
+                    max_utilization: u,
+                });
+            }
+        }
         cases.push(JointCase {
             name: c.name.clone(),
             duration: c.duration,
@@ -441,6 +508,10 @@ pub fn check_posts(
             f_ax: 0.0,
             seismic: c.kind == wc_actions::CombinationKind::UlsSeismic,
         });
+    }
+    let post_res = best.expect("cel puțin o combinație");
+    if pg.joint_kind == PanelJointKind::Axial {
+        return (post_res, None, axial_best);
     }
     cases.retain(|c| c.n.abs() + c.v.abs() + c.m.abs() > 1e-9);
     let spec = JointSpec {
@@ -483,7 +554,7 @@ pub fn check_posts(
         spec,
         report,
     };
-    (best.expect("cel puțin o combinație"), joint)
+    (post_res, Some(joint), None)
 }
 
 /// Rezumatul pentru raport și note.
@@ -531,6 +602,7 @@ pub(crate) mod tests {
             bottom: None,
             post: md(50.0, 50.0),
             post_spacing: 0.5,
+            joint_kind: PanelJointKind::Lateral,
             fastener: Fastener::new(FastenerKind::Screw, 6.0, 100.0, 800.0),
             count: 2,
             a1: 50.0,
@@ -570,6 +642,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn axial_screws_in_post_end() {
+        // traversa 50×100 între tălpi, 2 șuruburi Ø6×160 prin talpa de 100 (pătrundere 60 mm),
+        // la 25 mm: Kser,ax = 25·6·(min(96, 60) − 6) = 8100 N/mm, Ku = 5400,
+        // k_r = 2·1·5400·12,5² = 1,6875 kNm/rad
+        let top = md(100.0, 100.0);
+        let mut gd = girder(400.0);
+        gd.joint_kind = PanelJointKind::Axial;
+        gd.post = md(50.0, 100.0);
+        gd.fastener = Fastener::new(FastenerKind::Screw, 6.0, 160.0, 800.0);
+        gd.a1 = 25.0;
+        let k = joint_k_r(&gd, &one_piece(&top, 2));
+        assert!((k - 1.6875).abs() < 1e-9, "{k}");
+        let pm = panel_model(&gd, &top, 1.0, 4.0).unwrap();
+        let (_, joint, screws) = check_posts(
+            &gd,
+            &top,
+            &pm,
+            &[(
+                wc_actions::Combination {
+                    name: "1,35G".into(),
+                    kind: wc_actions::CombinationKind::UlsFundamental,
+                    duration: LoadDuration::Permanent,
+                    factors: vec![1.35],
+                    leading: None,
+                },
+                5.0,
+            )],
+        );
+        assert!(joint.is_none());
+        let sc = screws.unwrap();
+        assert!(sc.max_utilization > 0.0 && !sc.checks.is_empty());
+    }
+
+    #[test]
     fn chord_forces_cover_exact_frame() {
         // bara echivalentă simplu rezemată sub q: la mijloc forța din talpă = η·M/d
         let top = md(100.0, 100.0);
@@ -584,7 +690,7 @@ pub(crate) mod tests {
         assert!((nt + wc_common::units::in_kn(fb.n)).abs() < 1e-9);
         assert!((nt.abs() - pm.eta * mo / 0.3).abs() < 1e-9);
         assert!(pm.k_local.0 >= 1.0 && pm.k_local.1 >= 1.0);
-        let (post, joint) = check_posts(
+        let (post, joint, _) = check_posts(
             &gd,
             &top,
             &pm,
@@ -600,6 +706,6 @@ pub(crate) mod tests {
             )],
         );
         assert!(post.max_utilization > 0.0);
-        assert!(joint.report.max_utilization > 0.0);
+        assert!(joint.unwrap().report.max_utilization > 0.0);
     }
 }

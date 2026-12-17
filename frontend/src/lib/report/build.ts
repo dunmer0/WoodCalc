@@ -93,7 +93,7 @@ function beamBlock(title: string, member: MemberDesign | null, a: BeamAnalysis, 
 }
 
 function girderText(gd: PanelGirder): string {
-  return `fețele lucrează ca grindă Vierendeel pe grosime: panou de ${gd.thickness} mm, traverse ${gd.post.section.b}×${gd.post.section.h} la ${f2(gd.post_spacing)} m, ${gd.count} tije ${FASTENER_KINDS.find((k) => k.id === gd.fastener.kind)?.label.toLowerCase()} Ø${gd.fastener.d}×${gd.fastener.length} în fiecare capăt (a₁ = ${gd.a1} mm, a₃ = ${gd.a3} mm)${gd.k_r ? `, k_r = ${f2(gd.k_r)} kNm/rad dat` : ""}; paie ${gd.straw_density} kg/m³ doar ca greutate; miezul și tencuiala nu se iau în calcul la rezistență`;
+  return `fețele lucrează ca grindă Vierendeel pe grosime: panou de ${gd.thickness} mm, traverse ${gd.post.section.b}×${gd.post.section.h} la ${f2(gd.post_spacing)} m, ${gd.count} tije ${FASTENER_KINDS.find((k) => k.id === gd.fastener.kind)?.label.toLowerCase()} Ø${gd.fastener.d}×${gd.fastener.length} în fiecare capăt (${(gd.joint_kind ?? "axial") === "axial" ? `traversa între tălpi, șuruburi axiale în capul ei, brațul z = ${gd.a1} mm` : `traversa alăturată tălpii, a₁ = ${gd.a1} mm, a₃ = ${gd.a3} mm`})${gd.k_r ? `, k_r = ${f2(gd.k_r)} kNm/rad dat` : ""}; paie ${gd.straw_density} kg/m³ doar ca greutate; miezul și tencuiala nu se iau în calcul la rezistență`;
 }
 
 /** Verificările panoului Vierendeel: tălpi, traverse, noduri. */

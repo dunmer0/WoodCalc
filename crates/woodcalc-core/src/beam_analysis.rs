@@ -1045,7 +1045,7 @@ pub fn analyze_prepared(
                     (c.combination.clone(), v)
                 })
                 .collect();
-            let (post, joint) = crate::panel::check_posts(pg, &el.member, &pm, &vmax);
+            let (post, joint, screws) = crate::panel::check_posts(pg, &el.member, &pm, &vmax);
             let mut notes = crate::panel::notes(&pm);
             if pm.straw_weight > 0.0 {
                 notes.push(format!(
@@ -1059,7 +1059,8 @@ pub fn analyze_prepared(
                 top_chord.max_utilization,
                 bottom_chord.max_utilization,
                 post.max_utilization,
-                joint.report.max_utilization,
+                joint.as_ref().map_or(0.0, |j| j.report.max_utilization),
+                screws.as_ref().map_or(0.0, |j| j.max_utilization),
             ]
             .into_iter()
             .fold(0.0, f64::max);
@@ -1069,6 +1070,7 @@ pub fn analyze_prepared(
                 bottom_chord,
                 post,
                 joint,
+                screws,
                 notes,
                 max_utilization: mx,
             })

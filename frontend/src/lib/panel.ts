@@ -5,19 +5,21 @@ const member = (m: WallMemberResult) =>
   `${m.name} · ${m.combination}${m.x ? ` · x = ${fmtNum(m.x)} m` : ""} · N = ${fmtNum(m.forces.n)} kN, M = ${fmtNum(m.forces.m_y)} kNm`;
 
 export function panelGroups(p: PanelResult): { title: string; checks: CheckResult[]; util: number; key: string }[] {
-  const j = p.joint.report;
-  const gc = j.governing !== null ? j.cases[j.governing] : null;
-  return [
+  const out = [
     { key: "top", title: member(p.top_chord), checks: p.top_chord.report.checks, util: p.top_chord.max_utilization },
     { key: "bottom", title: member(p.bottom_chord), checks: p.bottom_chord.report.checks, util: p.bottom_chord.max_utilization },
     { key: "post", title: member(p.post), checks: p.post.report.checks, util: p.post.max_utilization },
-    {
-      key: "joint",
-      title: `${p.joint.name}${gc ? ` · ${gc.name}` : ""}`,
-      checks: [...j.geometry, ...(gc?.checks ?? [])],
-      util: j.max_utilization,
-    },
   ];
+  if (p.joint) {
+    const j = p.joint.report;
+    const gc = j.governing !== null ? j.cases[j.governing] : null;
+    out.push({ key: "joint", title: `${p.joint.name}${gc ? ` · ${gc.name}` : ""}`, checks: [...j.geometry, ...(gc?.checks ?? [])], util: j.max_utilization });
+  }
+  if (p.screws) {
+    const sc = p.screws;
+    out.push({ key: "joint", title: `Nodul traversă–talpă (șuruburi axiale) · ${sc.combination} · M = ${fmtNum(sc.m)} kNm`, checks: sc.checks, util: sc.max_utilization });
+  }
+  return out;
 }
 
 /** Rezumatul modelului, pe un rând. */

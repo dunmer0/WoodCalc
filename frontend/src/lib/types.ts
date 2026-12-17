@@ -151,7 +151,8 @@ export interface BeamAnalysis {
 // ---- Panou PAECO ca grindă Vierendeel pe grosime ----
 export interface PanelGirder {
   thickness: number; lines?: number; bottom?: MemberDesign | null; post: MemberDesign; post_spacing: number;
-  fastener: Fastener; count: number; a1: number; a3: number; skip_spacing?: boolean; k_r?: number | null; straw_density: number;
+  /** axial = traversa între tălpi, șuruburi în capul ei; lateral = traversa alăturată tălpii */
+  joint_kind?: "axial" | "lateral"; fastener: Fastener; count: number; a1: number; a3: number; skip_spacing?: boolean; k_r?: number | null; straw_density: number;
 }
 export interface PanelModel {
   depth: number; span: number; panels: number; k_r: number | null; ei_eff: number; ei_separate: number; ei_full: number;
@@ -159,7 +160,7 @@ export interface PanelModel {
 }
 export interface PanelResult {
   model: PanelModel; top_chord: WallMemberResult; bottom_chord: WallMemberResult; post: WallMemberResult;
-  joint: RoofJointResult; notes: string[]; max_utilization: number;
+  joint: RoofJointResult | null; screws: VierendeelResult["joint"] | null; notes: string[]; max_utilization: number;
 }
 
 // ---- Seism P100-1/2013 (simplificat) ----

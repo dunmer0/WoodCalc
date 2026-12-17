@@ -698,7 +698,12 @@ fn diagonal_checks(
     )
 }
 
-fn joint_checks(spec: &VierendeelSpec, c: &Combination, n: f64, mo: f64) -> Vec<CheckResult> {
+pub(crate) fn joint_checks(
+    spec: &VierendeelSpec,
+    c: &Combination,
+    n: f64,
+    mo: f64,
+) -> Vec<CheckResult> {
     let Some(sc) = &spec.screws else {
         return vec![];
     };

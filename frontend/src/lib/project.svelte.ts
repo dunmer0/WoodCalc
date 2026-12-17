@@ -239,16 +239,18 @@ export function newPaecoRoof(name: string): RoofState {
 }
 
 /**
- * Panou PAECO ca grindă Vierendeel: grosime 400 mm, traverse 50×50 la 0,5 m, 2 șuruburi Ø6×100
- * în fiecare capăt de traversă (la 50 mm, 25 mm de capăt), paie 110 kg/m³.
+ * Panou PAECO ca grindă Vierendeel (după încercarea panoului de tavan): grosime 400 mm, traverse
+ * 50×100 între tălpi la 0,5 m, 2 șuruburi Ø6×160 prin talpă în capul fiecărei traverse, la 25 mm
+ * între ele în lungul tălpii, paie 110 kg/m³.
  */
 export function defaultPanelGirder(): PanelGirder {
   return {
     thickness: 400,
-    post: { ...defaultMember(), service_class: "SC2", section: { b: 50, h: 50 } },
+    post: { ...defaultMember(), service_class: "SC2", section: { b: 50, h: 100 } },
     post_spacing: 0.5,
-    fastener: { ...defaultFastener("screw"), d: 6, length: 100 },
-    count: 2, a1: 50, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
+    joint_kind: "axial",
+    fastener: { ...defaultFastener("screw"), d: 6, length: 160 },
+    count: 2, a1: 25, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
   };
 }
 
