@@ -49,6 +49,14 @@ fn roof_wind_zones(site: WindSite, roof: WindRoof, alpha_deg: f64, area: f64) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            // Actualizări automate din GitHub Releases (doar desktop)
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_materials,
             list_deflection_categories,
