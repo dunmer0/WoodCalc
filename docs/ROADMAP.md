@@ -53,10 +53,11 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Clești la cota aleasă (față de cosoroabă), clești fără pană intermediară (șarpantă cu căpriori și clești)
 - [x] Cosoroabe: strivire sub căprior (EC5 6.1.5), grindă continuă pe ancore la împingere / vânt și la ridicare (încovoiere oblică), forțele de calcul pe ancoră
 - [x] Zăpada atârnată la streașină (CR 1-1-3 6.3), opțională
-- [ ] Tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
+- [x] Tălpi sub popi (strivire ⊥ fibre)
+- [x] Căpriori fixați pe pana intermediară (opțional): pana preia componenta orizontală, încovoiere oblică, forțele la capul popilor
+- [x] Flambajul căpriorului: lungimi automate (între reazeme pe pantă, distanța dintre șipci), cu suprascriere
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
 - [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
-- [ ] Vânt pe pereți (zonele A–E, h/d) și pe pane / popi din componenta orizontală
 - [x] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape, la căpriorii articulați la coamă (la căpriorii pe pane apele sunt independente și cazul (i) e determinant)
 - [ ] Alte tipuri: mansardă, acoperiș în patru ape
 
