@@ -258,6 +258,9 @@ export function newWall(name: string): WallState {
       height: 2.7,
       length: 6,
       stud_spacing: 0.625,
+      studs: null,
+      top_plate_layers: 1,
+      loads_over_studs: false,
       members: { stud: m(45, 145), top_plate: plate(145, 45), bottom_plate: plate(145, 45), lintel: plate(90, 240) },
       end_studs: 2,
       sheathing: {
@@ -265,6 +268,8 @@ export function newWall(name: string): WallState {
         panel: { kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } },
         spacing: 150,
         panel_width: 1.25,
+        second: null,
+        similar_slip: true,
       },
       nogging_spacing: null,
       dead_load: 0.4,
@@ -276,6 +281,7 @@ export function newWall(name: string): WallState {
       openings: [{ x: 2, width: 1.2, height: 2.1, king_studs: 1, jack_studs: 1 }],
       racking: {
         enabled: true,
+        method: "A",
         facade_area: 10,
         forces: [],
         anchor: { ...defaultFastener("bolt"), d: 12 },
@@ -361,6 +367,14 @@ function upgrade(p: Project): Project {
     r.roof.joints.rafter_tie ??= defaultRafterTie();
   }
   for (const t of p.trusses) t.truss.joints ??= defaultTrussJoints();
+  for (const w of p.walls) {
+    w.wall.studs ??= null;
+    w.wall.top_plate_layers ??= 1;
+    w.wall.loads_over_studs ??= false;
+    w.wall.sheathing.second ??= null;
+    w.wall.sheathing.similar_slip ??= true;
+    w.wall.racking.method ??= "A";
+  }
   for (const t of p.trusses) {
     // fermele desenate salvate cu reazemele vechi [stânga, dreapta]
     const tt = t.truss.truss as { kind: string; supports?: unknown[] };

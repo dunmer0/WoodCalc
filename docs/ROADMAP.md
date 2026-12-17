@@ -132,7 +132,11 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       două fețe; forța de ancorare Ft = Fv·h/b, montantul de capăt comprimat, ancorele tălpii (lunecare + vânt ⊥) și
       ancorajul la răsturnare (placă cu tije, EC5 cap. 8)
 - [x] Reguli NP 005 5.3.1.2 (s ≤ 65 cm, minimum 45 mm), voalarea plăcii b_net/t ≤ 100, distanța tijelor pe margini
-- [ ] Diafragma metoda B (9.2.4.3), plăci diferite pe cele două fețe (75% / 50%), gips-carton
+- [x] Diafragma metoda B (9.2.4.3 cu A1: s0 = 9,7·d/ρk în m, kd, ki,q din G și vântul net, ks, kn), plăci diferite
+      pe cele două fețe (metoda A: 75% / 50% din fața slabă; metoda B: kn)
+- [x] Talpă superioară dublă (straturi neîncleiate), căpriori / ferme deasupra montanților
+- [x] Editor vizual al peretelui: montanți și goluri trase cu mouse-ul, cote între montanți, distanța de calcul = cea mai mare
+- [ ] Plăci din gips-carton (după agrement)
 - [ ] Pereți pe mai multe niveluri (încărcări de la planșee calculate, platform / balon), seism (NP 005 / P100-1)
 - [ ] Planșee ca diafragme (9.2.3)
 - [ ] Talpă superioară dublă (două rânduri suprapuse, cu înnădirile decalate) și opțiunea „căpriori / ferme peste montanți”

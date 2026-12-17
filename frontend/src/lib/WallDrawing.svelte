@@ -1,6 +1,7 @@
 <script lang="ts">
   // Elevația peretelui: tălpi, montanți, goluri cu buiandrugi, plăcile diafragmei, colorate după utilizare.
   import { pct, utilClass, type WallAnalysis, type WallSpec } from "./types";
+  import { inOpening, studPositions } from "./wallGeometry";
 
   let { wall, analysis, onselect }: { wall: WallSpec; analysis: WallAnalysis | null; onselect?: (key: string) => void } = $props();
 
@@ -15,14 +16,7 @@
   const bp = $derived(wall.members.bottom_plate.section.h / 1000);
   const lh = $derived(wall.members.lintel.section.h / 1000);
 
-  const inOpening = (x: number) => wall.openings.some((o) => x > o.x - sb && x < o.x + o.width + sb);
-  const studs = $derived.by(() => {
-    const out: number[] = [];
-    const s = Math.max(wall.stud_spacing, 0.1);
-    for (let x = 0; x <= wall.length - sb / 2 + 1e-6; x += s) out.push(Math.min(x, wall.length - sb));
-    if (out[out.length - 1] < wall.length - sb - 1e-6) out.push(wall.length - sb);
-    return out;
-  });
+  const studs = $derived(studPositions(wall));
   const util = (name: string) => analysis?.members.find((m) => m.name.startsWith(name))?.max_utilization ?? null;
   const cls = (u: number | null) => (u === null ? "none" : utilClass(u));
   const lintelU = (k: number) => analysis?.lintels[k]?.max_utilization ?? null;
@@ -40,7 +34,7 @@
   {/if}
   <!-- montanți curenți -->
   {#each studs as x}
-    {#if !inOpening(x)}
+    {#if !inOpening(wall, x)}
       <rect x={X(x)} y={Y(wall.height - tp)} width={Math.max(sb * scale, 2)} height={(wall.height - tp - bp) * scale} class="m {cls(util('Montant curent'))}" onclick={() => onselect?.("m:0")} role="presentation" />
     {/if}
   {/each}

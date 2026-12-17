@@ -476,31 +476,40 @@ export type PanelKind = "osb3" | "plywood";
 export type WallZone = "A" | "B" | "C" | "D" | "E";
 export interface WallActionValue { action: number; value: number }
 export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number }
-export interface WallSheathing { sides: number; panel: { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }; spacing: number; panel_width: number }
+export interface SheathingPanel { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }
+export interface WallSheathing {
+  sides: number; panel: SheathingPanel; spacing: number; panel_width: number;
+  /** a doua față, dacă diferă */
+  second?: { panel: SheathingPanel; spacing: number } | null;
+  similar_slip?: boolean;
+}
+export type RackingMethod = "A" | "B";
 export interface WallRacking {
-  enabled: boolean; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
+  enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
   hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
 }
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
 export interface WallSourceRef { kind: "roof" | "truss"; id: string; side: "left" | "right" }
 export interface WallSpec {
-  name: string; height: number; length: number; stud_spacing: number; members: WallMembers; end_studs: number;
+  name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;
   sheathing: WallSheathing; nogging_spacing: number | null; dead_load: number; top_loads: WallActionValue[];
   eccentricity: number; load_spacing: number | null; auto_wind: boolean; wind_zone: WallZone | null;
   openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
+  top_plate_layers?: number; loads_over_studs?: boolean;
 }
 export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number }
 export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number }
 export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
 export interface WallMemberResult { name: string; description: string; combination: string; x: number; forces: DesignForces; report: MemberReport; max_utilization: number }
 export interface LintelResult { name: string; span: number; q_per_action: number[]; uls: WallMemberResult; bearing: WallMemberResult; sls: CheckResult[]; max_utilization: number }
-export interface RackingSegment { x1: number; x2: number; panels: { b: number; c: number; counts: boolean }[]; sum_bc: number; share: number; f_v_ed: number; f_t_ed: number }
+export interface RackingSegment { x1: number; x2: number; panels: { b: number; c: number; counts: boolean }[]; sum_bc: number; share: number; f_v_ed: number; f_t_ed: number; f_v_rd: number; k_d: number | null; k_iq: number | null }
 export interface RackingResult {
-  facade_pressure: number; facade_force: number; wind_action: number | null;
-  fastener: { f_h1: number; f_h2: number; t2: number; f_v_rk: number; shear: { modes: Mode[] } };
+  facade_pressure: number; facade_force: number; wind_action: number | null; method: RackingMethod;
+  fastener: PanelFastenerCap; fastener2: PanelFastenerCap | null; s0: number | null; k_s: number | null;
   segments: RackingSegment[]; combination: string; f_f_rd: number; f_v_ed: number; f_v_rd: number; checks: CheckResult[]; max_utilization: number;
 }
+export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_rk: number; shear: { modes: Mode[] } }
 export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
   wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
