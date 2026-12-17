@@ -1,0 +1,334 @@
+<script lang="ts">
+  // Pereți timberframe: date, elevație, montanți / tălpi / buiandrugi, diafragma și ancorajele.
+  import { analyzeWall } from "./api";
+  import ChecksPanel from "./ChecksPanel.svelte";
+  import FastenerForm from "./FastenerForm.svelte";
+  import JointReportView from "./JointReportView.svelte";
+  import MemberForm from "./MemberForm.svelte";
+  import { store } from "./project.svelte";
+  import WallDrawing from "./WallDrawing.svelte";
+  import {
+    DEFLECTION_CATEGORIES, PANEL_KINDS, WALL_ZONES, fmtNum, pct, utilClass,
+    type CheckResult, type MaterialEntry, type WallActionValue, type WallAnalysis, type WallMemberResult,
+  } from "./types";
+
+  let { materials }: { materials: MaterialEntry[] } = $props();
+
+  const ws = $derived(store.project.walls[store.selectedWall ?? 0]);
+  const w = $derived(ws?.wall);
+  let analysis = $state<WallAnalysis | null>(null);
+  let error = $state("");
+  let tab: "results" | "data" = $state("results");
+  let sel = $state<string | null>(null);
+
+  const p = $derived(store.project);
+  function sourceInput() {
+    const src = ws.source;
+    if (!src) return null;
+    const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+    const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+    if (src.kind === "roof") {
+      const r = p.roofs.find((x) => x.id === src.id);
+      return r ? { kind: "roof", roof: { ...$state.snapshot(r.roof), ...site }, side: src.side } : null;
+    }
+    const t = p.trusses.find((x) => x.id === src.id);
+    return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastKey = "";
+  $effect(() => {
+    if (!ws) return;
+    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), p.actions, p.snow, p.wind]);
+    if (key === lastKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => recalc(key), 250);
+  });
+  $effect(() => {
+    store.selectedWall;
+    analysis = null;
+    lastKey = "";
+    sel = null;
+  });
+
+  async function recalc(key: string) {
+    lastKey = key;
+    const current = ws;
+    try {
+      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
+      analysis = r;
+      error = "";
+      current.lastUtil = r.max_utilization;
+    } catch (e) {
+      analysis = null;
+      error = String(e);
+    }
+  }
+
+  type Row = { key: string; name: string; description: string; combo: string; util: number };
+  const rows = $derived.by<Row[]>(() => {
+    if (!analysis) return [];
+    const out: Row[] = analysis.members.map((m, i) => ({ key: `m:${i}`, name: m.name, description: m.description, combo: m.combination, util: m.max_utilization }));
+    analysis.bearings.forEach((b, i) => out.push({ key: `b:${i}`, name: b.name, description: `strivire ⊥ fibre, F = ${fmtNum(b.result.force_d)} kN`, combo: b.result.combination, util: b.result.max_utilization }));
+    analysis.lintels.forEach((l, i) => out.push({ key: `l:${i}`, name: l.name, description: `L = ${fmtNum(l.span)} m, SLU + reazem + săgeată`, combo: l.uls.combination, util: l.max_utilization }));
+    if (analysis.racking) out.push({ key: "r", name: "Diafragma (șaiba) peretelui", description: `EC5 9.2.4.2 metoda A · F_v,Ed = ${fmtNum(analysis.racking.f_v_ed)} kN, F_v,Rd = ${fmtNum(analysis.racking.f_v_rd)} kN`, combo: analysis.racking.combination, util: analysis.racking.max_utilization });
+    analysis.joints.forEach((j, i) => out.push({ key: `j:${i}`, name: j.name, description: j.description, combo: j.report.governing !== null ? j.report.cases[j.report.governing].name : "", util: j.report.max_utilization }));
+    out.push({ key: "rules", name: "Reguli de alcătuire", description: "NP 005 5.3.1.2, EC5 9.2.4.2 / 10.8.2", combo: "", util: analysis.rules.reduce((a, c) => Math.max(a, c.utilization), 0) });
+    return out;
+  });
+  const worstKey = $derived(rows.reduce<Row | null>((a, r) => (!a || r.util > a.util ? r : a), null)?.key ?? null);
+  const key = $derived(sel ?? worstKey);
+  const member = (m: WallMemberResult) => `${m.name} · ${m.combination}${m.x ? ` · x = ${fmtNum(m.x)} m` : ""} · N = ${fmtNum(m.forces.n)} kN, M = ${fmtNum(m.forces.m_y)} kNm`;
+  const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (!analysis || !key) return [];
+    const [k, s] = key.split(":");
+    const i = Number(s);
+    if (k === "m") return [{ title: member(analysis.members[i]), checks: analysis.members[i].report.checks }];
+    if (k === "b") return [{ title: `${analysis.bearings[i].name} · ${analysis.bearings[i].result.combination}`, checks: analysis.bearings[i].result.report.checks }];
+    if (k === "l") {
+      const l = analysis.lintels[i];
+      return [
+        { title: member(l.uls), checks: l.uls.report.checks },
+        { title: `${l.bearing.name} · ${l.bearing.combination}`, checks: l.bearing.report.checks },
+        { title: "SLS · săgeată", checks: l.sls.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: .*\)/, "") })) },
+      ];
+    }
+    if (k === "r" && analysis.racking) return [{ title: `Diafragma · ${analysis.racking.combination}`, checks: analysis.racking.checks }];
+    if (k === "j") {
+      const r = analysis.joints[i].report;
+      const g = r.governing !== null ? r.cases[r.governing] : null;
+      return [{ title: `${analysis.joints[i].name} · alcătuire`, checks: r.geometry }, { title: g ? `SLU · ${g.name}` : "SLU", checks: g?.checks ?? [] }];
+    }
+    return [{ title: "Reguli de alcătuire", checks: analysis.rules }];
+  });
+  const selJoint = $derived(key?.startsWith("j:") && analysis ? analysis.joints[Number(key.slice(2))] : null);
+
+  const roofOptions = $derived([
+    ...p.roofs.map((r) => ({ kind: "roof" as const, id: r.id, label: `Șarpantă: ${r.roof.name}` })),
+    ...p.trusses.map((t) => ({ kind: "truss" as const, id: t.id, label: `Fermă: ${t.truss.name}` })),
+  ]);
+  function setSource(v: string) {
+    if (!v) {
+      ws.source = null;
+      return;
+    }
+    const [kind, id] = v.split("|") as ["roof" | "truss", string];
+    ws.source = { kind, id, side: ws.source?.side ?? "left" };
+  }
+  const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
+  const num = (v: string) => (v === "" ? null : Number(v));
+</script>
+
+{#if ws && w}
+  <main class="center">
+    <div class="title-row">
+      <h1>{w.name}</h1>
+      <span class="muted">perete timberframe · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m</span>
+    </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Elevație și rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date perete</button>
+    </div>
+    {#if error}<p class="bad">{error}</p>{/if}
+
+    {#if tab === "results"}
+      <figure class="panel">
+        <figcaption class="muted small">Culoarea = utilizarea (verde &lt; 90%, galben 90–100%, roșu &gt; 100%). Plăcile diafragmei sunt hașurate; cele gri au lățimea &lt; h/4 și nu contează (EC5 9.2.4.2(2)).</figcaption>
+        <WallDrawing wall={w} {analysis} onselect={(k) => (sel = k)} />
+      </figure>
+      {#if !analysis}
+        <p class="muted">Se calculează…</p>
+      {:else}
+        {#if analysis.ok}<p class="ok small">Toate verificările trec (utilizarea maximă {pct(analysis.max_utilization)}).</p>
+        {:else}<p class="bad">Nu trec: {#each rows.filter((r) => r.util > 1 + 1e-9) as r, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = r.key)}>{r.name} ({pct(r.util)})</button>{/each}</p>{/if}
+        <table class="input wall-rows small">
+          <thead><tr><th>Element / verificare</th><th>Model</th><th>Combinația determinantă</th><th>Utilizare</th></tr></thead>
+          <tbody>
+            {#each rows as r}
+              <tr class:active={key === r.key}>
+                <td><button class="link" onclick={() => (sel = r.key)}>{r.name}</button></td>
+                <td class="muted">{r.description}</td>
+                <td class="muted mono">{r.combo}</td>
+                <td class="mono {utilClass(r.util)}">{pct(r.util)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+
+        {#if selJoint}
+          <JointReportView report={selJoint.report} />
+        {/if}
+
+        <h4>Încărcări pe acțiuni</h4>
+        <table class="input mono small">
+          <thead><tr><th>Acțiune</th><th>q talpa sup. [kN/m]</th><th>q la ridicare [kN/m]</th><th>w perete [kN/m²]</th><th>H în plan [kN]</th></tr></thead>
+          <tbody>
+            {#each analysis.actions as a, i}
+              {@const l = analysis.loads[i]}
+              <tr><td>{a.name}</td><td>{fmtNum(l.q_top)}</td><td>{fmtNum(l.q_top_uplift)}</td><td>{l.w ? fmtNum(l.w, 3) : "–"}</td><td>{l.h ? fmtNum(l.h) : "–"}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if analysis.source}
+          <p class="hint">Din {analysis.source.label}: {#each analysis.source.loads as [a, q], k}{k ? " · " : ""}{analysis.actions[a]?.name} {fmtNum(q)} kN/m{/each}{analysis.source.wind_down > 0 ? ` · vânt pe acoperiș: apăsare max ${fmtNum(analysis.source.wind_down)} kN/m (adăugată la fiecare ipoteză de vânt pe perete)` : ""}{analysis.source.wind_up < 0 ? `, ridicare max ${fmtNum(-analysis.source.wind_up)} kN/m (pentru ancorarea la răsturnare)` : ""}; căpriori / ferme la {fmtNum(analysis.source.spacing)} m.</p>
+        {/if}
+        {#if analysis.wind.length}
+          <p class="hint">Vânt pe perete (CR 1-1-4 Tabel 4.1, aria {fmtNum(w.height * w.stud_spacing)} m², q<sub>p</sub> = {fmtNum(analysis.wind[0].wind.profile.qp, 3)} kN/m²):
+            {#each analysis.wind as c, k}{k ? " · " : ""}{c.wind.zone}: c<sub>pe</sub> {fmtNum(c.wind.cpe)}, c<sub>pi</sub> {fmtNum(c.wind.cpi, 1)} → {fmtNum(c.wind.w, 3)} kN/m²{/each}. Zonele sunt ipoteze exclusive: un montant poate fi oriunde pe perete.</p>
+        {/if}
+        {#if analysis.racking}
+          {@const r = analysis.racking}
+          <p class="hint">Diafragma: tija plăcii F<sub>v,Rk</sub> = {fmtNum(r.fastener.f_v_rk / 1000, 3)} kN (f<sub>h,placă</sub> {fmtNum(r.fastener.f_h1, 1)}, f<sub>h,lemn</sub> {fmtNum(r.fastener.f_h2, 1)} N/mm², pătrundere {fmtNum(r.fastener.t2, 0)} mm), F<sub>f,Rd</sub> = {fmtNum(r.f_f_rd, 3)} kN (×1,2 pe margini).
+            {#if r.facade_force > 0}Vânt paralel cu peretele: {fmtNum(r.facade_pressure, 3)} kN/m² × {fmtNum(w.racking.facade_area, 1)} m² = {fmtNum(r.facade_force)} kN.{/if}
+            Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN){/each}.</p>
+        {/if}
+        {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
+      {/if}
+    {:else}
+      <div class="form-stack">
+        <fieldset>
+          <legend>Geometrie</legend>
+          <div class="grid">
+            <label><span>Nume</span><input bind:value={w.name} /></label>
+            <label><span>Lungime [m]</span><input type="number" step="0.1" min="0.5" bind:value={w.length} /></label>
+            <label><span>Înălțimea montanților [m]</span><input type="number" step="0.05" min="0.5" bind:value={w.height} /></label>
+            <label><span>Distanța dintre montanți [m]</span><input type="number" step="0.025" min="0.2" bind:value={w.stud_spacing} /></label>
+            <label><span>Montanți la capătul panourilor</span><input type="number" step="1" min="1" max="4" bind:value={w.end_studs} /></label>
+            <label><span>Rigidizări orizontale la [m] (fără placare; gol = fără)</span><input type="number" step="0.05" min="0.2" value={w.nogging_spacing ?? ""} oninput={(e) => (w.nogging_spacing = num(e.currentTarget.value))} /></label>
+          </div>
+          <h4>Goluri (x de la capătul din stânga)</h4>
+          <table class="input small">
+            <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th><th></th></tr></thead>
+            <tbody>
+              {#each w.openings as o, i}
+                <tr>
+                  <td><input type="number" step="0.05" min="0" bind:value={o.x} /></td>
+                  <td><input type="number" step="0.05" min="0.1" bind:value={o.width} /></td>
+                  <td><input type="number" step="0.05" min="0.1" bind:value={o.height} /></td>
+                  <td><input type="number" step="1" min="1" max="3" bind:value={o.king_studs} /></td>
+                  <td><input type="number" step="1" min="1" max="3" bind:value={o.jack_studs} /></td>
+                  <td><button class="small ghost" aria-label="Șterge golul" onclick={() => w.openings.splice(i, 1)}>✕</button></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <button class="dashed" onclick={() => w.openings.push({ x: 0.5, width: 0.9, height: 2.1, king_studs: 1, jack_studs: 1 })}>+ Gol</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Încărcări pe talpa superioară</legend>
+          <div class="grid">
+            <label><span>Din acoperiș</span>
+              <select value={ws.source ? `${ws.source.kind}|${ws.source.id}` : ""} onchange={(e) => setSource(e.currentTarget.value)}>
+                <option value="">— nimic (doar ce introduc mai jos) —</option>
+                {#each roofOptions as o}<option value="{o.kind}|{o.id}">{o.label}</option>{/each}
+              </select>
+            </label>
+            {#if ws.source}
+              <label><span>Reazemul</span>
+                <select bind:value={ws.source.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
+              </label>
+            {/if}
+            <label><span>Distanța dintre căpriori / ferme / grinzi [m] (gol = {ws.source ? "din acoperiș" : "încărcare continuă"})</span><input type="number" step="0.05" min="0.1" value={w.load_spacing ?? ""} oninput={(e) => (w.load_spacing = num(e.currentTarget.value))} /></label>
+            <label><span>Excentricitatea încărcării [mm] (+ spre interior)</span><input type="number" step="5" bind:value={w.eccentricity} /></label>
+            <label><span>Greutatea peretelui (plăci, izolație, finisaje) [kN/m²]</span><input type="number" step="0.05" min="0" bind:value={w.dead_load} /></label>
+          </div>
+          <h4>Încărcări suplimentare [kN/m, în jos] (planșeu, alte acoperișuri)</h4>
+          <table class="input small">
+            <thead><tr><th>Acțiune</th><th>q [kN/m]</th><th></th></tr></thead>
+            <tbody>
+              {#each w.top_loads as l, i}
+                <tr>
+                  <td><select bind:value={l.action}>{#each p.actions as a, k}<option value={k}>{a.name}</option>{/each}</select></td>
+                  <td><input type="number" step="0.1" bind:value={l.value} /></td>
+                  <td><button class="small ghost" aria-label="Șterge încărcarea" onclick={() => w.top_loads.splice(i, 1)}>✕</button></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <button class="dashed" onclick={() => addValue(w.top_loads)}>+ Încărcare</button>
+          <p class="hint">Din șarpantă se ia reacțiunea căpriorilor pe cosoroabă (pe acțiuni, la distanța dintre căpriori); din fermă reacțiunea pe reazem. Vântul pe acoperiș are alte direcții decât cel pe pereți, așa că montanții primesc la fiecare ipoteză de vânt apăsarea maximă din vântul pe acoperiș, iar ancorarea la răsturnare ridicarea maximă.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Vânt pe perete (CR 1-1-4)</legend>
+          <div class="grid">
+            <label class="inline"><input type="checkbox" bind:checked={w.auto_wind} /> Vânt din datele proiectului</label>
+            {#if w.auto_wind}
+              <label><span>Zona</span>
+                <select value={w.wind_zone ?? ""} onchange={(e) => (w.wind_zone = (e.currentTarget.value || null) as typeof w.wind_zone)}>
+                  <option value="">toate zonele A–E (ipoteze exclusive)</option>
+                  {#each WALL_ZONES as z}<option value={z.id}>{z.label}</option>{/each}
+                </select>
+              </label>
+            {/if}
+          </div>
+          <p class="hint">h/d din dimensiunile clădirii din „Încărcări proiect” (înălțimea z<sub>e</sub>); fără dimensiuni se ia h/d = 5 (acoperitor). c<sub>pi</sub> = −0,3 la presiune și +0,2 la suctiune.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Placare și diafragmă (EC5 9.2.4.2 metoda A)</legend>
+          <div class="grid">
+            <label><span>Fețe placate cu plăci structurale</span>
+              <select bind:value={w.sheathing.sides}><option value={0}>niciuna</option><option value={1}>o față</option><option value={2}>ambele fețe (aceeași placă)</option></select>
+            </label>
+            <label><span>Placa</span><select bind:value={w.sheathing.panel.kind}>{#each PANEL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+            <label><span>Grosime [mm]</span><input type="number" step="1" min="6" bind:value={w.sheathing.panel.t} /></label>
+            {#if w.sheathing.panel.kind === "plywood"}<label><span>ρ<sub>k</sub> placaj [kg/m³]</span><input type="number" step="10" min="300" bind:value={w.sheathing.panel.rho_k} /></label>{/if}
+            <label><span>Lățimea plăcii [m]</span><input type="number" step="0.05" min="0.3" bind:value={w.sheathing.panel_width} /></label>
+            <label><span>Distanța între tije pe margini [mm]</span><input type="number" step="10" min="20" bind:value={w.sheathing.spacing} /></label>
+          </div>
+          <FastenerForm bind:fastener={w.sheathing.panel.fastener} kinds={["nail_smooth", "nail_ring", "screw"]} />
+          <label class="inline"><input type="checkbox" bind:checked={w.racking.enabled} /> Verifică diafragma (forțe orizontale în planul peretelui)</label>
+          {#if w.racking.enabled}
+            <div class="grid">
+              <label><span>Aria fațadei preluate (vânt ∥ perete) [m²]</span><input type="number" step="0.5" min="0" bind:value={w.racking.facade_area} /></label>
+              <label><span>Distanța dintre ancorele tălpii [m]</span><input type="number" step="0.1" min="0.2" bind:value={w.racking.anchor_spacing} /></label>
+            </div>
+            <h4>Forțe orizontale suplimentare la partea superioară [kN]</h4>
+            <table class="input small">
+              <thead><tr><th>Acțiune</th><th>H [kN]</th><th></th></tr></thead>
+              <tbody>
+                {#each w.racking.forces as l, i}
+                  <tr>
+                    <td><select bind:value={l.action}>{#each p.actions as a, k}<option value={k}>{a.name}</option>{/each}</select></td>
+                    <td><input type="number" step="0.5" bind:value={l.value} /></td>
+                    <td><button class="small ghost" aria-label="Șterge forța" onclick={() => w.racking.forces.splice(i, 1)}>✕</button></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <button class="dashed" onclick={() => addValue(w.racking.forces)}>+ Forță</button>
+            <h4>Ancora tălpii inferioare (în fundație)</h4>
+            <FastenerForm bind:fastener={w.racking.anchor} kinds={["bolt", "screw"]} />
+            <h4>Ancorajul la răsturnare (placă / colțar pe montantul de capăt)</h4>
+            <div class="grid">
+              <label><span>Număr de tije</span><input type="number" step="1" min="1" bind:value={w.racking.hold_down_count} /></label>
+              <label><span>Grosimea plăcii [mm]</span><input type="number" step="0.5" min="1" bind:value={w.racking.hold_down_plate_t} /></label>
+            </div>
+            <FastenerForm bind:fastener={w.racking.hold_down} kinds={["nail_ring", "nail_smooth", "screw", "bolt"]} />
+            <p class="hint">Panourile pline dintre goluri lucrează ca diafragme; plăcile cu b<sub>i</sub> &lt; h/2 au c<sub>i</sub> = b<sub>i</sub>/(h/2), cele cu b<sub>i</sub> &lt; h/4 nu contează. Forța se împarte proporțional cu capacitatea. Ancorarea la capătul panoului: F<sub>t</sub> = F<sub>v</sub>·h/b, minus greutatea permanentă pe s/2 (cu γ<sub>G</sub> = 1,0) și cu ridicarea din vântul pe acoperiș.</p>
+          {/if}
+        </fieldset>
+
+        <MemberForm bind:member={w.members.stud} {materials} legend="Montanți (b în planul peretelui, h pe grosimea lui; k_sys 1,1 pentru montanți legați de placare)" stability={false} bearing={false} />
+        <MemberForm bind:member={w.members.top_plate} {materials} legend="Talpa superioară (b = lățimea, h = grosimea)" stability={false} bearing={false} />
+        <MemberForm bind:member={w.members.bottom_plate} {materials} legend="Talpa inferioară (b = lățimea, h = grosimea)" stability={false} bearing={false} />
+        <MemberForm bind:member={w.members.lintel} {materials} legend="Buiandrugi" stability={false} bearing={false} />
+        <fieldset>
+          <legend>Săgeata buiandrugilor</legend>
+          <label><span>Categoria (NB Tabel 7.3)</span>
+            <select bind:value={w.lintel_sls}>{#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}</select>
+          </label>
+        </fieldset>
+      </div>
+    {/if}
+  </main>
+
+  <ChecksPanel {groups} />
+{/if}
+
+<style>
+  .wall-rows tr.active td { background: #eef4fb; }
+</style>

@@ -11,12 +11,14 @@
 //! - [`spacing`]: distanțele minime (Tabelele 8.2, 8.4, 8.5) și nef (8.17, 8.34);
 //! - [`axial`]: smulgerea cuielor și a șuruburilor, buloane întinse (șaibă + tijă);
 //! - [`slip`]: modulul de lunecare Kser (Tabel 7.1);
+//! - [`panel`]: plăci OSB / placaj prinse de cadru (placarea pereților), fh,k 8.20 / 8.22, kmod;
 //! - [`joint`]: verificarea unei îmbinări (grup de tije cu N, V, M și forță axială).
 
 pub mod axial;
 pub mod capacity;
 pub mod fastener;
 pub mod joint;
+pub mod panel;
 pub mod slip;
 pub mod spacing;
 

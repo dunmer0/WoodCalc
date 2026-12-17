@@ -12,6 +12,7 @@
   import RoofView from "./lib/RoofView.svelte";
   import TrussView from "./lib/TrussView.svelte";
   import JointView from "./lib/JointView.svelte";
+  import WallView from "./lib/WallView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
@@ -48,7 +49,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
   $effect(() => {
-    if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null) return;
+    if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null || store.selectedWall !== null) return;
     const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind]);
     if (key === lastKey) return;
     clearTimeout(timer);
@@ -117,7 +118,7 @@
       <strong>WoodCalc</strong>
       <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
     </div>
-    {#if el && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null}
+    {#if el && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null}
       <div role="group" aria-label="Mod de calcul" class="segmented">
         <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
         <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
@@ -158,7 +159,9 @@
   <div class="panes">
     <Sidebar />
 
-    {#if store.selectedJoint !== null}
+    {#if store.selectedWall !== null}
+      <WallView {materials} />
+    {:else if store.selectedJoint !== null}
       <JointView {materials} />
     {:else if store.selectedTruss !== null}
       <TrussView {materials} />
