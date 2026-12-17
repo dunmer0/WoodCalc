@@ -309,8 +309,11 @@
                   <option value="free">liberi (consolă, acoperitor)</option>
                 </select>
               </label>
-              {#if g.ridge_hinge && g.purlin_x !== null}
-                <label class="inline"><input type="checkbox" bind:checked={g.collar} /> Clești la pana intermediară</label>
+              {#if g.ridge_hinge}
+                <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && !g.collar_height) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
+                {#if g.collar}
+                  <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}</span><input type="number" step="0.1" min="0.1" bind:value={g.collar_height} /></label>
+                {/if}
               {/if}
             </div>
             {#if g.ridge_hinge}

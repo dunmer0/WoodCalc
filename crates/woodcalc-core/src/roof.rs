@@ -87,9 +87,30 @@ pub struct RoofGeometry {
     /// cu împingere la bază); altfel capătul de sus e liber (consolă, acoperitor)
     #[serde(default)]
     pub ridge_hinge: bool,
-    /// Clești la nivelul penei intermediare, între cei doi căpriori (doar cu `ridge_hinge`)
+    /// Clești între cei doi căpriori (doar cu `ridge_hinge`)
     #[serde(default)]
     pub collar: bool,
+    /// Cota cleștilor față de cosoroabă (pe verticală, la axa căpriorului) [m];
+    /// `None` = la nivelul penei intermediare
+    #[serde(default)]
+    pub collar_height: Option<f64>,
+}
+
+impl RoofGeometry {
+    /// Abscisa cleștilor pe orizontală, de la cosoroabă [m]
+    pub fn collar_x(&self) -> Option<f64> {
+        if !self.collar {
+            return None;
+        }
+        match self.collar_height {
+            Some(h) => Some(if self.tan() > 1e-9 {
+                h / self.tan()
+            } else {
+                f64::NAN
+            }),
+            None => self.purlin_x,
+        }
+    }
 }
 
 /// Un pop sub pană, cu contrafișele lui.
@@ -684,10 +705,20 @@ pub fn rafter_model(
         // un reazem pe verticală care nu preia nimic (forța din articulație se pune ca încărcare)
         xs.push(half);
     }
-    if g.collar && (g.ridge_purlin || !g.ridge_hinge || g.purlin_x.is_none()) {
+    if g.collar && (g.ridge_purlin || !g.ridge_hinge) {
         return Err(geo_err(
-            "cleștii se pun la pana intermediară, la căpriori articulați între ei la coamă (fără pană de coamă)",
+            "cleștii se pun la căpriori articulați între ei la coamă (fără pană de coamă)",
         ));
+    }
+    if g.collar && g.collar_height.is_none() && g.purlin_x.is_none() {
+        return Err(geo_err("fără pană intermediară, dă cota cleștilor"));
+    }
+    if let Some(xc) = g.collar_x() {
+        if !(xc > 0.05 && xc < half - 0.05) {
+            return Err(geo_err(
+                "cleștii trebuie să fie între cosoroabă și coamă (cota între 0 și înălțimea coamei)",
+            ));
+        }
     }
     if xs.len() < 2 {
         return Err(geo_err(
@@ -990,7 +1021,8 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let out = crate::roof_pair::analyze_pair(
             input(rafter_el("căprior stânga", loads.clone(), false)),
             input(rafter_el("căprior dreapta", loads_r, false)),
-            g.collar.then_some(&inp.members.collar),
+            g.collar_x()
+                .map(|xc| (&inp.members.collar, g.overhang.max(0.0) + xc)),
         )?;
         let ra = out.left.actions.clone();
         if let Some(n) = out.collar_n {
@@ -1001,7 +1033,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 &ra,
                 n,
             );
-            am.x = g.purlin_x.unwrap_or(0.0);
+            am.x = g.collar_x().unwrap_or(0.0);
             collar = Some(am);
         }
         // împingerea: valoarea de calcul maximă din combinațiile SLU
@@ -1334,6 +1366,7 @@ mod tests {
             rafter_offset: 0.0,
             ridge_hinge: false,
             collar: false,
+            collar_height: None,
         }
     }
 
@@ -1787,6 +1820,65 @@ mod tests {
             );
         }
         assert!(r.collar.unwrap().report.results.len() > 10);
+
+        // clește la altă cotă (bara căpriorului se taie): ipotezele simetrice rămân simetrice,
+        // iar pe calculul fiecărei ape cosoroaba din dreapta nu primește forță orizontală
+        inp.geometry.collar_height = Some(2.0);
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let rr = r.rafter_right.as_ref().unwrap();
+        for (i, a) in r.rafter.actions.iter().enumerate() {
+            let h = r.thrust.as_ref().unwrap().per_action[i];
+            if a.name.contains("90°") || a.name == "G" || a.name == "S" {
+                assert!((h[0] - h[1]).abs() < 1e-6, "{}: {h:?}", a.name);
+            }
+            assert!(h[1].abs() < 1e-6, "{}: {h:?}", a.name);
+            assert!(
+                in_kn(rr.action_reactions[i][0].fx).abs() < 1e-6,
+                "{}",
+                a.name
+            );
+        }
+    }
+
+    #[test]
+    fn collar_at_chosen_height() {
+        // aceeași cotă ca pana (2·tg35°): același rezultat ca cleștii „la pană”
+        let at_purlin = analyze_purlin_roof(&arch(true, true)).unwrap();
+        let mut inp = arch(true, true);
+        inp.geometry.collar_height = Some(2.0 * 35f64.to_radians().tan());
+        let same = analyze_purlin_roof(&inp).unwrap();
+        let (a, b) = (at_purlin.collar.unwrap(), same.collar.unwrap());
+        assert!((a.n_per_action[0] - b.n_per_action[0]).abs() < 1e-6);
+
+        // mai sus decât pana: clește mai scurt, nod nou pe căprior
+        inp.geometry.collar_height = Some(2.0);
+        let hi = analyze_purlin_roof(&inp).unwrap();
+        let c = hi.collar.as_ref().unwrap();
+        let xc = 2.0 / 35f64.to_radians().tan();
+        assert!((c.length - 2.0 * (4.0 - xc)).abs() < 1e-9);
+        assert!((c.x - xc).abs() < 1e-9);
+        // echilibru vertical pe ambele ape sub G: Σ reacțiuni = încărcarea totală
+        let total =
+            |r: &BeamAnalysis| -> f64 { r.action_reactions[0].iter().map(|x| in_kn(x.fz)).sum() };
+        let rr = hi.rafter_right.as_ref().unwrap();
+        assert!((total(&hi.rafter) - total(rr)).abs() < 1e-6);
+        // forțele de legătură corecte ⇒ pe calculul fiecărei ape cosoroaba nu primește forță
+        // orizontală (sub G, simetric, împingerea e toată în clește)
+        assert!(in_kn(hi.rafter.action_reactions[0][0].fx).abs() < 1e-6);
+
+        // fără pană intermediară: căpriori + clești (cleștele întins sub G, cosoroabele fără împingere)
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(1.5);
+        let r = analyze_purlin_roof(&inp).unwrap();
+        assert!(r.collar.as_ref().unwrap().n_per_action[0] > 0.0);
+        let t = &r.thrust.as_ref().unwrap().per_action[0];
+        assert!(t[0].abs() < 1e-6 && t[1].abs() < 1e-6, "{t:?}");
+        // momentul în căprior e zero la coamă și nenul la clește
+        assert!(r.rafter.max_utilization > 0.0);
+
+        // cota peste coamă → eroare
+        inp.geometry.collar_height = Some(3.0);
+        assert!(analyze_purlin_roof(&inp).is_err());
     }
 
     #[test]

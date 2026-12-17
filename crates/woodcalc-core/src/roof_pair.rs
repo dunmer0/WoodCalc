@@ -90,13 +90,101 @@ fn mirror_load(l: MemberLoad) -> MemberLoad {
     }
 }
 
+/// Unde se taie o bară pentru un nod nou: (bara, distanța de la nodul i, nodul nou).
+#[derive(Clone, Copy)]
+struct Split {
+    member: usize,
+    at: f64,
+    new_member: usize,
+}
+
+/// Împarte încărcările barei tăiate între cele două bucăți.
+fn split_loads(lc: LoadCase, sp: Option<Split>) -> LoadCase {
+    let Some(sp) = sp else { return lc };
+    let mut out = LoadCase {
+        member_loads: Vec::new(),
+        nodal_loads: lc.nodal_loads,
+    };
+    for (mi, ld) in lc.member_loads {
+        if mi != sp.member {
+            out.member_loads.push((mi, ld));
+            continue;
+        }
+        match ld {
+            MemberLoad::Point {
+                force,
+                at,
+                direction,
+            } => {
+                if at.value <= sp.at + 1e-9 {
+                    out.member_loads.push((mi, ld));
+                } else {
+                    out.member_loads.push((
+                        sp.new_member,
+                        MemberLoad::Point {
+                            force,
+                            at: m(at.value - sp.at),
+                            direction,
+                        },
+                    ));
+                }
+            }
+            MemberLoad::Distributed {
+                q_start,
+                q_end,
+                a,
+                b,
+                direction,
+            } => {
+                let (a, b) = (a.value, b.map(|b| b.value));
+                // capătul `None` = până la capătul barei: rămâne așa pe bucata a doua
+                let b_val = b.unwrap_or(f64::INFINITY);
+                let q_at = |x: f64| {
+                    if b.is_none() || (b_val - a).abs() < 1e-12 {
+                        q_start
+                    } else {
+                        q_start + (q_end - q_start) * ((x - a) / (b_val - a))
+                    }
+                };
+                if a < sp.at - 1e-9 {
+                    let e = b_val.min(sp.at);
+                    out.member_loads.push((
+                        mi,
+                        MemberLoad::Distributed {
+                            q_start,
+                            q_end: if b.is_none() { q_start } else { q_at(e) },
+                            a: m(a),
+                            b: Some(m(e)),
+                            direction,
+                        },
+                    ));
+                }
+                if b_val > sp.at + 1e-9 {
+                    let s0 = a.max(sp.at);
+                    out.member_loads.push((
+                        sp.new_member,
+                        MemberLoad::Distributed {
+                            q_start: if b.is_none() { q_start } else { q_at(s0) },
+                            q_end,
+                            a: m(s0 - sp.at),
+                            b: b.map(|b| m(b - sp.at)),
+                            direction,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `left` și `right` sunt căpriorii în coordonatele proprii (x de la streașină spre coamă);
-/// modelele lor trebuie să aibă aceeași geometrie. `collar` = cleștele la primul reazem
-/// intermediar (pana intermediară).
+/// modelele lor trebuie să aibă aceeași geometrie. `collar` = cleștele și abscisa lui
+/// (pe orizontală, de la capătul din stânga al modelului căpriorului).
 pub fn analyze_pair(
     mut left: BeamAnalysisInput,
     mut right: BeamAnalysisInput,
-    collar: Option<&MemberDesign>,
+    collar: Option<(&MemberDesign, f64)>,
 ) -> Result<PairOutput, AnalysisError> {
     let l0 = left.clone();
     pad_actions(&mut left, &right);
@@ -116,16 +204,64 @@ pub fn analyze_pair(
     let beam: &BeamModel = &left.element.beam;
 
     // ---------- cadrul cu cele două ape ----------
-    let fl = beam.to_frame(stiffness(&left.element.member))?;
-    let nl = fl.nodes.len();
-    let ridge = nl - 1;
+    let mut fl = beam.to_frame(stiffness(&left.element.member))?;
+    let ridge = fl.nodes.len() - 1;
     let xr = fl.nodes[ridge].x;
     let support_nodes = beam.support_nodes();
     let plate = support_nodes[0];
-    let collar_node = collar.and_then(|_| support_nodes.get(1).copied());
-    if collar.is_some() && collar_node.is_none_or(|n| n == ridge) {
+    // nodul cleștelui: un nod existent sau unul nou, prin tăierea barei
+    let parts = beam.parts();
+    let cos = beam.slope_deg.to_radians().cos();
+    let mut split = None;
+    let collar_node = match collar {
+        None => None,
+        Some((_, xc)) => {
+            let node_x: Vec<f64> = std::iter::once(0.0)
+                .chain(parts.iter().map(|p| (p.x_start + p.projected).value))
+                .collect();
+            if let Some(n) = node_x.iter().position(|&x| (x - xc).abs() < 1e-6) {
+                Some(n)
+            } else {
+                let pi = parts
+                    .iter()
+                    .position(|p| xc > p.x_start.value && xc < (p.x_start + p.projected).value)
+                    .ok_or(AnalysisError::PairMismatch)?;
+                let mi = parts[pi].member;
+                let at = (xc - parts[pi].x_start.value) / cos;
+                let (ni, nj) = (fl.members[mi].i, fl.members[mi].j);
+                let (a, b) = (fl.nodes[ni], fl.nodes[nj]);
+                let len = ((b.x - a.x).value.powi(2) + (b.z - a.z).value.powi(2)).sqrt();
+                let t = at / len;
+                fl.nodes
+                    .push(Node::new(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t));
+                let nn = fl.nodes.len() - 1;
+                let mut second = fl.members[mi].clone();
+                second.i = nn;
+                second.hinge_i = false;
+                second.hinges = fl.members[mi]
+                    .hinges
+                    .iter()
+                    .filter(|&&h| h > at + 1e-9)
+                    .map(|h| h - at)
+                    .collect();
+                let first = &mut fl.members[mi];
+                first.j = nn;
+                first.hinge_j = false;
+                first.hinges.retain(|&h| h < at - 1e-9);
+                fl.members.push(second);
+                split = Some(Split {
+                    member: mi,
+                    at,
+                    new_member: fl.members.len() - 1,
+                });
+                Some(nn)
+            }
+        }
+    };
+    if collar_node.is_some_and(|n| n == ridge || n == plate) {
         return Err(AnalysisError::PairMismatch);
     }
+    let nl = fl.nodes.len();
     // nodurile din dreapta: oglindite față de coamă; coama e comună
     let map_r = |n: usize| if n == ridge { ridge } else { nl + n };
     let mut nodes = fl.nodes.clone();
@@ -147,7 +283,7 @@ pub fn analyze_pair(
         members.push(r);
     }
     let collar_member = collar_node.map(|cn| {
-        let st = stiffness(collar.expect("clește"));
+        let st = stiffness(collar.expect("clește").0);
         members.push(Member {
             i: cn,
             j: map_r(cn),
@@ -206,13 +342,7 @@ pub fn analyze_pair(
         .iter()
         .map(|p| p.projected)
         .fold(m(0.0), |a, b| a + b);
-    let x_collar: Option<Length> = collar_node.map(|cn| {
-        beam.parts()
-            .iter()
-            .take(cn)
-            .map(|p| p.projected)
-            .fold(m(0.0), |a, b| a + b)
-    });
+    let x_collar: Option<Length> = collar.map(|(_, xc)| m(xc));
     let collar_length = collar_node
         .map(|cn| 2.0 * (xr - frame.nodes[cn].x).value)
         .unwrap_or(0.0);
@@ -220,8 +350,8 @@ pub fn analyze_pair(
     let mut collar_n = Vec::with_capacity(actions.len());
     let mut plate_h = Vec::with_capacity(actions.len());
     for a in 0..actions.len() {
-        let ll = beam.load_case(&prep_l.per_action[a])?;
-        let lr = beam.load_case(&prep_r.per_action[a])?;
+        let ll = split_loads(beam.load_case(&prep_l.per_action[a])?, split);
+        let lr = split_loads(beam.load_case(&prep_r.per_action[a])?, split);
         let mut lc = LoadCase {
             member_loads: ll.member_loads.clone(),
             nodal_loads: vec![],

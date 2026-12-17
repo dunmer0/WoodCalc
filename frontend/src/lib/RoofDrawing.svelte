@@ -11,6 +11,11 @@
   const half = $derived(g.span / 2);
   // căpriori articulați între ei la coamă (fără pană de coamă): fiecare apă are rezultatul ei
   const pair = $derived(!g.ridge_purlin && !!g.ridge_hinge);
+  const collarX = $derived.by<number | null>(() => {
+    if (!g.collar) return null;
+    if (g.collar_height) return tan > 1e-9 ? g.collar_height / tan : null;
+    return g.purlin_x;
+  });
   const rise = $derived(half * tan);
   // cota cea mai joasă: talpa popilor (sub cosoroabă dacă popii sunt mai înalți decât cota penei)
   const purlins = $derived([
@@ -68,12 +73,12 @@
     <line x1={X(Number(a))} y1={Y(yOf(Number(a)))} x2={X(Number(b))} y2={Y(rise)} class="member rafter {cls(String(key))}"
       role="button" tabindex="-1" onclick={() => onselect?.(String(key))} />
   {/each}
-  {#if pair && g.collar && g.purlin_x !== null}
-    <!-- clește la nivelul penei intermediare -->
+  {#if pair && collarX !== null}
+    <!-- clește: la cota dată sau la nivelul penei intermediare -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <line x1={X(g.purlin_x)} y1={Y(yOf(g.purlin_x)) - 14} x2={X(g.span - g.purlin_x)} y2={Y(yOf(g.purlin_x)) - 14} class="member collar {cls('collar')}"
+    <line x1={X(collarX)} y1={Y(yOf(collarX))} x2={X(g.span - collarX)} y2={Y(yOf(collarX))} class="member collar {cls('collar')}"
       role="button" tabindex="-1" onclick={() => onselect?.("collar")} />
-    <text x={X(half) + 6} y={Y(yOf(g.purlin_x)) - 20} class="lbl">clește {label("collar")}</text>
+    <text x={X(half) + 6} y={Y(yOf(collarX)) - 6} class="lbl">clește {label("collar")}</text>
   {/if}
   {#if pair}
     <circle cx={X(half)} cy={Y(rise) - 2} r="5" class="hinge"><title>Căpriori articulați la coamă</title></circle>

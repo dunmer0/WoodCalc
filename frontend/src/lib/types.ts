@@ -212,6 +212,7 @@ export interface RoofGeometry {
   rafter_offset?: number;
   ridge_hinge?: boolean;
   collar?: boolean;
+  collar_height?: number | null;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }

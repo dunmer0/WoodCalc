@@ -48,13 +48,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Vedere în lung: popi în poziții alese, contrafișe pe fiecare parte a popului, console la capetele penei, căpriori ca forțe concentrate pe pană; toate elementele calculate, cele care nu trec marcate
 - [x] Căpriori articulați între ei la coamă (fără pană de coamă): cele două ape calculate împreună, împingerea la cosoroabe, vânt pe apa expusă / neexpusă (inclusiv presiune + suctiune), zăpada (ii) cu 0,5·μ pe o apă
 - [x] Clești la nivelul penei intermediare (întindere / compresiune, EC5)
-- [ ] Clești la altă cotă decât pana, clești fără pane (șarpantă cu căpriori și clești)
+- [x] Clești la cota aleasă (față de cosoroabă), clești fără pană intermediară (șarpantă cu căpriori și clești)
 - [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
 - [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
 - [ ] Vânt pe pereți (zonele A–E, h/d) și pe pane / popi din componenta orizontală
 - [ ] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape
-- [ ] Alte tipuri: șarpantă cu căpriori și clești (fără pane), mansardă, acoperiș în patru ape
+- [ ] Alte tipuri: mansardă, acoperiș în patru ape
 
 ## Etapa 4 – pereți timberframe și ferme
 
