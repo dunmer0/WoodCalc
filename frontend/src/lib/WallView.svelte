@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallSourceInput } from "./project.svelte";
+  import { defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -48,7 +48,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ws) return;
-    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), p.actions, p.snow, p.wind]);
+    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), p.actions, p.snow, p.wind]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -65,7 +65,7 @@
     const current = ws;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
+      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
@@ -135,6 +135,11 @@
     const [kind, id] = v.split("|") as ["roof" | "truss" | "wall", string];
     ws.source = { kind, id, side: ws.source?.side ?? "left" };
   }
+  const defaultLedger = () => ({
+    member: { ...$state.snapshot(w.members.top_plate), section: { b: 50, h: 150 } },
+    fastener: { kind: "screw", d: 8, length: 160, f_u: 800, predrilled: false } as Fastener,
+    count: 4,
+  });
   const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
   const num = (v: string) => (v === "" ? null : Number(v));
 </script>
@@ -215,11 +220,11 @@
 
         <h4>Încărcări pe acțiuni</h4>
         <table class="input mono small">
-          <thead><tr><th>Acțiune</th><th>q talpa sup. [kN/m]</th><th>q la ridicare [kN/m]</th><th>w perete [kN/m²]</th><th>H în plan [kN]</th></tr></thead>
+          <thead><tr><th>Acțiune</th><th>q talpa sup. [kN/m]</th><th>q la ridicare [kN/m]</th><th>w perete [kN/m²]</th><th>H în plan [kN]</th>{#if analysis.loads.some((l) => l.q_face)}<th>planșeu la față [kN/m]</th>{/if}</tr></thead>
           <tbody>
             {#each analysis.actions as a, i}
               {@const l = analysis.loads[i]}
-              <tr><td>{a.name}</td><td>{fmtNum(l.q_top)}</td><td>{fmtNum(l.q_top_uplift)}</td><td>{l.w ? fmtNum(l.w, 3) : "–"}</td><td>{l.h ? fmtNum(l.h) : "–"}</td></tr>
+              <tr><td>{a.name}</td><td>{fmtNum(l.q_top)}</td><td>{fmtNum(l.q_top_uplift)}</td><td>{l.w ? fmtNum(l.w, 3) : "–"}</td><td>{l.h ? fmtNum(l.h) : "–"}</td>{#if analysis.loads.some((x) => x.q_face)}<td>{l.q_face ? fmtNum(l.q_face) : "–"}</td>{/if}</tr>
             {/each}
           </tbody>
         </table>
@@ -328,6 +333,21 @@
                 {#each roofOptions as o}<option value="{o.kind}|{o.id}">{o.label}</option>{/each}
               </select>
             </label>
+            <label><span>Planșeul</span>
+              <select value={ws.floor?.id ?? ""} onchange={(e) => { const v = e.currentTarget.value; ws.floor = v ? { id: v, side: ws.floor?.side ?? "left", on_face: ws.floor?.on_face ?? true, ledger: ws.floor?.ledger ?? defaultLedger() } : null; }}>
+                <option value="">— fără planșeu legat —</option>
+                {#each p.floors as fl}<option value={fl.id}>{fl.floor.name}</option>{/each}
+              </select>
+            </label>
+            {#if ws.floor}
+              <label><span>Reazemul planșeului</span>
+                <select bind:value={ws.floor.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
+              </label>
+              <label><span>Prinderea planșeului</span>
+                <select bind:value={ws.floor.on_face}><option value={true}>la fața panoului (riglă de bordaj)</option><option value={false}>rezemat pe panou (pe talpa superioară)</option></select>
+              </label>
+              {#if ws.floor.on_face && ws.floor.ledger}<label><span>Șuruburi în fiecare montant</span><input type="number" step="1" min="1" bind:value={ws.floor.ledger.count} /></label>{/if}
+            {/if}
             {#if ws.source && ws.source.kind !== "wall"}
               <label><span>Reazemul</span>
                 <select bind:value={ws.source.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
@@ -341,6 +361,10 @@
             </label>
             <label class="inline"><input type="checkbox" bind:checked={w.loads_over_studs} /> Căpriorii / fermele cad deasupra montanților</label>
           </div>
+          {#if ws.floor?.on_face && ws.floor.ledger}
+            <MemberForm bind:member={ws.floor.ledger.member} {materials} legend="Rigla de bordaj a planșeului (b = grosimea, prinsă de montanți)" stability={false} bearing={false} />
+            <FastenerForm bind:fastener={ws.floor.ledger.fastener} kinds={["screw", "bolt", "nail_ring"]} />
+          {/if}
           <h4>Încărcări suplimentare [kN/m, în jos] (planșeu, alte acoperișuri)</h4>
           <table class="input small">
             <thead><tr><th>Acțiune</th><th>q [kN/m]</th><th></th></tr></thead>

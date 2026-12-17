@@ -516,6 +516,8 @@ export interface BracingResult {
 }
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
+/** Legătura cu un planșeu din proiect: reazemul lui și cum e prins */
+export interface WallFloorRef { id: string; side: "left" | "right"; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number } | null }
 export interface WallSourceRef { kind: "roof" | "truss" | "wall"; id: string; side: "left" | "right" }
 export interface WallSpec {
   name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;
@@ -525,7 +527,7 @@ export interface WallSpec {
   top_plate_layers?: number; loads_over_studs?: boolean;
   frame?: WallFrame;
 }
-export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number }
+export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number; q_face?: number }
 export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number; wind_h?: number }
 export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
 export interface WallMemberResult { name: string; description: string; combination: string; x: number; forces: DesignForces; report: MemberReport; max_utilization: number }
@@ -554,3 +556,16 @@ export const WALL_ZONES: { id: WallZone; label: string }[] = [
   { id: "D", label: "D – peretele expus (presiune)" },
   { id: "E", label: "E – peretele din spate (suctiune)" },
 ];
+
+// ---------------- Planșee (PAECO) ----------------
+/** Dulapi simpli sau panou cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări) */
+export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign; per_face: number };
+export interface FloorVibration { width: number; deck_ei: number; a: number; damping: number }
+export interface FloorSpec {
+  name: string; joist: MemberDesign; spans: number[]; spacing: number;
+  loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
+}
+export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
+export interface FloorReaction { action: Action; left: number; right: number }
+export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
+export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; notes: string[]; max_utilization: number; ok: boolean }

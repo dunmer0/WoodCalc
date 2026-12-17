@@ -1,7 +1,7 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
-import { analyzeBeam, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
-import { wallSourceInput, type ElementState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
+import { analyzeBeam, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
@@ -22,7 +22,7 @@ export interface Block { title: string; info?: string; util: number; lines: stri
 export interface Table { title: string; head: string[]; rows: string[][]; wide?: boolean }
 export interface JointItem { title: string; description?: string; spec?: JointSpec | null; report: JointReport }
 export interface ComboRow { name: string; util: number; gov: boolean }
-export type SectionKind = "beam" | "roof" | "truss" | "joint" | "wall";
+export type SectionKind = "beam" | "roof" | "truss" | "joint" | "wall" | "floor";
 export interface Section {
   id: string; kind: SectionKind; label: string; title: string; subtitle: string; util: number;
   data: [string, string][]; tables: Table[]; figs: Fig[]; blocks: Block[]; joints: JointItem[];
@@ -30,7 +30,7 @@ export interface Section {
 }
 
 export const KIND_LABELS: Record<SectionKind, string> = {
-  beam: "Elemente individuale", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe",
+  beam: "Elemente individuale", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
 };
 
 const f2 = (x: number, d = 2) => fmtNum(x, d);
@@ -303,6 +303,42 @@ async function jointSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+// ---------------- Planșee ----------------
+async function floorSection(p: Project, fs: FloorState): Promise<Section> {
+  const f = snap(fs.floor);
+  const s = empty(fs.id, "floor", "Planșeu", f.name);
+  const a = await analyzeFloor({ ...f, actions: actionsOf(p) });
+  const panel = f.kind === "panel";
+  s.subtitle = `${panel ? "panou PAECO cu cadru dublu" : "dulapi"} · L = ${f.spans.map((x) => f2(x)).join(" + ")} m · interax ${f2(f.spacing)} m`;
+  s.data.push(["Grindă", `${panel ? "fața de jos: " : ""}${memberText(f.joist)}`]);
+  if (f.kind === "panel") s.data.push(["Fața de sus", `${memberText(f.top)} · câte ${f.per_face} piese pe față la îmbinarea modulelor; fețele au aceeași săgeată, fără conlucrare, încărcarea împărțită după EI; miezul de paie nu se ia în calcul`]);
+  s.data.push(["Încărcări", f.loads.map((l) => `${actionName(p.actions, l.action)} ${f2(l.value)} kN/m²`).join(" · ") + " (+ greutatea grinzilor)"]);
+  for (const g of a.groups) {
+    const ga = g.analysis;
+    const c = ga.governing !== null ? ga.combos[ga.governing] : null;
+    s.blocks.push({
+      title: g.name, util: ga.max_utilization,
+      lines: [`${g.pieces > 1 ? `${g.pieces} piese pe interax, ` : ""}preia ${f2(g.share * 100, 0)}% din încărcare`],
+      groups: [
+        ...(c ? [{ title: `SLU · ${c.combination.name}`, checks: c.report.checks, report: c.report }] : []),
+        { title: "SLS · săgeți", checks: ga.sls.flatMap((x) => x.checks) },
+      ], figs: [],
+    });
+  }
+  if (a.vibration) {
+    const v = a.vibration;
+    s.blocks.push({
+      title: "Vibrații – EC5 7.3.3", util: v.checks.reduce((m, c) => Math.max(m, c.utilization), 0),
+      lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
+      groups: [{ title: "Vibrații", checks: v.checks }], figs: [],
+    });
+  }
+  s.tables.push({ title: "Reacțiuni caracteristice pe reazeme [kN/m]", head: ["Acțiune", "stânga", "dreapta"], rows: a.reactions.map((r) => [r.action.name, f2(r.left), f2(r.right)]) });
+  s.notes.push(...a.notes);
+  s.util = a.max_utilization;
+  return s;
+}
+
 // ---------------- Pereți ----------------
 async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const w = snap(ws.wall);
@@ -310,7 +346,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const actions = actionsOf(p);
   const site = { actions, snow: snap(p.snow), wind: snap(p.wind) };
   const source = wallSourceInput(p, ws.source);
-  const a = await analyzeWall({ ...w, source, ...site });
+  const a = await analyzeWall({ ...w, source, floor: wallFloorInput(p, ws.floor), ...site });
   const dbl = w.frame?.kind === "double";
   s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
   s.data.push(
@@ -325,7 +361,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   if (w.openings.length) s.data.push(["Goluri", w.openings.map((o) => `${f2(o.width)} × ${f2(o.height)} m la x = ${f2(o.x)} m`).join(" · ")]);
   const mem = w.members;
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu"], rows: ([["Montant", mem.stud], ["Talpă superioară", mem.top_plate], ["Talpă inferioară", mem.bottom_plate], ["Buiandrug", mem.lintel]] as const).map(([n, m]) => [n, m.material, `${m.section.b} × ${m.section.h}`, m.service_class.slice(2)]) });
-  if (a.loads.length) s.tables.push({ title: "Încărcări caracteristice pe acțiuni", head: ["Acțiune", "q sus [kN/m]", "q ridicare [kN/m]", "w ⊥ perete [kN/m²]", "H [kN/m]"], rows: a.loads.map((l, i) => [actionName(a.actions, i), f2(l.q_top), f2(l.q_top_uplift), f2(l.w), f2(l.h)]) });
+  if (a.loads.length) s.tables.push({ title: "Încărcări caracteristice pe acțiuni", head: ["Acțiune", "q sus [kN/m]", "q ridicare [kN/m]", "w ⊥ perete [kN/m²]", "H [kN/m]", "planșeu la față [kN/m]"], rows: a.loads.map((l, i) => [actionName(a.actions, i), f2(l.q_top), f2(l.q_top_uplift), f2(l.w), f2(l.h), f2(l.q_face ?? 0)]) });
   s.figs.push({ kind: "wall", wall: w, a });
   for (const m of a.members) s.blocks.push({ title: m.name, util: m.max_utilization, lines: [m.description, `${m.combination}${m.x ? `, x = ${f2(m.x)} m` : ""}: ${forcesText(m.forces)}`], groups: [{ title: `SLU · ${m.combination}`, checks: m.report.checks, report: m.report }], figs: [] });
   for (const b of a.bearings) s.blocks.push({ title: b.name, util: b.result.max_utilization, lines: [`F = ${f2(b.result.force_d)} kN (${b.result.combination})`], groups: [{ title: "Strivire ⊥ fibre", checks: b.result.report.checks, report: b.result.report }], figs: [] });
@@ -390,6 +426,7 @@ export function reportItems(p: Project): { id: string; kind: SectionKind; name: 
     ...p.roofs.map((r) => ({ id: r.id, kind: "roof" as const, name: r.roof.name })),
     ...p.trusses.map((t) => ({ id: t.id, kind: "truss" as const, name: t.truss.name })),
     ...p.walls.map((w) => ({ id: w.id, kind: "wall" as const, name: w.wall.name })),
+    ...p.floors.map((f) => ({ id: f.id, kind: "floor" as const, name: f.floor.name })),
     ...p.joints.map((j) => ({ id: j.id, kind: "joint" as const, name: j.name })),
   ];
 }
@@ -402,6 +439,7 @@ export async function buildSections(p: Project, o: { diagrams: boolean }): Promi
     ...p.roofs.map((r) => [r.id, "roof", r.roof.name, () => roofSection(p, r, o)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.trusses.map((t) => [t.id, "truss", t.truss.name, () => trussSection(p, t)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.walls.map((w) => [w.id, "wall", w.wall.name, () => wallSection(p, w)] as [string, SectionKind, string, () => Promise<Section>]),
+    ...p.floors.map((f) => [f.id, "floor", f.floor.name, () => floorSection(p, f)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.joints.map((j) => [j.id, "joint", j.name, () => jointSection(p, j)] as [string, SectionKind, string, () => Promise<Section>]),
   ];
   return Promise.all(

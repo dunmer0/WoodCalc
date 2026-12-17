@@ -153,8 +153,13 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [x] Forțele orizontale în plan, la alegere pe perete: fără diafragmă (le preiau alți pereți), diagonale de lemn în
       zig-zag în panourile de capăt (grindă cu zăbrele în consolă, prinderi cu șuruburi) sau benzi metalice în X;
       montanții panoului contravântuit, ancorele și ancorajul la răsturnare
-- [ ] Buiandrugi din module (tălpi + montanți) împreună cu panoul de deasupra, ca grindă cu zăbrele / Vierendeel (după DWG)
-- [ ] Panouri de planșeu și de acoperiș PAECO
+- [x] Buiandrugi din module: grindă Vierendeel cu tălpi continue, noduri semi-rigide din șuruburi; opțional diagonale
+      (Pratt / Howe)
+- [x] Perete pe perete (cel mult 2 niveluri): reacțiunea și forța în plan a peretelui de sus trec pe cel de jos
+- [x] Pereți de compartimentare: timberframe fără plăci, dulapi 50×200
+- [x] Planșee: dulapi simpli sau panouri cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări), SLU, săgeți,
+      vibrații EC5 7.3.3; legătura cu peretele: rezemat pe panou sau prins la fața lui pe riglă de bordaj (cu prinderea)
+- [ ] Panouri de acoperiș PAECO
 
 ## Etapa 7 – breviar de calcul ✅
 

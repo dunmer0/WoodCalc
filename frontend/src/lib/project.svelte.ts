@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals } from "./types";
+import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -33,6 +33,8 @@ export interface Project {
   joints: JointState[];
   /** Pereți timberframe (etapa 6) */
   walls: WallState[];
+  /** Planșee din grinzi / panouri PAECO */
+  floors: FloorState[];
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
@@ -77,8 +79,16 @@ export interface WallState {
   /** Încărcările de pe talpa superioară luate dintr-o șarpantă / fermă din proiect */
   source: WallSourceRef | null;
   lastUtil: number | null;
+  /** Planșeul care reazemă pe perete / e prins la fața lui */
+  floor?: WallFloorRef | null;
   /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
   group?: "paeco";
+}
+
+export interface FloorState {
+  id: string;
+  floor: FloorSpec & FloorKind;
+  lastUtil: number | null;
 }
 
 export interface JointState {
@@ -365,6 +375,40 @@ export function newPaecoPartition(name: string): WallState {
   return ws;
 }
 
+/** Acțiunea de încărcare utilă rezidențială (o adaugă în proiect dacă lipsește). */
+export function imposedAction(p: Project): number {
+  let i = p.actions.findIndex((a) => a.kind.startsWith("imposed"));
+  if (i < 0) {
+    p.actions.push({ name: "Q", kind: "imposed_residential", duration: null, exclusive_group: null });
+    i = p.actions.length - 1;
+  }
+  return i;
+}
+
+/**
+ * Planșeu PAECO: dulapi 50×200 la 0,6 m, sau panou cu cadru dublu (fața de jos 50×200, fața de
+ * sus 50×100, câte 2 piese la îmbinarea modulelor, interax = lățimea modulului).
+ */
+export function newFloor(p: Project, name: string, panel: boolean): FloorState {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  const g = Math.max(0, p.actions.findIndex((a) => a.kind === "permanent"));
+  const q = imposedAction(p);
+  return {
+    id: uid(),
+    lastUtil: null,
+    floor: {
+      name,
+      ...(panel ? { kind: "panel" as const, top: m(50, 100), per_face: 2 } : { kind: "joists" as const }),
+      joist: m(50, panel ? 200 : 200),
+      spans: [4.0],
+      spacing: panel ? 0.8 : 0.6,
+      loads: [{ action: g, value: 1.0 }, { action: q, value: 1.5 }],
+      sls: "floor_timber_finish",
+      vibration: { width: 5, deck_ei: 4300, a: 1.5, damping: 0.01 },
+    },
+  };
+}
+
 export function defaultRoofJoints(): RoofJoints {
   const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
   return {
@@ -404,10 +448,20 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
   }
   if (src.kind === "wall") {
     const up = p.walls.find((x) => x.id === src.id);
-    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), ...site } } : null;
+    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor), ...site } } : null;
   }
   const t = p.trusses.find((x) => x.id === src.id);
   return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
+}
+
+/** Intrarea `floor` pentru calculul unui perete (planșeul legat, cu acțiunile proiectului). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined): any {
+  if (!ref) return null;
+  const fl = p.floors.find((x) => x.id === ref.id);
+  if (!fl) return null;
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
 }
 
 /** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
@@ -444,6 +498,7 @@ export function defaultProject(): Project {
     trusses: [],
     joints: [],
     walls: [],
+    floors: [],
     info: defaultInfo(),
     report: defaultReportOptions(),
   };
@@ -458,6 +513,7 @@ function upgrade(p: Project): Project {
   p.trusses ??= [];
   p.joints ??= [];
   p.walls ??= [];
+  p.floors ??= [];
   p.info = { ...defaultInfo(), ...(p.info ?? {}) };
   p.report = { ...defaultReportOptions(), ...(p.report ?? {}) };
   for (const r of p.roofs) {
@@ -506,7 +562,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null });
 
 export function persist() {
   try {
@@ -533,7 +589,7 @@ export async function importProject(file: File) {
   store.selectedRoof = null;
   store.selectedTruss = null;
   store.selectedJoint = null;
-  store.selectedWall = null;
+  store.selectedWall = null; store.selectedFloor = null;
   persist();
 }
 
@@ -551,6 +607,7 @@ export function removeAction(i: number) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
   }
+  for (const f of p.floors) f.floor.loads = fix(f.floor.loads) as typeof f.floor.loads;
   for (const t of p.trusses) {
     t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
     t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;
