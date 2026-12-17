@@ -321,6 +321,9 @@ pub struct PurlinRoofInput {
     /// Panouri de acoperiș cu cadru dublu (PAECO) în loc de căpriori
     #[serde(default)]
     pub panel: Option<RoofPanel>,
+    /// Cleștele e prins de montanții pereților, sub talpa de sus (cota cleștilor = 0)
+    #[serde(default)]
+    pub collar_wall: Option<crate::collar_wall::CollarWall>,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -412,6 +415,9 @@ pub struct RoofAnalysis {
     /// Îmbinările verificate (EC5 cap. 8)
     #[serde(default)]
     pub joints: Vec<crate::joints::RoofJointResult>,
+    /// Montantul peretelui în care e prins cleștele și prinderile lui
+    #[serde(default)]
+    pub collar_wall: Option<crate::collar_wall::CollarWallResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1220,6 +1226,15 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         )?;
         let ra = out.left.actions.clone();
         if let Some(n) = out.collar_n {
+            // cleștele prins în montanții pereților, sub talpa de sus: forța din el crește cu
+            // L/(L−e) (montantul e o pârghie cu reazemul la clește)
+            let n = match &inp.collar_wall {
+                Some(cw) if cw.stud_height > cw.depth && cw.depth > 0.0 => {
+                    let f = cw.stud_height / (cw.stud_height - cw.depth);
+                    n.iter().map(|x| x * f).collect()
+                }
+                _ => n,
+            };
             let mut am = axial_member("Clește".into(), &collar_member, out.collar_length, &ra, n);
             am.x = g.collar_x().unwrap_or(0.0);
             collar = Some(am);
@@ -1585,6 +1600,28 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         },
     );
 
+    // împingerea pe un modul = forța din clește la nivelul cosoroabei
+    let collar_wall = match (&inp.collar_wall, &collar) {
+        (Some(cw), Some(c)) => {
+            let f = cw.stud_height / (cw.stud_height - cw.depth).max(1e-9);
+            let h: Vec<f64> = c.n_per_action.iter().map(|n| n / f).collect();
+            Some(
+                crate::collar_wall::analyze_collar_wall(
+                    cw,
+                    &inp.members.collar,
+                    &h,
+                    &rafter.actions,
+                    collar_faces,
+                )
+                .map_err(|e| geo_err(&e))?,
+            )
+        }
+        _ => None,
+    };
+    let mut joints = joints;
+    if let Some(cw) = &collar_wall {
+        joints.extend(cw.joints.iter().cloned());
+    }
     let max_utilization = purlins
         .iter()
         .flat_map(|p| {
@@ -1601,6 +1638,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .chain(collar.iter().map(|c| c.max_utilization))
         .chain(wall_plates.iter().map(|c| c.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
+        .chain(collar_wall.iter().map(|c| c.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
@@ -1615,6 +1653,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         thrust,
         wall_plates,
         joints,
+        collar_wall,
     })
 }
 
@@ -1659,6 +1698,7 @@ mod tests {
             seismic: None,
             joints: Default::default(),
             panel: None,
+            collar_wall: None,
         }
     }
 
@@ -2021,6 +2061,37 @@ mod tests {
         let e = analyze_purlin_roof(&eq).unwrap();
         assert!((p.max_utilization - e.max_utilization).abs() < 1e-12);
         assert!(p.collar.is_some());
+    }
+
+    #[test]
+    fn collar_in_the_wall_studs() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        let base = analyze_purlin_roof(&inp).unwrap();
+        let h = base.collar.as_ref().unwrap().n_per_action[0];
+        let stud = member(100.0, 100.0);
+        let sc = |d: f64, l: f64| {
+            wc_connections::Fastener::new(wc_connections::FastenerKind::Screw, d, l, 800.0)
+        };
+        inp.collar_wall = Some(crate::collar_wall::CollarWall {
+            stud: stud.clone(),
+            stud_height: 1.2,
+            depth: 0.4,
+            top_plate: member(100.0, 50.0),
+            top_fastener: sc(6.0, 100.0),
+            top_count: 4,
+            collar_fastener: sc(8.0, 140.0),
+            collar_count: 4,
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let cw = r.collar_wall.as_ref().unwrap();
+        // R_c = H·L/(L−e) = 1,5·H; M = H·e
+        assert!((cw.collar_factor - 1.5).abs() < 1e-12);
+        assert!((r.collar.as_ref().unwrap().n_per_action[0] - 1.5 * h).abs() < 1e-9);
+        let m = wc_common::units::in_knm(cw.stud.forces.m_y).abs();
+        assert!(m > 0.0);
+        assert_eq!(cw.joints.len(), 2);
+        assert!(r.max_utilization >= cw.max_utilization);
     }
 
     #[test]

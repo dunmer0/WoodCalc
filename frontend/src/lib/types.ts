@@ -279,7 +279,14 @@ export interface RoofSpec {
   joints?: RoofJoints;
   /** Panouri de acoperiș PAECO cu cadru dublu: `per_face` piese pe față la îmbinarea modulelor */
   panel?: { per_face: number; girder?: PanelGirder | null } | null;
+  /** Cleștele prins în montanții pereților, sub talpa de sus */
+  collar_wall?: CollarWall | null;
 }
+export interface CollarWall {
+  stud: MemberDesign; stud_height: number; depth: number; top_plate: MemberDesign;
+  top_fastener: Fastener; top_count: number; collar_fastener: Fastener; collar_count: number;
+}
+export interface CollarWallResult { stud: WallMemberResult; collar_factor: number; base_factor: number; joints: RoofJointResult[]; max_utilization: number }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
 export interface PurlinLateral { h_per_action: number[]; h_d: number; post_top_d: number[] }
@@ -294,7 +301,7 @@ export interface WallPlateResult {
   anchor_shear_d: number; anchor_tension_d: number;
   report: ElementReport; max_utilization: number;
 }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[] }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

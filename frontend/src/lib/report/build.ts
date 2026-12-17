@@ -203,6 +203,14 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   if (a.rafter_right) s.blocks.push(beamBlock("Căprior dreapta", mem.rafter, a.rafter_right, o.diagrams));
   if (a.thrust) s.notes.push(`Împingerea la cosoroabe (SLU): H_d = ${f2(Math.abs(a.thrust.design_max))} kN pe căprior = ${f2(Math.abs(a.thrust.design_per_m))} kN/m (${a.thrust.combination}).`);
   if (a.collar) s.blocks.push(axialBlock(a.collar.name, mem.collar ?? null, a.collar.report, a.collar.max_utilization, [`L = ${f2(a.collar.length)} m`]));
+  if (a.collar_wall) {
+    const st = a.collar_wall.stud;
+    s.blocks.push({
+      title: st.name, util: st.max_utilization,
+      lines: [st.description, `Forța din clește = ${f2(a.collar_wall.collar_factor)}·H; la talpa de jos ${f2(a.collar_wall.base_factor)}·H spre exterior`],
+      groups: [{ title: `SLU · ${st.combination} · ${forcesText(st.forces)}`, checks: st.report.checks, report: st.report }], figs: [],
+    });
+  }
   for (const pl of a.wall_plates ?? []) {
     s.blocks.push(axialBlock(pl.name, mem.wall_plate ?? null, pl.report, pl.max_utilization, [
       `${f2(pl.length)} m, ${pl.anchors} ancore la ${f2(pl.anchor_spacing)} m`,

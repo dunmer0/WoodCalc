@@ -14,6 +14,7 @@ pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
 pub mod catalog;
+pub mod collar_wall;
 pub mod floor;
 pub mod joints;
 pub mod panel;

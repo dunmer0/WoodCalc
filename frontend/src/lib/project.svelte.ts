@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -254,6 +254,20 @@ export function newPaecoRoof(name: string): RoofState {
  * margine), lungimea aleasă pentru talpa cea mai groasă (aici 200 → Ø6×260, pătrundere 60 mm);
  * panou de 400 mm, paie 110 kg/m³.
  */
+/**
+ * Clește prins în montanții pereților (detaliul PAECO): montant 100×100 (două piese 50×100) de
+ * 1,2 m, cleștele la 0,4 m sub talpa de sus; montantul prins de talpă cu 4 Ø6×100, cleștele de
+ * montant cu 4 Ø8×140.
+ */
+export function defaultCollarWall(): CollarWall {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  return {
+    stud: m(100, 100), stud_height: 1.2, depth: 0.4, top_plate: m(100, 50),
+    top_fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, top_count: 4,
+    collar_fastener: { ...defaultFastener("screw"), d: 8, length: 140 }, collar_count: 4,
+  };
+}
+
 export function defaultPanelGirder(): PanelGirder {
   return {
     thickness: 400,

@@ -10,10 +10,11 @@
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
   import RoofJointsPanel from "./RoofJointsPanel.svelte";
-  import { defaultRoofJoints } from "./project.svelte";
+  import { defaultCollarWall, defaultRoofJoints } from "./project.svelte";
+  import FastenerForm from "./FastenerForm.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult,
+    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -60,7 +61,7 @@
   }
 
   // Lista elementelor calculate
-  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult };
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult };
   // utilizarea unui pop include strivirea tălpii de sub el
   const axUtil = (a: AxialMember) => Math.max(a.max_utilization, a.sill?.max_utilization ?? 0);
   const items = $derived.by<Item[]>(() => {
@@ -73,6 +74,7 @@
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
+    if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
       out.push({ key: `purlin:${i}`, label: p.name, util: p.analysis.max_utilization, kind: "beam", beam: p.analysis });
       // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
@@ -102,6 +104,7 @@
     if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
     if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
+    if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
@@ -127,6 +130,10 @@
       ];
     }
     if (!current) return [];
+    if (current.kind === "stud" && current.stud) {
+      const st = current.stud;
+      return [{ title: `${st.name} · ${st.combination} · M = ${fmtNum(st.forces.m_y)} kNm, V = ${fmtNum(st.forces.v_z)} kN`, checks: st.report.checks }];
+    }
     if (current.kind === "plate" && plateRes) {
       const f = plateRes.forces;
       return [{ title: `${current.label} · SLU · ${plateRes.combination.name} · M orizontal = ${fmtNum(Math.abs(f.m_z))} kNm, M ridicare = ${fmtNum(Math.abs(f.m_y))} kNm`, checks: plateRes.report.checks }];
@@ -383,12 +390,32 @@
                 </select>
               </label>
               {#if g.ridge_hinge}
-                <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && !g.collar_height) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
+                <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && g.collar_height == null) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
                 {#if g.collar}
                   <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}; 0 = din perete în perete</span><input type="number" step="0.1" min="0" bind:value={g.collar_height} /></label>
                 {/if}
               {/if}
             </div>
+            {#if g.ridge_hinge && g.collar && g.collar_height === 0}
+              <fieldset>
+                <legend>Cleștele prins în montanții pereților</legend>
+                <label class="inline"><input type="checkbox" checked={!!rs.roof.collar_wall} onchange={(e) => (rs.roof.collar_wall = e.currentTarget.checked ? defaultCollarWall() : null)} /> Cleștele e sub talpa de sus, prins de montanți (împingerea coboară prin montant)</label>
+                {#if rs.roof.collar_wall}
+                  {@const cw = rs.roof.collar_wall}
+                  <div class="grid">
+                    <label><span>Înălțimea montantului [m]</span><input type="number" step="0.05" min="0.3" bind:value={cw.stud_height} /></label>
+                    <label><span>Cleștele sub talpa de sus [m]</span><input type="number" step="0.05" min="0.05" bind:value={cw.depth} /></label>
+                    <label><span>Tije montant → talpa de sus</span><input type="number" step="1" min="1" bind:value={cw.top_count} /></label>
+                    <label><span>Tije clește → montant (la fiecare clește)</span><input type="number" step="1" min="1" bind:value={cw.collar_count} /></label>
+                  </div>
+                  <MemberForm bind:member={cw.stud} {materials} legend="Montantul (grupul de la un modul; h = pe grosimea peretelui)" stability={false} bearing={false} />
+                  <MemberForm bind:member={cw.top_plate} {materials} legend="Talpa de sus (h = grosimea străpunsă de tije)" stability={false} bearing={false} />
+                  <FastenerForm bind:fastener={cw.top_fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+                  <FastenerForm bind:fastener={cw.collar_fastener} kinds={["screw", "bolt", "nail_ring"]} />
+                  <p class="hint">Montantul e articulat jos și primește împingerea H sus; cleștele îl ține la e sub talpa de sus. Rezultă M = H·e în montant, iar forța din clește crește la H·L/(L−e). Tijele din capul montantului lucrează în lemn de capăt (capacitate laterală 1/3). Compresiunea din montant se verifică la perete.</p>
+                {/if}
+              </fieldset>
+            {/if}
             {#if g.ridge_hinge}
               <p class="hint">Cele două ape se calculează împreună: căpriorii se împing la coamă, iar la bază apare o împingere orizontală. {g.collar ? "Cleștii o preiau ca întindere (sau compresiune la vânt) și se verifică la EC5." : "Fără clești, împingerea merge în cosoroabe și pereți; valoarea ei apare la rezultate."} Vântul bate din stânga; zăpada are și cazul (ii), cu 0,5·μ pe apa din stânga.</p>
             {:else}

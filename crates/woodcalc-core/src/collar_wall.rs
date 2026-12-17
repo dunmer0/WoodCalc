@@ -1,0 +1,215 @@
+//! Clești „din perete în perete” (PAECO): cleștele nu leagă picioarele căpriorilor, ci montanții
+//! peretelui, la adâncimea `depth` sub talpa de sus. Împingerea H de la reazemul căpriorului
+//! coboară prin montant până la clește.
+//!
+//! Montantul (grupul care preia un modul de acoperiș) e articulat jos, pe talpa de jos, are H la
+//! capătul de sus (talpa de sus nu e reazem orizontal) și reazemul orizontal la clește:
+//! - reacțiunea în clește R_c = H·L / (L − e), la talpa de jos R_b = H·e / (L − e) (spre exterior);
+//! - momentul maxim în montant, la clește: M = H·e; forța tăietoare H deasupra cleștelui.
+//!
+//! Se verifică montantul (încovoiere perpendicular pe perete), prinderea lui de talpa de sus
+//! (tijele din capul montantului preiau H lateral; în lemnul de capăt capacitatea laterală a
+//! tijelor cu reguli de cuie e 1/3, EC5 8.3.1.1(3) / 8.7.1) și prinderea cleștelui de montant.
+//! Compresiunea din montant (reazemul căpriorului) se verifică la perete, nu aici.
+
+use serde::{Deserialize, Serialize};
+use wc_actions::{combinations, Action};
+use wc_common::units::{in_kg_m3, in_mm, kn, knm};
+use wc_connections::{check_joint, Fastener, JointMember, JointSpec, JointType};
+use wc_ec5::{DesignForces, MemberDesign, Stability};
+
+use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
+use crate::wall::{envelope, WallMemberResult};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollarWall {
+    /// Montantul (grupul) care preia cleștele unui modul: h = dimensiunea pe grosimea peretelui
+    pub stud: MemberDesign,
+    /// Înălțimea montantului, de la talpa de jos la talpa de sus [m]
+    pub stud_height: f64,
+    /// Adâncimea cleștelui sub talpa de sus (la axa lui) [m]
+    pub depth: f64,
+    /// Talpa de sus, străpunsă de tijele care intră în capul montantului
+    pub top_plate: MemberDesign,
+    pub top_fastener: Fastener,
+    pub top_count: usize,
+    /// Prinderea cleștelui de montant (tije în forfecare)
+    pub collar_fastener: Fastener,
+    pub collar_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollarWallResult {
+    pub stud: WallMemberResult,
+    /// Reacțiunea caracteristică în clește și la talpa de jos pe acțiuni, la H = 1 [-]
+    pub collar_factor: f64,
+    pub base_factor: f64,
+    pub joints: Vec<RoofJointResult>,
+    pub max_utilization: f64,
+}
+
+fn rows_for(count: usize) -> usize {
+    if count >= 4 {
+        2
+    } else {
+        1
+    }
+}
+
+/// `thrust`: împingerea pe acțiuni la reazemul căpriorului, pe un modul [kN, + spre exterior]
+/// (= forța din clește, + întindere).
+pub fn analyze_collar_wall(
+    cw: &CollarWall,
+    collar: &MemberDesign,
+    thrust: &[f64],
+    actions: &[Action],
+    collars: f64,
+) -> Result<CollarWallResult, String> {
+    let l = cw.stud_height;
+    let e = cw.depth;
+    if !(l > 0.0 && e > 0.0 && e < l - 0.05) {
+        return Err("cleștele trebuie să fie între talpa de jos și cea de sus a peretelui".into());
+    }
+    let fc = l / (l - e);
+    let fb = e / (l - e);
+    let combos = combinations::uls(actions);
+    // montantul: încovoiere în jurul axei din planul peretelui (h = pe grosimea peretelui)
+    let mut stud = cw.stud.clone();
+    stud.bearing = None;
+    stud.stability = Stability {
+        l_ef_y: Some(wc_common::units::m(l)),
+        l_ef_z: Some(wc_common::units::m(
+            l.min(cw.stud.stability.l_ef_z.map_or(l, wc_common::units::in_m)),
+        )),
+        l_ef_ltb: Some(wc_common::units::m(l)),
+    };
+    let st = |m: f64, v: f64| -> Vec<DesignForces> {
+        thrust
+            .iter()
+            .map(|h| DesignForces {
+                m_y: knm(h * m),
+                v_z: kn(h * v),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let stud_res = envelope(
+        "Montantul peretelui în care e prins cleștele".into(),
+        format!(
+            "{}×{} mm, L = {l:.2} m, cleștele la {e:.2} m sub talpa de sus: M = H·e, R_clește = {fc:.2}·H",
+            in_mm(cw.stud.section.b),
+            in_mm(cw.stud.section.h)
+        ),
+        &stud,
+        &combos,
+        &[(l - e, st(e, 1.0)), (l - e - 1e-3, st(e, -fb)), (l, st(0.0, 1.0))],
+    );
+
+    let rho = |md: &MemberDesign| in_kg_m3(md.material.props().rho_k);
+    let mut joints = Vec::new();
+    // 1) talpa de sus → capul montantului: H lateral pe tije în lemnul de capăt (×3 = capacitate 1/3)
+    let tp = &cw.top_plate;
+    let min = wc_connections::spacing::min_spacing(&cw.top_fastener, rho(&stud), 90.0, false);
+    let spec = JointSpec {
+        joint: JointType::TimberSingle,
+        fastener: cw.top_fastener,
+        member1: JointMember {
+            material: tp.material,
+            t: in_mm(tp.section.h),
+            h: in_mm(tp.section.b),
+        },
+        member2: Some(JointMember {
+            material: stud.material,
+            t: (cw.top_fastener.length - in_mm(tp.section.h)).max(0.0),
+            h: in_mm(stud.section.h),
+        }),
+        angle_deg: 90.0,
+        both_faces: false,
+        rows: rows_for(cw.top_count),
+        per_row: cw.top_count.max(1).div_ceil(rows_for(cw.top_count)),
+        a1: min.a1,
+        a2: min.a2,
+        a3: 100.0,
+        service_class: stud.service_class,
+        seismic: false,
+        member2_end: true,
+        skip_spacing: true,
+        strap: None,
+    };
+    let forces: Vec<JointActionForces> = thrust
+        .iter()
+        .map(|h| JointActionForces {
+            v: 3.0 * h,
+            ..Default::default()
+        })
+        .collect();
+    let mut cases = cases_from_actions(actions, &forces);
+    cases.retain(|c| c.v.abs() > 1e-9);
+    joints.push(RoofJointResult {
+        name: "Prinderea montantului de talpa de sus".into(),
+        description: format!(
+            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitate 1/3: forța de calcul ×3)",
+            cw.top_count
+        ),
+        report: check_joint(&spec, &cases),
+        spec,
+    });
+    // 2) cleștele → montantul: R_c = H·L/(L−e)
+    let rows = rows_for(cw.collar_count);
+    let min = wc_connections::spacing::min_spacing(&cw.collar_fastener, rho(collar), 0.0, false);
+    let spec = JointSpec {
+        joint: JointType::TimberSingle,
+        fastener: cw.collar_fastener,
+        member1: JointMember {
+            material: collar.material,
+            t: in_mm(collar.section.b),
+            h: in_mm(collar.section.h),
+        },
+        member2: Some(JointMember {
+            material: stud.material,
+            t: in_mm(stud.section.b),
+            h: in_mm(stud.section.h),
+        }),
+        angle_deg: 90.0,
+        both_faces: false,
+        rows,
+        per_row: cw.collar_count.max(1).div_ceil(rows),
+        a1: min.a1,
+        a2: min.a2.max(in_mm(collar.section.h) / 3.0),
+        a3: min.a3_t.max(100.0),
+        service_class: collar.service_class,
+        seismic: false,
+        member2_end: false,
+        skip_spacing: false,
+        strap: None,
+    };
+    let forces: Vec<JointActionForces> = thrust
+        .iter()
+        .map(|h| JointActionForces {
+            n: h * fc / collars.max(1.0),
+            ..Default::default()
+        })
+        .collect();
+    let mut cases = cases_from_actions(actions, &forces);
+    cases.retain(|c| c.n.abs() > 1e-9);
+    joints.push(RoofJointResult {
+        name: "Prinderea cleștelui de montant".into(),
+        description: format!(
+            "{} tije la fiecare clește ({} pe modul), forța R = H·L/(L−e) = {fc:.2}·H în lungul cleștelui",
+            cw.collar_count, collars
+        ),
+        report: check_joint(&spec, &cases),
+        spec,
+    });
+    let max_utilization = joints
+        .iter()
+        .map(|j| j.report.max_utilization)
+        .fold(stud_res.max_utilization, f64::max);
+    Ok(CollarWallResult {
+        stud: stud_res,
+        collar_factor: fc,
+        base_factor: fb,
+        joints,
+        max_utilization,
+    })
+}
