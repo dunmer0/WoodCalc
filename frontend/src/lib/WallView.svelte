@@ -7,6 +7,7 @@
   import MemberForm from "./MemberForm.svelte";
   import { store } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
+  import WallEditor from "./WallEditor.svelte";
   import {
     DEFLECTION_CATEGORIES, PANEL_KINDS, WALL_ZONES, fmtNum, pct, utilClass,
     type CheckResult, type MaterialEntry, type WallActionValue, type WallAnalysis, type WallMemberResult,
@@ -18,7 +19,7 @@
   const w = $derived(ws?.wall);
   let analysis = $state<WallAnalysis | null>(null);
   let error = $state("");
-  let tab: "results" | "data" = $state("results");
+  let tab: "results" | "editor" | "data" = $state("results");
   let sel = $state<string | null>(null);
 
   const p = $derived(store.project);
@@ -72,7 +73,7 @@
     const out: Row[] = analysis.members.map((m, i) => ({ key: `m:${i}`, name: m.name, description: m.description, combo: m.combination, util: m.max_utilization }));
     analysis.bearings.forEach((b, i) => out.push({ key: `b:${i}`, name: b.name, description: `strivire ⊥ fibre, F = ${fmtNum(b.result.force_d)} kN`, combo: b.result.combination, util: b.result.max_utilization }));
     analysis.lintels.forEach((l, i) => out.push({ key: `l:${i}`, name: l.name, description: `L = ${fmtNum(l.span)} m, SLU + reazem + săgeată`, combo: l.uls.combination, util: l.max_utilization }));
-    if (analysis.racking) out.push({ key: "r", name: "Diafragma (șaiba) peretelui", description: `EC5 9.2.4.2 metoda A · F_v,Ed = ${fmtNum(analysis.racking.f_v_ed)} kN, F_v,Rd = ${fmtNum(analysis.racking.f_v_rd)} kN`, combo: analysis.racking.combination, util: analysis.racking.max_utilization });
+    if (analysis.racking) out.push({ key: "r", name: "Diafragma (șaiba) peretelui", description: `EC5 ${analysis.racking.method === "B" ? "9.2.4.3 metoda B" : "9.2.4.2 metoda A"} · F_v,Ed = ${fmtNum(analysis.racking.f_v_ed)} kN, F_v,Rd = ${fmtNum(analysis.racking.f_v_rd)} kN`, combo: analysis.racking.combination, util: analysis.racking.max_utilization });
     analysis.joints.forEach((j, i) => out.push({ key: `j:${i}`, name: j.name, description: j.description, combo: j.report.governing !== null ? j.report.cases[j.report.governing].name : "", util: j.report.max_utilization }));
     out.push({ key: "rules", name: "Reguli de alcătuire", description: "NP 005 5.3.1.2, EC5 9.2.4.2 / 10.8.2", combo: "", util: analysis.rules.reduce((a, c) => Math.max(a, c.utilization), 0) });
     return out;
@@ -128,11 +129,17 @@
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Elevație și rezultate</button>
+      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Editor montanți și goluri</button>
       <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date perete</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    {#if tab === "results"}
+    {#if tab === "editor"}
+      <figure class="panel">
+        <WallEditor bind:wall={ws.wall} />
+      </figure>
+      {#if analysis}<p class="small">Utilizarea maximă: <span class="mono {utilClass(analysis.max_utilization)}">{pct(analysis.max_utilization)}</span> · detaliile în „Elevație și rezultate”.</p>{/if}
+    {:else if tab === "results"}
       <figure class="panel">
         <figcaption class="muted small">Culoarea = utilizarea (verde &lt; 90%, galben 90–100%, roșu &gt; 100%). Plăcile diafragmei sunt hașurate; cele gri au lățimea &lt; h/4 și nu contează (EC5 9.2.4.2(2)).</figcaption>
         <WallDrawing wall={w} {analysis} onselect={(k) => (sel = k)} />
@@ -179,9 +186,9 @@
         {/if}
         {#if analysis.racking}
           {@const r = analysis.racking}
-          <p class="hint">Diafragma: tija plăcii F<sub>v,Rk</sub> = {fmtNum(r.fastener.f_v_rk / 1000, 3)} kN (f<sub>h,placă</sub> {fmtNum(r.fastener.f_h1, 1)}, f<sub>h,lemn</sub> {fmtNum(r.fastener.f_h2, 1)} N/mm², pătrundere {fmtNum(r.fastener.t2, 0)} mm), F<sub>f,Rd</sub> = {fmtNum(r.f_f_rd, 3)} kN (×1,2 pe margini).
+          <p class="hint">Diafragma (metoda {r.method}{r.method === "B" && r.s0 ? `, s0 = ${fmtNum(r.s0 * 1000, 0)} mm, ks = ${fmtNum(r.k_s ?? 0, 3)}` : ""}){r.fastener2 ? `; fața 2: Fv,Rk = ${fmtNum(r.fastener2.f_v_rk / 1000, 3)} kN` : ""}: tija plăcii F<sub>v,Rk</sub> = {fmtNum(r.fastener.f_v_rk / 1000, 3)} kN (f<sub>h,placă</sub> {fmtNum(r.fastener.f_h1, 1)}, f<sub>h,lemn</sub> {fmtNum(r.fastener.f_h2, 1)} N/mm², pătrundere {fmtNum(r.fastener.t2, 0)} mm), F<sub>f,Rd</sub> = {fmtNum(r.f_f_rd, 3)} kN {r.method === "A" ? " (×1,2 pe margini)" : ""}.
             {#if r.facade_force > 0}Vânt paralel cu peretele: {fmtNum(r.facade_pressure, 3)} kN/m² × {fmtNum(w.racking.facade_area, 1)} m² = {fmtNum(r.facade_force)} kN.{/if}
-            Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN){/each}.</p>
+            Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN{g.k_d !== null ? `, kd ${fmtNum(g.k_d, 3)}, ki,q ${fmtNum(g.k_iq ?? 1, 3)}` : ""}){/each}.</p>
         {/if}
         {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
       {/if}
@@ -193,7 +200,7 @@
             <label><span>Nume</span><input bind:value={w.name} /></label>
             <label><span>Lungime [m]</span><input type="number" step="0.1" min="0.5" bind:value={w.length} /></label>
             <label><span>Înălțimea montanților [m]</span><input type="number" step="0.05" min="0.5" bind:value={w.height} /></label>
-            <label><span>Distanța dintre montanți [m]</span><input type="number" step="0.025" min="0.2" bind:value={w.stud_spacing} /></label>
+            <label><span>Distanța dintre montanți [m]{w.studs ? " (desenați în editor)" : ""}</span><input type="number" step="0.025" min="0.2" bind:value={w.stud_spacing} /></label>
             <label><span>Montanți la capătul panourilor</span><input type="number" step="1" min="1" max="4" bind:value={w.end_studs} /></label>
             <label><span>Rigidizări orizontale la [m] (fără placare; gol = fără)</span><input type="number" step="0.05" min="0.2" value={w.nogging_spacing ?? ""} oninput={(e) => (w.nogging_spacing = num(e.currentTarget.value))} /></label>
           </div>
@@ -233,6 +240,10 @@
             <label><span>Distanța dintre căpriori / ferme / grinzi [m] (gol = {ws.source ? "din acoperiș" : "încărcare continuă"})</span><input type="number" step="0.05" min="0.1" value={w.load_spacing ?? ""} oninput={(e) => (w.load_spacing = num(e.currentTarget.value))} /></label>
             <label><span>Excentricitatea încărcării [mm] (+ spre interior)</span><input type="number" step="5" bind:value={w.eccentricity} /></label>
             <label><span>Greutatea peretelui (plăci, izolație, finisaje) [kN/m²]</span><input type="number" step="0.05" min="0" bind:value={w.dead_load} /></label>
+            <label><span>Talpa superioară</span>
+              <select bind:value={w.top_plate_layers}><option value={1}>simplă</option><option value={2}>dublă (2 straturi neîncleiate)</option></select>
+            </label>
+            <label class="inline"><input type="checkbox" bind:checked={w.loads_over_studs} /> Căpriorii / fermele cad deasupra montanților</label>
           </div>
           <h4>Încărcări suplimentare [kN/m, în jos] (planșeu, alte acoperișuri)</h4>
           <table class="input small">
@@ -268,7 +279,7 @@
         </fieldset>
 
         <fieldset>
-          <legend>Placare și diafragmă (EC5 9.2.4.2 metoda A)</legend>
+          <legend>Placare și diafragmă (EC5 9.2.4.2 / 9.2.4.3)</legend>
           <div class="grid">
             <label><span>Fețe placate cu plăci structurale</span>
               <select bind:value={w.sheathing.sides}><option value={0}>niciuna</option><option value={1}>o față</option><option value={2}>ambele fețe (aceeași placă)</option></select>
@@ -280,9 +291,29 @@
             <label><span>Distanța între tije pe margini [mm]</span><input type="number" step="10" min="20" bind:value={w.sheathing.spacing} /></label>
           </div>
           <FastenerForm bind:fastener={w.sheathing.panel.fastener} kinds={["nail_smooth", "nail_ring", "screw"]} />
+          {#if w.sheathing.sides === 2}
+            <label class="inline"><input type="checkbox" checked={!!w.sheathing.second} onchange={(e) => (w.sheathing.second = e.currentTarget.checked ? { panel: $state.snapshot(w.sheathing.panel), spacing: w.sheathing.spacing } : null)} /> Pe a doua față altă placă / alte tije</label>
+            {#if w.sheathing.second}
+              <h4>Fața 2</h4>
+              <div class="grid">
+                <label><span>Placa</span><select bind:value={w.sheathing.second.panel.kind}>{#each PANEL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+                <label><span>Grosime [mm]</span><input type="number" step="1" min="6" bind:value={w.sheathing.second.panel.t} /></label>
+                {#if w.sheathing.second.panel.kind === "plywood"}<label><span>ρ<sub>k</sub> placaj [kg/m³]</span><input type="number" step="10" min="300" bind:value={w.sheathing.second.panel.rho_k} /></label>{/if}
+                <label><span>Distanța între tije pe margini [mm]</span><input type="number" step="10" min="20" bind:value={w.sheathing.second.spacing} /></label>
+                <label class="inline" title="EC5 9.2.4.2(7): la plăci diferite se adaugă 75% din capacitatea feței mai slabe dacă tijele au module de lunecare apropiate, altfel 50%"><input type="checkbox" bind:checked={w.sheathing.similar_slip} /> Tije cu lunecare apropiată (75%; altfel 50%)</label>
+              </div>
+              <FastenerForm bind:fastener={w.sheathing.second.panel.fastener} kinds={["nail_smooth", "nail_ring", "screw"]} />
+            {/if}
+          {/if}
           <label class="inline"><input type="checkbox" bind:checked={w.racking.enabled} /> Verifică diafragma (forțe orizontale în planul peretelui)</label>
           {#if w.racking.enabled}
             <div class="grid">
+              <label><span>Metoda</span>
+                <select bind:value={w.racking.method}>
+                  <option value="A">A (EC5 9.2.4.2): panouri ancorate la capete</option>
+                  <option value="B">B (EC5 9.2.4.3): cu kd, ki,q, ks, kn</option>
+                </select>
+              </label>
               <label><span>Aria fațadei preluate (vânt ∥ perete) [m²]</span><input type="number" step="0.5" min="0" bind:value={w.racking.facade_area} /></label>
               <label><span>Distanța dintre ancorele tălpii [m]</span><input type="number" step="0.1" min="0.2" bind:value={w.racking.anchor_spacing} /></label>
             </div>
