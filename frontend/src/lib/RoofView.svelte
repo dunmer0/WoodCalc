@@ -4,6 +4,8 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
+  import PanelGirderForm from "./PanelGirderForm.svelte";
+  import { panelGroups, panelSummary } from "./panel";
   import { store, seismicSite } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
@@ -138,6 +140,7 @@
     if (current.beam && beamCombo) {
       const b = current.beam;
       const sls = b.sls.flatMap((s) => s.checks.map((c) => ({ ...c, title: `${c.title.replace(/ \(predominantă: .*\)/, "")} · ${b.parts[s.part].kind === "span" ? "deschidere" : "consolă"}` })));
+      if (b.panel) return [...panelGroups(b.panel), { title: "SLS · săgeți (bara echivalentă, EI_ef)", checks: sls }];
       return [
         { title: `${current.label} · SLU · ${beamCombo.combination.name} · x = ${fmtNum(beamCombo.governing_x)} m`, checks: beamCombo.report.checks },
         { title: "SLS · săgeți", checks: sls },
@@ -273,6 +276,15 @@
           <div class="reactions mono small">
             {#each beamCombo.reactions as r, i}<span>R{i + 1} = {fmtNum(r.fz)} kN</span>{/each}
           </div>
+          {#if current.beam.panel}
+            <p class="hint">Panou Vierendeel: {panelSummary(current.beam.panel)}. Diagramele sunt ale barei echivalente (tot modulul); tălpile, traversele și nodurile se verifică cu eforturile deduse din ele.</p>
+            <table class="input small">
+              <thead><tr><th>Piesă</th><th>Combinația</th><th>Utilizare</th></tr></thead>
+              <tbody>
+                {#each panelGroups(current.beam.panel) as pg}<tr><td>{pg.title.split(" · ")[0]}</td><td class="muted mono">{pg.title.split(" · ").slice(1).join(" · ")}</td><td class="mono {utilClass(pg.util)}">{pct(pg.util)}</td></tr>{/each}
+              </tbody>
+            </table>
+          {/if}
           <div class="diagrams">
             <Diagram title="M" unit="kNm" invert color="#1d5fa8" fill="#dde9f7" {total} supports={current.beam.support_x}
               series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.m })))} />
@@ -373,7 +385,7 @@
               {#if g.ridge_hinge}
                 <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && !g.collar_height) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
                 {#if g.collar}
-                  <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}</span><input type="number" step="0.1" min="0.1" bind:value={g.collar_height} /></label>
+                  <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}; 0 = din perete în perete</span><input type="number" step="0.1" min="0" bind:value={g.collar_height} /></label>
                 {/if}
               {/if}
             </div>
@@ -442,7 +454,11 @@
           </div>
           {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
-          {#if rs.roof.panel}<p class="hint">Panou cu cadru dublu: cele două fețe sunt identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului. Se calculează o față: căpriorul = {rs.roof.panel.per_face} piese alăturate, la jumătate din lățimea modulului; cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.</p>{/if}
+          {#if rs.roof.panel}
+            <PanelGirderForm bind:girder={rs.roof.panel.girder} {materials} />
+            {#if rs.roof.panel.girder}<p class="hint">Căpriorul panoului = fața exterioară ({rs.roof.panel.per_face} piese) + fața interioară, legate prin traverse; interaxul = lățimea modulului. Cleștele dat e cel de pe o față și se pune pe ambele fețe.</p>
+            {:else}<p class="hint">Panou cu cadru dublu: cele două fețe sunt identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului. Se calculează o față: căpriorul = {rs.roof.panel.per_face} piese alăturate, la jumătate din lățimea modulului; cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.</p>{/if}
+          {/if}
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 

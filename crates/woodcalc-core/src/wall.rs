@@ -602,7 +602,12 @@ fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
                 r.rafter.actions.clone()
             };
             // la panouri PAECO reacțiunile sunt pe căpriorul unei fețe (fâșie de jumătate de modul)
-            let s = roof.geometry.rafter_spacing / if roof.panel.is_some() { 2.0 } else { 1.0 };
+            let s = roof.geometry.rafter_spacing
+                / if roof.panel.as_ref().is_some_and(|p| p.girder.is_none()) {
+                    2.0
+                } else {
+                    1.0
+                };
             Ok(SourceLoads {
                 label: format!("{} · {}", roof.name, plate.name.to_lowercase()),
                 actions,
@@ -3105,6 +3110,7 @@ mod tests {
                     lever: 60.0,
                 }),
                 diagonals: None,
+                bottom_chord: None,
             }),
         }];
         let r = analyze_wall(&w).unwrap();

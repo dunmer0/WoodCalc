@@ -39,6 +39,10 @@ pub enum FloorKind {
         top: MemberDesign,
         #[serde(default = "two")]
         per_face: usize,
+        /// Fețele lucrează împreună ca grindă Vierendeel pe grosime (traversele = montanți);
+        /// `None` = fețe fără conlucrare, încărcarea împărțită după EI
+        #[serde(default)]
+        girder: Option<Box<crate::panel::PanelGirder>>,
     },
 }
 
@@ -177,7 +181,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
     let s = inp.spacing.max(0.05);
     let (groups_spec, kind_note): (Vec<(String, MemberDesign, usize)>, &str) = match &inp.kind {
         FloorKind::Joists => (vec![("Grinda planșeului".into(), inp.joist.clone(), 1)], ""),
-        FloorKind::Panel { top, per_face } => {
+        FloorKind::Panel { top, per_face, .. } => {
             let n = (*per_face).max(1);
             (
                 vec![
@@ -200,11 +204,6 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
     if !kind_note.is_empty() {
         notes.push(kind_note.to_string());
     }
-    let eis: Vec<f64> = groups_spec
-        .iter()
-        .map(|(_, md, n)| ei(md) * *n as f64)
-        .collect();
-    let ei_sum: f64 = eis.iter().sum();
     let n_sp = inp.spans.len().max(1);
     let beam = BeamModel {
         spans: inp.spans.iter().map(|x| m(*x)).collect(),
@@ -222,51 +221,52 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         slope_deg: 0.0,
         hinges: vec![],
     };
-    // greutatea proprie a tuturor grinzilor de pe un interax [kN/m], împărțită ca restul
-    // încărcării (după EI), ca fețele să aibă aceeași săgeată
-    let sw_total: f64 = groups_spec
-        .iter()
-        .map(|(_, md, n)| weight_per_m(md) * *n as f64)
-        .sum();
     let g_action = inp.actions.iter().position(|a| a.kind.is_permanent());
-    let mut groups = Vec::new();
-    for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
-        let share = if ei_sum > 0.0 { e / ei_sum } else { 1.0 };
-        let mut loads: Vec<ElementLoad> = inp
-            .loads
-            .iter()
-            .map(|l| ElementLoad {
-                action: l.action,
-                load: LoadSpec::Area {
-                    value: l.value,
-                    direction: LoadDirection::GravityLength,
-                },
-            })
-            .collect();
-        if let Some(g) = g_action {
-            loads.push(ElementLoad {
-                action: g,
-                load: LoadSpec::Line {
-                    value: sw_total * share,
-                    direction: LoadDirection::GravityLength,
-                },
-            });
-        }
+    let area_loads: Vec<ElementLoad> = inp
+        .loads
+        .iter()
+        .map(|l| ElementLoad {
+            action: l.action,
+            load: LoadSpec::Area {
+                value: l.value,
+                direction: LoadDirection::GravityLength,
+            },
+        })
+        .collect();
+    let sls_opt = SlsOptions {
+        category: inp.sls,
+        provisional: false,
+        precamber: wc_common::units::mm(0.0),
+    };
+    let (groups, ei_sum, sw_total) = if let FloorKind::Panel {
+        top,
+        per_face,
+        girder: Some(gd),
+    } = &inp.kind
+    {
+        let n = (*per_face).max(1);
+        let mut gd = (**gd).clone();
+        gd.lines = n;
+        gd.bottom = Some(inp.joist.clone());
+        notes.retain(|x| !x.starts_with("Panou cu cadru dublu"));
+        notes.push(
+            "Panou cu cadru dublu lucrând ca grindă Vierendeel pe grosime: fețele sunt tălpile, \
+             traversele sunt montanții (noduri semi-rigide din tije). Miezul (paie) nu se ia în \
+             calcul la rezistență."
+                .into(),
+        );
         let el = BeamElement {
-            name: name.clone(),
-            member: multiplied(md, *n),
+            name: format!("Panou ({n} piese pe fiecare față la îmbinare)"),
+            member: multiplied(top, n),
             beam: beam.clone(),
-            tributary_width: Some(m(s * share)),
-            self_weight: g_action.is_none(),
+            tributary_width: Some(m(s)),
+            self_weight: true,
             auto_snow: false,
             auto_wind: None,
             auto_seismic: false,
-            loads,
-            sls: SlsOptions {
-                category: inp.sls,
-                provisional: false,
-                precamber: wc_common::units::mm(0.0),
-            },
+            loads: area_loads.clone(),
+            sls: sls_opt.clone(),
+            panel: Some(gd),
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,
@@ -275,13 +275,76 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             wind: None,
             seismic: None,
         })?;
-        groups.push(FloorGroup {
-            name: name.clone(),
-            pieces: *n,
-            share,
-            analysis,
-        });
-    }
+        let pm = analysis.panel.as_ref().map(|p| p.model.clone());
+        let ei_eff = pm.as_ref().map_or(0.0, |p| p.ei_eff * 1000.0);
+        let sw = pm
+            .as_ref()
+            .map_or(0.0, |p| p.timber_weight + p.straw_weight);
+        (
+            vec![FloorGroup {
+                name: "Panou Vierendeel".into(),
+                pieces: n,
+                share: 1.0,
+                analysis,
+            }],
+            ei_eff,
+            sw,
+        )
+    } else {
+        let eis: Vec<f64> = groups_spec
+            .iter()
+            .map(|(_, md, n)| ei(md) * *n as f64)
+            .collect();
+        let ei_sum: f64 = eis.iter().sum();
+        // greutatea proprie a tuturor grinzilor de pe un interax [kN/m], împărțită ca restul
+        // încărcării (după EI), ca fețele să aibă aceeași săgeată
+        let sw_total: f64 = groups_spec
+            .iter()
+            .map(|(_, md, n)| weight_per_m(md) * *n as f64)
+            .sum();
+        let mut groups = Vec::new();
+        for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
+            let share = if ei_sum > 0.0 { e / ei_sum } else { 1.0 };
+            let mut loads = area_loads.clone();
+            if let Some(g) = g_action {
+                loads.push(ElementLoad {
+                    action: g,
+                    load: LoadSpec::Line {
+                        value: sw_total * share,
+                        direction: LoadDirection::GravityLength,
+                    },
+                });
+            }
+            let el = BeamElement {
+                name: name.clone(),
+                member: multiplied(md, *n),
+                beam: beam.clone(),
+                tributary_width: Some(m(s * share)),
+                self_weight: g_action.is_none(),
+                auto_snow: false,
+                auto_wind: None,
+                auto_seismic: false,
+                loads,
+                sls: sls_opt.clone(),
+                panel: None,
+            };
+            let analysis = analyze_beam(&BeamAnalysisInput {
+                element: el,
+                actions: inp.actions.clone(),
+                snow: None,
+                wind: None,
+                seismic: None,
+            })?;
+            groups.push(FloorGroup {
+                name: name.clone(),
+                pieces: *n,
+                share,
+                analysis,
+            });
+        }
+
+        (groups, ei_sum, sw_total)
+    };
 
     // reacțiunile pe acțiuni, însumate pe fețe, pe metru de reazem
     let mut reactions: Vec<FloorReaction> = Vec::new();
@@ -497,6 +560,7 @@ mod tests {
             FloorKind::Panel {
                 top: md(50.0, 100.0),
                 per_face: 2,
+                girder: None,
             },
             md(50.0, 200.0),
         ))
@@ -506,6 +570,48 @@ mod tests {
         assert!((r.groups[0].share - 8.0 / 9.0).abs() < 1e-9);
         let q = r.reactions.iter().find(|x| x.action.name == "Q").unwrap();
         assert!((q.left - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vierendeel_panel_floor() {
+        let gd = crate::panel::tests::girder(400.0);
+        let mut f = floor(
+            FloorKind::Panel {
+                top: md(50.0, 100.0),
+                per_face: 2,
+                girder: Some(Box::new(gd)),
+            },
+            md(50.0, 200.0),
+        );
+        let r = analyze_floor(&f).unwrap();
+        assert_eq!(r.groups.len(), 1);
+        let p = r.groups[0].analysis.panel.as_ref().unwrap();
+        assert!(p.model.ei_eff > 0.95 * p.model.ei_separate);
+        assert!(p.model.ei_eff < p.model.ei_full);
+        // reacțiunea Q nu se schimbă; paiele măresc G
+        let q = r.reactions.iter().find(|x| x.action.name == "Q").unwrap();
+        assert!((q.left - 3.0).abs() < 1e-6);
+        let g0 = r
+            .reactions
+            .iter()
+            .find(|x| x.action.name == "G")
+            .unwrap()
+            .left;
+        if let FloorKind::Panel {
+            girder: Some(g), ..
+        } = &mut f.kind
+        {
+            g.straw_density = 110.0;
+        }
+        let r2 = analyze_floor(&f).unwrap();
+        let g1 = r2
+            .reactions
+            .iter()
+            .find(|x| x.action.name == "G")
+            .unwrap()
+            .left;
+        // miez 400 − 100 − 200 = 100 mm → 110·9,81·0,1 = 0,108 kN/m² · 4 m / 2
+        assert!((g1 - g0 - 0.10791 * 2.0).abs() < 1e-3, "{g0} {g1}");
     }
 
     #[test]

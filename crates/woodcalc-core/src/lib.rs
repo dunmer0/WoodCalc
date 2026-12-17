@@ -16,6 +16,7 @@ pub mod beam_analysis;
 pub mod catalog;
 pub mod floor;
 pub mod joints;
+pub mod panel;
 pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;

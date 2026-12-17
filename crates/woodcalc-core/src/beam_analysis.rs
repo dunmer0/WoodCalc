@@ -2,11 +2,12 @@
 //! încărcări pe acțiuni → calcul static → combinații CR 0 → verificări EC5 în fiecare
 //! stație, săgeți SLS și verificarea reazemelor.
 
+use crate::panel::{PanelGirder, PanelModel, PanelResult};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::units::{
-    clean, in_m, in_mm, kn, kn_per_m, m, mm, serde_kn, serde_knm, serde_m, serde_mm, serde_opt_m,
-    Force, Length, LineLoad, Moment,
+    clean, in_kn, in_m, in_mm, kn, kn_per_m, m, mm, serde_kn, serde_knm, serde_m, serde_mm,
+    serde_opt_m, Force, Length, LineLoad, Moment,
 };
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
@@ -113,6 +114,10 @@ pub struct BeamElement {
     #[serde(default)]
     pub loads: Vec<ElementLoad>,
     pub sls: SlsOptions,
+    /// Panou cu cadru dublu lucrând ca grindă Vierendeel pe grosime (PAECO): `member` e talpa
+    /// de sus (toate piesele de la îmbinare)
+    #[serde(default)]
+    pub panel: Option<PanelGirder>,
 }
 
 /// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
@@ -273,6 +278,9 @@ pub struct BeamAnalysis {
     pub wind: Option<WindDetail>,
     #[serde(default)]
     pub seismic: Option<SeismicDetail>,
+    /// Verificările panoului Vierendeel (tălpi, traverse, noduri)
+    #[serde(default)]
+    pub panel: Option<PanelResult>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -290,12 +298,15 @@ pub enum AnalysisError {
     /// Căpriorii perechii nu au aceleași acțiuni sau geometrie
     PairMismatch,
     Wind(WindError),
+    /// Datele panoului Vierendeel nu sunt valide
+    Panel(String),
 }
 
 impl std::fmt::Display for AnalysisError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AnalysisError::Beam(e) => write!(f, "{e}"),
+            AnalysisError::Panel(e) => write!(f, "panou: {e}"),
             AnalysisError::Statics(e) => write!(f, "{e}"),
             AnalysisError::BadAction { load } => {
                 write!(f, "încărcarea {} nu are o acțiune validă", load + 1)
@@ -337,6 +348,37 @@ impl From<StaticsError> for AnalysisError {
 }
 
 /// Greutatea proprie a barei pe unitatea de lungime (din ρmean).
+/// Modelul panoului Vierendeel al elementului (calibrat pe cea mai lungă parte).
+pub fn panel_model_of(el: &BeamElement) -> Result<Option<PanelModel>, AnalysisError> {
+    let Some(pg) = &el.panel else {
+        return Ok(None);
+    };
+    let span = el
+        .beam
+        .parts()
+        .iter()
+        .map(|p| in_m(p.length))
+        .fold(0.0, f64::max);
+    let trib = el.tributary_width.map_or(0.0, in_m);
+    crate::panel::panel_model(pg, &el.member, trib, span)
+        .map(Some)
+        .map_err(AnalysisError::Panel)
+}
+
+/// Rigiditatea barei pentru calculul static (la panou: secțiunea echivalentă).
+pub fn element_stiffness(el: &BeamElement) -> Result<Stiffness, AnalysisError> {
+    if let (Some(pg), Some(model)) = (&el.panel, panel_model_of(el)?) {
+        return Ok(crate::panel::equivalent_stiffness(pg, &el.member, &model));
+    }
+    let p = el.member.material.props();
+    Ok(Stiffness {
+        e: p.e0_mean,
+        g: p.g_mean,
+        area: el.member.section.area(),
+        inertia: el.member.section.i_y(),
+    })
+}
+
 pub fn self_weight_of(member: &MemberDesign) -> LineLoad {
     let p = member.material.props();
     // ρ [kg/m³] · g [m/s²] · A [m²] = N/m
@@ -388,12 +430,15 @@ pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisErr
         })
         .collect();
 
-    let sw = if el.self_weight {
-        self_weight_of(&el.member)
-    } else {
-        kn_per_m(0.0)
+    let panel = panel_model_of(el)?;
+    let sw = match (&panel, el.self_weight) {
+        (Some(pm), true) => kn_per_m(pm.timber_weight + pm.straw_weight),
+        // paiele se adaugă și când greutatea lemnului e dată separat
+        (Some(pm), false) => kn_per_m(pm.straw_weight),
+        (None, true) => self_weight_of(&el.member),
+        (None, false) => kn_per_m(0.0),
     };
-    if el.self_weight {
+    if wc_common::units::in_kn_per_m(sw) > 0.0 {
         let idx = match actions.iter().position(|a| a.kind == ActionKind::Permanent) {
             Some(i) => i,
             None => {
@@ -728,12 +773,10 @@ pub fn analyze_prepared(
         }
     }
 
-    let p = el.member.material.props();
-    let stiffness = Stiffness {
-        e: p.e0_mean,
-        g: p.g_mean,
-        area: el.member.section.area(),
-        inertia: el.member.section.i_y(),
+    let panel_model = panel_model_of(el)?;
+    let stiffness = match (&el.panel, &panel_model) {
+        (Some(pg), Some(pm)) => crate::panel::equivalent_stiffness(pg, &el.member, pm),
+        _ => element_stiffness(el)?,
     };
     let frame = el.beam.to_frame(stiffness)?;
     let parts = el.beam.parts();
@@ -771,6 +814,8 @@ pub fn analyze_prepared(
     // ---------------- SLU ----------------
     let combos = combinations::uls(&actions);
     let mut out = Vec::with_capacity(combos.len());
+    let mut panel_top: Option<crate::wall::WallMemberResult> = None;
+    let mut panel_bot: Option<crate::wall::WallMemberResult> = None;
     for c in combos {
         let mut diagrams = Vec::with_capacity(parts.len());
         for part in &parts {
@@ -828,13 +873,55 @@ pub fn analyze_prepared(
         let mut best: Option<(MemberReport, DiagramPoint)> = None;
         for pts in &diagrams {
             for pt in pts {
-                let f = DesignForces {
-                    n: pt.n,
-                    m_y: pt.m,
-                    v_z: pt.v,
-                    ..Default::default()
+                let rep = if let (Some(pg), Some(pm)) = (&el.panel, &panel_model) {
+                    let f = (in_kn(pt.n), in_kn(pt.v), wc_common::units::in_knm(pt.m));
+                    let (rt, rb) = crate::panel::check_chords(
+                        pg,
+                        &el.member,
+                        pm,
+                        f,
+                        c.duration,
+                        member.bearing.map(|b| b.force),
+                    );
+                    let chord_res = |name: &str, r: &MemberReport, f: DesignForces| {
+                        crate::wall::WallMemberResult {
+                            name: name.into(),
+                            description: String::new(),
+                            combination: c.name.clone(),
+                            x: in_m(pt.x),
+                            forces: f,
+                            report: r.clone(),
+                            max_utilization: r.max_utilization,
+                        }
+                    };
+                    let (ft, fb) = crate::panel::chord_forces(pg, &el.member, pm, f.0, f.1, f.2);
+                    for (slot, r, ff, nm) in [
+                        (&mut panel_top, &rt, ft, "Talpa de sus"),
+                        (&mut panel_bot, &rb, fb, "Talpa de jos"),
+                    ] {
+                        if slot
+                            .as_ref()
+                            .is_none_or(|b: &crate::wall::WallMemberResult| {
+                                r.max_utilization > b.max_utilization
+                            })
+                        {
+                            *slot = Some(chord_res(nm, r, ff));
+                        }
+                    }
+                    if rt.max_utilization >= rb.max_utilization {
+                        rt
+                    } else {
+                        rb
+                    }
+                } else {
+                    let f = DesignForces {
+                        n: pt.n,
+                        m_y: pt.m,
+                        v_z: pt.v,
+                        ..Default::default()
+                    };
+                    check_member(&member, &f, c.duration)
                 };
-                let rep = check_member(&member, &f, c.duration);
                 if best
                     .as_ref()
                     .is_none_or(|(b, _)| rep.max_utilization > b.max_utilization)
@@ -944,8 +1031,55 @@ pub fn analyze_prepared(
         .flat_map(|s| s.checks.iter())
         .map(|c| c.utilization)
         .fold(0.0, f64::max);
-    let max_utilization = uls_max.max(sls_max);
+    let panel = match (&el.panel, panel_model) {
+        (Some(pg), Some(pm)) => {
+            let vmax: Vec<(Combination, f64)> = out
+                .iter()
+                .map(|c| {
+                    let v = c
+                        .diagrams
+                        .iter()
+                        .flatten()
+                        .map(|p| in_kn(p.v).abs())
+                        .fold(0.0, f64::max);
+                    (c.combination.clone(), v)
+                })
+                .collect();
+            let (post, joint) = crate::panel::check_posts(pg, &el.member, &pm, &vmax);
+            let mut notes = crate::panel::notes(&pm);
+            if pm.straw_weight > 0.0 {
+                notes.push(format!(
+                    "Greutatea paielor ({:.0} kg/m³): {:.3} kN/m, pe acțiunea permanentă.",
+                    pg.straw_density, pm.straw_weight
+                ));
+            }
+            let top_chord = panel_top.take().expect("stații");
+            let bottom_chord = panel_bot.take().expect("stații");
+            let mx = [
+                top_chord.max_utilization,
+                bottom_chord.max_utilization,
+                post.max_utilization,
+                joint.report.max_utilization,
+            ]
+            .into_iter()
+            .fold(0.0, f64::max);
+            Some(PanelResult {
+                model: pm,
+                top_chord,
+                bottom_chord,
+                post,
+                joint,
+                notes,
+                max_utilization: mx,
+            })
+        }
+        _ => None,
+    };
+    let max_utilization = uls_max
+        .max(sls_max)
+        .max(panel.as_ref().map_or(0.0, |p| p.max_utilization));
     Ok(BeamAnalysis {
+        panel,
         parts,
         support_x,
         actions,
@@ -994,6 +1128,7 @@ mod tests {
                 provisional: false,
                 precamber: mm(0.0),
             },
+            panel: None,
         }
     }
 

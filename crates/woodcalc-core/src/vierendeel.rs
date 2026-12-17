@@ -120,6 +120,9 @@ pub struct VierendeelSpec {
     /// Diagonale în câmpuri (`None` = Vierendeel pur, doar cadru)
     #[serde(default)]
     pub diagonals: Option<VierendeelDiagonals>,
+    /// Talpa de jos, dacă diferă de cea de sus (`None` = aceeași secțiune)
+    #[serde(default)]
+    pub bottom_chord: Option<MemberDesign>,
 }
 
 fn one() -> usize {
@@ -161,14 +164,15 @@ pub struct VierendeelResult {
 
 /// Rezultatele cadrului sub q = 1 kN/m: stațiile barelor pe grupuri (talpă sus, jos, montanți)
 /// și săgeata la mijloc [mm].
-struct UnitFrame {
-    top: Vec<Vec<(f64, f64, f64, f64)>>,
-    bottom: Vec<Vec<(f64, f64, f64, f64)>>,
-    posts: Vec<Vec<(f64, f64, f64, f64)>>,
+pub(crate) struct UnitFrame {
+    pub top: Vec<Vec<(f64, f64, f64, f64)>>,
+    pub bottom: Vec<Vec<(f64, f64, f64, f64)>>,
+    pub posts: Vec<Vec<(f64, f64, f64, f64)>>,
     /// La capetele montanților: (N, V, M) [kN, kN, kNm]
-    post_ends: Vec<(f64, f64, f64)>,
-    diagonals: Vec<Vec<(f64, f64, f64, f64)>>,
-    deflection: f64,
+    pub post_ends: Vec<(f64, f64, f64)>,
+    pub diagonals: Vec<Vec<(f64, f64, f64, f64)>>,
+    /// Săgeata la mijloc sub q = 1 kN/m [mm]
+    pub deflection: f64,
 }
 
 /// Capetele diagonalelor (nodul de jos, nodul de sus) pe câmpuri, după schemă; la un număr
@@ -204,12 +208,13 @@ fn props(md: &MemberDesign, layers: f64) -> (f64, f64, f64, f64) {
     )
 }
 
-fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, String> {
+pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, String> {
     let n = spec.panels.max(1);
     let d = spec.depth;
     let a = span / n as f64;
     let layers = spec.chord_layers.max(1) as f64;
     let (ec, gc, ac, ic) = props(&spec.chord, layers);
+    let (eb, gb, ab, ib) = props(spec.bottom_chord.as_ref().unwrap_or(&spec.chord), layers);
     // montantul se încovoaie în planul peretelui: înălțimea secțiunii e b
     let pp = spec.post.material.props();
     let (bp, hp) = (in_mm(spec.post.section.b), in_mm(spec.post.section.h));
@@ -252,10 +257,10 @@ fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, String> {
         members.push(mem(
             bot(k),
             bot(k + 1),
-            ec,
-            gc,
-            ac,
-            ic,
+            eb,
+            gb,
+            ab,
+            ib,
             5.0 / 6.0,
             (false, false),
         ));
@@ -773,6 +778,7 @@ mod tests {
                 lever: 60.0,
             }),
             diagonals: None,
+            bottom_chord: None,
         }
     }
 

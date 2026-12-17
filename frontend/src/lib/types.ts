@@ -142,8 +142,24 @@ export interface BeamAnalysis {
   snow: SnowDetail[];
   wind: WindDetail | null;
   seismic?: SeismicDetail | null;
+  /** Panou cu cadru dublu calculat ca grindă Vierendeel pe grosime */
+  panel?: PanelResult | null;
   max_utilization: number;
   ok: boolean;
+}
+
+// ---- Panou PAECO ca grindă Vierendeel pe grosime ----
+export interface PanelGirder {
+  thickness: number; lines?: number; bottom?: MemberDesign | null; post: MemberDesign; post_spacing: number;
+  fastener: Fastener; count: number; a1: number; a3: number; skip_spacing?: boolean; k_r?: number | null; straw_density: number;
+}
+export interface PanelModel {
+  depth: number; span: number; panels: number; k_r: number | null; ei_eff: number; ei_separate: number; ei_full: number;
+  eta: number; k_local: [number, number]; timber_weight: number; straw_weight: number;
+}
+export interface PanelResult {
+  model: PanelModel; top_chord: WallMemberResult; bottom_chord: WallMemberResult; post: WallMemberResult;
+  joint: RoofJointResult; notes: string[]; max_utilization: number;
 }
 
 // ---- Seism P100-1/2013 (simplificat) ----
@@ -261,7 +277,7 @@ export interface RoofSpec {
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
   joints?: RoofJoints;
   /** Panouri de acoperiș PAECO cu cadru dublu: `per_face` piese pe față la îmbinarea modulelor */
-  panel?: { per_face: number } | null;
+  panel?: { per_face: number; girder?: PanelGirder | null } | null;
 }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
@@ -561,7 +577,7 @@ export const WALL_ZONES: { id: WallZone; label: string }[] = [
 
 // ---------------- Planșee (PAECO) ----------------
 /** Dulapi simpli sau panou cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări) */
-export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign; per_face: number };
+export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign; per_face: number; girder?: PanelGirder | null };
 export interface FloorVibration { width: number; deck_ei: number; a: number; damping: number }
 export interface FloorSpec {
   name: string; joist: MemberDesign; spans: number[]; spacing: number;

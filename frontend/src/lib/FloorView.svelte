@@ -4,7 +4,9 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { store } from "./project.svelte";
+  import PanelGirderForm from "./PanelGirderForm.svelte";
+  import { panelGroups, panelSummary } from "./panel";
+  import { defaultPanelGirder, store } from "./project.svelte";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -52,11 +54,12 @@
   function setKind(v: string) {
     if (v === "panel" && f.kind !== "panel") {
       const top: MemberDesign = { ...$state.snapshot(f.joist), section: { b: 50, h: 100 } };
-      Object.assign(f, { kind: "panel", top, per_face: 2 });
+      Object.assign(f, { kind: "panel", top, per_face: 2, girder: defaultPanelGirder() });
     } else if (v === "joists" && f.kind === "panel") {
       const x = f as unknown as Record<string, unknown>;
       delete x.top;
       delete x.per_face;
+      delete x.girder;
       x.kind = "joists";
     }
   }
@@ -68,7 +71,11 @@
     analysis.groups.forEach((g, i) => {
       const a = g.analysis;
       const c = a.governing !== null ? a.combos[a.governing] : null;
-      out.push({ key: `u:${i}`, name: `${g.name} · SLU`, description: `${g.pieces > 1 ? `${g.pieces} piese, ` : ""}preia ${pct(g.share)} din încărcare`, combo: c?.combination.name ?? "", util: c?.report.max_utilization ?? 0, checks: c?.report.checks ?? [] });
+      if (a.panel) {
+        for (const pg of panelGroups(a.panel)) out.push({ key: `p:${i}:${pg.key}`, name: pg.title.split(" · ")[0], description: pg.title.split(" · ").slice(1).join(" · "), combo: "", util: pg.util, checks: pg.checks });
+      } else {
+        out.push({ key: `u:${i}`, name: `${g.name} · SLU`, description: `${g.pieces > 1 ? `${g.pieces} piese, ` : ""}preia ${pct(g.share)} din încărcare`, combo: c?.combination.name ?? "", util: c?.report.max_utilization ?? 0, checks: c?.report.checks ?? [] });
+      }
       const sls = a.sls.flatMap((s) => s.checks);
       out.push({ key: `s:${i}`, name: `${g.name} · săgeți`, description: "EC5 7.2, NB Tabel 7.3", combo: "", util: sls.reduce((m, x) => Math.max(m, x.utilization), 0), checks: sls });
     });
@@ -140,6 +147,7 @@
           </tbody>
         </table>
         {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
+        {#each analysis.groups as g}{#if g.analysis.panel}<p class="hint">{panelSummary(g.analysis.panel)}</p>{#each g.analysis.panel.notes.slice(1) as n}<p class="hint">{n}</p>{/each}{/if}{/each}
       {/if}
     {:else}
       <fieldset>
@@ -163,7 +171,8 @@
       <MemberForm bind:member={f.joist} {materials} legend={panel ? "O piesă a feței de jos (dulap 50×150 / 50×200)" : "Dulapul (b × h)"} stability={false} />
       {#if f.kind === "panel"}
         <MemberForm bind:member={f.top} {materials} legend="O piesă a feței de sus" stability={false} bearing={false} />
-        <p class="hint">Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</p>
+        <PanelGirderForm bind:girder={f.girder} {materials} />
+        {#if !f.girder}<p class="hint">Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</p>{/if}
       {/if}
       <fieldset>
         <legend>Încărcări pe suprafață [kN/m²] (greutatea grinzilor se adaugă automat)</legend>

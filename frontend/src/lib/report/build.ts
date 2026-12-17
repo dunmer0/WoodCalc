@@ -6,8 +6,9 @@ import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
-  type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport,
+  type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
 } from "../types";
+import { panelGroups, panelSummary } from "../panel";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -76,7 +77,10 @@ function beamBlock(title: string, member: MemberDesign | null, a: BeamAnalysis, 
     lines.push(`Reacțiuni de calcul: ${c.reactions.map((r, i) => `R${i + 1} = ${f2(r.fz)} kN`).join(" · ")}`);
   }
   const groups: CheckGroup[] = [];
-  if (c) groups.push({ title: `SLU · ${c.combination.name}`, checks: c.report.checks, report: c.report });
+  if (a.panel) {
+    lines.push(`Panou Vierendeel pe grosime: ${panelSummary(a.panel)}`, ...a.panel.notes.slice(1));
+    groups.push(...panelChecks(a.panel));
+  } else if (c) groups.push({ title: `SLU · ${c.combination.name}`, checks: c.report.checks, report: c.report });
   for (const s of a.sls) {
     const part = a.parts[s.part];
     const name = part.kind === "span" ? `deschiderea ${a.parts.filter((p) => p.kind === "span").indexOf(part) + 1} (L = ${f2(part.projected)} m)` : `consola (L = ${f2(part.projected)} m)`;
@@ -86,6 +90,16 @@ function beamBlock(title: string, member: MemberDesign | null, a: BeamAnalysis, 
     title, info: member ? memberText(member) : undefined, util: a.max_utilization, lines, groups,
     figs: diagrams && c && a.governing !== null ? [{ kind: "diagrams", a, combo: a.governing, n: withN }] : [],
   };
+}
+
+function girderText(gd: PanelGirder): string {
+  return `fețele lucrează ca grindă Vierendeel pe grosime: panou de ${gd.thickness} mm, traverse ${gd.post.section.b}×${gd.post.section.h} la ${f2(gd.post_spacing)} m, ${gd.count} tije ${FASTENER_KINDS.find((k) => k.id === gd.fastener.kind)?.label.toLowerCase()} Ø${gd.fastener.d}×${gd.fastener.length} în fiecare capăt (a₁ = ${gd.a1} mm, a₃ = ${gd.a3} mm)${gd.k_r ? `, k_r = ${f2(gd.k_r)} kNm/rad dat` : ""}; paie ${gd.straw_density} kg/m³ doar ca greutate; miezul și tencuiala nu se iau în calcul la rezistență`;
+}
+
+/** Verificările panoului Vierendeel: tălpi, traverse, noduri. */
+function panelChecks(pr: PanelResult): CheckGroup[] {
+  const reports = [pr.top_chord.report, pr.bottom_chord.report, pr.post.report, null];
+  return panelGroups(pr).map((g, i) => ({ title: `SLU · ${g.title}`, checks: g.checks, ...(reports[i] ? { report: reports[i]! } : {}) }));
 }
 
 /** Bară axială (pop, contrafișă, clește) sau cosoroabă: rezultatul pe combinația determinantă. */
@@ -159,7 +173,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const g = roof.geometry;
   s.subtitle = `${roof.panel ? "șarpantă din panouri PAECO" : "șarpantă pe scaune"} · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
-  if (roof.panel) s.data.push(["Alcătuire", `panouri cu cadru dublu, module de ${f2(g.rafter_spacing)} m, ${roof.panel.per_face} piese pe față la îmbinare; rezemate pe pereți și cap în cap la coamă (articulație), fără pană; fețele identice, fără conlucrare: se calculează o față cu jumătate din fâșia modulului; miezul de paie nu se ia în calcul`]);
+  if (roof.panel) s.data.push(["Alcătuire", `panouri cu cadru dublu, module de ${f2(g.rafter_spacing)} m, ${roof.panel.per_face} piese pe față la îmbinare; rezemate pe pereți și cap în cap la coamă (articulație), fără pană; ${roof.panel.girder ? girderText(roof.panel.girder) : "fețele identice, fără conlucrare: se calculează o față cu jumătate din fâșia modulului; miezul de paie nu se ia în calcul"}`]);
   const jk = g.rafter_joint?.kind ?? "continuous";
   s.data.push(
     ["Deschidere / pantă", `L = ${f2(g.span)} m · α = ${g.slope_deg}° · streașină ${f2(g.overhang)} m`],
@@ -334,10 +348,14 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
   const panel = f.kind === "panel";
   s.subtitle = `${panel ? "panou PAECO cu cadru dublu" : "dulapi"} · L = ${f.spans.map((x) => f2(x)).join(" + ")} m · interax ${f2(f.spacing)} m`;
   s.data.push(["Grindă", `${panel ? "fața de jos: " : ""}${memberText(f.joist)}`]);
-  if (f.kind === "panel") s.data.push(["Fața de sus", `${memberText(f.top)} · câte ${f.per_face} piese pe față la îmbinarea modulelor; fețele au aceeași săgeată, fără conlucrare, încărcarea împărțită după EI; miezul de paie nu se ia în calcul`]);
+  if (f.kind === "panel") s.data.push(["Fața de sus", `${memberText(f.top)} · câte ${f.per_face} piese pe față la îmbinarea modulelor; ${f.girder ? girderText(f.girder) : "fețele au aceeași săgeată, fără conlucrare, încărcarea împărțită după EI; miezul de paie nu se ia în calcul"}`]);
   s.data.push(["Încărcări", f.loads.map((l) => `${actionName(p.actions, l.action)} ${f2(l.value)} kN/m²`).join(" · ") + " (+ greutatea grinzilor)"]);
   for (const g of a.groups) {
     const ga = g.analysis;
+    if (ga.panel) {
+      s.blocks.push(beamBlock(g.name, null, ga, false));
+      continue;
+    }
     const c = ga.governing !== null ? ga.combos[ga.governing] : null;
     s.blocks.push({
       title: g.name, util: ga.max_utilization,

@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -233,8 +233,23 @@ export function newPaecoRoof(name: string): RoofState {
   rs.roof.members.collar = m(2 * 50, 150);
   rs.roof.members.wall_plate = m(100, 50);
   rs.roof.dead_load = 1.2;
-  rs.roof.panel = { per_face: 2 };
+  rs.roof.panel = { per_face: 2, girder: defaultPanelGirder() };
+  rs.roof.geometry.collar_height = 0;
   return rs;
+}
+
+/**
+ * Panou PAECO ca grindă Vierendeel: grosime 400 mm, traverse 50×50 la 0,5 m, 2 șuruburi Ø6×100
+ * în fiecare capăt de traversă (la 50 mm, 25 mm de capăt), paie 110 kg/m³.
+ */
+export function defaultPanelGirder(): PanelGirder {
+  return {
+    thickness: 400,
+    post: { ...defaultMember(), service_class: "SC2", section: { b: 50, h: 50 } },
+    post_spacing: 0.5,
+    fastener: { ...defaultFastener("screw"), d: 6, length: 100 },
+    count: 2, a1: 50, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
+  };
 }
 
 export function defaultTrussType(kind: "roof" | "parallel"): TrussType {
@@ -453,7 +468,7 @@ export function newFloor(p: Project, name: string, panel: boolean): FloorState {
     lastUtil: null,
     floor: {
       name,
-      ...(panel ? { kind: "panel" as const, top: m(50, 100), per_face: 2 } : { kind: "joists" as const }),
+      ...(panel ? { kind: "panel" as const, top: m(50, 100), per_face: 2, girder: defaultPanelGirder() } : { kind: "joists" as const }),
       joist: m(50, panel ? 200 : 200),
       spans: [4.0],
       spacing: panel ? 0.8 : 0.6,

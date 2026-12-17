@@ -162,7 +162,11 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [x] Planșee: dulapi simpli sau panouri cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări), SLU, săgeți,
       vibrații EC5 7.3.3; legătura cu peretele: rezemat pe panou sau prins la fața lui pe riglă de bordaj (cu prinderea)
 - [x] Panouri de acoperiș PAECO: perechi de căpriori cu cadru dublu, cap în cap la coamă, clește jos (o față calculată)
-- [ ] Conlucrarea fețelor panoului prin traverse (Vierendeel pe grosime), dacă se confirmă
+- [x] Panouri de acoperiș și planșeu ca grinzi Vierendeel pe grosime (fețele = tălpi, traversele 50×50 = montanți, noduri semi-rigide din tije); bară echivalentă cu EI_ef calibrat pe cadrul exact
+- [x] Greutatea paielor presate (densitate) pe tot panoul, la acțiunea permanentă
+- [x] Clești „din perete în perete” (cota 0 = tirant între cosoroabe)
+- [ ] Panou Vierendeel: calibrare pe schema reală (pereche de căpriori cu clește), nu pe grinda simplu rezemată; flambajul global al panoului comprimat
+- [ ] Distanțele șuruburilor autoforante din ETA (a1, a3 reduse) ca bibliotecă
 
 ## Etapa 7 – breviar de calcul ✅
 

@@ -204,7 +204,7 @@ pub fn analyze_pair(
     let beam: &BeamModel = &left.element.beam;
 
     // ---------- cadrul cu cele două ape ----------
-    let mut fl = beam.to_frame(stiffness(&left.element.member))?;
+    let mut fl = beam.to_frame(crate::beam_analysis::element_stiffness(&left.element)?)?;
     let ridge = fl.nodes.len() - 1;
     let xr = fl.nodes[ridge].x;
     let support_nodes = beam.support_nodes();
@@ -258,7 +258,7 @@ pub fn analyze_pair(
             }
         }
     };
-    if collar_node.is_some_and(|n| n == ridge || n == plate) {
+    if collar_node.is_some_and(|n| n == ridge) {
         return Err(AnalysisError::PairMismatch);
     }
     let nl = fl.nodes.len();
