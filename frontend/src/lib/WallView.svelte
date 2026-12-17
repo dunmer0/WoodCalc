@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultVierendeel, store, upperWallOptions, wallSourceInput } from "./project.svelte";
+  import { defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -290,6 +290,14 @@
                   </select>
                 </label>
                 {#if vs.joint.kind === "spring"}<label><span>k<sub>r</sub> [kNm/rad]</span><input type="number" step="5" min="1" bind:value={vs.joint.k_r} /></label>{/if}
+                <label><span>Diagonale în câmpuri</span>
+                  <select value={vs.diagonals?.pattern ?? ""} onchange={(ev) => { const v = ev.currentTarget.value; if (!v) vs.diagonals = null; else if (vs.diagonals) vs.diagonals.pattern = v as "pratt" | "howe"; else vs.diagonals = { ...defaultVierendeelDiagonals(), pattern: v as "pratt" | "howe" }; }}>
+                    <option value="">fără (Vierendeel pur)</option>
+                    <option value="pratt">da, coboară spre mijloc (întinse)</option>
+                    <option value="howe">da, urcă spre mijloc (comprimate)</option>
+                  </select>
+                </label>
+                {#if vs.diagonals}<label><span>Șuruburi la fiecare capăt de diagonală</span><input type="number" step="1" min="1" bind:value={vs.diagonals.count} /></label>{/if}
                 {#if vs.screws && vs.joint.kind !== "pinned"}
                   <label><span>Șuruburi pe rând (2 rânduri)</span><input type="number" step="1" min="1" bind:value={vs.screws.per_row} /></label>
                   <label><span>Distanța dintre rânduri z [mm]</span><input type="number" step="5" min="10" bind:value={vs.screws.lever} /></label>
@@ -301,7 +309,12 @@
                 <h4>Șuruburile axiale ale nodului (prin talpă, în capul montantului)</h4>
                 <FastenerForm bind:fastener={vs.screws.fastener} kinds={["screw"]} />
               {/if}
-              <p class="hint">Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
+              {#if vs.diagonals}
+                <MemberForm bind:member={vs.diagonals.member} {materials} legend="Diagonala (articulată la capete, flambaj pe toată lungimea)" stability={false} bearing={false} />
+                <h4>Șuruburile diagonalei (în montant, la fiecare capăt)</h4>
+                <FastenerForm bind:fastener={vs.diagonals.fastener} kinds={["screw"]} />
+              {/if}
+              <p class="hint">Cu diagonale, buiandrugul devine grindă cu zăbrele cu tălpi continue (la un număr impar de câmpuri, cel din mijloc rămâne fără diagonală). Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
             {/if}
           {/each}
         </fieldset>

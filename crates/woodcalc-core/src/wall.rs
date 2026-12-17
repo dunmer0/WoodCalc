@@ -1447,10 +1447,14 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             let vr = analyze_vierendeel(vs, span, &q, &combos)
                 .map_err(|e| WallError::Geometry(format!("{nm}: {e}")))?;
             for mut mr in [
-                vr.top_chord.clone(),
-                vr.bottom_chord.clone(),
-                vr.posts.clone(),
-            ] {
+                Some(vr.top_chord.clone()),
+                Some(vr.bottom_chord.clone()),
+                Some(vr.posts.clone()),
+                vr.diagonals.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 mr.name = format!("{} · {nm}", mr.name);
                 members.push(mr);
             }
@@ -1577,7 +1581,19 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     // ---------------- diafragma ----------------
     let mut racking = None;
     let mut bracing: Option<BracingResult> = None;
-    let mut joints = Vec::new();
+    let mut joints: Vec<RoofJointResult> = vierendeels
+        .iter()
+        .filter_map(|vr| {
+            vr.result.diagonal_joint.clone().map(|mut j| {
+                j.name = format!(
+                    "{} · {}",
+                    j.name,
+                    vr.name.replace("Buiandrug Vierendeel · ", "")
+                );
+                j
+            })
+        })
+        .collect();
     let has_h = loads.iter().any(|l| l.h.abs() > 1e-12);
     let actx = AnchorCtx {
         inp,
@@ -2844,6 +2860,7 @@ mod tests {
                     per_row: 2,
                     lever: 60.0,
                 }),
+                diagonals: None,
             }),
         }];
         let r = analyze_wall(&w).unwrap();

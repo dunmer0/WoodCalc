@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec } from "./types";
+import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -302,6 +302,15 @@ export function defaultVierendeel(depth = 0.85): VierendeelSpec {
     depth: Math.round(Math.max(depth, 0.2) * 100) / 100, panels: 3, chord: m(100, 50), chord_layers: 2, post: m(100, 100),
     joint: { kind: "screwed" },
     screws: { fastener: { kind: "screw", d: 8, length: 200, f_u: 800, predrilled: false }, per_row: 2, lever: 60 },
+    diagonals: null,
+  };
+}
+
+/** Diagonalele implicite ale buiandrugului: 50×100 ca montanții panoului, Pratt, 4 șuruburi Ø6×120 la capăt. */
+export function defaultVierendeelDiagonals(): VierendeelDiagonals {
+  return {
+    member: { ...defaultMember(), section: { b: 50, h: 100 } }, pattern: "pratt",
+    fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false }, count: 4,
   };
 }
 

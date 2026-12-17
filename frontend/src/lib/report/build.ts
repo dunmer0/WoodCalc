@@ -347,6 +347,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
         `L = ${f2(r.span)} m · ${r.panels} câmpuri · distanța dintre tălpi ${f2(r.depth)} m${r.k_r ? ` · k_r = ${f2(r.k_r, 0)} kNm/rad` : ""}`,
         `Nodul cel mai solicitat (${r.joint.combination}): M = ${f2(r.joint.m)} kNm, N = ${f2(r.joint.n)} kN, V = ${f2(r.joint.v)} kN`,
         `Săgeata instantanee pe acțiuni: ${r.deflection.map((w, i) => `${actionName(a.actions, i)} ${f2(w, 1)} mm`).join(" · ")}`,
+        ...(r.diagonals ? [`Diagonale în câmpuri: ${r.diagonals.description}; N_Ed = ${f2(r.diagonals.forces.n)} kN (${r.diagonals.combination})`] : []),
       ],
       groups: r.joint.checks.length ? [{ title: "Șuruburile nodului", checks: r.joint.checks }] : [], figs: [],
     });

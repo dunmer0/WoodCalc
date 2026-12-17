@@ -84,7 +84,16 @@
         {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
         <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
       {/each}
-      {#if u !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + vs.depth + ch) - 4} class="lbl small">Vierendeel {pct(u)}</text>{/if}
+      {#if vs.diagonals}
+        {@const n = Math.max(1, vs.panels)}
+        {@const px = (j: number) => x0 + (sb * o.jack_studs) / 2 + (j * (len - sb * o.jack_studs)) / n}
+        {#each [...Array(n).keys()].filter((j) => 2 * j + 1 !== n) as j}
+          {@const left = 2 * j + 1 < n}
+          {@const down = (vs.diagonals.pattern === "pratt") === left}
+          <line x1={X(px(down ? j + 1 : j))} y1={Y(o.height + ch / 2)} x2={X(px(down ? j : j + 1))} y2={Y(o.height + vs.depth)} class="diag {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+        {/each}
+      {/if}
+      {#if u !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + vs.depth + ch) - 4} class="lbl small">{vs.diagonals ? "zăbrele" : "Vierendeel"} {pct(u)}</text>{/if}
     {:else}
       <rect x={X(o.x - sb * o.jack_studs)} y={Y(o.height + lh)} width={(o.width + 2 * sb * o.jack_studs) * scale} height={lh * scale} class="m {cls(lintelU(k))}" onclick={() => onselect?.(`l:${lintelIdx(k)}`)} role="presentation" />
     {/if}

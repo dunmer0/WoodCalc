@@ -480,11 +480,16 @@ export type VierendeelJoint = { kind: "rigid" } | { kind: "pinned" } | { kind: "
 export interface VierendeelSpec {
   depth: number; panels: number; chord: MemberDesign; chord_layers: number; post: MemberDesign; joint: VierendeelJoint;
   screws: { fastener: Fastener; per_row: number; lever: number } | null;
+  /** diagonale în câmpuri (null = Vierendeel pur) */
+  diagonals?: VierendeelDiagonals | null;
 }
+export type DiagonalPattern = "pratt" | "howe";
+export interface VierendeelDiagonals { member: MemberDesign; pattern: DiagonalPattern; fastener: Fastener; count: number }
 export interface VierendeelResult {
   span: number; k_r: number | null; depth: number; panels: number; deflection: number[];
   top_chord: WallMemberResult; bottom_chord: WallMemberResult; posts: WallMemberResult;
-  joint: { combination: string; m: number; n: number; v: number; checks: CheckResult[]; max_utilization: number }; max_utilization: number;
+  joint: { combination: string; m: number; n: number; v: number; checks: CheckResult[]; max_utilization: number };
+  diagonals?: WallMemberResult | null; diagonal_joint?: RoofJointResult | null; max_utilization: number;
 }
 export interface SheathingPanel { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }
 export interface WallSheathing {
