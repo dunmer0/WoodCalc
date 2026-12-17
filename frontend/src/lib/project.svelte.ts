@@ -232,8 +232,17 @@ export function newPaecoRoof(name: string): RoofState {
   rs.roof.members.rafter = { ...m(50, 100), stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null } };
   rs.roof.members.collar = m(2 * 50, 150);
   rs.roof.members.wall_plate = m(100, 50);
-  rs.roof.dead_load = 1.2;
-  rs.roof.panel = { per_face: 2, girder: defaultPanelGirder() };
+  // învelitoarea + șipci; greutatea panoului (lemn + paie) se adaugă automat
+  rs.roof.dead_load = 0.6;
+  // după DWG-ul casei din Sânpetru Almașului: fața exterioară 50×100, cea interioară 50×150,
+  // panou de 400 mm, traverse 50×50×400 alăturate tălpilor la ~0,775 m
+  rs.roof.panel = {
+    per_face: 2,
+    girder: {
+      ...defaultPanelGirder(), joint_kind: "lateral", post: m(50, 50), post_spacing: 0.775,
+      fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, a1: 50, a3: 25, bottom: m(50, 150),
+    },
+  };
   rs.roof.geometry.collar_height = 0;
   return rs;
 }
