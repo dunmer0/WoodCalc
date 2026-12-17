@@ -39,6 +39,11 @@ use wc_ec5::sls::{
 use wc_ec5::{check_member, Bearing, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_loads::wall_wind::{facade_pressure, wall_wind, wall_wind_zones, WallZone, WallZoneWind};
 use wc_loads::{SnowSite, WindSite};
+
+/// Per-segment capacities, (kd, ki,q) pairs and Fv,Rd of the wall.
+type SegCapacity = (Vec<f64>, Vec<(f64, f64)>, f64);
+/// Governing racking combination: (util, name, Fv,Ed, Fv,Rd, Ff,Rd, segment caps, k factors).
+type RackingBest = (f64, String, f64, f64, f64, Vec<f64>, Vec<(f64, f64)>);
 use wc_materials::RectSection;
 
 use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
@@ -130,6 +135,31 @@ pub struct WallSheathing {
     pub spacing: f64,
     /// Lățimea unei plăci [m] (1,25 la OSB / placaj uzual)
     pub panel_width: f64,
+    /// Placa de pe a doua față, dacă diferă de prima (`None` = aceeași placă)
+    #[serde(default)]
+    pub second: Option<SecondFace>,
+    /// Tijele celor două fețe au module de lunecare apropiate: la plăci diferite se adaugă
+    /// 75% din capacitatea fețe mai slabe, altfel 50% (EC5 9.2.4.2(7), metoda A)
+    #[serde(default = "yes")]
+    pub similar_slip: bool,
+}
+
+/// A doua față a peretelui, cu altă placă / alte tije.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SecondFace {
+    pub panel: Sheathing,
+    /// Distanța dintre tije pe marginile plăcii [mm]
+    pub spacing: f64,
+}
+
+/// Metoda simplificată pentru diafragma peretelui.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RackingMethod {
+    /// EC5 9.2.4.2: Fi,v,Rd = Ff,Rd·bi·ci/s, cu ×1,2 pe marginile plăcii
+    #[default]
+    A,
+    /// EC5 9.2.4.3 (cu A1): Fi,v,Rd = Ff,Rd·bi/s0·kd·ki,q·ks·kn
+    B,
 }
 
 /// Diafragma peretelui (șaiba) și ancorajele.
@@ -137,6 +167,8 @@ pub struct WallSheathing {
 pub struct WallRacking {
     #[serde(default = "yes")]
     pub enabled: bool,
+    #[serde(default)]
+    pub method: RackingMethod,
     /// Aria fațadei al cărei vânt îl preia peretele (vânt paralel cu peretele) [m²]; forța se
     /// calculează automat cu (cpe,D − cpe,E) din datele de vânt ale proiectului
     #[serde(default)]
@@ -164,6 +196,11 @@ pub struct WallInput {
     /// Distanța dintre montanți (interax) [m]
     pub stud_spacing: f64,
     pub members: WallMembers,
+    /// Pozițiile montanților curenți desenate în editor (marginea din stânga, de la capătul
+    /// peretelui) [m]; `None` = la `stud_spacing` de la capătul din stânga. Montanții din dreptul
+    /// golurilor se ignoră; distanța de calcul e cea mai mare distanță dintre doi montanți vecini.
+    #[serde(default)]
+    pub studs: Option<Vec<f64>>,
     /// Montanți la capetele panourilor (preiau compresiunea din răsturnare)
     #[serde(default = "two")]
     pub end_studs: usize,
@@ -199,6 +236,13 @@ pub struct WallInput {
     pub racking: WallRacking,
     #[serde(default = "lintel_sls")]
     pub lintel_sls: DeflectionCategory,
+    /// Talpa superioară din câte straturi (1 sau 2), neîncleiate: fiecare preia 1/n din eforturi
+    #[serde(default = "one")]
+    pub top_plate_layers: usize,
+    /// Căpriorii / fermele / grinzile reazemă direct deasupra montanților: talpa superioară nu se
+    /// încovoaie
+    #[serde(default)]
+    pub loads_over_studs: bool,
     pub actions: Vec<Action>,
     #[serde(default)]
     pub snow: Option<SnowSite>,
@@ -303,6 +347,14 @@ pub struct RackingSegment {
     /// greutatea favorabilă) [kN]
     pub f_v_ed: f64,
     pub f_t_ed: f64,
+    /// Capacitatea panoului în combinația determinantă [kN] (toate fețele)
+    #[serde(default)]
+    pub f_v_rd: f64,
+    /// Metoda B: kd și ki,q în combinația determinantă
+    #[serde(default)]
+    pub k_d: Option<f64>,
+    #[serde(default)]
+    pub k_iq: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,10 +364,19 @@ pub struct RackingResult {
     pub facade_force: f64,
     /// Acțiunea de vânt creată pentru diafragmă (dacă există)
     pub wind_action: Option<usize>,
+    pub method: RackingMethod,
     pub fastener: PanelFastenerCapacity,
+    /// Tija de pe a doua față, dacă placa diferă
+    #[serde(default)]
+    pub fastener2: Option<PanelFastenerCapacity>,
+    /// Metoda B: s0 = 9,7·d/ρk [m] și ks (pe prima față)
+    #[serde(default)]
+    pub s0: Option<f64>,
+    #[serde(default)]
+    pub k_s: Option<f64>,
     pub segments: Vec<RackingSegment>,
     pub combination: String,
-    /// Ff,Rd cu majorarea 1,2 [kN], Fv,Ed și Fv,Rd [kN]
+    /// Ff,Rd pe prima față [kN] (la metoda A cu majorarea 1,2), Fv,Ed și Fv,Rd [kN]
     pub f_f_rd: f64,
     pub f_v_ed: f64,
     pub f_v_rd: f64,
@@ -564,9 +625,35 @@ fn rule(
 // Calculul peretelui
 // ---------------------------------------------------------------------------------------------
 
+/// Distanța de calcul dintre montanți: interaxul dat sau, cu montanți desenați, cea mai mare
+/// distanță dintre doi montanți vecini (golurile întrerup șirul: montanții de lângă gol se
+/// calculează separat).
+pub fn effective_spacing(inp: &WallInput) -> f64 {
+    let Some(st) = &inp.studs else {
+        return inp.stud_spacing;
+    };
+    let mut xs: Vec<f64> = st
+        .iter()
+        .copied()
+        .filter(|x| x.is_finite() && *x >= -1e-9 && *x <= inp.length + 1e-9)
+        .collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    let blocked = |a: f64, b: f64| inp.openings.iter().any(|o| a < o.x + o.width && b > o.x);
+    let gap = xs
+        .windows(2)
+        .filter(|w| !blocked(w[0], w[1]))
+        .map(|w| w[1] - w[0])
+        .fold(0.0, f64::max);
+    if gap > 0.0 {
+        gap
+    } else {
+        inp.stud_spacing
+    }
+}
+
 pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     let h = inp.height;
-    let s = inp.stud_spacing;
+    let s = effective_spacing(inp);
     let len = inp.length;
     let geo = |msg: &str| Err(WallError::Geometry(msg.into()));
     if [h, len, s].iter().any(|x| x.is_nan() || *x <= 0.0) {
@@ -803,7 +890,13 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     // ---------------- tălpile ----------------
     let tp = &inp.members.top_plate;
     let bp = &inp.members.bottom_plate;
-    let (m_coef, v_coef, desc) = match load_spacing {
+    let layers = inp.top_plate_layers.clamp(1, 3) as f64;
+    let (m_coef, v_coef, mut desc) = match load_spacing {
+        _ if inp.loads_over_studs => (
+            0.0,
+            0.0,
+            "căpriori / ferme deasupra montanților: talpa nu se încovoaie".to_string(),
+        ),
         Some(a) if a >= s => (
             a * s / 4.0,
             a / 2.0,
@@ -817,11 +910,16 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             "încărcare uniformă, simplu rezemată între montanți".to_string(),
         ),
     };
+    if layers > 1.0 {
+        desc.push_str(&format!(
+            "; {layers:.0} straturi neîncleiate, câte 1/{layers:.0} din eforturi pe fiecare"
+        ));
+    }
     let tp_forces: Vec<DesignForces> = loads
         .iter()
         .map(|l| DesignForces {
-            m_y: knm(l.q_top * m_coef),
-            v_z: kn(l.q_top * v_coef),
+            m_y: knm(l.q_top * m_coef / layers),
+            v_z: kn(l.q_top * v_coef / layers),
             ..Default::default()
         })
         .collect();
@@ -1034,8 +1132,26 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             ));
         }
         let sh = &inp.sheathing;
+        let method = inp.racking.method;
+        // fețele placate: (placa, distanța tijelor [m], capacitatea tijei)
+        let mut faces: Vec<(Sheathing, f64, PanelFastenerCapacity)> = Vec::new();
         let cap = panel_fastener_capacity(&sh.panel, st.material);
-        rules.extend(panel_fastener_rules(&sh.panel, &cap));
+        faces.push((sh.panel, sh.spacing / 1000.0, cap.clone()));
+        let mut cap2 = None;
+        if sh.sides >= 2 {
+            match sh.second {
+                Some(f2) if f2.panel != sh.panel || (f2.spacing - sh.spacing).abs() > 1e-9 => {
+                    let c2 = panel_fastener_capacity(&f2.panel, st.material);
+                    faces.push((f2.panel, f2.spacing / 1000.0, c2.clone()));
+                    cap2 = Some(c2);
+                }
+                _ => faces.push(faces[0].clone()),
+            }
+        }
+        let same_faces = cap2.is_none();
+        for (panel, _, c) in faces.iter().take(if same_faces { 1 } else { 2 }) {
+            rules.extend(panel_fastener_rules(panel, c));
+        }
         // panourile pline dintre goluri
         let mut cuts: Vec<(f64, f64)> = inp.openings.iter().map(|o| (o.x, o.x + o.width)).collect();
         cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1080,46 +1196,146 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     share: 0.0,
                     f_v_ed: 0.0,
                     f_t_ed: 0.0,
+                    f_v_rd: 0.0,
+                    k_d: None,
+                    k_iq: None,
                 }
             })
             .collect();
-        let total_bc: f64 = segments.iter().map(|g| g.sum_bc).sum();
-        if total_bc <= 0.0 {
+        if segments.iter().all(|g| g.sum_bc <= 0.0) {
             return Err(WallError::Geometry(
                 "niciun panou plin nu are lățimea ≥ h/4 (EC5 9.2.4.2(2)); diafragma nu are capacitate".into(),
             ));
         }
-        for g in &mut segments {
-            g.share = g.sum_bc / total_bc;
-        }
-        let spacing_m = sh.spacing / 1000.0;
-        let sides = sh.sides.min(2) as f64;
+        let rho_frame = wc_common::units::in_kg_m3(st.material.props().rho_k);
+        // greutatea permanentă pe metru de perete (q_i la metoda B, cu γG = 1,0)
+        let wall_per_m = wall_g / s * h;
+        // capacitatea fiecărui panou pentru o durată și o încărcare verticală q_i [kN]
+        // → (pe panouri [kN] cu toate fețele, kd, ki,q, Ff,Rd pe prima față)
+        let seg_capacity = |dur: wc_common::LoadDuration, q_i: f64| -> Option<SegCapacity> {
+            let mut per_face: Vec<Vec<f64>> = Vec::new();
+            let mut ks_ff = (Vec::new(), 0.0);
+            for (k, (panel, sp, c)) in faces.iter().enumerate() {
+                let ff = panel_fastener_design(c, panel.kind, st.service_class, dur)? / 1000.0;
+                let mut row = Vec::new();
+                let mut kk = Vec::new();
+                for g in &segments {
+                    let b: f64 = g.panels.iter().filter(|p| p.counts).map(|p| p.b).sum();
+                    match method {
+                        RackingMethod::A => {
+                            row.push(1.2 * ff * g.sum_bc / sp);
+                            kk.push((1.0, 1.0));
+                        }
+                        RackingMethod::B => {
+                            if b <= 0.0 {
+                                row.push(0.0);
+                                kk.push((0.0, 1.0));
+                                continue;
+                            }
+                            let s0 = 9.7 * panel.fastener.d / rho_frame;
+                            let ks = 1.0 / (0.86 * sp / s0 + 0.57);
+                            let kd = if b / h <= 1.0 {
+                                b / h
+                            } else if b <= 4.8 {
+                                (b / h).powf(0.4)
+                            } else {
+                                (4.8 / h).powf(0.4)
+                            };
+                            let q = q_i.max(0.0);
+                            let kiq = 1.0 + (0.083 * q - 0.0008 * q * q) * (2.4 / b).powf(0.4);
+                            row.push(ff * b / s0 * kd * kiq * ks);
+                            kk.push((kd, kiq));
+                        }
+                    }
+                }
+                if k == 0 {
+                    ks_ff = (
+                        kk,
+                        if method == RackingMethod::A {
+                            1.2 * ff
+                        } else {
+                            ff
+                        },
+                    );
+                }
+                per_face.push(row);
+            }
+            let total: Vec<f64> = (0..segments.len())
+                .map(|i| {
+                    if per_face.len() == 1 {
+                        return per_face[0][i];
+                    }
+                    let (a, b) = (per_face[0][i], per_face[1][i]);
+                    let (hi, lo) = (a.max(b), a.min(b));
+                    match method {
+                        // 9.2.4.2(7): aceeași placă → suma; plăci diferite → 75% / 50% din cea slabă
+                        RackingMethod::A if same_faces => a + b,
+                        RackingMethod::A => hi + if sh.similar_slip { 0.75 } else { 0.5 } * lo,
+                        // 9.2.4.3.2 (9.30b): kn = (Fmax + 0,5·Fmin) / Fmax
+                        RackingMethod::B => hi + 0.5 * lo,
+                    }
+                })
+                .collect();
+            Some((total, ks_ff.0, ks_ff.1))
+        };
         // capacitatea / forța pentru fiecare combinație
-        let mut best: Option<(f64, String, f64, f64, f64)> = None;
+        let mut best: Option<RackingBest> = None;
         let mut no_kmod = false;
         for c in &combos {
             let fv: f64 = c.factors.iter().zip(&loads).map(|(f, l)| f * l.h).sum();
             if fv.abs() < 1e-9 {
                 continue;
             }
-            let Some(ff) = panel_fastener_design(&cap, sh.panel.kind, st.service_class, c.duration)
-            else {
+            // q_i: doar acțiunile permanente (γ = 1,0) și efectul net al vântului (9.2.4.3.2(5))
+            let q_i: f64 = (0..na)
+                .map(|a| {
+                    if actions[a].kind.is_permanent() {
+                        loads[a].q_top + if a == g_idx { wall_per_m } else { 0.0 }
+                    } else if actions[a].kind == ActionKind::Wind {
+                        c.factors[a] * loads[a].q_top_uplift.min(0.0)
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
+            let Some((per_seg, kk, ff_rd)) = seg_capacity(c.duration, q_i) else {
                 no_kmod = true;
                 continue;
             };
-            let ff_rd = 1.2 * ff / 1000.0; // kN, 9.2.4.2(5)
-            let rd = ff_rd * total_bc / spacing_m * sides;
+            let rd: f64 = per_seg.iter().sum();
             let u = fv.abs() / rd;
             if best.as_ref().is_none_or(|b| u > b.0) {
-                best = Some((u, c.name.clone(), ff_rd, fv.abs(), rd));
+                best = Some((u, c.name.clone(), ff_rd, fv.abs(), rd, per_seg, kk));
             }
         }
         if no_kmod {
-            return Err(WallError::Geometry(format!(
-                "{} nu se poate folosi în clasa de exploatare 3 (EC5 Tabel 3.1)",
-                sh.panel.kind.label()
-            )));
+            return Err(WallError::Geometry(
+                "OSB/3 nu se poate folosi în clasa de exploatare 3 (EC5 Tabel 3.1)".into(),
+            ));
         }
+        if let Some((_, _, _, _, rd, per_seg, kk)) = &best {
+            for (k, g) in segments.iter_mut().enumerate() {
+                g.share = if *rd > 0.0 { per_seg[k] / rd } else { 0.0 };
+                g.f_v_rd = per_seg[k];
+                if method == RackingMethod::B {
+                    g.k_d = Some(kk[k].0);
+                    g.k_iq = Some(kk[k].1);
+                }
+            }
+        }
+        let (u, combo, ff_rd, fv, rd) = best
+            .as_ref()
+            .map(|b| (b.0, b.1.clone(), b.2, b.3, b.4))
+            .unwrap_or((0.0, String::new(), 0.0, 0.0, 0.0));
+        let (s0, k_s) = if method == RackingMethod::B {
+            let s0 = 9.7 * sh.panel.fastener.d / rho_frame;
+            (
+                Some(s0),
+                Some(1.0 / (0.86 * sh.spacing / 1000.0 / s0 + 0.57)),
+            )
+        } else {
+            (None, None)
+        };
         // ancorarea la capete și compresiunea în montantul de capăt, pe acțiuni
         // (panoul cu raportul share·h/L cel mai mare)
         let k_t = |g: &RackingSegment| g.share * h / (g.x2 - g.x1);
@@ -1162,20 +1378,45 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                 g.f_t_ed = g.f_t_ed.max(ft);
             }
         }
-        let (u, combo, ff_rd, fv, rd) = best.unwrap_or((0.0, String::new(), 0.0, 0.0, 0.0));
-        let checks = vec![rule(
-            "EC5 9.2.4.2 (9.20)–(9.22)",
-            "Diafragma peretelui: Fv,Ed ≤ Fv,Rd",
-            u,
-            vec![
-                v("Fv,Ed", fv, "kN"),
-                v("Fv,Rd", rd, "kN"),
-                v("Ff,Rd (×1,2)", ff_rd, "kN"),
-                v("Σbi·ci", total_bc, "m"),
-                v("s", sh.spacing, "mm"),
-                v("fețe", sides, ""),
-            ],
-        )];
+        let total_b: f64 = segments
+            .iter()
+            .flat_map(|g| g.panels.iter())
+            .filter(|p| p.counts)
+            .map(|p| p.b)
+            .sum();
+        let total_bc: f64 = segments.iter().map(|g| g.sum_bc).sum();
+        let mut vals = vec![v("Fv,Ed", fv, "kN"), v("Fv,Rd", rd, "kN")];
+        let checks = match method {
+            RackingMethod::A => {
+                vals.extend([
+                    v("Ff,Rd (×1,2)", ff_rd, "kN"),
+                    v("Σbi·ci", total_bc, "m"),
+                    v("s", sh.spacing, "mm"),
+                    v("fețe", faces.len() as f64, ""),
+                ]);
+                vec![rule(
+                    "EC5 9.2.4.2 (9.20)–(9.22)",
+                    "Diafragma peretelui (metoda A): Fv,Ed ≤ Fv,Rd",
+                    u,
+                    vals,
+                )]
+            }
+            RackingMethod::B => {
+                vals.extend([
+                    v("Ff,Rd", ff_rd, "kN"),
+                    v("Σbi", total_b, "m"),
+                    v("s0", s0.unwrap_or(0.0) * 1000.0, "mm"),
+                    v("ks", k_s.unwrap_or(0.0), ""),
+                    v("fețe", faces.len() as f64, ""),
+                ]);
+                vec![rule(
+                    "EC5 9.2.4.3 (9.24)–(9.30), A1",
+                    "Diafragma peretelui (metoda B): Fv,Ed ≤ Fv,Rd",
+                    u,
+                    vals,
+                )]
+            }
+        };
         // montantul de capăt: compresiunea din răsturnare + vânt pe s/2
         let end = multiplied(st, inp.end_studs);
         members.push(envelope(
@@ -1323,7 +1564,11 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             facade_pressure: facade.0,
             facade_force: facade.1,
             wind_action: facade_action,
+            method,
             fastener: cap,
+            fastener2: cap2,
+            s0,
+            k_s,
             segments,
             combination: combo,
             f_f_rd: ff_rd,
@@ -1354,23 +1599,39 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     if sheathed {
         let sh = &inp.sheathing;
         let b_net = s * 1000.0 - in_mm(st.section.b);
+        let mut faces = vec![(sh.panel, sh.spacing)];
+        if sh.sides >= 2 {
+            if let Some(f2) = sh.second {
+                faces.push((f2.panel, f2.spacing));
+            }
+        }
+        let t_min = faces.iter().map(|f| f.0.t).fold(f64::INFINITY, f64::min);
         rules.push(rule(
             "EC5 9.2.4.2(11)",
             "Voalarea plăcii din forfecare: b_net / t ≤ 100",
-            b_net / sh.panel.t / 100.0,
-            vec![v("b_net", b_net, "mm"), v("t", sh.panel.t, "mm")],
+            b_net / t_min / 100.0,
+            vec![v("b_net", b_net, "mm"), v("t", t_min, "mm")],
         ));
-        let lim = if sh.panel.fastener.kind == FastenerKind::Screw {
-            200.0
-        } else {
-            150.0
-        };
-        rules.push(rule(
-            "EC5 10.8.2(1)",
-            "Distanța dintre tije pe marginile plăcii",
-            sh.spacing / lim,
-            vec![v("s", sh.spacing, "mm"), v("s,max", lim, "mm")],
-        ));
+        for (k, (panel, sp)) in faces.iter().enumerate() {
+            let lim = if panel.fastener.kind == FastenerKind::Screw {
+                200.0
+            } else {
+                150.0
+            };
+            rules.push(rule(
+                "EC5 10.8.2(1)",
+                &format!(
+                    "Distanța dintre tije pe marginile plăcii{}",
+                    if faces.len() > 1 {
+                        format!(" (fața {})", k + 1)
+                    } else {
+                        String::new()
+                    }
+                ),
+                sp / lim,
+                vec![v("s", *sp, "mm"), v("s,max", lim, "mm")],
+            ));
+        }
         notes.push(format!(
             "Pe montanții intermediari tijele plăcii la cel mult {:.0} mm (2·s, EC5 9.2.4.2 / 10.8.2).",
             (2.0 * sh.spacing).min(300.0)
@@ -1439,6 +1700,7 @@ mod tests {
                 bottom_plate: md(145.0, 45.0),
                 lintel: md(90.0, 200.0),
             },
+            studs: None,
             end_studs: 2,
             sheathing: WallSheathing {
                 sides: 1,
@@ -1450,6 +1712,8 @@ mod tests {
                 },
                 spacing: 150.0,
                 panel_width: 1.25,
+                second: None,
+                similar_slip: true,
             },
             nogging_spacing: None,
             dead_load: 0.0,
@@ -1465,6 +1729,7 @@ mod tests {
             openings: vec![],
             racking: WallRacking {
                 enabled: true,
+                method: RackingMethod::A,
                 facade_area: 0.0,
                 forces: vec![],
                 anchor: Fastener::bolt(12.0, 400.0),
@@ -1474,6 +1739,8 @@ mod tests {
                 hold_down_plate_t: 3.0,
             },
             lintel_sls: DeflectionCategory::FloorPlasterFinish,
+            top_plate_layers: 1,
+            loads_over_studs: false,
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("S", ActionKind::Snow),
@@ -1606,6 +1873,104 @@ mod tests {
         assert_eq!(r.joints.len(), 2);
         // montantul de capăt
         assert!(r.members.iter().any(|m| m.name.contains("capăt")));
+    }
+
+    fn racked(len: f64, h: f64) -> WallInput {
+        let mut w = wall();
+        w.length = len;
+        w.height = h;
+        w.actions.push(Action::new("W", ActionKind::Wind));
+        w.racking.forces = vec![WallActionValue {
+            action: 2,
+            value: 5.0,
+        }];
+        w
+    }
+
+    #[test]
+    fn top_plate_layers_and_loads_over_studs() {
+        let mut w = wall();
+        w.load_spacing = Some(1.0);
+        let one = analyze_wall(&w).unwrap();
+        w.top_plate_layers = 2;
+        let two = analyze_wall(&w).unwrap();
+        let m1 = in_knm(one.members[1].forces.m_y);
+        assert!((m1 - 1.35 * 5.0 * 1.0 * 0.625 / 4.0).abs() < 1e-9);
+        assert!((in_knm(two.members[1].forces.m_y) - m1 / 2.0).abs() < 1e-9);
+        w.loads_over_studs = true;
+        let over = analyze_wall(&w).unwrap();
+        assert_eq!(in_knm(over.members[1].forces.m_y), 0.0);
+        // montantul de sub căprior ia tot q·a
+        assert!((in_kn(over.members[0].forces.n) + 1.35 * (5.0 + stud_w() * 2.7)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn different_faces_method_a() {
+        let one = analyze_wall(&racked(2.5, 2.5)).unwrap();
+        let r1 = one.racking.unwrap().f_v_rd;
+        let mut w = racked(2.5, 2.5);
+        w.sheathing.sides = 2;
+        let same = analyze_wall(&w).unwrap().racking.unwrap().f_v_rd;
+        assert!((same - 2.0 * r1).abs() < 1e-9);
+        // fața 2: aceleași plăci, dar tije la 300 mm → capacitate 1/2; se adaugă 75% din ea
+        w.sheathing.second = Some(SecondFace {
+            panel: w.sheathing.panel,
+            spacing: 300.0,
+        });
+        let diff = analyze_wall(&w).unwrap().racking.unwrap();
+        assert!((diff.f_v_rd - (r1 + 0.75 * r1 / 2.0)).abs() < 1e-9);
+        assert!(diff.fastener2.is_some());
+        w.sheathing.similar_slip = false;
+        let d50 = analyze_wall(&w).unwrap().racking.unwrap().f_v_rd;
+        assert!((d50 - (r1 + 0.5 * r1 / 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn method_b_hand_calc() {
+        let mut w = racked(2.5, 2.5);
+        w.racking.method = RackingMethod::B;
+        let r = analyze_wall(&w).unwrap();
+        let rk = r.racking.as_ref().unwrap();
+        // s0 = 9,7·2,8/350 m; ks = 1/(0,86·0,15/s0 + 0,57); kd = b/h = 1
+        let s0 = 9.7 * 2.8 / 350.0;
+        let ks = 1.0 / (0.86 * 0.15 / s0 + 0.57);
+        assert!((rk.s0.unwrap() - s0).abs() < 1e-12);
+        assert!((rk.k_s.unwrap() - ks).abs() < 1e-12);
+        // q_i = G pe talpă + greutatea peretelui (γ = 1,0)
+        let q = 5.0 + stud_w() / 0.625 * 2.5;
+        let kiq = 1.0 + (0.083 * q - 0.0008 * q * q) * (2.4f64 / 2.5).powf(0.4);
+        let seg = &rk.segments[0];
+        assert!((seg.k_d.unwrap() - 1.0).abs() < 1e-12);
+        assert!(
+            (seg.k_iq.unwrap() - kiq).abs() < 1e-9,
+            "{:?} {kiq}",
+            seg.k_iq
+        );
+        let ff = 1.1 * rk.fastener.f_v_rk / 1.3 / 1000.0;
+        assert!((rk.f_f_rd - ff).abs() < 1e-12);
+        assert!((rk.f_v_rd - ff * 2.5 / s0 * kiq * ks).abs() < 1e-9);
+        // două fețe la metoda B: kn = 1,5
+        w.sheathing.sides = 2;
+        let two = analyze_wall(&w).unwrap().racking.unwrap();
+        assert!((two.f_v_rd - 1.5 * rk.f_v_rd).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drawn_studs_use_largest_gap() {
+        let mut w = wall();
+        w.openings = vec![WallOpening {
+            x: 2.0,
+            width: 1.0,
+            height: 1.5,
+            king_studs: 1,
+            jack_studs: 1,
+        }];
+        // gap de 0,8 m între 0,6 și 1,4; peste gol (1,9 → 3,0) nu contează
+        w.studs = Some(vec![0.0, 0.6, 1.4, 1.9, 3.0, 3.6, 4.2, 4.955]);
+        assert!((effective_spacing(&w) - 0.8).abs() < 1e-12);
+        let r = analyze_wall(&w).unwrap();
+        let n = 1.35 * (5.0 * 0.8 + stud_w() * 2.7);
+        assert!((in_kn(r.members[0].forces.n) + n).abs() < 1e-9);
     }
 
     #[test]
