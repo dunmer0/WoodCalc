@@ -1,4 +1,5 @@
 // Actualizare automată: la pornire se caută o versiune nouă în GitHub Releases (latest.json).
+import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
@@ -6,16 +7,36 @@ export interface UpdateState {
   available: Update | null;
   progress: number | null;
   error: string;
+  /** Versiunea instalată */
+  current: string;
+  /** Rezultatul ultimei căutări manuale */
+  message: string;
+  checking: boolean;
 }
 
-export const updateState: UpdateState = $state({ available: null, progress: null, error: "" });
+export const updateState: UpdateState = $state({
+  available: null,
+  progress: null,
+  error: "",
+  current: "",
+  message: "",
+  checking: false,
+});
 
-export async function checkForUpdate() {
+/** La pornire (silențios) sau la cerere (`manual`: spune rezultatul, inclusiv erorile). */
+export async function checkForUpdate(manual = false) {
+  updateState.checking = true;
+  updateState.message = "";
   try {
+    updateState.current ||= await getVersion();
     updateState.available = await check();
-  } catch {
-    // fără internet, în browser sau fără Release publicat: ignorăm
+    if (manual && !updateState.available) updateState.message = `Ai ultima versiune (${updateState.current}).`;
+  } catch (e) {
+    // fără internet, în browser sau fără Release publicat
     updateState.available = null;
+    if (manual) updateState.message = `Nu am putut verifica actualizările: ${e}`;
+  } finally {
+    updateState.checking = false;
   }
 }
 
