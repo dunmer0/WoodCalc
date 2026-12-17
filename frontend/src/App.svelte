@@ -121,6 +121,13 @@
       </div>
     {/if}
     <div class="spacer"></div>
+    <span class="muted small version" title="Versiunea instalată">
+      {#if updateState.current}v{updateState.current}{/if}
+      <button class="link small" disabled={updateState.checking} onclick={() => checkForUpdate(true)}>
+        {updateState.checking ? "se caută…" : "Caută actualizări"}
+      </button>
+      {#if updateState.message}<span role="status">{updateState.message}</span>{/if}
+    </span>
     <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
     <button class="outline" onclick={() => recalc()}>Recalculează</button>
     <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>

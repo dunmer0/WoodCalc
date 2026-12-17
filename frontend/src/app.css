@@ -46,6 +46,7 @@ button { font-family: inherit; font-size: 13px; cursor: pointer; }
 .dark { padding: 8px 14px; border: 0; background: var(--ink); color: #fff; border-radius: 8px; font-weight: 600; min-height: 36px; }
 .banner { background: #fff4e0; color: var(--warn); padding: 8px 20px; border-bottom: 1px solid var(--line); }
 .banner.update { background: #e8f1fb; color: #1d4f86; display: flex; gap: 10px; align-items: center; }
+.version { display: flex; gap: 6px; align-items: center; max-width: 340px; }
 
 .panes { display: flex; flex-wrap: wrap; flex: 1; gap: 1px; background: var(--line); }
 .sidebar { flex: 1 1 240px; max-width: 290px; background: var(--panel); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
