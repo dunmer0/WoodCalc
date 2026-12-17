@@ -132,8 +132,25 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Diafragma metoda B (9.2.4.3), plăci diferite pe cele două fețe (75% / 50%), gips-carton
 - [ ] Pereți pe mai multe niveluri (încărcări de la planșee calculate, platform / balon), seism (NP 005 / P100-1)
 - [ ] Planșee ca diafragme (9.2.3)
+- [ ] Talpă superioară dublă (două rânduri suprapuse, cu înnădirile decalate) și opțiunea „căpriori / ferme peste montanți”
+      (încărcarea trece direct în montant, fără încovoierea tălpii)
 
-## Etapa 7 – raport
+## Etapa 7 – breviar de calcul ✅
 
-- [ ] Raport de calcul PDF cu formule, referințe și scheme
-- [ ] Export / import proiect
+- [x] Setări generale: firma, adresa, CUI, contact, logo, proiectantul și verificatorul (pentru toate proiectele)
+- [x] Date de identificare pe proiect: obiectiv, beneficiar, amplasament, număr, fază, specialitate, dată
+- [x] Breviar PDF (tipărire → „Salvează ca PDF”) și HTML: copertă cu logo și tabel de semnături, antet cu firma și proiectul,
+      „Pagina X din Y” pe fiecare pagină
+- [x] Selecția conținutului: elementele incluse, capitolele (date generale, sumar, diagrame, îmbinări, lista combinațiilor)
+- [x] Nivel detaliat (relațiile EC5 cu valorile, rezistențele de calcul, diagramele M/V/N/săgeată, tabelul barelor, îmbinările complete)
+      sau sumar (date de intrare, schema și utilizarea fiecărei verificări)
+- [x] Date generale: normele, materialele folosite cu valorile caracteristice, acțiunile, zăpada și vântul, regulile CR 0
+- [x] Export / import proiect (JSON)
+- [ ] Relații de calcul și pentru verificările care nu au încă formula în bibliotecă (despicare, ancoraje, reguli de alcătuire)
+- [ ] Salvare PDF direct, fără fereastra de tipărire (dialog nativ Tauri)
+
+## Etapa 8 – cantități și vizualizare (la timpul lor)
+
+- [ ] Extras de materiale: piese pe secțiuni și lungimi, volum de lemn (m³), plăci, tije și conectori; util la SF-uri și
+      pentru o estimare rapidă a consumului (detaliile de execuție rămân în Allplan)
+- [ ] Axonometrie a șarpantei și a elementelor (în aplicație și în breviar)

@@ -31,7 +31,43 @@ export interface Project {
   joints: JointState[];
   /** Pereți timberframe (etapa 6) */
   walls: WallState[];
+  /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
+  info: ProjectInfo;
+  /** Opțiunile breviarului de calcul, păstrate cu proiectul */
+  report: ReportOptions;
 }
+
+export interface ProjectInfo {
+  /** Denumirea obiectivului (pe copertă); numele scurt al proiectului e `Project.name` */
+  title: string;
+  beneficiary: string;
+  location: string;
+  number: string;
+  phase: string;
+  /** Partea de proiect, ex. „Rezistență – structura de lemn” */
+  part: string;
+  date: string;
+}
+
+export type ReportLevel = "detailed" | "summary";
+export interface ReportOptions {
+  level: ReportLevel;
+  cover: boolean;
+  general: boolean;
+  summary: boolean;
+  diagrams: boolean;
+  combos: boolean;
+  joints: boolean;
+  /** Elementele excluse din breviar (după id); implicit intră toate */
+  excluded: string[];
+}
+
+export const defaultInfo = (): ProjectInfo => ({
+  title: "", beneficiary: "", location: "", number: "", phase: "PT", part: "Rezistență – structura din lemn", date: new Date().toISOString().slice(0, 10),
+});
+export const defaultReportOptions = (): ReportOptions => ({
+  level: "detailed", cover: true, general: true, summary: true, diagrams: true, combos: false, joints: true, excluded: [],
+});
 
 export interface WallState {
   id: string;
@@ -293,6 +329,8 @@ export function defaultProject(): Project {
     trusses: [],
     joints: [],
     walls: [],
+    info: defaultInfo(),
+    report: defaultReportOptions(),
   };
 }
 
@@ -304,6 +342,8 @@ function upgrade(p: Project): Project {
   p.trusses ??= [];
   p.joints ??= [];
   p.walls ??= [];
+  p.info = { ...defaultInfo(), ...(p.info ?? {}) };
+  p.report = { ...defaultReportOptions(), ...(p.report ?? {}) };
   for (const r of p.roofs) {
     r.roof.joints ??= defaultRoofJoints();
     r.roof.joints.rafter_tie ??= defaultRafterTie();
@@ -338,7 +378,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null });
 
 export function persist() {
   try {

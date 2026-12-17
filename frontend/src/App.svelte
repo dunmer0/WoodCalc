@@ -9,6 +9,8 @@
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store } from "./lib/project.svelte";
   import ProjectLoads from "./lib/ProjectLoads.svelte";
+  import SettingsDialog from "./lib/SettingsDialog.svelte";
+  import ReportDialog from "./lib/report/ReportDialog.svelte";
   import RoofView from "./lib/RoofView.svelte";
   import TrussView from "./lib/TrussView.svelte";
   import JointView from "./lib/JointView.svelte";
@@ -132,14 +134,18 @@
       </button>
       {#if updateState.message}<span role="status">{updateState.message}</span>{/if}
     </span>
+    <button class="outline" onclick={() => (store.settingsOpen = true)}>Setări</button>
     <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
     <button class="outline" onclick={() => recalc()}>Recalculează</button>
     <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
     <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
+    <button class="outline" onclick={() => (store.reportOpen = true)}>Breviar PDF</button>
     <button class="dark" onclick={exportProject}>Salvează proiect</button>
   </header>
 
   <ProjectLoads />
+  <SettingsDialog />
+  <ReportDialog />
 
   {#if updateState.available}
     <div class="banner update" role="status">

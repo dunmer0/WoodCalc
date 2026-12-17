@@ -1,0 +1,82 @@
+/* Breviarul de calcul: aspectul documentului (previzualizare și tipărire A4). */
+.report-doc { font-family: Inter, "Segoe UI", Arial, sans-serif; font-size: 10pt; line-height: 1.35; color: #111; background: #fff; }
+.report-doc h1, .report-doc h2, .report-doc h3, .report-doc h4, .report-doc h5 { color: #111; }
+.report-doc h2 { font-size: 14pt; margin: 0 0 4px; padding-bottom: 4px; border-bottom: 1.5px solid #333; }
+.report-doc h3 { font-size: 11pt; margin: 14px 0 6px; }
+.report-doc h4 { font-size: 10.5pt; margin: 0; }
+.report-doc h5 { font-size: 9.5pt; margin: 10px 0 4px; font-weight: 600; }
+.report-doc p { margin: 3px 0; }
+.report-doc .muted { color: #555; }
+.report-doc .ok { color: #1e7a3e; }
+.report-doc .warn { color: #8a5a00; }
+.report-doc .bad { color: #b3261e; font-weight: 600; }
+.report-doc table { border-collapse: collapse; width: 100%; margin: 4px 0 8px; }
+.report-doc th, .report-doc td { font-size: 9pt; padding: 3px 6px; border: 0; border-bottom: 0.5pt solid #c8c8c8; text-align: left; vertical-align: top; color: #111; }
+.report-doc th { font-weight: 600; color: #333; }
+.report-doc .rt thead th { border-bottom: 1pt solid #555; background: #f3f3f3; }
+.report-doc .rt.wide td, .report-doc .rt.wide th { font-size: 8pt; padding: 2px 4px; }
+.report-doc .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-doc tr.gov td { background: #fff4dc; }
+.report-doc .kv th { width: 30%; font-weight: 500; color: #444; }
+.report-doc .chapter { margin-top: 18px; }
+.report-doc .chapter.element { break-before: page; }
+.report-doc .subtitle { color: #444; margin-bottom: 6px; }
+.report-doc .norms { margin: 0; padding-left: 18px; font-size: 9.5pt; }
+.report-doc .note, .report-doc .figcap { font-size: 8.5pt; color: #444; }
+.report-doc .verdict { margin-top: 8px; font-weight: 600; }
+.report-doc .sum-head td { font-weight: 600; background: #f7f7f7; }
+.report-doc .sum-sub td { font-size: 8.5pt; color: #333; }
+.report-doc .sum-sub td:first-child { padding-left: 14px; }
+
+.report-doc .formula { font-family: "Cambria Math", Cambria, "Times New Roman", serif; font-size: 10.5pt; margin: 2px 0 2px 12px; }
+.report-doc .block { border-top: 0.5pt solid #bbb; padding-top: 6px; margin-top: 10px; }
+.report-doc .block-head { break-inside: avoid; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; break-after: avoid; }
+.report-doc .block-head .u { font-weight: 700; font-variant-numeric: tabular-nums; }
+.report-doc .line { font-size: 9pt; color: #333; break-after: avoid; }
+.report-doc .cg { margin: 6px 0 4px; }
+.report-doc .cg h5 { margin: 6px 0 2px; }
+.report-doc .strengths { font-size: 8.5pt; color: #333; }
+.report-doc .check { padding: 4px 0 4px; border-bottom: 0.5pt dotted #ccc; break-inside: avoid; }
+.report-doc .check .head { display: flex; gap: 10px; align-items: baseline; }
+.report-doc .check .t { font-weight: 600; flex: 1; }
+.report-doc .check .ref, .report-doc td.ref { color: #555; font-size: 8.5pt; }
+.report-doc .check .u { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.report-doc .vals { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 2px 0 0 12px; font-size: 9pt; font-variant-numeric: tabular-nums; }
+.report-doc sub { font-size: 75%; }
+
+.report-doc .fig { margin: 6px 0 10px; break-inside: avoid; text-align: center; }
+.report-doc .fig svg { width: 100%; max-height: 95mm; height: auto; display: block; }
+.report-doc .fig figcaption { font-size: 8.5pt; color: #444; }
+.report-doc .diag-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 14px; break-inside: avoid; }
+.report-doc .diag-row svg { width: 100%; height: auto; display: block; }
+.report-doc .diag-row figure { margin: 0; }
+.report-doc .diag-row figcaption { display: flex; justify-content: space-between; font-size: 8.5pt; }
+.report-doc .joint-grid { display: grid; grid-template-columns: 55% 1fr; gap: 12px; align-items: start; break-inside: avoid; }
+.report-doc .joint-grid .sketch svg { width: 100%; height: auto; }
+.report-doc .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.report-doc .combos td { padding: 1px 6px; font-size: 8.5pt; }
+
+/* coperta */
+.report-doc .cover { min-height: 255mm; display: flex; flex-direction: column; break-after: page; }
+.report-doc .cover-top { display: flex; gap: 16px; align-items: center; border-bottom: 1.5px solid #333; padding-bottom: 10px; }
+.report-doc .cover .logo { max-height: 26mm; max-width: 60mm; object-fit: contain; }
+.report-doc .firm { display: flex; flex-direction: column; font-size: 9.5pt; }
+.report-doc .firm strong { font-size: 12pt; }
+.report-doc .cover-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.report-doc .cover-mid h1 { font-size: 26pt; letter-spacing: .06em; margin: 8px 0; }
+.report-doc .kicker { text-transform: uppercase; letter-spacing: .08em; color: #555; }
+.report-doc .obj { font-size: 14pt; font-weight: 600; margin: 4px 0 24px; max-width: 150mm; }
+.report-doc table.id { width: auto; min-width: 110mm; }
+.report-doc table.id th { width: 40mm; text-align: right; color: #555; font-weight: 500; }
+.report-doc table.id td { font-size: 11pt; font-weight: 600; }
+.report-doc .signatures th, .report-doc .signatures td { border: 0.5pt solid #555; height: 12mm; vertical-align: middle; }
+.report-doc .gen { text-align: center; font-size: 8pt; margin-top: 6px; }
+
+@media print {
+  html, body { background: #fff !important; }
+  body > *:not(#app), #app > *:not(.app), .app > *:not(.report-overlay), .report-overlay > *:not(.report-paper-wrap), .report-paper-wrap > *:not(.report-paper) { display: none !important; }
+  .report-overlay, .report-paper-wrap, .report-paper { position: static !important; display: block !important; overflow: visible !important; height: auto !important; width: auto !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; background: #fff !important; inset: auto !important; }
+  .app { display: block !important; min-height: 0 !important; }
+  .report-doc .check, .report-doc tr { break-inside: avoid; }
+  .report-doc h2, .report-doc h3, .report-doc h5 { break-after: avoid; }
+}
