@@ -234,6 +234,9 @@ pub struct BeamAnalysis {
     pub self_weight: LineLoad,
     pub combos: Vec<ComboAnalysis>,
     pub governing: Option<usize>,
+    /// Reacțiunile caracteristice pentru fiecare acțiune din `actions` (pentru transmiterea
+    /// încărcărilor la elementele de rezemare)
+    pub action_reactions: Vec<Vec<SupportReaction>>,
     pub sls: Vec<PartSls>,
     pub snow: Vec<SnowDetail>,
     pub wind: Option<WindDetail>,
@@ -533,6 +536,20 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
         })
         .collect::<Result<_, _>>()?;
 
+    let action_reactions: Vec<Vec<SupportReaction>> = results
+        .iter()
+        .map(|res| {
+            (0..support_nodes.len())
+                .map(|si| SupportReaction {
+                    x: m(support_x[si]),
+                    fz: res.reactions[si].fz,
+                    fx: res.reactions[si].fx,
+                    my: res.reactions[si].my,
+                })
+                .collect()
+        })
+        .collect();
+
     // ---------------- SLU ----------------
     let combos = combinations::uls_fundamental(&actions);
     let mut out = Vec::with_capacity(combos.len());
@@ -717,6 +734,7 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
         self_weight: sw,
         combos: out,
         governing,
+        action_reactions,
         sls,
         snow,
         wind,

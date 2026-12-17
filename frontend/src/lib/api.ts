@@ -12,10 +12,13 @@ export const checkMemberForces = (member: MemberDesign, forces: DesignForces, du
 export const checkElementWithActions = (member: MemberDesign, actions: Action[], forces: DesignForces[]) =>
   invoke<ElementReport>("check_element_with_actions", { input: { member, actions, forces } });
 
-import type { BeamAnalysis, BeamElement, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind } from "./types";
+import type { BeamAnalysis, BeamElement, RoofAnalysis, RoofSpec, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind } from "./types";
 
 export const analyzeBeam = (element: BeamElement, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
   invoke<BeamAnalysis>("analyze_beam", { input: { element, actions, snow, wind } });
+
+export const analyzeRoof = (roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
+  invoke<RoofAnalysis>("analyze_roof", { input: { ...roof, actions, snow, wind } });
 
 export const roofWindZones = (site: WindSite, roof: WindRoof, alphaDeg: number, area: number) =>
   invoke<ZoneWind[]>("roof_wind_zones", { site, roof, alphaDeg, area });

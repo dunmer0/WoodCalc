@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, SnowSite, WindSite } from "./types";
+import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, RoofSpec, SnowSite, WindSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -23,6 +23,14 @@ export interface Project {
   /** Date de amplasament pentru vânt (CR 1-1-4/2012); clasa de importanță e comună cu zăpada */
   wind: WindSite;
   elements: ElementState[];
+  /** Șarpante pe scaune (etapa 3) */
+  roofs: RoofState[];
+}
+
+export interface RoofState {
+  id: string;
+  roof: RoofSpec;
+  lastUtil: number | null;
 }
 
 const KEY = "woodcalc.project.v1";
@@ -62,6 +70,29 @@ export function newRafter(name = "Căprior C1"): ElementState {
   };
 }
 
+export function newRoof(name = "Șarpantă Ș1"): RoofState {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  const rafter = m(100, 180);
+  rafter.stability = { l_ef_y: null, l_ef_z: null, l_ef_ltb: null };
+  return {
+    id: uid(),
+    lastUtil: null,
+    roof: {
+      name,
+      geometry: {
+        span: 9, slope_deg: 35, overhang: 0.6, rafter_spacing: 0.9,
+        purlin_x: 2.4, ridge_purlin: true, frame_spacing: 4, frame_bays: 3,
+        brace_offset: 1, brace_angle_deg: 45, post_height_purlin: null, post_height_ridge: null,
+      },
+      members: { rafter, purlin: m(150, 200), post: m(150, 150), brace: m(100, 120) },
+      dead_load: 0.6,
+      rafter_loads: [],
+      auto_snow: true,
+      wind_zone: "H",
+    },
+  };
+}
+
 export function newBeam(name: string): ElementState {
   const e = newRafter(name);
   e.beam.member.stability = { l_ef_y: null, l_ef_z: null, l_ef_ltb: null };
@@ -92,6 +123,7 @@ export function defaultProject(): Project {
     snow: defaultSnow(),
     wind: defaultWind(),
     elements: [newRafter()],
+    roofs: [],
   };
 }
 
@@ -99,6 +131,7 @@ export function defaultProject(): Project {
 function upgrade(p: Project): Project {
   p.snow ??= defaultSnow();
   p.wind ??= defaultWind(p.snow.importance);
+  p.roofs ??= [];
   for (const el of p.elements) {
     el.beam.auto_snow ??= false;
     el.beam.auto_wind ??= null;
@@ -119,7 +152,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null });
 
 export function persist() {
   try {

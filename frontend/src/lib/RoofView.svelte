@@ -1,0 +1,218 @@
+<script lang="ts">
+  // Șarpanta pe scaune: parametri, secțiunea transversală și rezultatele pe elemente (căprior → pane → popi/contrafișe).
+  import { analyzeRoof } from "./api";
+  import ChecksPanel from "./ChecksPanel.svelte";
+  import Diagram from "./Diagram.svelte";
+  import MemberForm from "./MemberForm.svelte";
+  import { store } from "./project.svelte";
+  import RoofDrawing from "./RoofDrawing.svelte";
+  import {
+    fmtNum, pct, utilClass, ROOF_ZONES,
+    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RoofAnalysis, type RoofZone,
+  } from "./types";
+
+  let { materials }: { materials: MaterialEntry[] } = $props();
+
+  const rs = $derived(store.project.roofs[store.selectedRoof ?? 0]);
+  let analysis = $state<RoofAnalysis | null>(null);
+  let error = $state("");
+  let tab: "scheme" | "data" = $state("scheme");
+  let sel = $state("rafter");
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastKey = "";
+  $effect(() => {
+    if (!rs) return;
+    const key = JSON.stringify([rs.roof, store.project.actions, store.project.snow, store.project.wind]);
+    if (key === lastKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => recalc(key), 250);
+  });
+  $effect(() => {
+    store.selectedRoof;
+    analysis = null;
+    lastKey = "";
+    sel = "rafter";
+  });
+
+  async function recalc(key: string) {
+    lastKey = key;
+    const current = rs;
+    try {
+      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const r = await analyzeRoof($state.snapshot(current.roof), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      analysis = r;
+      error = "";
+      current.lastUtil = r.max_utilization;
+    } catch (e) {
+      analysis = null;
+      error = String(e);
+    }
+  }
+
+  // Lista elementelor calculate
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial"; beam?: BeamAnalysis; axial?: AxialMember };
+  const items = $derived.by<Item[]>(() => {
+    if (!analysis) return [];
+    const out: Item[] = [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
+    analysis.purlins.forEach((p, i) => {
+      out.push({ key: `purlin:${i}`, label: p.name, util: p.analysis.max_utilization, kind: "beam", beam: p.analysis });
+      // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
+      for (const [kind, list, word] of [["post", p.posts, "Pop"], ["brace", p.braces, "Contrafișă"]] as const) {
+        if (!list.length) continue;
+        const k = list.reduce((best, a, j) => (a.max_utilization > list[best].max_utilization ? j : best), 0);
+        const a = list[k];
+        out.push({ key: `${kind}:${i}:${k}`, label: `${word} – ${p.name.toLowerCase()} (cel mai solicitat din ${list.length})`, util: a.max_utilization, kind: "axial", axial: a });
+      }
+    });
+    return out;
+  });
+  const current = $derived(items.find((i) => i.key === sel) ?? items[0]);
+
+  const beamCombo = $derived(current?.beam && current.beam.governing !== null ? current.beam.combos[current.beam.governing] : null);
+  const total = $derived(current?.beam ? current.beam.parts.reduce((a, p) => a + p.projected, 0) : 0);
+  const axialRes = $derived(current?.axial && current.axial.report.governing !== null ? current.axial.report.results[current.axial.report.governing] : null);
+
+  const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (!current) return [];
+    if (current.kind === "axial" && axialRes) {
+      return [{ title: `${current.label} · SLU · ${axialRes.combination.name} · N = ${fmtNum(axialRes.forces.n)} kN`, checks: axialRes.report.checks }];
+    }
+    if (current.beam && beamCombo) {
+      const b = current.beam;
+      const sls = b.sls.flatMap((s) => s.checks.map((c) => ({ ...c, title: `${c.title.replace(/ \(predominantă: .*\)/, "")} · ${b.parts[s.part].kind === "span" ? "deschidere" : "consolă"}` })));
+      return [
+        { title: `${current.label} · SLU · ${beamCombo.combination.name} · x = ${fmtNum(beamCombo.governing_x)} m`, checks: beamCombo.report.checks },
+        { title: "SLS · săgeți", checks: sls },
+      ];
+    }
+    return [];
+  });
+
+  function select(key: string) {
+    sel = items.some((i) => i.key === key) ? key : (items.find((i) => i.key.startsWith(key.split(":").slice(0, 2).join(":")))?.key ?? "rafter");
+  }
+  const g = $derived(rs?.roof.geometry);
+  function togglePurlin(on: boolean) {
+    g.purlin_x = on ? Math.round(g.span * 0.27 * 10) / 10 : null;
+  }
+  function toggleBraces(on: boolean) {
+    g.brace_offset = on ? 1 : null;
+  }
+</script>
+
+{#if rs}
+  <main class="center">
+    <div class="title-row">
+      <h1>{rs.roof.name}</h1>
+      <span class="muted">șarpantă pe scaune · L = {fmtNum(g.span)} m · α = {g.slope_deg}° · interax căpriori {fmtNum(g.rafter_spacing)} m</span>
+    </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date șarpantă</button>
+    </div>
+    {#if error}<p class="bad">{error}</p>{/if}
+
+    {#if tab === "scheme"}
+      <figure class="panel">
+        <figcaption class="muted small">Secțiune transversală (contrafișele sunt în lungul penei, nu apar în secțiune). Click pe un element pentru detalii.</figcaption>
+        <RoofDrawing g={g} {analysis} selected={sel} onselect={select} />
+      </figure>
+      {#if !analysis}
+        <p class="muted">Se calculează…</p>
+      {:else}
+        <table class="input roof-items">
+          <thead><tr><th>Element</th><th>Utilizare</th><th></th></tr></thead>
+          <tbody>
+            {#each items as it}
+              <tr class:active={current?.key === it.key}>
+                <td><button class="link" onclick={() => (sel = it.key)}>{it.label}</button></td>
+                <td class="mono {utilClass(it.util)}">{pct(it.util)}</td>
+                <td class="muted small">
+                  {#if it.axial}L = {fmtNum(it.axial.length)} m{:else if it.beam}{it.beam.combos.length} combinații{/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+
+        {#if current?.beam && beamCombo}
+          <h3 class="sub">{current.label} · combinația determinantă {beamCombo.combination.name}</h3>
+          <div class="reactions mono small">
+            {#each beamCombo.reactions as r, i}<span>R{i + 1} = {fmtNum(r.fz)} kN</span>{/each}
+          </div>
+          <div class="diagrams">
+            <Diagram title="M" unit="kNm" invert color="#1d5fa8" fill="#dde9f7" {total} supports={current.beam.support_x}
+              series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.m })))} />
+            <Diagram title="V" unit="kN" color="#b85c1a" fill="#fde7d6" {total} supports={current.beam.support_x}
+              series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.v })))} />
+          </div>
+        {:else if current?.axial && axialRes}
+          <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
+          <p class="hint">Forțe caracteristice pe acțiuni:
+            {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{analysis.purlins[Number(current.key.split(":")[1])]?.analysis.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
+          </p>
+        {/if}
+      {/if}
+    {:else}
+      <div class="form-stack">
+        <fieldset>
+          <legend>Geometrie</legend>
+          <div class="grid">
+            <label><span>Nume</span><input bind:value={rs.roof.name} /></label>
+            <label><span>Deschidere între cosoroabe [m]</span><input type="number" step="0.1" min="1" bind:value={g.span} /></label>
+            <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="75" bind:value={g.slope_deg} /></label>
+            <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={g.overhang} /></label>
+            <label><span>Interax căpriori [m]</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+          </div>
+          <div class="grid">
+            <label class="inline"><input type="checkbox" checked={g.purlin_x !== null} onchange={(e) => togglePurlin(e.currentTarget.checked)} /> Pane intermediare</label>
+            {#if g.purlin_x !== null}<label><span>Pana intermediară, de la cosoroabă [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.purlin_x} /></label>{/if}
+            <label class="inline"><input type="checkbox" bind:checked={g.ridge_purlin} /> Pană de coamă</label>
+          </div>
+          {#if !g.ridge_purlin}<p class="hint">Fără pană de coamă, capătul de sus al căpriorului se consideră liber (consolă) – acoperitor pentru moment; sprijinirea reciprocă la coamă și cleștii nu sunt încă modelați.</p>{/if}
+          <h4>Scaune (popi) și contrafișe</h4>
+          <div class="grid">
+            <label><span>Distanța între popi [m]</span><input type="number" step="0.1" min="0.5" bind:value={g.frame_spacing} /></label>
+            <label><span>Număr de deschideri ale penei</span><input type="number" step="1" min="1" max="20" bind:value={g.frame_bays} /></label>
+            <label class="inline"><input type="checkbox" checked={g.brace_offset !== null} onchange={(e) => toggleBraces(e.currentTarget.checked)} /> Contrafișe</label>
+            {#if g.brace_offset !== null}
+              <label><span>Vârful contrafișei, de la pop [m]</span><input type="number" step="0.1" min="0.2" bind:value={g.brace_offset} /></label>
+              <label><span>Unghiul contrafișei [°]</span><input type="number" step="5" min="20" max="70" bind:value={g.brace_angle_deg} /></label>
+            {/if}
+            {#if g.purlin_x !== null}<label><span>Înălțime pop pană intermediară [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_purlin} /></label>{/if}
+            {#if g.ridge_purlin}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Încărcări</legend>
+          <div class="grid">
+            <label><span>Învelitoare + astereală + șipci [kN/m², pe pantă]</span><input type="number" step="0.05" min="0" bind:value={rs.roof.dead_load} /></label>
+            <label class="inline"><input type="checkbox" bind:checked={rs.roof.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
+            <label><span>Vânt din proiect (CR 1-1-4), zona pentru căprior</span>
+              <select value={rs.roof.wind_zone ?? ""} onchange={(e) => (rs.roof.wind_zone = (e.currentTarget.value || null) as RoofZone | null)}>
+                <option value="">fără vânt</option>
+                {#each ROOF_ZONES as z}<option value={z.id}>{z.label}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
+        </fieldset>
+
+        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false} />
+        <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
+        <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
+        {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}
+      </div>
+    {/if}
+  </main>
+
+  <ChecksPanel {groups} />
+{/if}
+
+<style>
+  .roof-items tr.active td { background: #eef4fb; }
+  .sub { font-size: 14px; margin: 14px 0 6px; }
+  .reactions { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+</style>

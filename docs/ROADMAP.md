@@ -41,10 +41,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 
 ## Etapa 3 – șarpantă parametrică
 
-- [ ] Șarpantă pe scaun: căpriori, pane, popi, contrafișe, cosoroabe, clești
-- [ ] Transmiterea încărcărilor în lanț: căprior → pană → pop → talpă
-- [ ] Alegerea elementelor de calculat, schema statică simplificată pentru fiecare
-- [ ] Desen schematic al secțiunii transversale
+- [x] Șarpantă pe scaune: căpriori (cu streașină), pană intermediară și/sau de coamă, popi, contrafișe
+- [x] Transmiterea încărcărilor în lanț pe acțiuni: căprior → pană → pop / contrafișă, apoi combinații CR 0 pentru fiecare element
+- [x] Desen schematic al secțiunii transversale, cu utilizarea pe elemente
+- [ ] Clești și sprijinirea reciprocă a căpriorilor la coamă (acum: capăt liber, acoperitor)
+- [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
+- [ ] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape
+- [ ] Alte tipuri: șarpantă cu căpriori și clești (fără pane), mansardă, acoperiș în patru ape
 
 ## Etapa 4 – pereți timberframe și ferme
 

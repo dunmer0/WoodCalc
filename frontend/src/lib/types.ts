@@ -126,6 +126,7 @@ export interface ComboAnalysis {
 export interface PartSls { part: number; checks: CheckResult[]; governing_x: number; curve: { x: number; w_fin: number }[] }
 export interface BeamAnalysis {
   parts: BeamPart[];
+  action_reactions: SupportReaction[][];
   support_x: number[];
   actions: Action[];
   self_weight: number;
@@ -195,6 +196,23 @@ export const EXPOSURES: { id: ExposureCondition; label: string }[] = [
   { id: "normal", label: "Normală (Ce = 1,0)" },
   { id: "reduced", label: "Redusă (Ce = 1,2)" },
 ];
+
+// ---- Etapa 3: șarpanta pe scaune ----
+
+export interface RoofGeometry {
+  span: number; slope_deg: number; overhang: number; rafter_spacing: number;
+  purlin_x: number | null; ridge_purlin: boolean; frame_spacing: number; frame_bays: number;
+  brace_offset: number | null; brace_angle_deg: number;
+  post_height_purlin: number | null; post_height_ridge: number | null;
+}
+export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign }
+export interface RoofSpec {
+  name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
+  rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null;
+}
+export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number }
+export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },
