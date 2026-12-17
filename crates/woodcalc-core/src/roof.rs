@@ -38,7 +38,7 @@ fn default_brace_angle() -> f64 {
 }
 
 /// Geometria șarpantei (toate distanțele orizontale, în m).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoofGeometry {
     /// Deschiderea între cosoroabe (axele pereților)
     pub span: f64,
@@ -73,6 +73,39 @@ pub struct RoofGeometry {
     /// Cum se înnădește căpriorul la pana intermediară
     #[serde(default)]
     pub rafter_joint: RafterJoint,
+    /// Popii în lungul penei, în poziții alese (x de la capătul penei); `None` = popi la distanțe
+    /// egale (`frame_spacing` × `frame_bays`), cu contrafișe spre interior
+    #[serde(default)]
+    pub posts: Option<Vec<PostSpec>>,
+    /// Lungimea penei [m]; implicit până la ultimul pop. Ce depășește primul / ultimul pop e consolă.
+    #[serde(default)]
+    pub purlin_length: Option<f64>,
+    /// Poziția primului căprior în lungul penei [m]
+    #[serde(default)]
+    pub rafter_offset: f64,
+}
+
+/// Un pop sub pană, cu contrafișele lui.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PostSpec {
+    /// Poziția în lungul penei [m]
+    pub x: f64,
+    #[serde(default)]
+    pub brace_left: bool,
+    #[serde(default)]
+    pub brace_right: bool,
+}
+
+/// Dispunerea în lung: pana, căpriorii, popii și vârfurile contrafișelor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoofLayout {
+    pub purlin_length: f64,
+    /// Pozițiile căpriorilor în lungul penei
+    pub rafters: Vec<f64>,
+    pub posts: Vec<PostSpec>,
+    /// Distanța pe orizontală de la pop la vârful contrafișei (0 dacă nu sunt contrafișe)
+    pub brace_offset: f64,
+    pub brace_angle_deg: f64,
 }
 
 /// Înnădirea căpriorului la pana intermediară.
@@ -151,6 +184,12 @@ pub struct AxialMember {
     pub n_per_action: Vec<f64>,
     pub report: ElementReport,
     pub max_utilization: f64,
+    /// Poziția în lungul penei: popul, respectiv vârful contrafișei [m]
+    #[serde(default)]
+    pub x: f64,
+    /// La contrafișe: indexul popului de care ține
+    #[serde(default)]
+    pub post: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,6 +217,7 @@ pub struct RoofAnalysis {
     /// e = min(b, 2h) folosit la fâșii; `None` dacă lipsesc dimensiunile clădirii
     #[serde(default)]
     pub wind_e: Option<WindStripWidths>,
+    pub layout: RoofLayout,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -494,29 +534,92 @@ fn rafter_hinges(
     }
 }
 
-/// Pozițiile reazemelor penei: popi și vârfurile contrafișelor (în lungul penei, de la primul pop).
-pub fn purlin_supports(g: &RoofGeometry) -> Result<(Vec<f64>, Vec<bool>), RoofError> {
-    let l = g.frame_spacing;
-    let n = g.frame_bays;
-    let mut pts: Vec<(f64, bool)> = (0..=n).map(|i| (i as f64 * l, true)).collect();
-    if let Some(b) = g.brace_offset {
-        if b <= 0.0 || b >= l / 2.0 {
-            return Err(geo_err(
-                "vârful contrafișei trebuie să fie între pop și jumătatea deschiderii penei",
-            ));
+/// Dispunerea în lung (popi, contrafișe, căpriori), cu verificarea geometriei.
+pub fn roof_layout(g: &RoofGeometry) -> Result<RoofLayout, RoofError> {
+    let posts: Vec<PostSpec> = match &g.posts {
+        Some(p) => {
+            let mut p = p.clone();
+            p.sort_by(|a, b| a.x.total_cmp(&b.x));
+            p
         }
-        for i in 0..=n {
-            let x = i as f64 * l;
-            if i > 0 {
-                pts.push((x - b, false));
-            }
-            if i < n {
-                pts.push((x + b, false));
+        None => {
+            let n = g.frame_bays;
+            (0..=n)
+                .map(|i| PostSpec {
+                    x: i as f64 * g.frame_spacing,
+                    brace_left: i > 0,
+                    brace_right: i < n,
+                })
+                .collect()
+        }
+    };
+    if posts.len() < 2 {
+        return Err(geo_err("pana are nevoie de cel puțin doi popi"));
+    }
+    if posts.windows(2).any(|w| w[1].x - w[0].x < 0.1) {
+        return Err(geo_err(
+            "popii trebuie să fie la cel puțin 10 cm unul de altul",
+        ));
+    }
+    let last = posts.last().map(|p| p.x).unwrap_or(0.0);
+    let length = g.purlin_length.unwrap_or(last);
+    if posts[0].x < -1e-9 || last > length + 1e-9 {
+        return Err(geo_err("popii trebuie să fie pe lungimea penei"));
+    }
+    if g.rafter_spacing <= 0.0 {
+        return Err(geo_err("interaxul căpriorilor trebuie să fie pozitiv"));
+    }
+    let mut rafters = Vec::new();
+    let mut x = g.rafter_offset.max(0.0);
+    while x <= length + 1e-9 {
+        rafters.push(x.min(length));
+        x += g.rafter_spacing;
+    }
+    Ok(RoofLayout {
+        purlin_length: length,
+        rafters,
+        posts,
+        brace_offset: g.brace_offset.unwrap_or(0.0),
+        brace_angle_deg: g.brace_angle_deg,
+    })
+}
+
+/// Un reazem al penei: pop sau vârf de contrafișă (cu popul de care ține).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PurlinSupport {
+    Post(usize),
+    Brace { post: usize },
+}
+
+/// Reazemele penei sortate după x.
+fn purlin_supports(layout: &RoofLayout) -> Result<Vec<(f64, PurlinSupport)>, RoofError> {
+    let mut pts: Vec<(f64, PurlinSupport)> = layout
+        .posts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.x, PurlinSupport::Post(i)))
+        .collect();
+    let b = layout.brace_offset;
+    if b > 0.0 {
+        for (i, p) in layout.posts.iter().enumerate() {
+            for (on, x) in [(p.brace_left, p.x - b), (p.brace_right, p.x + b)] {
+                if !on {
+                    continue;
+                }
+                if x < -1e-9 || x > layout.purlin_length + 1e-9 {
+                    return Err(geo_err("vârful unei contrafișe iese din lungimea penei"));
+                }
+                pts.push((x, PurlinSupport::Brace { post: i }));
             }
         }
     }
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(pts.into_iter().unzip())
+    if pts.windows(2).any(|w| w[1].0 - w[0].0 < 0.05) {
+        return Err(geo_err(
+            "două reazeme ale penei (pop / vârf de contrafișă) se suprapun; micșorează distanța contrafișei sau mută popii",
+        ));
+    }
+    Ok(pts)
 }
 
 fn first_permanent(actions: &[Action]) -> Option<usize> {
@@ -560,6 +663,8 @@ fn axial_member(
         n_per_action,
         report,
         max_utilization,
+        x: 0.0,
+        post: None,
     }
 }
 
@@ -644,15 +749,25 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     };
 
     // ---------------- Penele ----------------
-    let (sx, is_post) = purlin_supports(g)?;
+    if g.brace_offset.is_some_and(|b| b <= 0.0) {
+        return Err(geo_err(
+            "vârful contrafișei trebuie să fie la o distanță pozitivă de pop",
+        ));
+    }
+    let layout = roof_layout(g)?;
+    let sup = purlin_supports(&layout)?;
+    let sx: Vec<f64> = sup.iter().map(|s| s.0).collect();
     let spans: Vec<_> = sx.windows(2).map(|w| m(w[1] - w[0])).collect();
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, sx.len() - 1));
+    let x0 = sx[0];
+    let x_end = sx[sx.len() - 1];
     let purlin_model = BeamModel {
         spans,
         supports,
-        cantilever_left: None,
-        cantilever_right: None,
+        cantilever_left: (x0 > 1e-9).then(|| m(x0)),
+        cantilever_right: (layout.purlin_length - x_end > 1e-9)
+            .then(|| m(layout.purlin_length - x_end)),
         slope_deg: 0.0,
         hinges: vec![],
     };
@@ -673,18 +788,21 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
 
     let mut purlins = Vec::new();
     for (name, idx, count, x, post_h) in purlin_defs {
-        // încărcarea liniară pe pană, pentru fiecare acțiune: R_căprior · nr. căpriori / interax
+        // fiecare căprior descarcă în pană, pe fiecare acțiune: R_căprior · nr. căpriori (1 sau 2 ape)
         let r = support_of(idx);
         let loads: Vec<ElementLoad> = r
             .iter()
             .enumerate()
             .filter(|(_, v)| v.abs() > 1e-12)
-            .map(|(a, v)| ElementLoad {
-                action: a,
-                load: LoadSpec::Line {
-                    value: v * count / g.rafter_spacing,
-                    direction: LoadDirection::GravityLength,
-                },
+            .flat_map(|(a, v)| {
+                layout.rafters.iter().map(move |&xr| ElementLoad {
+                    action: a,
+                    load: LoadSpec::Point {
+                        value: v * count,
+                        x: xr,
+                        direction: LoadDirection::GravityLength,
+                    },
+                })
             })
             .collect();
         let el = BeamElement {
@@ -718,51 +836,65 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let mut braces = Vec::new();
         let post_sw = in_kn_per_m(self_weight_of(&inp.members.post)) * height;
         let perm = first_permanent(pa);
-        for (k, &post) in is_post.iter().enumerate() {
-            if !post {
-                continue;
-            }
-            let mut n: Vec<f64> = analysis
+        let react = |k: usize| -> Vec<f64> {
+            analysis
                 .action_reactions
                 .iter()
-                .map(|rr| -in_kn(rr[k].fz))
-                .collect();
-            // contrafișele vecine descarcă vertical în pop
-            for nb in [k.wrapping_sub(1), k + 1] {
-                if nb < is_post.len() && !is_post[nb] {
-                    for (a, rr) in analysis.action_reactions.iter().enumerate() {
-                        n[a] -= in_kn(rr[nb].fz);
+                .map(|rr| in_kn(rr[k].fz))
+                .collect()
+        };
+        for (pi, post) in layout.posts.iter().enumerate() {
+            // reacțiunea penei pe pop + componentele verticale ale contrafișelor lui
+            let mut n = vec![0.0; pa.len()];
+            for (k, s) in sup.iter().enumerate() {
+                let mine = match s.1 {
+                    PurlinSupport::Post(i) => i == pi,
+                    PurlinSupport::Brace { post } => post == pi,
+                };
+                if mine {
+                    for (a, r) in react(k).into_iter().enumerate() {
+                        n[a] -= r;
                     }
                 }
             }
             if let Some(p) = perm {
                 n[p] -= post_sw;
             }
-            posts.push(axial_member(
-                format!("Pop {} ({})", posts.len() + 1, name.to_lowercase()),
+            let mut am = axial_member(
+                format!("Pop {} ({})", pi + 1, name.to_lowercase()),
                 &inp.members.post,
                 height,
                 pa,
                 n,
-            ));
+            );
+            am.x = post.x;
+            posts.push(am);
         }
         if let Some(bl) = brace_len {
-            for (k, &post) in is_post.iter().enumerate() {
-                if post {
-                    continue;
+            for (k, s) in sup.iter().enumerate() {
+                if let PurlinSupport::Brace { post } = s.1 {
+                    let n: Vec<f64> = react(k).into_iter().map(|r| -r / beta.sin()).collect();
+                    let side = if s.0 < layout.posts[post].x {
+                        "stânga"
+                    } else {
+                        "dreapta"
+                    };
+                    let mut am = axial_member(
+                        format!(
+                            "Contrafișă pop {} {} ({})",
+                            post + 1,
+                            side,
+                            name.to_lowercase()
+                        ),
+                        &inp.members.brace,
+                        bl,
+                        pa,
+                        n,
+                    );
+                    am.x = s.0;
+                    am.post = Some(post);
+                    braces.push(am);
                 }
-                let n: Vec<f64> = analysis
-                    .action_reactions
-                    .iter()
-                    .map(|rr| -in_kn(rr[k].fz) / beta.sin())
-                    .collect();
-                braces.push(axial_member(
-                    format!("Contrafișă {} ({})", braces.len() + 1, name.to_lowercase()),
-                    &inp.members.brace,
-                    bl,
-                    pa,
-                    n,
-                ));
             }
         }
         purlins.push(PurlinResult {
@@ -790,6 +922,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         ok: max_utilization <= 1.0 + 1e-9,
         rafter_wind,
         wind_e,
+        layout,
     })
 }
 
@@ -846,6 +979,9 @@ mod tests {
             post_height_purlin: None,
             post_height_ridge: Some(3.0),
             rafter_joint: RafterJoint::Continuous,
+            posts: None,
+            purlin_length: None,
+            rafter_offset: 0.0,
         }
     }
 
@@ -861,16 +997,72 @@ mod tests {
         assert!((in_kn(r.rafter.action_reactions[0][1].fz) - r_ridge).abs() < 1e-9);
         let p = &r.purlins[0];
         assert_eq!(p.name, "Pană de coamă");
-        // pe pană: 2 căpriori / 1 m → q = 2·R; pana simplu rezemată pe 4 m → R_pop = q·2 + gp·2
+        // pe pană: căpriori la x = 0, 1, 2, 3, 4 m, fiecare P = 2·R (două ape);
+        // pana simplu rezemată pe 4 m → R_pop = P·(1 + 0,75 + 0,5 + 0,25) + gp·2
         let sw_p = in_kn_per_m(self_weight_of(&inp.members.purlin));
-        let q = 2.0 * r_ridge;
-        let r_pop = (q + sw_p) * 4.0 / 2.0;
+        let pr = 2.0 * r_ridge;
+        assert_eq!(r.layout.rafters, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+        let r_pop = pr * 2.5 + sw_p * 4.0 / 2.0;
         assert!((in_kn(p.analysis.action_reactions[0][0].fz) - r_pop).abs() < 1e-9);
         // popul: compresiune = R_pop + greutatea proprie a popului (3 m)
         let sw_post = in_kn_per_m(self_weight_of(&inp.members.post)) * 3.0;
         assert_eq!(p.posts.len(), 2);
         assert!((p.posts[0].n_per_action[0] + r_pop + sw_post).abs() < 1e-9);
         assert!(r.ok);
+    }
+
+    #[test]
+    fn custom_posts_with_braces_and_cantilever() {
+        // pană de 10 m, popi la 1, 5 și 9 m; contrafișe doar la popul din mijloc, pe ambele părți
+        let mut g = geom();
+        g.brace_offset = Some(1.0);
+        g.purlin_length = Some(10.0);
+        g.rafter_spacing = 0.8;
+        g.rafter_offset = 0.2;
+        g.posts = Some(vec![
+            PostSpec {
+                x: 9.0,
+                brace_left: false,
+                brace_right: false,
+            },
+            PostSpec {
+                x: 1.0,
+                brace_left: false,
+                brace_right: false,
+            },
+            PostSpec {
+                x: 5.0,
+                brace_left: true,
+                brace_right: true,
+            },
+        ]);
+        let r = analyze_purlin_roof(&input(g.clone())).unwrap();
+        let p = &r.purlins[0];
+        assert_eq!(
+            r.layout.posts.iter().map(|p| p.x).collect::<Vec<_>>(),
+            vec![1.0, 5.0, 9.0]
+        );
+        assert_eq!(r.layout.rafters.len(), 13); // 0,2 … 9,8
+        assert_eq!(p.posts.len(), 3);
+        assert_eq!(p.braces.len(), 2);
+        assert_eq!((p.braces[0].x, p.braces[1].x), (4.0, 6.0));
+        // console de 1 m la ambele capete
+        assert_eq!(p.analysis.parts.len(), 6);
+        // echilibru: Σ popi = Σ încărcări pe pană + greutatea popilor
+        let total: f64 = p.analysis.action_reactions[0]
+            .iter()
+            .map(|x| in_kn(x.fz))
+            .sum();
+        let sw_post = in_kn_per_m(self_weight_of(&input(geom()).members.post)) * 3.0;
+        let posts: f64 = p.posts.iter().map(|a| -a.n_per_action[0]).sum();
+        assert!((posts - total - 3.0 * sw_post).abs() < 1e-9);
+        // contrafișa intră în popul din mijloc: el e cel mai încărcat
+        assert!(p.posts[1].n_per_action[0] < p.posts[0].n_per_action[0]);
+
+        // vârf de contrafișă în afara penei → eroare
+        g.posts.as_mut().unwrap()[1].brace_left = true; // popul de la x = 1 m
+        g.brace_offset = Some(1.5);
+        assert!(analyze_purlin_roof(&input(g)).is_err());
     }
 
     #[test]
@@ -971,12 +1163,12 @@ mod tests {
     fn rafter_splice_needs_both_purlins() {
         let mut g = geom();
         g.rafter_joint = RafterJoint::OverPurlin;
-        assert!(analyze_purlin_roof(&input(g)).is_err());
+        assert!(analyze_purlin_roof(&input(g.clone())).is_err());
         g.span = 16.0;
         g.purlin_x = Some(4.0);
         g.post_height_purlin = Some(3.0);
         g.rafter_joint = RafterJoint::Gerber { offset: 4.0 };
-        assert!(analyze_purlin_roof(&input(g)).is_err());
+        assert!(analyze_purlin_roof(&input(g.clone())).is_err());
         g.ridge_purlin = false;
         g.rafter_joint = RafterJoint::OverPurlin;
         assert!(analyze_purlin_roof(&input(g)).is_err());

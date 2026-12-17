@@ -6,6 +6,7 @@
   import MemberForm from "./MemberForm.svelte";
   import { store } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
+  import RoofElevation from "./RoofElevation.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
     type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone,
@@ -70,7 +71,27 @@
     });
     return out;
   });
-  const current = $derived(items.find((i) => i.key === sel) ?? items[0]);
+  // orice pop / contrafișă poate fi selectat din vederea în lung
+  const current = $derived.by<Item | undefined>(() => {
+    const hit = items.find((i) => i.key === sel);
+    if (hit || !analysis) return hit ?? items[0];
+    const [kind, pi, k] = sel.split(":");
+    const p = analysis.purlins[Number(pi)];
+    const a = kind === "post" ? p?.posts[Number(k)] : kind === "brace" ? p?.braces[Number(k)] : undefined;
+    return a ? { key: sel, label: a.name, util: a.max_utilization, kind: "axial", axial: a } : items[0];
+  });
+  // elementele care nu trec, din toată șarpanta
+  const failing = $derived.by<{ key: string; name: string; util: number }[]>(() => {
+    if (!analysis) return [];
+    const out: { key: string; name: string; util: number }[] = [];
+    if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: "Căprior", util: analysis.rafter.max_utilization });
+    analysis.purlins.forEach((p, i) => {
+      if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
+      p.posts.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: a.max_utilization }));
+      p.braces.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `brace:${i}:${k}`, name: a.name, util: a.max_utilization }));
+    });
+    return out;
+  });
 
   const beamCombo = $derived(current?.beam && current.beam.governing !== null ? current.beam.combos[current.beam.governing] : null);
   const total = $derived(current?.beam ? current.beam.parts.reduce((a, p) => a + p.projected, 0) : 0);
@@ -93,9 +114,30 @@
   });
 
   function select(key: string) {
-    sel = items.some((i) => i.key === key) ? key : (items.find((i) => i.key.startsWith(key.split(":").slice(0, 2).join(":")))?.key ?? "rafter");
+    if (items.some((i) => i.key === key) || key.split(":").length === 3) sel = key;
+    else sel = items.find((i) => i.key.startsWith(key.split(":").slice(0, 2).join(":")))?.key ?? "rafter";
   }
   const g = $derived(rs?.roof.geometry);
+  // popii în poziții alese
+  const customPosts = $derived(!!g?.posts);
+  function setPostMode(custom: boolean) {
+    if (custom) {
+      const n = g.frame_bays;
+      g.posts = Array.from({ length: n + 1 }, (_, i) => ({ x: Math.round(i * g.frame_spacing * 100) / 100, brace_left: g.brace_offset !== null && i > 0, brace_right: g.brace_offset !== null && i < n }));
+      g.purlin_length = Math.round(n * g.frame_spacing * 100) / 100;
+      g.rafter_offset ??= 0;
+    } else {
+      g.posts = null;
+      g.purlin_length = null;
+    }
+  }
+  function addPost() {
+    const ps = g.posts!;
+    const last = ps.length ? Math.max(...ps.map((p) => p.x)) : 0;
+    const len = g.purlin_length ?? last;
+    ps.push({ x: Math.round(Math.min(len, last + g.frame_spacing) * 100) / 100, brace_left: false, brace_right: false });
+    if (g.purlin_length !== null && g.purlin_length !== undefined && ps[ps.length - 1].x > g.purlin_length) g.purlin_length = ps[ps.length - 1].x;
+  }
   function togglePurlin(on: boolean) {
     g.purlin_x = on ? Math.round(g.span * 0.27 * 10) / 10 : null;
   }
@@ -138,6 +180,19 @@
         <figcaption class="muted small">Secțiune transversală (contrafișele sunt în lungul penei, nu apar în secțiune). Click pe un element pentru detalii.</figcaption>
         <RoofDrawing g={g} {analysis} selected={sel} onselect={select} />
       </figure>
+      {#if analysis}
+        {#each analysis.purlins as p, i}
+          <figure class="panel">
+            <figcaption class="muted small">Vedere în lung · {p.name.toLowerCase()} (căpriori la {fmtNum(g.rafter_spacing)} m). Click pe pop sau contrafișă pentru verificări.</figcaption>
+            <RoofElevation layout={analysis.layout} purlin={p} index={i} height={p.posts[0]?.length ?? 2} selected={sel} onselect={select} />
+          </figure>
+        {/each}
+        {#if failing.length}
+          <p class="bad">Nu trec: {#each failing as f, i}{i ? ", " : ""}<button class="link" onclick={() => (sel = f.key)}>{f.name} ({pct(f.util)})</button>{/each}</p>
+        {:else}
+          <p class="ok small">Toate elementele șarpantei trec.</p>
+        {/if}
+      {/if}
       {#if !analysis}
         <p class="muted">Se calculează…</p>
       {:else}
@@ -229,8 +284,19 @@
           {#if !g.ridge_purlin}<p class="hint">Fără pană de coamă, capătul de sus al căpriorului se consideră liber (consolă) – acoperitor pentru moment; sprijinirea reciprocă la coamă și cleștii nu sunt încă modelați.</p>{/if}
           <h4>Scaune (popi) și contrafișe</h4>
           <div class="grid">
-            <label><span>Distanța între popi [m]</span><input type="number" step="0.1" min="0.5" bind:value={g.frame_spacing} /></label>
-            <label><span>Număr de deschideri ale penei</span><input type="number" step="1" min="1" max="20" bind:value={g.frame_bays} /></label>
+            <label><span>Popii</span>
+              <select value={customPosts ? "custom" : "equal"} onchange={(e) => setPostMode(e.currentTarget.value === "custom")}>
+                <option value="equal">la distanțe egale</option>
+                <option value="custom">în poziții alese</option>
+              </select>
+            </label>
+            {#if !customPosts}
+              <label><span>Distanța între popi [m]</span><input type="number" step="0.1" min="0.5" bind:value={g.frame_spacing} /></label>
+              <label><span>Număr de deschideri ale penei</span><input type="number" step="1" min="1" max="20" bind:value={g.frame_bays} /></label>
+            {:else}
+              <label><span>Lungimea penei [m]</span><input type="number" step="0.1" min="0.5" bind:value={g.purlin_length} /></label>
+              <label><span>Primul căprior, de la capătul penei [m]</span><input type="number" step="0.05" min="0" bind:value={g.rafter_offset} /></label>
+            {/if}
             <label class="inline"><input type="checkbox" checked={g.brace_offset !== null} onchange={(e) => toggleBraces(e.currentTarget.checked)} /> Contrafișe</label>
             {#if g.brace_offset !== null}
               <label><span>Vârful contrafișei, de la pop [m]</span><input type="number" step="0.1" min="0.2" bind:value={g.brace_offset} /></label>
@@ -239,6 +305,24 @@
             {#if g.purlin_x !== null}<label><span>Înălțime pop pană intermediară [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_purlin} /></label>{/if}
             {#if g.ridge_purlin}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
           </div>
+          {#if g.posts}
+            <table class="input posts-table">
+              <thead><tr><th>Pop</th><th>Poziția în lungul penei [m]</th><th>Contrafișă stânga</th><th>Contrafișă dreapta</th><th></th></tr></thead>
+              <tbody>
+                {#each g.posts as p, i}
+                  <tr>
+                    <td>{i + 1}</td>
+                    <td><input type="number" step="0.1" min="0" bind:value={p.x} /></td>
+                    <td><input type="checkbox" bind:checked={p.brace_left} disabled={g.brace_offset === null} /></td>
+                    <td><input type="checkbox" bind:checked={p.brace_right} disabled={g.brace_offset === null} /></td>
+                    <td><button class="link" onclick={() => g.posts!.splice(i, 1)} disabled={g.posts.length <= 2}>șterge</button></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <button class="ghost" onclick={addPost}>+ Pop</button>
+            <p class="hint">Popii și contrafișele sunt aceiași pentru pana intermediară și pentru cea de coamă (un scaun = un cadru transversal). Fiecare căprior descarcă în pană ca forță concentrată, deci contează unde cad căpriorii față de popi. Ce depășește primul și ultimul pop lucrează în consolă.</p>
+          {/if}
         </fieldset>
 
         <fieldset>
