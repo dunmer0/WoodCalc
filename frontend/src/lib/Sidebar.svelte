@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newBeam, newJoint, newFloor, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
+  import { newBeam, newConnector, newFloor, newJoint, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -41,6 +41,11 @@
     store.selectedWall = null; store.selectedFloor = null;
     store.selectedRoof = null;
     store.selectedTruss = null;
+  }
+  function addConnector() {
+    p.joints.push(newConnector(`Conector C${p.joints.filter((j) => j.connector).length + 1}`));
+    store.selectedJoint = p.joints.length - 1;
+    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null; store.selectedFloor = null;
   }
   function removeJoint(i: number) {
     p.joints.splice(i, 1);
@@ -130,6 +135,7 @@
   {/each}
   <div class="side-actions">
     <button class="dashed" onclick={addJoint}>+ Îmbinare cu tije</button>
+    <button class="dashed" onclick={addConnector}>+ Colțar / papuc (ETA)</button>
   </div>
 
   <div class="side-title spaced">Pereți timberframe</div>

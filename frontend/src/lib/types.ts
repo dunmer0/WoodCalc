@@ -569,3 +569,74 @@ export interface FloorGroup { name: string; pieces: number; share: number; analy
 export interface FloorReaction { action: Action; left: number; right: number }
 export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
 export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; notes: string[]; max_utilization: number; ok: boolean }
+
+// ---- Conectori metalici gata făcuți (capacități ETA) ----
+export type ConnectorKind = "angle_bracket" | "joist_hanger" | "rafter_tie" | "plate" | "other";
+export interface ConnectorFlange { name: string; fastener: Fastener; count: number; member: JointMember }
+export interface DeclaredCapacity { direction: string; r_k: number | null; r_k_steel: number | null; shear_flanges: number[] }
+export interface ConnectorSpec {
+  kind: ConnectorKind; model: string; plate_t: number; count: number; flanges: ConnectorFlange[];
+  capacities: DeclaredCapacity[]; interaction: "linear" | "quadratic"; service_class: ServiceClass; eta: string;
+}
+export interface ConnectorCase { name: string; duration: LoadDuration; forces: number[] }
+export interface FlangeEstimate { name: string; count: number; f_v_rk: number; r_k: number; mode: string }
+export interface DirectionResult { direction: string; r_k: number; r_k_steel: number | null; declared: boolean }
+export interface ConnectorCaseResult { name: string; duration: LoadDuration; k_mod: number; checks: CheckResult[]; utilization: number }
+export interface ConnectorReport {
+  title: string; flanges: FlangeEstimate[]; directions: DirectionResult[]; cases: ConnectorCaseResult[];
+  governing: number | null; max_utilization: number; notes: string[];
+}
+export const CONNECTOR_KINDS: { id: ConnectorKind; label: string }[] = [
+  { id: "angle_bracket", label: "Colțar" },
+  { id: "joist_hanger", label: "Papuc de grindă" },
+  { id: "rafter_tie", label: "Ancoră de căprior (bandă în Z)" },
+  { id: "plate", label: "Placă perforată" },
+  { id: "other", label: "Alt conector" },
+];
+
+/** Produs din bibliotecă: geometria și cuiele. Capacitățile R_k se copiază din ETA-ul producătorului. */
+export interface ConnectorProduct {
+  kind: ConnectorKind; model: string; plate_t: number;
+  /** Dimensiuni [mm], pentru schiță: colțar a × b × lățime; papuc lățime × înălțime × aripă; bandă lățime × lungime */
+  dims: number[];
+  flanges: { name: string; count: number }[];
+  directions: { direction: string; shear_flanges: number[] }[];
+}
+const bracketDirs = [
+  { direction: "F1 ridicare", shear_flanges: [] },
+  { direction: "F2 lateral (în lungul grinzii)", shear_flanges: [0, 1] },
+  { direction: "F3 lateral (⊥ pe aripă)", shear_flanges: [] },
+];
+const hangerDirs = [
+  { direction: "F1 apăsare", shear_flanges: [0, 1] },
+  { direction: "F2 ridicare", shear_flanges: [] },
+  { direction: "F3 lateral", shear_flanges: [] },
+];
+const bracket = (model: string, a: number, b: number, w: number, t: number, n1: number, n2: number): ConnectorProduct => ({
+  kind: "angle_bracket", model, plate_t: t, dims: [a, b, w],
+  flanges: [{ name: "aripa verticală", count: n1 }, { name: "aripa orizontală", count: n2 }], directions: bracketDirs,
+});
+const hanger = (model: string, w: number, h: number, f: number, t: number, nh: number, nj: number): ConnectorProduct => ({
+  kind: "joist_hanger", model, plate_t: t, dims: [w, h, f],
+  flanges: [{ name: "aripile pe grinda principală", count: nh }, { name: "pereții pe grinda secundară", count: nj }], directions: hangerDirs,
+});
+export const CONNECTOR_PRODUCTS: ConnectorProduct[] = [
+  bracket("Colțar 60×60×45×2,0", 60, 60, 45, 2, 4, 4),
+  bracket("Colțar 70×70×55×2,0", 70, 70, 55, 2, 5, 5),
+  bracket("Colțar cu nervură 90×90×65×2,5", 90, 90, 65, 2.5, 7, 7),
+  bracket("Colțar cu nervură 105×105×90×3,0", 105, 105, 90, 3, 10, 10),
+  hanger("Papuc 60×100×2,0", 60, 100, 40, 2, 8, 4),
+  hanger("Papuc 80×150×2,0", 80, 150, 40, 2, 12, 6),
+  hanger("Papuc 100×200×2,0", 100, 200, 40, 2, 16, 8),
+  hanger("Papuc 120×240×2,0", 120, 240, 40, 2, 20, 10),
+  ...[["LK1 / LK2 32×170×2", 170, 8, 6], ["LK3 / LK4 32×210×2", 210, 10, 6]].map(([m, l, nr, ns]) => ({
+    kind: "rafter_tie" as const, model: m as string, plate_t: 2, dims: [32, l as number],
+    flanges: [{ name: "latura pe căprior", count: nr as number }, { name: "latura pe cosoroabă / pană", count: ns as number }],
+    directions: [{ direction: "F1 ridicare", shear_flanges: [0, 1] }, { direction: "F2 lateral", shear_flanges: [] }],
+  })),
+  ...[[100, 40, 4], [120, 60, 9], [200, 80, 20], [240, 100, 30]].map(([l, w, n]) => ({
+    kind: "plate" as const, model: `Placă perforată ${l}×${w}×2`, plate_t: 2, dims: [w, l],
+    flanges: [{ name: "pe piesa 1", count: Math.ceil(n / 2) }, { name: "pe piesa 2", count: Math.ceil(n / 2) }],
+    directions: [{ direction: "F1 în lungul plăcii", shear_flanges: [0, 1] }],
+  })),
+];

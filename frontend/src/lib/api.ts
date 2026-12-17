@@ -37,3 +37,8 @@ import type { FloorAnalysis, WallAnalysis } from "./types";
 
 export const analyzeFloor = (input: Record<string, unknown>) => invoke<FloorAnalysis>("analyze_floor", { input });
 export const analyzeWall = (input: Record<string, unknown>) => invoke<WallAnalysis>("analyze_wall", { input });
+
+import type { ConnectorCase, ConnectorReport, ConnectorSpec } from "./types";
+
+export const analyzeConnector = (spec: ConnectorSpec, actions: Action[], forces: number[][], direct: ConnectorCase[]) =>
+  invoke<ConnectorReport>("analyze_connector", { input: { spec, actions, forces, direct } });

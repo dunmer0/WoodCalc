@@ -7,7 +7,8 @@ use wc_common::units::{in_kn, in_knm, in_m, in_mm};
 use wc_connections::joint::required_per_row;
 use wc_connections::spacing::min_spacing;
 use wc_connections::{
-    check_joint, Fastener, FastenerKind, JointCase, JointMember, JointReport, JointSpec, JointType,
+    check_connector, check_joint, ConnectorCase, ConnectorReport, ConnectorSpec, Fastener,
+    FastenerKind, JointCase, JointMember, JointReport, JointSpec, JointType,
 };
 use wc_ec5::MemberDesign;
 
@@ -76,6 +77,46 @@ pub fn analyze_joint(inp: &JointAnalysisInput) -> JointReport {
     };
     cases.extend(inp.direct.iter().cloned());
     check_joint(&inp.spec, &cases)
+}
+
+/// Conector metalic gata făcut (colțar, papuc): forțe caracteristice pe acțiuni, pe fiecare
+/// direcție din ETA (`forces[acțiune][direcție]`, kN), sau ipoteze date direct.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectorAnalysisInput {
+    pub spec: ConnectorSpec,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    #[serde(default)]
+    pub forces: Vec<Vec<f64>>,
+    #[serde(default)]
+    pub direct: Vec<ConnectorCase>,
+}
+
+pub fn analyze_connector(inp: &ConnectorAnalysisInput) -> ConnectorReport {
+    let n = inp.actions.len().min(inp.forces.len());
+    let dirs = inp.spec.capacities.len();
+    let mut cases: Vec<ConnectorCase> = if n > 0 {
+        combinations::uls(&inp.actions[..n])
+            .into_iter()
+            .map(|c| ConnectorCase {
+                forces: (0..dirs)
+                    .map(|d| {
+                        c.factors
+                            .iter()
+                            .zip(&inp.forces[..n])
+                            .map(|(f, fa)| f * fa.get(d).copied().unwrap_or(0.0))
+                            .sum()
+                    })
+                    .collect(),
+                name: c.name,
+                duration: c.duration,
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    cases.extend(inp.direct.iter().cloned());
+    check_connector(&inp.spec, &cases)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -879,6 +920,41 @@ mod tests {
             "{}",
             r.max_utilization
         );
+    }
+
+    #[test]
+    fn connector_from_actions() {
+        use wc_actions::ActionKind;
+        use wc_connections::connector::{DeclaredCapacity, Interaction};
+        let spec = ConnectorSpec {
+            kind: Default::default(),
+            model: "Papuc".into(),
+            plate_t: 2.0,
+            count: 1,
+            flanges: vec![],
+            capacities: vec![DeclaredCapacity {
+                direction: "F1 apăsare".into(),
+                r_k: Some(13.0),
+                r_k_steel: None,
+                shear_flanges: vec![],
+            }],
+            interaction: Interaction::Linear,
+            service_class: wc_common::ServiceClass::SC1,
+            eta: String::new(),
+        };
+        let r = analyze_connector(&ConnectorAnalysisInput {
+            spec,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("Q", ActionKind::ImposedResidential),
+            ],
+            forces: vec![vec![2.0], vec![3.0]],
+            direct: vec![],
+        });
+        // 1,35·2 + 1,5·3 = 7,2 kN, durată medie: kmod = 0,8 → Rd = 0,8·13/1,3 = 8
+        let g = &r.cases[r.governing.unwrap()];
+        assert!((g.checks[0].values[0].value - 7.2).abs() < 1e-9);
+        assert!((r.max_utilization - 0.9).abs() < 1e-9);
     }
 
     #[test]

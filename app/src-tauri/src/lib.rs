@@ -3,10 +3,10 @@
 use woodcalc_core::beam_analysis::{self, BeamAnalysis, BeamAnalysisInput};
 use woodcalc_core::catalog::{self, DeflectionCategoryEntry, MaterialEntry};
 use woodcalc_core::common::LoadDuration;
-use woodcalc_core::connections::JointReport;
+use woodcalc_core::connections::{ConnectorReport, JointReport};
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
 use woodcalc_core::floor::{self, FloorAnalysis, FloorInput};
-use woodcalc_core::joints::{self, JointAnalysisInput};
+use woodcalc_core::joints::{self, ConnectorAnalysisInput, JointAnalysisInput};
 use woodcalc_core::loads::{self, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind};
 use woodcalc_core::roof::{self, PurlinRoofInput, RoofAnalysis};
 use woodcalc_core::truss::{self, TrussAnalysis, TrussInput};
@@ -63,6 +63,11 @@ fn analyze_joint(input: JointAnalysisInput) -> JointReport {
 }
 
 #[tauri::command]
+fn analyze_connector(input: ConnectorAnalysisInput) -> ConnectorReport {
+    joints::analyze_connector(&input)
+}
+
+#[tauri::command]
 fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
     truss::analyze_truss(&input).map_err(|e| e.to_string())
 }
@@ -99,6 +104,7 @@ pub fn run() {
             analyze_roof,
             analyze_truss,
             analyze_joint,
+            analyze_connector,
             analyze_wall,
             analyze_floor
         ])

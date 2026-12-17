@@ -12,15 +12,18 @@
 //! - [`axial`]: smulgerea cuielor și a șuruburilor, buloane întinse (șaibă + tijă);
 //! - [`slip`]: modulul de lunecare Kser (Tabel 7.1);
 //! - [`panel`]: plăci OSB / placaj prinse de cadru (placarea pereților), fh,k 8.20 / 8.22, kmod;
+//! - [`connector`]: conectori gata făcuți (colțare, papuci) cu capacitățile din ETA, pe direcții;
 //! - [`joint`]: verificarea unei îmbinări (grup de tije cu N, V, M și forță axială).
 
 pub mod axial;
 pub mod capacity;
+pub mod connector;
 pub mod fastener;
 pub mod joint;
 pub mod panel;
 pub mod slip;
 pub mod spacing;
 
+pub use connector::{check_connector, ConnectorCase, ConnectorReport, ConnectorSpec};
 pub use fastener::{Fastener, FastenerKind};
 pub use joint::{check_joint, JointCase, JointMember, JointReport, JointSpec, JointType};

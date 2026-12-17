@@ -1,7 +1,7 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
-import { analyzeBeam, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
-import { wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
+import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
@@ -119,7 +119,7 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
     return s;
   }
   const actions = actionsOf(p);
-  const a = await analyzeBeam(b, actions, snap(p.snow), snap(p.wind));
+  const a = await analyzeBeam(b, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const bm = b.beam;
   const sup = bm.supports.map((x) => ({ pinned: "articulat", roller: "simplu rezemat", fixed: "încastrat" })[x]).join(" – ");
   s.data.push(
@@ -156,7 +156,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
   const s = empty(rs.id, "roof", "Șarpantă", roof.name);
   const actions = actionsOf(p);
-  const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind));
+  const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const g = roof.geometry;
   s.subtitle = `șarpantă pe scaune · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
   const jk = g.rafter_joint?.kind ?? "continuous";
@@ -221,7 +221,7 @@ async function trussSection(p: Project, ts: TrussState): Promise<Section> {
   const t = snap(ts.truss);
   const s = empty(ts.id, "truss", "Fermă", t.name);
   const actions = actionsOf(p);
-  const a = await analyzeTruss(t, actions, snap(p.snow), snap(p.wind));
+  const a = await analyzeTruss(t, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const tt = t.truss;
   const type = tt.kind === "roof" ? `fermă de acoperiș · ${ROOF_WEBS.find((w) => w.id === tt.web)?.label ?? tt.web}`
     : tt.kind === "parallel" ? `grindă cu zăbrele cu tălpi paralele · ${PARALLEL_WEBS.find((w) => w.id === tt.web)?.label ?? tt.web}`
@@ -284,7 +284,29 @@ export function jointSpecText(spec: JointSpec): [string, string][] {
   return out;
 }
 
+async function connectorSection(p: Project, js: JointState): Promise<Section> {
+  const c = js.connector!;
+  const s = empty(js.id, "joint", "Conector", js.name);
+  const actions = actionsOf(p);
+  const spec = snap(c.spec);
+  const r = await analyzeConnector(spec, actions, snap(c.forces).slice(0, actions.length), []);
+  s.subtitle = `${r.title}${spec.eta ? ` · ${spec.eta}` : ""}`;
+  s.data.push(
+    ["Laturi", spec.flanges.map((f) => `${f.name}: ${f.count} × Ø${f.fastener.d}×${f.fastener.length} în ${f.member.material}`).join(" · ")],
+    ["Tablă", `${spec.plate_t} mm · ${spec.count} ${spec.count === 1 ? "conector" : "conectori"}`],
+    ["Clasa de serviciu", spec.service_class.slice(2)],
+  );
+  s.tables.push({ title: "Capacități caracteristice (pe conector)", head: ["Direcția", "R_k [kN]", "R_{k,oțel} [kN]", "Sursa"], rows: r.directions.map((d) => [d.direction, f2(d.r_k), d.r_k_steel !== null ? f2(d.r_k_steel) : "—", d.declared ? "ETA" : d.r_k > 0 ? "estimare din cuie (EC5 8.9)" : "lipsește"]) });
+  s.tables.push({ title: "Forțe caracteristice pe acțiuni", head: ["Acțiune", ...spec.capacities.map((d) => `${d.direction} [kN]`)], rows: c.forces.slice(0, actions.length).map((f, i) => [actionName(actions, i), ...f.map((x) => f2(x))]) });
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) s.blocks.push({ title: js.name, util: r.max_utilization, lines: [], groups: [{ title: `SLU · ${g.name}`, checks: g.checks }], figs: [] });
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 async function jointSection(p: Project, js: JointState): Promise<Section> {
+  if (js.connector) return connectorSection(p, js);
   const s = empty(js.id, "joint", "Îmbinare", js.name);
   const spec = snap(js.spec);
   const actions = actionsOf(p);
@@ -464,7 +486,7 @@ export function usedMaterials(p: Project): string[] {
   for (const r of p.roofs) if (!ex.has(r.id)) Object.values(r.roof.members).forEach(add);
   for (const t of p.trusses) if (!ex.has(t.id)) Object.values(t.truss.members).forEach(add);
   for (const w of p.walls) if (!ex.has(w.id)) Object.values(w.wall.members).forEach(add);
-  for (const j of p.joints) if (!ex.has(j.id)) { out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material); }
+  for (const j of p.joints) if (!ex.has(j.id) && !j.connector) { out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material); }
   return [...out];
 }
 
