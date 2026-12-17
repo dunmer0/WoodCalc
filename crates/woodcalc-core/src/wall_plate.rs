@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
-use wc_common::units::{in_kn, in_knm, in_mm, kn, knm, m, mm};
+use wc_common::units::{in_kn, in_knm, kn, knm, m, mm};
 use wc_ec5::{check_member, Bearing, DesignForces, MemberDesign, Stability};
 use wc_statics::{solve, BeamLoad, BeamModel, LoadDirection, Stiffness, SupportKind};
 
@@ -116,13 +116,8 @@ pub fn check_wall_plate(
     let mut mem = member.clone();
     // cosoroaba e ținută pe toată lungimea de căpriori și de zid: fără flambaj / deversare
     mem.stability = Stability::default();
-    // EC5 6.1.5(4): reazem continuu, căpriori la distanță ≥ 2h → kc,90 = 1,25 (lemn masiv de rășinoase)
-    let h_plate = in_mm(member.section.h);
-    let k_c90 = if rafter_spacing * 1000.0 >= 2.0 * h_plate {
-        1.25
-    } else {
-        1.0
-    };
+    // EC5 6.1.5(4): reazem continuu, căpriori la distanță ≥ 2h
+    let k_c90 = crate::sill::k_c90_continuous(member, rafter_spacing * 1000.0);
     let mut press_d = 0.0f64;
     let mut uplift_d = 0.0f64;
     let mut horizontal_d = 0.0f64;

@@ -27,6 +27,7 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement,
     ElementLoad, ElementWind, LoadSpec, SlsOptions,
 };
+use crate::sill::{check_post_on_sill, SillResult};
 use crate::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
 
@@ -106,6 +107,9 @@ pub struct RoofGeometry {
     /// (căpriorul e blocat din planul șarpantei)
     #[serde(default = "default_batten_spacing")]
     pub batten_spacing: Option<f64>,
+    /// Popii reazemă pe tălpi de lemn (se verifică strivirea tălpii sub pop)
+    #[serde(default = "yes")]
+    pub post_sills: bool,
 }
 
 fn default_batten_spacing() -> Option<f64> {
@@ -240,6 +244,9 @@ pub struct RoofMembers {
     pub collar: MemberDesign,
     #[serde(default = "default_wall_plate")]
     pub wall_plate: MemberDesign,
+    /// Talpa de sub popi
+    #[serde(default = "default_wall_plate")]
+    pub sill: MemberDesign,
 }
 
 fn default_wall_plate() -> MemberDesign {
@@ -315,6 +322,9 @@ pub struct AxialMember {
     /// La contrafișe: indexul popului de care ține
     #[serde(default)]
     pub post: Option<usize>,
+    /// La popi: strivirea tălpii de sub pop
+    #[serde(default)]
+    pub sill: Option<SillResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -990,6 +1000,7 @@ fn axial_member(
         max_utilization,
         x: 0.0,
         post: None,
+        sill: None,
     }
 }
 
@@ -1344,6 +1355,16 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 n,
             );
             am.x = post.x;
+            if g.post_sills {
+                let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
+                am.sill = Some(check_post_on_sill(
+                    &inp.members.sill,
+                    inp.members.post.section,
+                    pa,
+                    &am.n_per_action,
+                    at_end,
+                ));
+            }
             posts.push(am);
         }
         if let Some(bl) = brace_len {
@@ -1419,6 +1440,11 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .flat_map(|p| {
             std::iter::once(p.analysis.max_utilization)
                 .chain(p.posts.iter().map(|a| a.max_utilization))
+                .chain(
+                    p.posts
+                        .iter()
+                        .filter_map(|a| a.sill.as_ref().map(|s| s.max_utilization)),
+                )
                 .chain(p.braces.iter().map(|a| a.max_utilization))
         })
         .chain(rafter_right.iter().map(|r| r.max_utilization))
@@ -1468,6 +1494,7 @@ mod tests {
                 brace: member(100.0, 100.0),
                 collar: member(80.0, 160.0),
                 wall_plate: member(150.0, 150.0),
+                sill: member(150.0, 150.0),
             },
             dead_load: 0.5,
             rafter_loads: vec![],
@@ -1504,6 +1531,7 @@ mod tests {
             anchor_spacing: 1.0,
             eave_snow: false,
             batten_spacing: None,
+            post_sills: true,
         }
     }
 
@@ -1530,6 +1558,10 @@ mod tests {
         let sw_post = in_kn_per_m(self_weight_of(&inp.members.post)) * 3.0;
         assert_eq!(p.posts.len(), 2);
         assert!((p.posts[0].n_per_action[0] + r_pop + sw_post).abs() < 1e-9);
+        // talpa de sub pop: forța de calcul = 1,35 · N_G (singura acțiune)
+        let sill = p.posts[0].sill.as_ref().unwrap();
+        assert!((sill.force_d - 1.35 * (r_pop + sw_post)).abs() < 1e-9);
+        assert!(sill.max_utilization > 0.0);
         assert!(r.ok);
     }
 

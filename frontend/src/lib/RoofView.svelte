@@ -56,6 +56,8 @@
 
   // Lista elementelor calculate
   type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult };
+  // utilizarea unui pop include strivirea tălpii de sub el
+  const axUtil = (a: AxialMember) => Math.max(a.max_utilization, a.sill?.max_utilization ?? 0);
   const items = $derived.by<Item[]>(() => {
     if (!analysis) return [];
     const out: Item[] = analysis.rafter_right
@@ -71,9 +73,9 @@
       // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
       for (const [kind, list, word] of [["post", p.posts, "Pop"], ["brace", p.braces, "Contrafișă"]] as const) {
         if (!list.length) continue;
-        const k = list.reduce((best, a, j) => (a.max_utilization > list[best].max_utilization ? j : best), 0);
+        const k = list.reduce((best, a, j) => (axUtil(a) > axUtil(list[best]) ? j : best), 0);
         const a = list[k];
-        out.push({ key: `${kind}:${i}:${k}`, label: `${word} – ${p.name.toLowerCase()} (cel mai solicitat din ${list.length})`, util: a.max_utilization, kind: "axial", axial: a });
+        out.push({ key: `${kind}:${i}:${k}`, label: `${word} – ${p.name.toLowerCase()} (cel mai solicitat din ${list.length}${kind === "post" && a.sill ? ", cu talpa" : ""})`, util: axUtil(a), kind: "axial", axial: a });
       }
     });
     return out;
@@ -85,7 +87,7 @@
     const [kind, pi, k] = sel.split(":");
     const p = analysis.purlins[Number(pi)];
     const a = kind === "post" ? p?.posts[Number(k)] : kind === "brace" ? p?.braces[Number(k)] : undefined;
-    return a ? { key: sel, label: a.name, util: a.max_utilization, kind: "axial", axial: a } : items[0];
+    return a ? { key: sel, label: a.name, util: axUtil(a), kind: "axial", axial: a } : items[0];
   });
   // elementele care nu trec, din toată șarpanta
   const failing = $derived.by<{ key: string; name: string; util: number }[]>(() => {
@@ -97,7 +99,7 @@
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
-      p.posts.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: a.max_utilization }));
+      p.posts.forEach((a, k) => axUtil(a) > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: axUtil(a) }));
       p.braces.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `brace:${i}:${k}`, name: a.name, util: a.max_utilization }));
     });
     return out;
@@ -115,7 +117,10 @@
       return [{ title: `${current.label} · SLU · ${plateRes.combination.name} · M orizontal = ${fmtNum(Math.abs(f.m_z))} kNm, M ridicare = ${fmtNum(Math.abs(f.m_y))} kNm`, checks: plateRes.report.checks }];
     }
     if (current.kind === "axial" && axialRes) {
-      return [{ title: `${current.label} · SLU · ${axialRes.combination.name} · N = ${fmtNum(axialRes.forces.n)} kN`, checks: axialRes.report.checks }];
+      const out = [{ title: `${current.label} · SLU · ${axialRes.combination.name} · N = ${fmtNum(axialRes.forces.n)} kN`, checks: axialRes.report.checks }];
+      const sl = current.axial?.sill;
+      if (sl) out.push({ title: `Talpa de sub pop · ${sl.combination} · F = ${fmtNum(sl.force_d)} kN`, checks: sl.report.checks });
+      return out;
     }
     if (current.beam && beamCombo) {
       const b = current.beam;
@@ -139,6 +144,8 @@
     if (rs && !rs.roof.members.wall_plate) rs.roof.members.wall_plate = { ...$state.snapshot(rs.roof.members.post), section: { b: 150, h: 150 } };
     if (rs && rs.roof.geometry.anchor_spacing === undefined) rs.roof.geometry.anchor_spacing = 1;
     if (rs && rs.roof.geometry.batten_spacing === undefined) rs.roof.geometry.batten_spacing = 0.35;
+    if (rs && rs.roof.geometry.post_sills === undefined) rs.roof.geometry.post_sills = true;
+    if (rs && !rs.roof.members.sill) rs.roof.members.sill = { ...$state.snapshot(rs.roof.members.post), section: { b: 150, h: 150 } };
   });
 
   // popii în poziții alese
@@ -414,6 +421,11 @@
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
+        <fieldset>
+          <legend>Tălpi sub popi</legend>
+          <label class="inline"><input type="checkbox" bind:checked={g.post_sills} /> Popii reazemă pe tălpi de lemn (se verifică strivirea tălpii sub pop, EC5 6.1.5)</label>
+        </fieldset>
+        {#if g.post_sills && rs.roof.members.sill}<MemberForm bind:member={rs.roof.members.sill} {materials} legend="Talpă sub popi (b = lățimea, h = înălțimea)" stability={false} bearing={false} />{/if}
         {#if rs.roof.members.wall_plate}<MemberForm bind:member={rs.roof.members.wall_plate} {materials} legend="Cosoroabă (b = lățimea pe zid, h = înălțimea)" stability={false} bearing={false} />{/if}
         {#if g.collar && !g.ridge_purlin && g.ridge_hinge && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clești (b = lățimea totală a scândurilor)" stability={false} bearing={false} />{/if}
         {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}

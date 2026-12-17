@@ -221,6 +221,8 @@ export interface RoofGeometry {
   eave_snow?: boolean;
   /** Distanța dintre șipci [m]; null = astereală continuă */
   batten_spacing?: number | null;
+  /** Popii reazemă pe tălpi de lemn */
+  post_sills?: boolean;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }
@@ -230,12 +232,13 @@ export type RafterJoint =
   | { kind: "over_purlin" }
   | { kind: "gerber"; offset: number }
   | { kind: "overlap" };
-export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign; collar?: MemberDesign; wall_plate?: MemberDesign }
+export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign; collar?: MemberDesign; wall_plate?: MemberDesign; sill?: MemberDesign }
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
 }
-export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null }
+export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
+export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
 export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
 export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[] }
