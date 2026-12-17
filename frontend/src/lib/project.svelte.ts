@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, SnowSite } from "./types";
+import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, SnowSite, WindSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -20,6 +20,8 @@ export interface Project {
   actions: Action[];
   /** Date de amplasament pentru zăpadă (CR 1-1-3/2012), introduse de utilizator */
   snow: SnowSite;
+  /** Date de amplasament pentru vânt (CR 1-1-4/2012); clasa de importanță e comună cu zăpada */
+  wind: WindSite;
   elements: ElementState[];
 }
 
@@ -49,10 +51,9 @@ export function newRafter(name = "Căprior C1"): ElementState {
       tributary_width: 0.9,
       self_weight: true,
       auto_snow: true,
+      auto_wind: { roof: "duopitch", zone: "H", area: null },
       loads: [
         { action: 0, load: { type: "area", value: 0.65, direction: "gravity_length" } },
-        { action: 2, load: { type: "area", value: 0.3, direction: "perpendicular" } },
-        { action: 3, load: { type: "area", value: -0.4, direction: "perpendicular" } },
       ],
       sls: { category: "rafters_and_purlins", provisional: false, precamber: 0 },
     },
@@ -66,12 +67,17 @@ export function newBeam(name: string): ElementState {
   e.beam.member.stability = { l_ef_y: null, l_ef_z: null, l_ef_ltb: null };
   e.beam.beam = { spans: [4.0], supports: ["pinned", "roller"], cantilever_left: null, cantilever_right: null, slope_deg: 0 };
   e.beam.auto_snow = false;
+  e.beam.auto_wind = null;
   e.beam.loads = [{ action: 0, load: { type: "area", value: 0.5, direction: "gravity_length" } }];
   e.beam.sls.category = "floor_timber_finish";
   return e;
 }
 
 export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });
+
+export const defaultWind = (importance: SnowSite["importance"] = "III"): WindSite => ({
+  q_b: 0.5, terrain: "III", z_e: 8, importance, internal_pressure: true,
+});
 
 export function defaultProject(): Project {
   return {
@@ -84,6 +90,7 @@ export function defaultProject(): Project {
       { name: "W−", kind: "wind", duration: null, exclusive_group: "vânt" },
     ],
     snow: defaultSnow(),
+    wind: defaultWind(),
     elements: [newRafter()],
   };
 }
@@ -91,7 +98,11 @@ export function defaultProject(): Project {
 /** Proiectele salvate înainte de zăpada CR 1-1-3 nu au `snow`. */
 function upgrade(p: Project): Project {
   p.snow ??= defaultSnow();
-  for (const el of p.elements) el.beam.auto_snow ??= false;
+  p.wind ??= defaultWind(p.snow.importance);
+  for (const el of p.elements) {
+    el.beam.auto_snow ??= false;
+    el.beam.auto_wind ??= null;
+  }
   return p;
 }
 

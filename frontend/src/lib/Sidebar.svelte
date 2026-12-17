@@ -69,4 +69,8 @@
     <span>Zăpadă</span>
     <span class="muted small">s<sub>k</sub> {fmtNum(p.snow.s_k)} · cls. {p.snow.importance} · {EXPOSURES.find((x) => x.id === p.snow.exposure)?.label.split(" ")[0]}</span>
   </div>
+  <div class="action-row">
+    <span>Vânt</span>
+    <span class="muted small">q<sub>b</sub> {fmtNum(p.wind.q_b)} · teren {p.wind.terrain} · z<sub>e</sub> {fmtNum(p.wind.z_e, 1)} m</span>
+  </div>
 </nav>

@@ -12,6 +12,7 @@ use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
 use wc_loads::snow::{mu1, SnowSite};
+use wc_loads::wind::{roof_wind, RoofWind, RoofZone, WindError, WindRoof, WindSite};
 use wc_statics::{
     solve, BeamError, BeamLoad, BeamModel, BeamPart, FrameResult, LoadDirection, PartKind,
     StaticsError, Stiffness,
@@ -90,9 +91,39 @@ pub struct BeamElement {
     /// de tip zăpadă. Se ignoră dacă elementul are deja o încărcare `Snow` dată manual.
     #[serde(default)]
     pub auto_snow: bool,
+    /// Vântul din datele proiectului (CR 1-1-4), pe zona aleasă. Se ignoră dacă elementul are
+    /// deja încărcări date manual pe o acțiune de tip vânt.
+    #[serde(default)]
+    pub auto_wind: Option<ElementWind>,
     #[serde(default)]
     pub loads: Vec<ElementLoad>,
     pub sls: SlsOptions,
+}
+
+/// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ElementWind {
+    pub roof: WindRoof,
+    pub zone: RoofZone,
+    /// Aria încărcată [m²]; implicit lungimea barei × lățimea aferentă
+    #[serde(default)]
+    pub area: Option<f64>,
+}
+
+/// Cum s-a obținut vântul pe element (pentru afișare).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindDetail {
+    pub roof: WindRoof,
+    pub zone: RoofZone,
+    pub alpha_deg: f64,
+    pub area: f64,
+    pub wind: RoofWind,
+    /// Încărcarea pe element [kN/m, perpendicular pe bară]: presiune (≥ 0) și suctiune (≤ 0)
+    pub q_pressure: f64,
+    pub q_suction: f64,
+    /// Indexurile acțiunilor (în `actions` din rezultat) pentru presiune și suctiune
+    pub action_pressure: usize,
+    pub action_suction: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +133,9 @@ pub struct BeamAnalysisInput {
     /// Datele de amplasament pentru zăpadă (necesare pentru încărcările `Snow`)
     #[serde(default)]
     pub snow: Option<SnowSite>,
+    /// Datele de amplasament pentru vânt (necesare pentru `auto_wind`)
+    #[serde(default)]
+    pub wind: Option<WindSite>,
 }
 
 /// Cum s-a obținut o încărcare din zăpadă (pentru afișare).
@@ -202,6 +236,7 @@ pub struct BeamAnalysis {
     pub governing: Option<usize>,
     pub sls: Vec<PartSls>,
     pub snow: Vec<SnowDetail>,
+    pub wind: Option<WindDetail>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -213,6 +248,8 @@ pub enum AnalysisError {
     BadAction { load: usize },
     MissingTributaryWidth,
     MissingSnowSite,
+    MissingWindSite,
+    Wind(WindError),
 }
 
 impl std::fmt::Display for AnalysisError {
@@ -233,6 +270,11 @@ impl std::fmt::Display for AnalysisError {
                 f,
                 "pentru zăpada după CR 1-1-3 trebuie completate datele de amplasament (sk, clasă, expunere)"
             ),
+            AnalysisError::MissingWindSite => write!(
+                f,
+                "pentru vântul după CR 1-1-4 trebuie completate datele de amplasament (qb, teren, ze)"
+            ),
+            AnalysisError::Wind(e) => write!(f, "{e}"),
         }
     }
 }
@@ -330,6 +372,61 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
                 alpha_deg: None,
                 factor: 1.0,
             },
+        });
+    }
+
+    let has_manual_wind = loads
+        .iter()
+        .any(|l| actions[l.action].kind == ActionKind::Wind);
+    let mut wind = None;
+    if let (Some(ew), false) = (el.auto_wind, has_manual_wind) {
+        let site = inp.wind.ok_or(AnalysisError::MissingWindSite)?;
+        let w = el
+            .tributary_width
+            .ok_or(AnalysisError::MissingTributaryWidth)?;
+        let length: f64 = el.beam.parts().iter().map(|p| in_m(p.length)).sum();
+        let area = ew.area.unwrap_or(length * in_m(w));
+        let alpha = el.beam.slope_deg;
+        let rw = roof_wind(&site, ew.roof, ew.zone, alpha, area).map_err(AnalysisError::Wind)?;
+        // Primele două acțiuni de tip vânt din proiect: presiune, apoi suctiune
+        let mut project_wind = inp.actions.iter().filter(|a| a.kind == ActionKind::Wind);
+        let group = inp
+            .actions
+            .iter()
+            .find(|a| a.kind == ActionKind::Wind)
+            .and_then(|a| a.exclusive_group.clone())
+            .unwrap_or_else(|| "vânt".into());
+        let mut take = |fallback: &str| {
+            let a = project_wind
+                .next()
+                .cloned()
+                .unwrap_or_else(|| Action::new(fallback, ActionKind::Wind).in_group(&group));
+            actions.push(a);
+            actions.len() - 1
+        };
+        let ap = take("W+");
+        let asu = take("W−");
+        let q_p = rw.w_pressure * in_m(w);
+        let q_s = rw.w_suction * in_m(w);
+        for (a, q) in [(ap, q_p), (asu, q_s)] {
+            loads.push(ElementLoad {
+                action: a,
+                load: LoadSpec::Line {
+                    value: q,
+                    direction: LoadDirection::Perpendicular,
+                },
+            });
+        }
+        wind = Some(WindDetail {
+            roof: ew.roof,
+            zone: ew.zone,
+            alpha_deg: alpha,
+            area,
+            wind: rw,
+            q_pressure: q_p,
+            q_suction: q_s,
+            action_pressure: ap,
+            action_suction: asu,
         });
     }
 
@@ -622,6 +719,7 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
         governing,
         sls,
         snow,
+        wind,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,
     })
@@ -651,6 +749,7 @@ mod tests {
             tributary_width: Some(m(0.9)),
             self_weight: false,
             auto_snow: false,
+            auto_wind: None,
             loads,
             sls: SlsOptions {
                 category: DeflectionCategory::RaftersAndPurlins,
@@ -680,6 +779,7 @@ mod tests {
                 Action::new("S", ActionKind::Snow),
             ],
             snow: None,
+            wind: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -725,6 +825,7 @@ mod tests {
                 Action::new("S", ActionKind::Snow),
             ],
             snow: None,
+            wind: None,
         };
         let r = analyze_beam(&inp).unwrap();
         // S nu încarcă elementul, deci rămâne doar 1,35·G
@@ -742,6 +843,7 @@ mod tests {
             element: e,
             actions: vec![],
             snow: None,
+            wind: None,
         })
         .unwrap();
         // 420 kg/m³ · 9,81 · 0,02 m² = 82,4 N/m
@@ -779,6 +881,7 @@ mod tests {
                 Action::new("S", ActionKind::Snow),
             ],
             snow: None,
+            wind: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -827,6 +930,7 @@ mod tests {
                 Action::new("S", ActionKind::Snow),
             ],
             snow: None,
+            wind: None,
         })
         .unwrap();
         assert_eq!(r.parts.len(), 3);
@@ -857,6 +961,7 @@ mod tests {
         let r = analyze_beam(&BeamAnalysisInput {
             element: e,
             actions: vec![Action::new("S", ActionKind::Snow)],
+            wind: None,
             snow: Some(SnowSite {
                 s_k: 2.0,
                 importance: wc_loads::ImportanceClass::III,
@@ -896,6 +1001,7 @@ mod tests {
             element: e,
             actions: vec![Action::new("S", ActionKind::Snow)],
             snow: None,
+            wind: None,
         });
         assert!(matches!(r, Err(AnalysisError::MissingSnowSite)));
     }
@@ -924,6 +1030,7 @@ mod tests {
                 Action::new("S", ActionKind::Snow),
             ],
             snow: Some(site()),
+            wind: None,
         })
         .unwrap();
         assert_eq!(r.actions.len(), 2);
@@ -950,10 +1057,70 @@ mod tests {
             element: e,
             actions: vec![Action::new("S", ActionKind::Snow)],
             snow: Some(site()),
+            wind: None,
         })
         .unwrap();
         assert_eq!(r.snow.len(), 1);
         assert!(!r.snow[0].auto);
         assert!((r.snow[0].mu - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn auto_wind_from_project() {
+        use wc_loads::{ImportanceClass, TerrainCategory};
+        // Căprior 35°, deschidere 4 m (pe proiecție), interax 0,9 m, zona H, două pante
+        let mut b = BeamModel::simple(m(4.0));
+        b.slope_deg = 35.0;
+        let mut e = element(b, vec![line(0, 1.0)]);
+        e.auto_wind = Some(ElementWind {
+            roof: WindRoof::Duopitch,
+            zone: RoofZone::H,
+            area: None,
+        });
+        let site = WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 8.0,
+            importance: ImportanceClass::III,
+            internal_pressure: true,
+        };
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![Action::new("G", ActionKind::Permanent)],
+            snow: None,
+            wind: Some(site),
+        })
+        .unwrap();
+        let w = r.wind.unwrap();
+        // aria = 4/cos35° · 0,9 = 4,39 m² (între cpe,1 și cpe,10; la zona H la 30°/45° sunt egale)
+        assert!((w.area - 4.0 / 35f64.to_radians().cos() * 0.9).abs() < 1e-9);
+        let qp = site.profile().qp;
+        let cpe_pos = 0.4 + 0.2 * 5.0 / 15.0;
+        assert!((w.q_pressure - qp * (cpe_pos + 0.3) * 0.9).abs() < 1e-9);
+        assert!(w.q_suction < 0.0);
+        assert_eq!(r.actions[w.action_pressure].name, "W+");
+        assert_eq!(r.actions[w.action_suction].name, "W−");
+        // W+ și W− sunt în același grup exclusiv: nicio combinație nu le are pe amândouă
+        assert!(r.combos.iter().all(|c| {
+            c.combination.factors[w.action_pressure] == 0.0
+                || c.combination.factors[w.action_suction] == 0.0
+        }));
+    }
+
+    #[test]
+    fn wind_needs_site() {
+        let mut e = element(BeamModel::simple(m(4.0)), vec![]);
+        e.auto_wind = Some(ElementWind {
+            roof: WindRoof::Duopitch,
+            zone: RoofZone::H,
+            area: None,
+        });
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![],
+            snow: None,
+            wind: None,
+        });
+        assert!(matches!(r, Err(AnalysisError::MissingWindSite)));
     }
 }

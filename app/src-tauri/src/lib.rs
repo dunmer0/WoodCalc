@@ -4,7 +4,7 @@ use woodcalc_core::beam_analysis::{self, BeamAnalysis, BeamAnalysisInput};
 use woodcalc_core::catalog::{self, DeflectionCategoryEntry, MaterialEntry};
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
-use woodcalc_core::loads::{self, RoofShape, SnowCaseLoad, SnowSite};
+use woodcalc_core::loads::{self, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
 #[tauri::command]
@@ -41,6 +41,11 @@ fn roof_snow(site: SnowSite, roof: RoofShape) -> Vec<SnowCaseLoad> {
     loads::roof_snow(&site, roof)
 }
 
+#[tauri::command]
+fn roof_wind_zones(site: WindSite, roof: WindRoof, alpha_deg: f64, area: f64) -> Vec<ZoneWind> {
+    loads::roof_wind_zones(&site, roof, alpha_deg, area)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -50,7 +55,8 @@ pub fn run() {
             check_member_forces,
             check_element_with_actions,
             analyze_beam,
-            roof_snow
+            roof_snow,
+            roof_wind_zones
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

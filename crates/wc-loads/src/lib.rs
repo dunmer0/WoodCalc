@@ -1,7 +1,12 @@
-//! Încărcări climatice. Deocamdată: zăpada pe acoperiș conform CR 1-1-3/2012.
+//! Încărcări climatice: zăpada (CR 1-1-3/2012) și vântul (CR 1-1-4/2012) pe acoperiș.
 
 pub mod snow;
+pub mod wind;
 
 pub use snow::{
     roof_snow, ExposureCondition, ImportanceClass, RoofShape, SnowCase, SnowCaseLoad, SnowSite,
+};
+pub use wind::{
+    roof_cpe, roof_wind, roof_wind_zones, wind_profile, ExternalPressure, RoofWind, RoofZone,
+    TerrainCategory, WindError, WindProfile, WindRoof, WindSite, ZoneWind,
 };

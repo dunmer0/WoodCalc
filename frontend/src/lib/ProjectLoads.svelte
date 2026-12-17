@@ -1,14 +1,29 @@
 <script lang="ts">
   // Încărcările definite o singură dată pe proiect (zăpadă CR 1-1-3; vântul urmează).
-  import { roofSnow } from "./api";
+  import { roofSnow, roofWindZones } from "./api";
   import { store } from "./project.svelte";
-  import { EXPOSURES, IMPORTANCE_CLASSES, fmtNum, type SnowCaseLoad } from "./types";
+  import { EXPOSURES, IMPORTANCE_CLASSES, TERRAINS, WIND_ROOFS, fmtNum, type ImportanceClass, type SnowCaseLoad, type WindRoof, type ZoneWind } from "./types";
 
   let dlg: HTMLDialogElement | undefined = $state();
   const p = $derived(store.project);
   let a1 = $state(35);
   let a2 = $state(35);
   let cases: SnowCaseLoad[] = $state([]);
+  let windRoof: WindRoof = $state("duopitch");
+  let windArea = $state(10);
+  let zones: ZoneWind[] = $state([]);
+
+  // Clasa de importanță e a construcției: aceeași pentru zăpadă și vânt
+  function setImportance(c: ImportanceClass) {
+    p.snow.importance = c;
+    p.wind.importance = c;
+  }
+
+  $effect(() => {
+    if (!store.loadsOpen) return;
+    const site = $state.snapshot(p.wind);
+    roofWindZones(site, windRoof, a1 || 0, windArea || 10).then((z) => (zones = z)).catch(() => (zones = []));
+  });
 
   $effect(() => {
     if (!dlg) return;
@@ -31,6 +46,17 @@
   </header>
 
   <fieldset>
+    <legend>Construcție</legend>
+    <div class="grid">
+      <label><span>Clasă de importanță-expunere</span>
+        <select value={p.snow.importance} onchange={(e) => setImportance(e.currentTarget.value as ImportanceClass)}>
+          {#each IMPORTANCE_CLASSES as c}<option value={c.id}>{c.label}</option>{/each}
+        </select>
+      </label>
+    </div>
+  </fieldset>
+
+  <fieldset>
     <legend>Zăpadă · CR 1-1-3/2012</legend>
     <p class="hint">
       Se definesc o singură dată și se aplică automat fiecărui element care are bifat „Zăpadă din proiect”,
@@ -38,14 +64,11 @@
     </p>
     <div class="grid">
       <label><span>s<sub>k</sub> pe sol [kN/m²]</span><input type="number" step="0.1" min="0" bind:value={p.snow.s_k} /></label>
-      <label><span>Clasă de importanță</span>
-        <select bind:value={p.snow.importance}>{#each IMPORTANCE_CLASSES as c}<option value={c.id}>{c.label}</option>{/each}</select>
-      </label>
       <label><span>Condiții de expunere</span>
         <select bind:value={p.snow.exposure}>{#each EXPOSURES as c}<option value={c.id}>{c.label}</option>{/each}</select>
       </label>
       <label><span>C<sub>t</sub></span><input type="number" step="0.05" min="0" bind:value={p.snow.c_t} /></label>
-      <label class="inline"><input type="checkbox" bind:checked={p.snow.snow_guards} /> Parazăpezi / atic (μ ≥ 0,8)</label>
+      <label class="inline"><input type="checkbox" bind:checked={p.snow.snow_guards} /> <span>Parazăpezi / atic (μ ≥ 0,8)</span></label>
     </div>
 
     <h3>Verificare rapidă: acoperiș în două ape</h3>
@@ -65,12 +88,45 @@
 
   <fieldset>
     <legend>Vânt · CR 1-1-4/2012</legend>
-    <p class="muted small">Urmează: q<sub>b</sub> introdus aici, coeficienții de presiune calculați automat.</p>
+    <p class="hint">
+      w = γ<sub>Iw</sub>·(c<sub>pe</sub> − c<sub>pi</sub>)·q<sub>p</sub>(z<sub>e</sub>), q<sub>p</sub> = c<sub>e</sub>(z)·q<sub>b</sub>.
+      Se aplică automat elementelor cu „Vânt din proiect”, pe zona aleasă la element, ca W+ (presiune) și W− (suctiune).
+    </p>
+    <div class="grid">
+      <label><span>q<sub>b</sub> [kN/m²]</span><input type="number" step="0.05" min="0" bind:value={p.wind.q_b} /></label>
+      <label><span>Categoria de teren</span>
+        <select bind:value={p.wind.terrain}>{#each TERRAINS as t}<option value={t.id}>{t.label}</option>{/each}</select>
+      </label>
+      <label><span>z<sub>e</sub> înălțimea construcției [m]</span><input type="number" step="0.5" min="1" bind:value={p.wind.z_e} /></label>
+      <label class="inline"><input type="checkbox" bind:checked={p.wind.internal_pressure} /> <span>Presiune interioară c<sub>pi</sub> = +0,2 / −0,3</span></label>
+    </div>
+    {#if zones.length}{@const pr = zones[0].wind.profile}
+      <p class="mono small">
+        c<sub>r</sub>² = {fmtNum(pr.cr2, 3)} · I<sub>v</sub> = {fmtNum(pr.iv, 3)} · c<sub>pq</sub> = {fmtNum(pr.cpq, 3)} · c<sub>e</sub> = {fmtNum(pr.ce, 3)}
+        · <strong>q<sub>p</sub> = {fmtNum(pr.qp, 3)} kN/m²</strong> · γ<sub>Iw</sub> = {fmtNum(zones[0].wind.gamma_iw)}
+      </p>
+    {/if}
+    <h3>Verificare rapidă pe zone (α = α<sub>1</sub> de mai sus)</h3>
+    <div class="grid">
+      <label><span>Acoperiș</span>
+        <select bind:value={windRoof}>{#each WIND_ROOFS as r}<option value={r.id}>{r.label}</option>{/each}</select>
+      </label>
+      <label><span>Aria încărcată [m²]</span><input type="number" step="1" min="0" bind:value={windArea} /></label>
+    </div>
+    <table class="input">
+      <thead><tr><th>Zona</th><th>c<sub>pe</sub> presiune</th><th>c<sub>pe</sub> suctiune</th><th>w presiune [kN/m²]</th><th>w suctiune [kN/m²]</th></tr></thead>
+      <tbody>
+        {#each zones as z}
+          <tr><td>{z.zone}</td><td class="mono">{fmtNum(z.wind.cpe.cpe_pos)}</td><td class="mono">{fmtNum(z.wind.cpe.cpe_neg)}</td><td class="mono">{fmtNum(z.wind.w_pressure, 3)}</td><td class="mono">{fmtNum(z.wind.w_suction, 3)}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="muted small">La o pantă: înfășurătoarea direcțiilor θ = 0° și 180° (Tabel 4.3a). La două pante: θ = 0° (Tabel 4.4a). Direcția θ = 90° urmează.</p>
   </fieldset>
 </dialog>
 
 <style>
-  .loads-dialog { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 18px 22px; width: min(760px, 92vw); }
+  .loads-dialog { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 18px 22px; width: min(760px, 92vw); max-height: 90vh; overflow: auto; }
   .loads-dialog::backdrop { background: rgb(0 0 0 / 0.25); }
   .loads-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .loads-dialog h2 { margin: 0; font-size: 18px; }

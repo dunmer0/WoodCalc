@@ -107,6 +107,8 @@ export interface BeamElement {
   self_weight: boolean;
   /** Zăpada din datele proiectului, α = panta elementului */
   auto_snow: boolean;
+  /** Vântul din datele proiectului, pe zona aleasă */
+  auto_wind: ElementWind | null;
   loads: ElementLoad[];
   sls: { category: DeflectionCategory; provisional: boolean; precamber: number };
 }
@@ -131,6 +133,7 @@ export interface BeamAnalysis {
   governing: number | null;
   sls: PartSls[];
   snow: SnowDetail[];
+  wind: WindDetail | null;
   max_utilization: number;
   ok: boolean;
 }
@@ -144,11 +147,48 @@ export interface SnowDetail { load: number; auto: boolean; alpha_deg: number; ga
 export type RoofShape = { type: "monopitch"; alpha_deg: number } | { type: "duopitch"; alpha1_deg: number; alpha2_deg: number };
 export interface SnowCaseLoad { case: string; label: string; mu_left: number; mu_right: number; s_left: number; s_right: number }
 
+// ---- Vânt CR 1-1-4/2012 ----
+
+export type TerrainCategory = "0" | "I" | "II" | "III" | "IV";
+export type WindRoof = "monopitch" | "duopitch";
+export type RoofZone = "F" | "G" | "H" | "I" | "J";
+export interface WindSite { q_b: number; terrain: TerrainCategory; z_e: number; importance: ImportanceClass; internal_pressure: boolean }
+export interface WindProfile { z: number; cr2: number; iv: number; cpq: number; ce: number; qp: number }
+export interface RoofWind {
+  gamma_iw: number; profile: WindProfile; cpe: { cpe_neg: number; cpe_pos: number };
+  cpi_pressure: number; cpi_suction: number; w_pressure: number; w_suction: number;
+}
+export interface ZoneWind { zone: RoofZone; wind: RoofWind }
+export interface ElementWind { roof: WindRoof; zone: RoofZone; area: number | null }
+export interface WindDetail {
+  roof: WindRoof; zone: RoofZone; alpha_deg: number; area: number; wind: RoofWind;
+  q_pressure: number; q_suction: number; action_pressure: number; action_suction: number;
+}
+
+export const TERRAINS: { id: TerrainCategory; label: string }[] = [
+  { id: "0", label: "0 – mare, zone de coastă" },
+  { id: "I", label: "I – lacuri, teren plat fără obstacole" },
+  { id: "II", label: "II – vegetație joasă, obstacole izolate" },
+  { id: "III", label: "III – sate, zone suburbane, păduri" },
+  { id: "IV", label: "IV – zone urbane dense" },
+];
+export const WIND_ROOFS: { id: WindRoof; label: string }[] = [
+  { id: "duopitch", label: "Două pante" },
+  { id: "monopitch", label: "O pantă" },
+];
+export const ROOF_ZONES: { id: RoofZone; label: string; duoOnly?: boolean }[] = [
+  { id: "F", label: "F – colț, la streașină" },
+  { id: "G", label: "G – margine, la streașină" },
+  { id: "H", label: "H – câmp curent (spre vânt)" },
+  { id: "I", label: "I – apa sub vânt", duoOnly: true },
+  { id: "J", label: "J – lângă coamă, sub vânt", duoOnly: true },
+];
+
 export const IMPORTANCE_CLASSES: { id: ImportanceClass; label: string }[] = [
-  { id: "I", label: "I (γIs = 1,15)" },
-  { id: "II", label: "II (γIs = 1,10)" },
-  { id: "III", label: "III (γIs = 1,00)" },
-  { id: "IV", label: "IV (γIs = 1,00)" },
+  { id: "I", label: "I (γIs = 1,15 · γIw = 1,15)" },
+  { id: "II", label: "II (γIs = 1,10 · γIw = 1,15)" },
+  { id: "III", label: "III (γIs = 1,00 · γIw = 1,00)" },
+  { id: "IV", label: "IV (γIs = 1,00 · γIw = 1,00)" },
 ];
 export const EXPOSURES: { id: ExposureCondition; label: string }[] = [
   { id: "complete", label: "Completă (Ce = 0,8)" },
