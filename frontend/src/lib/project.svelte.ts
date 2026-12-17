@@ -90,6 +90,7 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
       rafter_loads: [],
       auto_snow: true,
       wind_zone: "H",
+      wind_all_zones: true,
     },
   };
 }
