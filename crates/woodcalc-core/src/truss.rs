@@ -18,7 +18,7 @@ use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_with_slip, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_loads::snow::SnowSite;
-use wc_loads::wind::WindSite;
+use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
 use wc_statics::{
     solve, BeamModel, Frame, FrameResult, LoadCase, LoadDirection, Member, MemberLoad, Node,
     Support, SupportKind,
@@ -30,7 +30,7 @@ use crate::beam_analysis::{
     LoadSpec, SlsOptions, SnowDetail,
 };
 use crate::joints::{envelope_cases, size_truss_group, TrussJoints, TrussNodeGroup};
-use crate::roof::{pair_snow, pair_wind_cases, RafterWindCase, RoofError};
+use crate::roof::{RafterWindCase, RoofError};
 use crate::roof_pair::mirror_load;
 use wc_connections::JointCase;
 
@@ -49,6 +49,20 @@ pub struct TrussMembers {
     pub bottom_chord: MemberDesign,
     pub diagonal: MemberDesign,
     pub vertical: MemberDesign,
+    /// Clește / grindă de tavan (ferma de mansardă)
+    #[serde(default = "default_collar")]
+    pub collar: MemberDesign,
+}
+
+fn default_collar() -> MemberDesign {
+    MemberDesign {
+        material: wc_materials::StrengthClass::C24,
+        section: wc_materials::RectSection::mm(80.0, 160.0),
+        service_class: wc_common::ServiceClass::SC2,
+        k_sys: 1.0,
+        stability: Stability::default(),
+        bearing: None,
+    }
 }
 
 impl TrussMembers {
@@ -58,6 +72,7 @@ impl TrussMembers {
             Role::BottomChord => &self.bottom_chord,
             Role::Diagonal => &self.diagonal,
             Role::Vertical => &self.vertical,
+            Role::Collar => &self.collar,
         }
     }
 }
@@ -245,6 +260,60 @@ impl From<wc_statics::BeamError> for TrussAnalysisError {
     }
 }
 
+/// Prinderile la capetele barelor: [i, j], `true` = articulat.
+///
+/// Zăbrelele sunt articulate. O bară de talpă (sau clește) e prinsă rigid într-un nod dacă acolo
+/// continuă în linie dreaptă (sub ~5°) o bară din aceeași talpă: tălpile trec continuu peste
+/// noduri, iar la reazemul fermei de acoperiș și la coamă rezultă articulații. Fără tălpi
+/// continue, rămân rigide doar tălpile care susțin o consolă (streașina). Alegerea utilizatorului
+/// are prioritate.
+pub fn end_hinges(t: &TrussLayout, continuous: bool) -> Vec<[bool; 2]> {
+    let dir = |b: usize, from: usize| {
+        let bar = &t.bars[b];
+        let other = if bar.i == from { bar.j } else { bar.i };
+        let (a, c) = (t.nodes[from], t.nodes[other]);
+        let l = ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt();
+        [(c[0] - a[0]) / l, (c[1] - a[1]) / l]
+    };
+    let degree = |n: usize| t.bars.iter().filter(|b| b.i == n || b.j == n).count();
+    let far = |b: usize, n: usize| {
+        if t.bars[b].i == n {
+            t.bars[b].j
+        } else {
+            t.bars[b].i
+        }
+    };
+    let chord = |r: Role| matches!(r, Role::TopChord | Role::BottomChord | Role::Collar);
+    t.bars
+        .iter()
+        .enumerate()
+        .map(|(bi, b)| {
+            let auto = |node: usize| -> bool {
+                if !chord(b.role) {
+                    return true;
+                }
+                let d = dir(bi, node);
+                let partner = t.bars.iter().enumerate().find(|(oi, o)| {
+                    *oi != bi && o.role == b.role && (o.i == node || o.j == node) && {
+                        let e = dir(*oi, node);
+                        d[0] * e[0] + d[1] * e[1] < -0.996
+                    }
+                });
+                match partner {
+                    None => true,
+                    Some(_) if continuous => false,
+                    // noduri articulate: rămâne continuă doar talpa care ține o consolă
+                    Some((oi, _)) => !(degree(far(bi, node)) == 1 || degree(far(oi, node)) == 1),
+                }
+            };
+            [
+                b.hinge_i.unwrap_or_else(|| auto(b.i)),
+                b.hinge_j.unwrap_or_else(|| auto(b.j)),
+            ]
+        })
+        .collect()
+}
+
 /// Modelul static al fermei.
 fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: bool) -> Frame {
     let nodes = t
@@ -252,18 +321,14 @@ fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: bool) -> Fra
         .iter()
         .map(|p| Node::new(m(p[0]), m(p[1])))
         .collect();
-    let overhang = |b: usize| {
-        t.overhang > 0.0 && (t.top_left.first() == Some(&b) || t.top_right.first() == Some(&b))
-    };
-    let mut out: Vec<Member> = t
+    let hinges = end_hinges(t, continuous);
+    let out: Vec<Member> = t
         .bars
         .iter()
-        .enumerate()
-        .map(|(bi, b)| {
+        .zip(&hinges)
+        .map(|(b, h)| {
             let d = members.of(b.role);
             let p = d.material.props();
-            let web = matches!(b.role, Role::Diagonal | Role::Vertical);
-            let pinned = (web || !continuous) && !overhang(bi);
             Member {
                 i: b.i,
                 j: b.j,
@@ -272,32 +337,12 @@ fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: bool) -> Fra
                 area: d.section.area(),
                 inertia: d.section.i_y(),
                 shear_factor: 5.0 / 6.0,
-                hinge_i: pinned,
-                hinge_j: pinned,
+                hinge_i: h[0],
+                hinge_j: h[1],
                 hinges: vec![],
             }
         })
         .collect();
-    // talpa superioară trece continuu peste reazem în streașină
-    if t.overhang > 0.0 {
-        for chord in [&t.top_left, &t.top_right] {
-            if let Some(&b) = chord.get(1) {
-                out[b].hinge_i = false;
-            }
-        }
-    }
-    if continuous && t.is_roof() {
-        // coama și nodurile de la reazeme (talpa inferioară prinsă articulat de talpa superioară)
-        for chord in [&t.top_left, &t.top_right] {
-            if let Some(&b) = chord.last() {
-                out[b].hinge_j = true;
-            }
-        }
-        if let (Some(&f), Some(&l)) = (t.bottom.first(), t.bottom.last()) {
-            out[f].hinge_i = true;
-            out[l].hinge_j = true;
-        }
-    }
     Frame {
         nodes,
         members: out,
@@ -306,25 +351,6 @@ fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: bool) -> Fra
             Support::roller(t.supports[1]),
         ],
         segments: 6,
-    }
-}
-
-/// Talpa ca grindă pe reazeme în noduri (doar pentru transformarea încărcărilor pe bare).
-fn chord_beam(t: &TrussLayout, chord: &[usize], slope_deg: f64) -> BeamModel {
-    let proj = t.projections(chord);
-    let has_overhang = t.overhang > 0.0 && t.is_roof() && chord.first() != t.bottom.first();
-    let (cant, spans) = if has_overhang {
-        (Some(m(proj[0])), proj[1..].to_vec())
-    } else {
-        (None, proj)
-    };
-    BeamModel {
-        supports: vec![SupportKind::Pinned; spans.len() + 1],
-        spans: spans.into_iter().map(m).collect(),
-        cantilever_left: cant,
-        cantilever_right: None,
-        slope_deg,
-        hinges: vec![],
     }
 }
 
@@ -347,6 +373,289 @@ fn is_nonzero(l: &MemberLoad) -> bool {
     }
 }
 
+/// Abscisele capetelor barei (x_i, x_j).
+fn bar_x(t: &TrussLayout, b: usize) -> (f64, f64) {
+    (t.nodes[t.bars[b].i][0], t.nodes[t.bars[b].j][0])
+}
+
+/// O încărcare dată pe talpă (x de la reazemul din stânga) transformată pe bară
+/// (x pe orizontală de la nodul i al barei). `None` dacă nu cade pe bară.
+fn on_bar(l: &ElementLoad, (xi, xj): (f64, f64), x_ref: f64) -> Option<ElementLoad> {
+    let (lo, hi) = (xi.min(xj), xi.max(xj));
+    let local = |x: f64| (x - xi).abs();
+    let load = match l.load {
+        LoadSpec::LineRange {
+            value,
+            value_end,
+            x1,
+            x2,
+            direction,
+        } => {
+            let (g1, g2) = (x_ref + x1, x_ref + x2);
+            let v2 = value_end.unwrap_or(value);
+            let q = |x: f64| {
+                if (g2 - g1).abs() < 1e-12 {
+                    value
+                } else {
+                    value + (v2 - value) * (x - g1) / (g2 - g1)
+                }
+            };
+            let (a, b) = (g1.min(g2).max(lo), g1.max(g2).min(hi));
+            if b - a < 1e-9 {
+                return None;
+            }
+            LoadSpec::LineRange {
+                value: q(a),
+                value_end: Some(q(b)),
+                x1: local(a),
+                x2: local(b),
+                direction,
+            }
+        }
+        LoadSpec::Point {
+            value,
+            x,
+            direction,
+        } => {
+            let g = x_ref + x;
+            if g < lo - 1e-9 || g > hi + 1e-9 {
+                return None;
+            }
+            LoadSpec::Point {
+                value,
+                x: local(g),
+                direction,
+            }
+        }
+        other => other,
+    };
+    Some(ElementLoad {
+        action: l.action,
+        load,
+    })
+}
+
+/// Pune încărcările date pe o talpă pe barele ei (o forță concentrată doar pe prima bară).
+fn distribute(
+    loads: &[ElementLoad],
+    t: &TrussLayout,
+    bars: &[usize],
+    x_ref: f64,
+    per_bar: &mut [Vec<ElementLoad>],
+) {
+    for l in loads {
+        for &b in bars {
+            if let Some(x) = on_bar(l, bar_x(t, b), x_ref) {
+                per_bar[b].push(x);
+                if matches!(l.load, LoadSpec::Point { .. }) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Vântul pe un acoperiș în două ape, pe barele tălpii superioare: aceleași ipoteze ca la perechea
+/// de căpriori (vântul din stânga, θ = 0° și 90°, zonele pe fâșii de la streașină / coamă),
+/// cu panta fiecărei bare. Acțiunile de vânt din proiect se refolosesc (redenumite).
+fn truss_wind(
+    site: Option<WindSite>,
+    w: f64,
+    t: &TrussLayout,
+    top: &[(usize, bool)],
+    actions: &mut Vec<Action>,
+    per_bar: &mut [Vec<ElementLoad>],
+) -> Result<Vec<RafterWindCase>, TrussAnalysisError> {
+    use RoofZone::*;
+    let site = site.ok_or(AnalysisError::MissingWindSite)?;
+    let xs: Vec<f64> = top
+        .iter()
+        .flat_map(|&(b, _)| [bar_x(t, b).0, bar_x(t, b).1])
+        .collect();
+    let x_min = xs.iter().copied().fold(f64::MAX, f64::min);
+    let x_max = xs.iter().copied().fold(f64::MIN, f64::max);
+    let ridge = ridge_x(t);
+    let side_len = [ridge - x_min, x_max - ridge];
+    let area = |left: bool| {
+        top.iter()
+            .filter(|x| x.1 == left)
+            .map(|x| t.bar_length(x.0))
+            .sum::<f64>()
+            * w
+    };
+    let areas = [area(true), area(false)];
+    type Z = Vec<(RoofZone, f64, f64)>;
+    let e = site.e_lengths();
+    let zones = |l: f64, lee: bool| -> Vec<(String, String, u16, Z)> {
+        // (cod, descriere, θ, zonele pe apa respectivă, în distanța de la streașină)
+        match e {
+            Some((e0, e90)) => {
+                let s0 = (e0 / 10.0).min(l);
+                let f90 = (e90 / 4.0).min(l);
+                let lee_z: Z = vec![(I, 0.0, l - s0), (J, l - s0, l)];
+                vec![
+                    ("0°/F".into(), "θ = 0°, lângă fronton: stânga F + H, dreapta I + J".into(), 0, if lee { lee_z.clone() } else { vec![(F, 0.0, s0), (H, s0, l)] }),
+                    ("0°/G".into(), "θ = 0°, curent: stânga G + H, dreapta I + J".into(), 0, if lee { lee_z } else { vec![(G, 0.0, s0), (H, s0, l)] }),
+                    ("90°/FG".into(), "θ = 90°, lângă fronton: F + G pe ambele ape".into(), 90, vec![(F, 0.0, f90), (G, f90, l)]),
+                    ("90°/H".into(), "θ = 90°, între e/10 și e/2: H pe ambele ape".into(), 90, vec![(H, 0.0, l)]),
+                    ("90°/I".into(), "θ = 90°, mai departe de e/2: I pe ambele ape".into(), 90, vec![(I, 0.0, l)]),
+                ]
+            }
+            None => [F, G, H]
+                .into_iter()
+                .map(|z| {
+                    (
+                        format!("{z:?}"),
+                        format!("θ = 0°, stânga {z:?}, dreapta J, pe toată apa (fără dimensiunile clădirii)"),
+                        0,
+                        vec![(if lee { J } else { z }, 0.0, l)],
+                    )
+                })
+                .collect(),
+        }
+    };
+    let left_cases = zones(side_len[0], false);
+    let right_cases = zones(side_len[1], true);
+    let group = actions
+        .iter()
+        .find(|a| a.kind == ActionKind::Wind)
+        .and_then(|a| a.exclusive_group.clone())
+        .unwrap_or_else(|| "vânt".into());
+    let mut free: std::collections::VecDeque<usize> = actions
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == ActionKind::Wind)
+        .map(|(i, _)| i)
+        .collect();
+    let mut take = |name: String, actions: &mut Vec<Action>| -> usize {
+        match free.pop_front() {
+            Some(i) => {
+                actions[i].name = name;
+                actions[i].exclusive_group = Some(group.clone());
+                i
+            }
+            None => {
+                actions.push(Action::new(&name, ActionKind::Wind).in_group(&group));
+                actions.len() - 1
+            }
+        }
+    };
+    let (cpi_p, cpi_s) = site.cpi();
+    // pe fiecare bară și zonă: (bară, x1, x2 pe bară, presiunea pe zonă)
+    type Piece = (usize, f64, f64, RoofWind);
+    let pieces = |theta: u16, left: bool, z: &Z| -> Result<Vec<Piece>, TrussAnalysisError> {
+        let mut out = Vec::new();
+        for &(b, _) in top.iter().filter(|x| x.1 == left) {
+            let (xi, xj) = bar_x(t, b);
+            let alpha = t.bar_slope_deg(b);
+            for &(zone, d1, d2) in z {
+                // distanța de la streașină → x global
+                let (g1, g2) = if left {
+                    (x_min + d1, x_min + d2)
+                } else {
+                    (x_max - d2, x_max - d1)
+                };
+                let (a, c) = (g1.max(xi.min(xj)), g2.min(xi.max(xj)));
+                if c - a < 1e-9 {
+                    continue;
+                }
+                let area = areas[usize::from(!left)];
+                let rw = if theta == 90 {
+                    duopitch_wind_90(&site, zone, alpha, area)
+                } else {
+                    roof_wind(&site, WindRoof::Duopitch, zone, alpha, area)
+                }
+                .map_err(AnalysisError::Wind)?;
+                out.push((b, (a - xi).abs(), (c - xi).abs(), rw));
+            }
+        }
+        Ok(out)
+    };
+    let push = |per_bar: &mut [Vec<ElementLoad>], a: usize, p: &Piece, q: f64| {
+        if q != 0.0 {
+            per_bar[p.0].push(ElementLoad {
+                action: a,
+                load: LoadSpec::LineRange {
+                    value: q,
+                    value_end: None,
+                    x1: p.1,
+                    x2: p.2,
+                    direction: LoadDirection::Perpendicular,
+                },
+            });
+        }
+    };
+    let mut out = Vec::new();
+    for ((code, label, theta, zl), (_, _, _, zr)) in left_cases.into_iter().zip(right_cases) {
+        let pl = pieces(theta, true, &zl)?;
+        let pr = pieces(theta, false, &zr)?;
+        let all = || pl.iter().chain(&pr);
+        let qp = |r: &RoofWind| if theta == 90 { 0.0 } else { r.w_pressure * w };
+        let qs = |r: &RoofWind| r.w_suction * w;
+        let mut ap = None;
+        if all().any(|p| qp(&p.3) != 0.0) {
+            let a = take(format!("W+ {code}"), actions);
+            all().for_each(|p| push(per_bar, a, p, qp(&p.3)));
+            ap = Some(a);
+        }
+        let mut asu = None;
+        if all().any(|p| qs(&p.3) != 0.0) {
+            let a = take(format!("W− {code}"), actions);
+            all().for_each(|p| push(per_bar, a, p, qs(&p.3)));
+            asu = Some(a);
+        }
+        let mut mixed = Vec::new();
+        if theta == 0 {
+            let mut cpis = vec![cpi_p, cpi_s];
+            cpis.dedup();
+            for cpi in cpis {
+                let a = take(format!("W± {code} (cpi {cpi:+.1})"), actions);
+                for p in &pl {
+                    let r = &p.3;
+                    push(
+                        per_bar,
+                        a,
+                        p,
+                        r.gamma_iw * r.profile.qp * (r.cpe.cpe_pos - cpi) * w,
+                    );
+                }
+                for p in &pr {
+                    let r = &p.3;
+                    push(
+                        per_bar,
+                        a,
+                        p,
+                        r.gamma_iw * r.profile.qp * (r.cpe.cpe_neg - cpi) * w,
+                    );
+                }
+                mixed.push(a);
+            }
+        }
+        out.push(RafterWindCase {
+            code,
+            label,
+            theta,
+            strips: vec![],
+            action_pressure: ap,
+            action_suction: asu,
+            strips_right: vec![],
+            actions_mixed: mixed,
+        });
+    }
+    Ok(out)
+}
+
+/// Abscisa coamei: cel mai înalt nod al tălpii superioare.
+fn ridge_x(t: &TrussLayout) -> f64 {
+    t.bars
+        .iter()
+        .filter(|b| b.role == Role::TopChord)
+        .flat_map(|b| [b.i, b.j])
+        .max_by(|&p, &q| t.nodes[p][1].total_cmp(&t.nodes[q][1]))
+        .map(|n| t.nodes[n][0])
+        .unwrap_or((t.nodes[t.supports[0]][0] + t.nodes[t.supports[1]][0]) / 2.0)
+}
+
 pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisError> {
     let t = layout(&inp.truss).map_err(|e| TrussAnalysisError::Geometry(e.to_string()))?;
     if inp.spacing.is_nan() || inp.spacing <= 0.0 {
@@ -355,76 +664,150 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         ));
     }
     let roof = t.is_roof();
+    let nb = t.bars.len();
+    let x_ref = t.nodes[t.supports[0]][0];
+    let ridge = ridge_x(&t);
+    let has_span = |b: &usize| (bar_x(&t, *b).1 - bar_x(&t, *b).0).abs() > 1e-6;
+    let of_role = |r: Role| -> Vec<usize> {
+        (0..nb)
+            .filter(|&b| t.bars[b].role == r)
+            .filter(has_span)
+            .collect()
+    };
+    let top = of_role(Role::TopChord);
+    let bottom = of_role(Role::BottomChord);
+    let collar = of_role(Role::Collar);
+    // (bara, pe apa din stânga)
+    let top_sides: Vec<(usize, bool)> = top
+        .iter()
+        .map(|&b| {
+            let (a, c) = bar_x(&t, b);
+            (b, (a + c) / 2.0 < ridge)
+        })
+        .collect();
 
-    // ---------------- acțiunile și încărcările pe tălpi ----------------
+    // ---------------- acțiunile și încărcările pe bare ----------------
     let mut actions = inp.actions.clone();
     let g_idx = find_or_add(&mut actions, ActionKind::Permanent, "G");
-    let mut top_l = inp.top_loads.clone();
-    if inp.roof_dead_load != 0.0 {
-        top_l.push(ElementLoad {
-            action: g_idx,
-            load: LoadSpec::Area {
-                value: inp.roof_dead_load,
-                direction: LoadDirection::GravityLength,
-            },
-        });
-    }
-    let mut bottom = inp.bottom_loads.clone();
-    if inp.ceiling_dead_load != 0.0 {
-        bottom.push(ElementLoad {
-            action: g_idx,
-            load: LoadSpec::Area {
-                value: inp.ceiling_dead_load,
-                direction: LoadDirection::GravityLength,
-            },
-        });
-    }
-    for (i, l) in top_l.iter().chain(&bottom).enumerate() {
+    for (i, l) in inp.top_loads.iter().chain(&inp.bottom_loads).enumerate() {
         if l.action >= actions.len() {
             return Err(AnalysisError::BadAction { load: i }.into());
         }
     }
-    let manual_snow = top_l
+    let mut per_bar: Vec<Vec<ElementLoad>> = vec![Vec::new(); nb];
+    let area = |value: f64| ElementLoad {
+        action: g_idx,
+        load: LoadSpec::Area {
+            value,
+            direction: LoadDirection::GravityLength,
+        },
+    };
+    if inp.roof_dead_load != 0.0 {
+        for &b in &top {
+            per_bar[b].push(area(inp.roof_dead_load));
+        }
+    }
+    // tavanul: pe clește (mansardă) sau pe talpa inferioară
+    if inp.ceiling_dead_load != 0.0 {
+        for &b in if collar.is_empty() { &bottom } else { &collar } {
+            per_bar[b].push(area(inp.ceiling_dead_load));
+        }
+    }
+    distribute(&inp.top_loads, &t, &top, x_ref, &mut per_bar);
+    distribute(&inp.bottom_loads, &t, &bottom, x_ref, &mut per_bar);
+    let manual_snow = inp
+        .top_loads
         .iter()
         .any(|l| matches!(l.load, LoadSpec::Snow { .. }));
-    let manual_wind = top_l
+    let manual_wind = inp
+        .top_loads
         .iter()
         .any(|l| actions[l.action].kind == ActionKind::Wind);
-    let top_beam = chord_beam(&t, &t.top_left, t.slope_deg);
-    let mut top_r = top_l.clone();
     let mut wind_cases = Vec::new();
-    if roof {
-        if inp.auto_wind && !manual_wind {
-            let (cases, _) = pair_wind_cases(
-                inp.wind,
-                inp.spacing,
-                &top_beam,
-                &mut actions,
-                &mut top_l,
-                &mut top_r,
-            )?;
-            wind_cases = cases;
-        }
-        if inp.auto_snow && !manual_snow {
-            pair_snow(&mut actions, &mut top_l, &mut top_r);
-        }
-    } else if inp.auto_snow && !manual_snow {
+    if roof && inp.auto_wind && !manual_wind {
+        wind_cases = truss_wind(
+            inp.wind,
+            inp.spacing,
+            &t,
+            &top_sides,
+            &mut actions,
+            &mut per_bar,
+        )?;
+    }
+    if inp.auto_snow && !manual_snow {
+        // (i) μ1 pe toată talpa; la acoperișul în pantă și (ii): 0,5·μ1 pe apa din stânga
         let si = find_or_add(&mut actions, ActionKind::Snow, "S");
-        top_l.push(ElementLoad {
-            action: si,
-            load: LoadSpec::Snow {
-                alpha_deg: None,
-                factor: 1.0,
-            },
+        let sii = roof.then(|| {
+            let group = actions[si]
+                .exclusive_group
+                .clone()
+                .unwrap_or_else(|| "zăpadă".into());
+            actions[si].exclusive_group = Some(group);
+            let s2 = actions[si].clone();
+            actions.push(Action {
+                name: format!("{} (ii)", s2.name),
+                ..s2
+            });
+            actions.len() - 1
         });
+        for &(b, left) in &top_sides {
+            let snow = |action, factor| ElementLoad {
+                action,
+                load: LoadSpec::Snow {
+                    alpha_deg: Some(t.bar_slope_deg(b)),
+                    factor,
+                },
+            };
+            per_bar[b].push(snow(si, 1.0));
+            if let Some(sii) = sii {
+                per_bar[b].push(snow(sii, if left { 0.5 } else { 1.0 }));
+            }
+        }
+    }
+    // zăpada manuală fără unghi: panta barei
+    for (b, list) in per_bar.iter_mut().enumerate() {
+        for l in list.iter_mut() {
+            if let LoadSpec::Snow {
+                alpha_deg: ref mut a @ None,
+                ..
+            } = l.load
+            {
+                *a = Some(t.bar_slope_deg(b));
+            }
+        }
     }
 
-    let element = |name: &str, member: &MemberDesign, beam: BeamModel, loads: Vec<ElementLoad>| {
-        BeamAnalysisInput {
+    // fiecare bară încărcată: grindă pe două reazeme, orientată spre +x (oglindită dacă bara
+    // e desenată de la dreapta la stânga), apoi încărcările pe bara din fermă
+    let n_act = actions.len();
+    let mut lcs: Vec<LoadCase> = vec![LoadCase::default(); n_act];
+    let mut snow = Vec::new();
+    for (b, loads) in per_bar.into_iter().enumerate() {
+        if loads.is_empty() {
+            continue;
+        }
+        let bar = &t.bars[b];
+        let (pi, pj) = (t.nodes[bar.i], t.nodes[bar.j]);
+        let mirrored = pj[0] < pi[0];
+        let dz = if mirrored {
+            pi[1] - pj[1]
+        } else {
+            pj[1] - pi[1]
+        };
+        let proj = (pj[0] - pi[0]).abs();
+        let beam = BeamModel {
+            supports: vec![SupportKind::Pinned; 2],
+            spans: vec![m(proj)],
+            cantilever_left: None,
+            cantilever_right: None,
+            slope_deg: dz.atan2(proj).to_degrees(),
+            hinges: vec![],
+        };
+        let prep = prepare_beam(&BeamAnalysisInput {
             element: BeamElement {
-                name: format!("{} · {name}", inp.name),
-                member: member.clone(),
-                beam,
+                name: format!("{} · {}", inp.name, bar.name),
+                member: inp.members.of(bar.role).clone(),
+                beam: beam.clone(),
                 tributary_width: Some(m(inp.spacing)),
                 self_weight: false,
                 auto_snow: false,
@@ -439,43 +822,19 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
             actions: actions.clone(),
             snow: inp.snow,
             wind: inp.wind,
-        }
-    };
-    // (talpa, barele ei, oglindită)
-    let mut chords: Vec<(BeamModel, &[usize], bool, Vec<ElementLoad>)> =
-        vec![(top_beam.clone(), &t.top_left, false, top_l)];
-    if roof {
-        chords.push((top_beam.clone(), &t.top_right, true, top_r));
-    }
-    chords.push((chord_beam(&t, &t.bottom, 0.0), &t.bottom, false, bottom));
-
-    let n_act = actions.len();
-    let mut lcs: Vec<LoadCase> = vec![LoadCase::default(); n_act];
-    let mut snow = Vec::new();
-    for (ci, (beam, bars, mirrored, loads)) in chords.into_iter().enumerate() {
-        let role = if ci + 1 == if roof { 3 } else { 2 } {
-            Role::BottomChord
-        } else {
-            Role::TopChord
-        };
-        let prep = prepare_beam(&element(
-            role.label(),
-            inp.members.of(role),
-            beam.clone(),
-            loads,
-        ))?;
-        if ci == 0 {
+        })?;
+        if snow.is_empty() && bar.role == Role::TopChord {
             snow = prep.snow.clone();
         }
         for (la, a) in prep.actions.iter().enumerate() {
             let ga = actions
                 .iter()
                 .position(|x| x.name == a.name)
-                .expect("acțiunile elementului vin din lista fermei");
+                .expect("acțiunile barei vin din lista fermei");
             let lc = beam.load_case(&prep.per_action[la])?;
-            for (mi, ld) in lc.member_loads {
+            for (_, ld) in lc.member_loads {
                 let ld = if mirrored { mirror_load(ld) } else { ld };
-                lcs[ga].member_loads.push((bars[mi], ld));
+                lcs[ga].member_loads.push((b, ld));
             }
         }
     }
@@ -744,12 +1103,24 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
     };
     let mut sls_worst: Option<(Vec<CheckResult>, f64, f64)> = None;
     let mut curve = Vec::new();
-    for &bi in &t.bottom {
-        let x0 = t.nodes[t.bars[bi].i][0];
-        for (k, s) in results[0].members[bi].stations.iter().enumerate() {
+    let mut bottom_bars = t.bottom.clone();
+    bottom_bars.sort_by(|&a, &b| {
+        let ma = bar_x(&t, a).0 + bar_x(&t, a).1;
+        let mb = bar_x(&t, b).0 + bar_x(&t, b).1;
+        ma.total_cmp(&mb)
+    });
+    for &bi in &bottom_bars {
+        let (pi, pj) = (t.nodes[t.bars[bi].i], t.nodes[t.bars[bi].j]);
+        let len = t.bar_length(bi);
+        let (c, s) = ((pj[0] - pi[0]) / len, (pj[1] - pi[1]) / len);
+        for (k, st) in results[0].members[bi].stations.iter().enumerate() {
+            // deplasarea pe verticală (pozitiv în jos), din deplasările locale u, w
             let w_inst: Vec<_> = results
                 .iter()
-                .map(|r| mm((-in_mm(r.members[bi].stations[k].w)).max(0.0)))
+                .map(|r| {
+                    let q = &r.members[bi].stations[k];
+                    mm((-(in_mm(q.u) * s + in_mm(q.w) * c)).max(0.0))
+                })
                 .collect();
             let w_slip: Vec<_> = match &slip_results {
                 Some(sr) => sr
@@ -764,7 +1135,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
             // plăci de oțel: kdef al lemnului (fără dublare, EC5 2.3.2.2(3) e pentru lemn-lemn)
             let checks = check_deflection_with_slip(&dinp, &actions, &w_inst, &w_slip, 1.0);
             let util = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
-            let x = x0 + in_m(s.x);
+            let x = pi[0] + in_m(st.x) * c;
             let w_fin = checks
                 .get(1)
                 .and_then(|c| c.values.iter().find(|v| v.symbol == "w_net,fin"))
@@ -1009,6 +1380,7 @@ mod tests {
                 bottom_chord: member(80.0, 180.0),
                 diagonal: member(80.0, 120.0),
                 vertical: member(80.0, 120.0),
+                collar: member(80.0, 160.0),
             },
             spacing: 1.0,
             roof_dead_load: 0.0,
@@ -1116,6 +1488,8 @@ mod tests {
                 slope_deg: 30.0,
                 overhang: 0.0,
                 panels: 6,
+                room_width: None,
+                room_height: None,
             });
             inp.continuous_chords = false;
             inp.roof_dead_load = 1.0;
@@ -1140,6 +1514,8 @@ mod tests {
             slope_deg: 30.0,
             overhang: 0.6,
             panels: 4,
+            room_width: None,
+            room_height: None,
         });
         inp.auto_snow = true;
         inp.auto_wind = true;
@@ -1193,5 +1569,104 @@ mod tests {
         // săgeata maximă la mijloc
         close(r.sls.x, 6.0, 1.0);
         assert!(r.sls.curve.iter().any(|p| p[1] > 0.0));
+    }
+
+    #[test]
+    fn custom_truss_from_template_gives_same_forces() {
+        let mut inp = input(TrussType::Roof {
+            web: RoofWeb::Howe,
+            span: 10.0,
+            slope_deg: 30.0,
+            overhang: 0.5,
+            panels: 6,
+            room_width: None,
+            room_height: None,
+        });
+        inp.auto_snow = true;
+        inp.roof_dead_load = 0.6;
+        let a = analyze_truss(&inp).unwrap();
+        inp.truss = TrussType::Custom(a.layout.to_custom());
+        let b = analyze_truss(&inp).unwrap();
+        assert_eq!(a.actions, b.actions);
+        for (x, y) in a.bars.iter().zip(&b.bars) {
+            for (p, q) in x.n_per_action.iter().zip(&y.n_per_action) {
+                close(*p, *q, 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn attic_truss_floor_and_room() {
+        let mut inp = input(TrussType::Roof {
+            web: RoofWeb::Attic,
+            span: 10.0,
+            slope_deg: 45.0,
+            overhang: 0.5,
+            panels: 4,
+            room_width: Some(6.0),
+            room_height: Some(2.6),
+        });
+        inp.members.bottom_chord = member(100.0, 240.0);
+        inp.auto_snow = true;
+        inp.roof_dead_load = 0.6;
+        inp.ceiling_dead_load = 0.3;
+        // planșeul mansardei: 1,5 kN/m² util pe talpa inferioară, între montanți
+        inp.bottom_loads = vec![ElementLoad {
+            action: 1,
+            load: LoadSpec::LineRange {
+                value: 1.5,
+                value_end: None,
+                x1: 2.0,
+                x2: 8.0,
+                direction: LoadDirection::GravityLength,
+            },
+        }];
+        let r = analyze_truss(&inp).unwrap();
+        let q = action(&r, "Q");
+        let total: f64 = r.action_reactions[q].iter().map(|x| x[1]).sum();
+        close(total, 1.5 * 6.0, 1e-6);
+        // talpa inferioară dintre montanți e încovoiată de planșeu
+        let ti2 = bar(&r, "TI2");
+        assert!(
+            ti2.m_max > 1.5 * 1.5 * 36.0 / 8.0 * 0.3,
+            "M = {}",
+            ti2.m_max
+        );
+        // greutatea tavanului pe clește: echilibru pe G
+        let g = action(&r, "G");
+        let gsum: f64 = r.action_reactions[g].iter().map(|x| x[1]).sum();
+        let collar_len = 2.0 * (5.0 - 2.6);
+        let top_len: f64 = r
+            .bars
+            .iter()
+            .filter(|b| b.role == Role::TopChord)
+            .map(|b| b.length)
+            .sum();
+        close(gsum, r.self_weight + 0.6 * top_len + 0.3 * collar_len, 1e-6);
+        assert!(r.bars.iter().any(|b| b.role == Role::Collar));
+    }
+
+    #[test]
+    fn rigid_web_ends_take_moment() {
+        let mut inp = input(TrussType::Parallel {
+            web: ParallelWeb::Pratt,
+            span: 8.0,
+            height: 1.0,
+            panels: 4,
+        });
+        inp.top_loads = vec![q_line(10.0)];
+        let t = wc_truss::layout(&inp.truss).unwrap();
+        let mut c = t.to_custom();
+        for b in c.bars.iter_mut().filter(|b| b.role == Role::Vertical) {
+            b.hinge_i = Some(false);
+            b.hinge_j = Some(false);
+        }
+        inp.truss = TrussType::Custom(c);
+        let r = analyze_truss(&inp).unwrap();
+        assert!(r
+            .bars
+            .iter()
+            .filter(|b| b.role == Role::Vertical)
+            .any(|b| b.m_max > 0.05));
     }
 }

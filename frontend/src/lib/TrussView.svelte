@@ -7,9 +7,10 @@
   import { defaultTrussJoints, defaultTrussType, store } from "./project.svelte";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
+  import TrussEditor from "./TrussEditor.svelte";
   import {
     DEFLECTION_CATEGORIES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, fmtNum, pct, utilClass,
-    type CheckResult, type MaterialEntry, type TrussAnalysis, type TrussType,
+    type CheckResult, type CustomTruss, type MaterialEntry, type TrussAnalysis, type TrussType,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -59,13 +60,35 @@
   }
 
   const t = $derived(ts?.truss.truss);
-  const roof = $derived(t?.kind === "roof");
+  const roof = $derived(t?.kind === "roof" || (t?.kind === "custom" && !!analysis && analysis.wind_cases.length + analysis.actions.filter((a) => a.name.endsWith("(ii)")).length > 0) || (t?.kind === "custom" && t.bars.some((b) => b.role === "top_chord" && Math.abs(t.nodes[b.j][1] - t.nodes[b.i][1]) > 0.05 * Math.abs(t.nodes[b.j][0] - t.nodes[b.i][0]))));
   function setKind(kind: TrussType["kind"]) {
+    if (kind === "custom") {
+      toCustom();
+      return;
+    }
     ts.truss.truss = defaultTrussType(kind);
     if (kind === "parallel") ts.truss.auto_wind = false;
   }
+  /** Ferma desenată pornește de la geometria calculată a tipului ales (șablon). */
+  function toCustom() {
+    const l = analysis?.layout;
+    const c: CustomTruss = l
+      ? {
+          nodes: l.nodes.map((n) => [Math.round(n[0] * 1000) / 1000, Math.round(n[1] * 1000) / 1000] as [number, number]),
+          bars: l.bars.map((b) => ({ i: b.i, j: b.j, role: b.role, hinge_i: b.hinge_i ?? null, hinge_j: b.hinge_j ?? null })),
+          supports: [...l.supports] as [number, number],
+        }
+      : {
+          nodes: [[0, 0], [8, 0], [4, 2.3]],
+          bars: [{ i: 0, j: 2, role: "top_chord" }, { i: 2, j: 1, role: "top_chord" }, { i: 0, j: 1, role: "bottom_chord" }],
+          supports: [0, 1],
+        };
+    ts.truss.truss = { kind: "custom", ...c };
+  }
+  const hasCollar = $derived(t?.kind === "roof" ? t.web === "attic" : t?.kind === "custom" ? t.bars.some((b) => b.role === "collar") : false);
+  const spanOf = $derived(t?.kind === "custom" ? Math.abs((t.nodes[t.supports[1]]?.[0] ?? 0) - (t.nodes[t.supports[0]]?.[0] ?? 0)) : (t?.span ?? 0));
   const roleLabel = (r: string) => TRUSS_ROLES.find((x) => x.id === r)?.label ?? r;
-  const panelsNeeded = $derived(t && (t.kind === "parallel" || t.web === "howe" || t.web === "pratt"));
+  const panelsNeeded = $derived(t && (t.kind === "parallel" || (t.kind === "roof" && (t.web === "howe" || t.web === "pratt"))));
 
   const bar = $derived(analysis && sel !== null ? analysis.bars[sel] : null);
   const failing = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).filter(({ b }) => b.max_utilization > 1 + 1e-9) : []);
@@ -127,8 +150,8 @@
     <div class="title-row">
       <h1>{ts.truss.name}</h1>
       <span class="muted">
-        {roof ? "fermă de acoperiș" : "grindă cu zăbrele"} · L = {fmtNum(t.span)} m ·
-        {t.kind === "roof" ? `α = ${t.slope_deg}°` : `h = ${fmtNum(t.height)} m`} · la {fmtNum(ts.truss.spacing)} m
+        {t.kind === "custom" ? "fermă desenată" : roof ? "fermă de acoperiș" : "grindă cu zăbrele"} · L = {fmtNum(spanOf)} m ·
+        {t.kind === "roof" ? `α = ${t.slope_deg}° · ` : t.kind === "parallel" ? `h = ${fmtNum(t.height)} m · ` : ""}la {fmtNum(ts.truss.spacing)} m
       </span>
     </div>
     <div role="tablist" class="tabs">
@@ -222,45 +245,57 @@
               <select value={t.kind} onchange={(e) => setKind(e.currentTarget.value as TrussType["kind"])}>
                 <option value="roof">Fermă de acoperiș (în două ape)</option>
                 <option value="parallel">Grindă cu zăbrele cu tălpi paralele</option>
+                <option value="custom">Desenată de mine (noduri și bare)</option>
               </select>
             </label>
             {#if t.kind === "roof"}
               <label><span>Zăbrele</span><select bind:value={t.web}>{#each ROOF_WEBS as w}<option value={w.id}>{w.label}</option>{/each}</select></label>
-            {:else}
+            {:else if t.kind === "parallel"}
               <label><span>Zăbrele</span><select bind:value={t.web}>{#each PARALLEL_WEBS as w}<option value={w.id}>{w.label}</option>{/each}</select></label>
             {/if}
-            <label><span>Deschidere între reazeme [m]</span><input type="number" step="0.1" min="1" bind:value={t.span} /></label>
+            {#if t.kind !== "custom"}<label><span>Deschidere între reazeme [m]</span><input type="number" step="0.1" min="1" bind:value={t.span} /></label>{/if}
             {#if t.kind === "roof"}
               <label><span>Pantă [°]</span><input type="number" step="1" min="5" max="75" bind:value={t.slope_deg} /></label>
               <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={t.overhang} /></label>
-            {:else}
+              {#if t.web === "attic"}
+                <label><span>Lățimea camerei între montanți [m] (gol = 0,45·L)</span><input type="number" step="0.1" min="0.5" bind:value={t.room_width} /></label>
+                <label><span>Cota grinzii de tavan [m] (gol = 2,4 m)</span><input type="number" step="0.05" min="0.5" bind:value={t.room_height} /></label>
+              {/if}
+            {:else if t.kind === "parallel"}
               <label><span>Înălțime între axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={t.height} /></label>
             {/if}
-            {#if panelsNeeded}
+            {#if panelsNeeded && t.kind !== "custom"}
               <label><span>Număr de panouri{t.kind === "parallel" && t.web.startsWith("warren") ? "" : " (par)"}</span><input type="number" step={t.kind === "parallel" && t.web.startsWith("warren") ? 1 : 2} min={t.kind === "roof" ? 4 : 2} max="40" bind:value={t.panels} /></label>
             {/if}
             <label><span>Distanța dintre ferme [m]</span><input type="number" step="0.1" min="0.3" bind:value={ts.truss.spacing} /></label>
           </div>
+          {#if t.kind !== "custom"}
+            <button class="secondary" onclick={toCustom} disabled={!analysis}>Desenează / modifică pornind de la acest tip</button>
+          {/if}
           <label class="inline" title="Tălpile trec continuu peste noduri (cazul obișnuit: tălpi dintr-o bucată, plăci multi-cui sau eclise); zăbrelele sunt articulate. Nebifat: toate nodurile articulate, tălpile lucrează ca grinzi simple între noduri (acoperitor pentru moment).">
             <input type="checkbox" bind:checked={ts.truss.continuous_chords} /> Tălpi continue în noduri (zăbrelele articulate)
           </label>
+          {#if t.kind === "custom"}
+            {#if error}<p class="bad">{error}</p>{/if}
+            <TrussEditor bind:truss={ts.truss.truss} />
+          {/if}
         </fieldset>
 
         <fieldset>
           <legend>Încărcări</legend>
           <div class="grid">
             <label><span>{roof ? "Învelitoare + astereală / șipci [kN/m², pe pantă]" : "Încărcare permanentă pe talpa superioară [kN/m²]"}</span><input type="number" step="0.05" min="0" bind:value={ts.truss.roof_dead_load} /></label>
-            <label><span>Tavan / izolație pe talpa inferioară [kN/m²]</span><input type="number" step="0.05" min="0" bind:value={ts.truss.ceiling_dead_load} /></label>
+            <label><span>{hasCollar ? "Tavan / izolație pe clește (grinda de tavan) [kN/m²]" : "Tavan / izolație pe talpa inferioară [kN/m²]"}</span><input type="number" step="0.05" min="0" bind:value={ts.truss.ceiling_dead_load} /></label>
             <label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
             {#if roof}<label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_wind} /> Vânt din proiect (CR 1-1-4), toate pozițiile</label>{/if}
           </div>
           <p class="hint">
             Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Încărcări proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
           </p>
-          <h4>Încărcări suplimentare pe talpa superioară {roof ? "(pe ambele ape; x pe orizontală de la capătul streașinii)" : "(x de la reazemul din stânga)"}</h4>
-          <LoadsTable bind:loads={ts.truss.top_loads} actions={store.project.actions} length={t.kind === "roof" ? t.span / 2 + t.overhang : t.span} />
-          <h4>Încărcări suplimentare pe talpa inferioară (x de la reazemul din stânga)</h4>
-          <LoadsTable bind:loads={ts.truss.bottom_loads} actions={store.project.actions} length={t.span} />
+          <h4>Încărcări suplimentare pe talpa superioară (x pe orizontală de la reazemul din stânga; streașina din stânga are x negativ)</h4>
+          <LoadsTable bind:loads={ts.truss.top_loads} actions={store.project.actions} length={spanOf} />
+          <h4>Încărcări suplimentare pe talpa inferioară (x de la reazemul din stânga){hasCollar ? ", de exemplu planșeul mansardei" : ""}</h4>
+          <LoadsTable bind:loads={ts.truss.bottom_loads} actions={store.project.actions} length={spanOf} />
         </fieldset>
 
         <fieldset>
@@ -279,6 +314,7 @@
         <MemberForm bind:member={ts.truss.members.bottom_chord} {materials} legend="Talpă inferioară" stability={false} bearing={false} />
         <MemberForm bind:member={ts.truss.members.diagonal} {materials} legend="Diagonale" stability={false} bearing={false} />
         <MemberForm bind:member={ts.truss.members.vertical} {materials} legend="Montanți" stability={false} bearing={false} />
+        {#if hasCollar}<MemberForm bind:member={ts.truss.members.collar} {materials} legend="Clește / grindă de tavan" stability={false} bearing={false} />{/if}
       </div>
     {/if}
   </main>

@@ -285,13 +285,17 @@ export const fmtNum = (x: number, d = 2) => x.toLocaleString("ro-RO", { minimumF
 export const pct = (u: number) => `${Math.round(u * 100)}%`;
 
 // ---------------- Ferme (etapa 4) ----------------
-export type RoofWeb = "king_post" | "fink" | "howe" | "pratt";
+export type RoofWeb = "king_post" | "fink" | "howe" | "pratt" | "attic";
 export type ParallelWeb = "pratt" | "howe" | "warren" | "warren_verticals";
 export type TrussType =
-  | { kind: "roof"; web: RoofWeb; span: number; slope_deg: number; overhang: number; panels: number }
-  | { kind: "parallel"; web: ParallelWeb; span: number; height: number; panels: number };
-export type TrussRole = "top_chord" | "bottom_chord" | "diagonal" | "vertical";
-export interface TrussMembers { top_chord: MemberDesign; bottom_chord: MemberDesign; diagonal: MemberDesign; vertical: MemberDesign }
+  | { kind: "roof"; web: RoofWeb; span: number; slope_deg: number; overhang: number; panels: number; room_width?: number | null; room_height?: number | null }
+  | { kind: "parallel"; web: ParallelWeb; span: number; height: number; panels: number }
+  | ({ kind: "custom" } & CustomTruss);
+export type TrussRole = "top_chord" | "bottom_chord" | "diagonal" | "vertical" | "collar";
+/** Prinderea la capăt: null = automat, true = articulat, false = rigid */
+export interface CustomBar { i: number; j: number; role: TrussRole; hinge_i?: boolean | null; hinge_j?: boolean | null }
+export interface CustomTruss { nodes: [number, number][]; bars: CustomBar[]; supports: [number, number] }
+export interface TrussMembers { top_chord: MemberDesign; bottom_chord: MemberDesign; diagonal: MemberDesign; vertical: MemberDesign; collar: MemberDesign }
 export interface TrussSpec {
   name: string;
   truss: TrussType;
@@ -309,7 +313,7 @@ export interface TrussSpec {
   sls_category: DeflectionCategory;
   joints?: TrussJoints;
 }
-export interface TrussBar { i: number; j: number; role: TrussRole; name: string }
+export interface TrussBar { i: number; j: number; role: TrussRole; name: string; hinge_i?: boolean | null; hinge_j?: boolean | null }
 export interface TrussLayout {
   nodes: [number, number][]; bars: TrussBar[]; top_left: number[]; top_right: number[]; bottom: number[];
   supports: [number, number]; span: number; height: number; slope_deg: number; overhang: number;
@@ -333,6 +337,7 @@ export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [
   { id: "fink", label: "Fink / W (3 panouri jos)" },
   { id: "howe", label: "Howe (montanți întinși, diagonale comprimate)" },
   { id: "pratt", label: "Pratt (montanți comprimați, diagonale întinse)" },
+  { id: "attic", label: "Mansardă (cameră între montanți, clește sus)" },
 ];
 export const PARALLEL_WEBS: { id: ParallelWeb; label: string }[] = [
   { id: "pratt", label: "Pratt (diagonale întinse)" },
@@ -345,6 +350,7 @@ export const TRUSS_ROLES: { id: TrussRole; label: string }[] = [
   { id: "bottom_chord", label: "Talpă inferioară" },
   { id: "diagonal", label: "Diagonale" },
   { id: "vertical", label: "Montanți" },
+  { id: "collar", label: "Clește / grindă tavan" },
 ];
 
 // ---------------- Îmbinări (etapa 5, EC5 cap. 8) ----------------
