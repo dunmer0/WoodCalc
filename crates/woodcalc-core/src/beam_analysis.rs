@@ -11,6 +11,7 @@ use wc_common::units::{
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
+use wc_loads::snow::{mu1, SnowSite};
 use wc_statics::{
     solve, BeamError, BeamLoad, BeamModel, BeamPart, FrameResult, LoadDirection, PartKind,
     StaticsError, Stiffness,
@@ -39,6 +40,19 @@ pub enum LoadSpec {
         x: f64,
         direction: LoadDirection,
     },
+    /// Zăpadă după CR 1-1-3/2012 din datele de amplasament ale proiectului:
+    /// s = γIs·μ1·Ce·Ct·sk, pe proiecție, × lățimea aferentă. `alpha_deg` = panta apei
+    /// (implicit panta elementului); `factor` reduce coeficientul de formă (0,5 la cazurile aglomerate)
+    Snow {
+        #[serde(default)]
+        alpha_deg: Option<f64>,
+        #[serde(default = "one_f")]
+        factor: f64,
+    },
+}
+
+fn one_f() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -81,6 +95,27 @@ pub struct BeamElement {
 pub struct BeamAnalysisInput {
     pub element: BeamElement,
     pub actions: Vec<Action>,
+    /// Datele de amplasament pentru zăpadă (necesare pentru încărcările `Snow`)
+    #[serde(default)]
+    pub snow: Option<SnowSite>,
+}
+
+/// Cum s-a obținut o încărcare din zăpadă (pentru afișare).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SnowDetail {
+    /// Indexul încărcării în lista elementului
+    pub load: usize,
+    pub alpha_deg: f64,
+    pub gamma_is: f64,
+    pub c_e: f64,
+    pub c_t: f64,
+    pub s_k: f64,
+    /// μ1 · factor
+    pub mu: f64,
+    /// s pe acoperiș [kN/m², proiecție]
+    pub s: f64,
+    /// Încărcarea pe element [kN/m, proiecție]
+    pub q: f64,
 }
 
 /// O stație de pe diagramă, cu abscisa pe proiecție orizontală de la capătul din stânga.
@@ -160,6 +195,7 @@ pub struct BeamAnalysis {
     pub combos: Vec<ComboAnalysis>,
     pub governing: Option<usize>,
     pub sls: Vec<PartSls>,
+    pub snow: Vec<SnowDetail>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -170,6 +206,7 @@ pub enum AnalysisError {
     Statics(StaticsError),
     BadAction { load: usize },
     MissingTributaryWidth,
+    MissingSnowSite,
 }
 
 impl std::fmt::Display for AnalysisError {
@@ -186,6 +223,10 @@ impl std::fmt::Display for AnalysisError {
                     "pentru încărcări pe suprafață trebuie dată lățimea aferentă (interax)"
                 )
             }
+            AnalysisError::MissingSnowSite => write!(
+                f,
+                "pentru zăpada după CR 1-1-3 trebuie completate datele de amplasament (sk, clasă, expunere)"
+            ),
         }
     }
 }
@@ -271,8 +312,34 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
             }
         })
         .collect();
-    for l in &loads {
+    let mut snow = Vec::new();
+    for (li, l) in loads.iter().enumerate() {
         let bl = match l.load {
+            LoadSpec::Snow { alpha_deg, factor } => {
+                let site = inp.snow.ok_or(AnalysisError::MissingSnowSite)?;
+                let w = el
+                    .tributary_width
+                    .ok_or(AnalysisError::MissingTributaryWidth)?;
+                let alpha = alpha_deg.unwrap_or(el.beam.slope_deg);
+                let mu = mu1(alpha, site.snow_guards) * factor;
+                let s = site.roof_load(mu);
+                let q = s * in_m(w);
+                snow.push(SnowDetail {
+                    load: li,
+                    alpha_deg: alpha,
+                    gamma_is: site.importance.gamma_is(),
+                    c_e: site.exposure.c_e(),
+                    c_t: site.c_t,
+                    s_k: site.s_k,
+                    mu,
+                    s,
+                    q,
+                });
+                BeamLoad::Uniform {
+                    q: kn_per_m(q),
+                    direction: LoadDirection::GravityProjected,
+                }
+            }
             LoadSpec::Area { value, direction } => {
                 let w = el
                     .tributary_width
@@ -520,6 +587,7 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
         combos: out,
         governing,
         sls,
+        snow,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,
     })
@@ -576,6 +644,7 @@ mod tests {
                 Action::new("G", ActionKind::Permanent),
                 Action::new("S", ActionKind::Snow),
             ],
+            snow: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -620,6 +689,7 @@ mod tests {
                 Action::new("G", ActionKind::Permanent),
                 Action::new("S", ActionKind::Snow),
             ],
+            snow: None,
         };
         let r = analyze_beam(&inp).unwrap();
         // S nu încarcă elementul, deci rămâne doar 1,35·G
@@ -636,6 +706,7 @@ mod tests {
         let r = analyze_beam(&BeamAnalysisInput {
             element: e,
             actions: vec![],
+            snow: None,
         })
         .unwrap();
         // 420 kg/m³ · 9,81 · 0,02 m² = 82,4 N/m
@@ -672,6 +743,7 @@ mod tests {
                 Action::new("G", ActionKind::Permanent),
                 Action::new("S", ActionKind::Snow),
             ],
+            snow: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -719,6 +791,7 @@ mod tests {
                 Action::new("G", ActionKind::Permanent),
                 Action::new("S", ActionKind::Snow),
             ],
+            snow: None,
         })
         .unwrap();
         assert_eq!(r.parts.len(), 3);
@@ -730,5 +803,65 @@ mod tests {
             .iter()
             .any(|c| c.reference.contains("6.1.5")));
         assert_eq!(r.sls.len(), 3);
+    }
+
+    #[test]
+    fn snow_from_cr113() {
+        // sk = 2 kN/m², clasa III (γIs = 1), expunere normală (Ce = 1), α = 35° → μ1 = 0,8·25/30
+        let mut e = element(
+            BeamModel::simple(m(4.0)),
+            vec![ElementLoad {
+                action: 0,
+                load: LoadSpec::Snow {
+                    alpha_deg: Some(35.0),
+                    factor: 1.0,
+                },
+            }],
+        );
+        e.sls.category = DeflectionCategory::RaftersAndPurlins;
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![Action::new("S", ActionKind::Snow)],
+            snow: Some(SnowSite {
+                s_k: 2.0,
+                importance: wc_loads::ImportanceClass::III,
+                exposure: wc_loads::ExposureCondition::Normal,
+                c_t: 1.0,
+                snow_guards: false,
+            }),
+        })
+        .unwrap();
+        assert_eq!(r.snow.len(), 1);
+        let d = &r.snow[0];
+        assert!((d.mu - 0.8 * 25.0 / 30.0).abs() < 1e-9);
+        // s = 0,6667·2 = 1,3333 kN/m²; q = s·0,9 = 1,2 kN/m (proiecție orizontală)
+        assert!((d.q - 1.2).abs() < 1e-9);
+        let c = r
+            .combos
+            .iter()
+            .find(|c| c.combination.factors == vec![1.5])
+            .unwrap();
+        // 1,5·1,2·4/2 = 3,6 kN
+        assert!((in_kn(c.reactions[0].fz) - 3.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn snow_needs_site() {
+        let e = element(
+            BeamModel::simple(m(4.0)),
+            vec![ElementLoad {
+                action: 0,
+                load: LoadSpec::Snow {
+                    alpha_deg: None,
+                    factor: 1.0,
+                },
+            }],
+        );
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![Action::new("S", ActionKind::Snow)],
+            snow: None,
+        });
+        assert!(matches!(r, Err(AnalysisError::MissingSnowSite)));
     }
 }

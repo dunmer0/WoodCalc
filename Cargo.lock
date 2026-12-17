@@ -3448,6 +3448,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-loads"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wc-common",
+]
+
+[[package]]
 name = "wc-materials"
 version = "0.1.0"
 dependencies = [
@@ -3876,6 +3885,7 @@ dependencies = [
  "wc-actions",
  "wc-common",
  "wc-ec5",
+ "wc-loads",
  "wc-materials",
  "wc-statics",
 ]

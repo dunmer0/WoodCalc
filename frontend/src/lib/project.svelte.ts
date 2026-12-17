@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign } from "./types";
+import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, SnowSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -18,6 +18,8 @@ export interface Project {
   version: 1;
   name: string;
   actions: Action[];
+  /** Date de amplasament pentru zăpadă (CR 1-1-3/2012), introduse de utilizator */
+  snow: SnowSite;
   elements: ElementState[];
 }
 
@@ -48,7 +50,7 @@ export function newRafter(name = "Căprior C1"): ElementState {
       self_weight: true,
       loads: [
         { action: 0, load: { type: "area", value: 0.65, direction: "gravity_length" } },
-        { action: 1, load: { type: "area", value: 1.6, direction: "gravity_projected" } },
+        { action: 1, load: { type: "snow", alpha_deg: null, factor: 1 } },
         { action: 2, load: { type: "area", value: 0.3, direction: "perpendicular" } },
         { action: 3, load: { type: "area", value: -0.4, direction: "perpendicular" } },
       ],
@@ -68,6 +70,8 @@ export function newBeam(name: string): ElementState {
   return e;
 }
 
+export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });
+
 export function defaultProject(): Project {
   return {
     version: 1,
@@ -78,8 +82,15 @@ export function defaultProject(): Project {
       { name: "W+", kind: "wind", duration: null, exclusive_group: "vânt" },
       { name: "W−", kind: "wind", duration: null, exclusive_group: "vânt" },
     ],
+    snow: defaultSnow(),
     elements: [newRafter()],
   };
+}
+
+/** Proiectele salvate înainte de zăpada CR 1-1-3 nu au `snow`. */
+function upgrade(p: Project): Project {
+  p.snow ??= defaultSnow();
+  return p;
 }
 
 function load(): Project {
@@ -87,7 +98,7 @@ function load(): Project {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw) as Project;
-      if (p.version === 1 && Array.isArray(p.elements) && p.elements.length) return p;
+      if (p.version === 1 && Array.isArray(p.elements) && p.elements.length) return upgrade(p);
     }
   } catch {
     /* proiect corupt: pornim de la zero */
@@ -117,7 +128,7 @@ export function exportProject() {
 export async function importProject(file: File) {
   const p = JSON.parse(await file.text()) as Project;
   if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
-  store.project = p;
+  store.project = upgrade(p);
   store.selected = 0;
   persist();
 }

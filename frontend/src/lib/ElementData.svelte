@@ -1,8 +1,8 @@
 <script lang="ts">
   import MemberForm from "./MemberForm.svelte";
-  import { DEFLECTION_CATEGORIES, DIRECTIONS, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SupportKind } from "./types";
+  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind } from "./types";
 
-  let { element = $bindable(), actions, materials }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[] } = $props();
+  let { element = $bindable(), actions, materials, snow = [] }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[] } = $props();
 
   const SUPPORTS: { id: SupportKind; label: string }[] = [
     { id: "pinned", label: "Articulație" },
@@ -24,9 +24,16 @@
   }
   function setType(i: number, t: LoadSpec["type"]) {
     const old = element.loads[i].load;
-    element.loads[i].load = t === "point" ? { type: "point", value: old.value, x: 1, direction: old.direction } : { type: t, value: old.value, direction: old.direction };
+    if (t === "snow") {
+      element.loads[i].load = { type: "snow", alpha_deg: null, factor: 1 };
+      return;
+    }
+    const value = old.type === "snow" ? 1 : old.value;
+    const direction = old.type === "snow" ? "gravity_projected" : old.direction;
+    element.loads[i].load = t === "point" ? { type: "point", value, x: 1, direction } : { type: t, value, direction };
   }
-  const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" ? "kN/m" : "kN");
+  const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" ? "kN/m" : t === "snow" ? "× μ1" : "kN");
+  const snowOf = (i: number) => snow.find((s) => s.load === i);
   function toggleCantilever(side: "cantilever_left" | "cantilever_right", on: boolean) {
     element.beam[side] = on ? 0.5 : null;
   }
@@ -70,10 +77,12 @@
     <legend>Încărcări caracteristice</legend>
     <p class="hint">
       Pe suprafață se înmulțesc cu lățimea aferentă. Pe proiecție = zăpadă; pe lungime = greutăți;
-      perpendicular = vânt (pozitiv = presiune, negativ = suctiune).
+      perpendicular = vânt (pozitiv = presiune, negativ = suctiune). „Zăpadă CR 1-1-3” calculează
+      s = γIs·μ1·Ce·Ct·sk din datele de zăpadă ale proiectului; unghiul gol = panta elementului,
+      iar factorul (implicit 1) permite cazurile cu 0,5·μ1 de la acoperișurile în două ape.
     </p>
     <table class="input">
-      <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare</th><th>x [m]</th><th>Direcție</th><th></th></tr></thead>
+      <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare / factor</th><th>x [m] / α [°]</th><th>Direcție</th><th></th></tr></thead>
       <tbody>
         {#each element.loads as l, i}
           <tr>
@@ -81,11 +90,22 @@
             <td>
               <select value={l.load.type} onchange={(e) => setType(i, (e.currentTarget as HTMLSelectElement).value as LoadSpec["type"])}>
                 <option value="area">Pe suprafață</option><option value="line">Liniară</option><option value="point">Concentrată</option>
+                <option value="snow">Zăpadă CR 1-1-3</option>
               </select>
             </td>
-            <td><input type="number" step="0.05" bind:value={l.load.value} /> <span class="muted small">{unit(l.load.type)}</span></td>
-            <td>{#if l.load.type === "point"}<input type="number" step="0.1" bind:value={l.load.x} />{/if}</td>
-            <td><select bind:value={l.load.direction}>{#each DIRECTIONS as d}<option value={d.id}>{d.label}</option>{/each}</select></td>
+            {#if l.load.type === "snow"}
+              <td><input type="number" step="0.5" min="0" aria-label="Factor μ1" bind:value={l.load.factor} /> <span class="muted small">{unit(l.load.type)}</span></td>
+              <td><input type="number" step="1" min="0" max="90" aria-label="Unghi acoperiș" placeholder={String(element.beam.slope_deg)} bind:value={l.load.alpha_deg} /></td>
+              <td class="small">
+                {#if snowOf(i)}{@const d = snowOf(i)!}
+                  <span class="mono">μ1 = {fmtNum(d.mu)} · s = {fmtNum(d.s)} kN/m² · q = {fmtNum(d.q)} kN/m</span>
+                {:else}<span class="muted">vertical, pe proiecție</span>{/if}
+              </td>
+            {:else}
+              <td><input type="number" step="0.05" bind:value={l.load.value} /> <span class="muted small">{unit(l.load.type)}</span></td>
+              <td>{#if l.load.type === "point"}<input type="number" step="0.1" bind:value={l.load.x} />{/if}</td>
+              <td><select bind:value={l.load.direction}>{#each DIRECTIONS as d}<option value={d.id}>{d.label}</option>{/each}</select></td>
+            {/if}
             <td><button class="small" aria-label="Șterge încărcarea" onclick={() => element.loads.splice(i, 1)}>✕</button></td>
           </tr>
         {/each}

@@ -93,7 +93,9 @@ export interface BeamModel {
 export type LoadSpec =
   | { type: "area"; value: number; direction: LoadDirection }
   | { type: "line"; value: number; direction: LoadDirection }
-  | { type: "point"; value: number; x: number; direction: LoadDirection };
+  | { type: "point"; value: number; x: number; direction: LoadDirection }
+  /** Zăpadă CR 1-1-3: q = γIs·μ1·factor·Ce·Ct·sk·lățime; alpha_deg = null → panta elementului */
+  | { type: "snow"; alpha_deg: number | null; factor: number };
 
 export interface ElementLoad { action: number; load: LoadSpec }
 
@@ -126,9 +128,31 @@ export interface BeamAnalysis {
   combos: ComboAnalysis[];
   governing: number | null;
   sls: PartSls[];
+  snow: SnowDetail[];
   max_utilization: number;
   ok: boolean;
 }
+
+// ---- Zăpadă CR 1-1-3/2012 ----
+
+export type ImportanceClass = "I" | "II" | "III" | "IV";
+export type ExposureCondition = "complete" | "normal" | "reduced";
+export interface SnowSite { s_k: number; importance: ImportanceClass; exposure: ExposureCondition; c_t: number; snow_guards: boolean }
+export interface SnowDetail { load: number; alpha_deg: number; gamma_is: number; c_e: number; c_t: number; s_k: number; mu: number; s: number; q: number }
+export type RoofShape = { type: "monopitch"; alpha_deg: number } | { type: "duopitch"; alpha1_deg: number; alpha2_deg: number };
+export interface SnowCaseLoad { case: string; label: string; mu_left: number; mu_right: number; s_left: number; s_right: number }
+
+export const IMPORTANCE_CLASSES: { id: ImportanceClass; label: string }[] = [
+  { id: "I", label: "I (γIs = 1,15)" },
+  { id: "II", label: "II (γIs = 1,10)" },
+  { id: "III", label: "III (γIs = 1,00)" },
+  { id: "IV", label: "IV (γIs = 1,00)" },
+];
+export const EXPOSURES: { id: ExposureCondition; label: string }[] = [
+  { id: "complete", label: "Completă (Ce = 0,8)" },
+  { id: "normal", label: "Normală (Ce = 1,0)" },
+  { id: "reduced", label: "Redusă (Ce = 1,2)" },
+];
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

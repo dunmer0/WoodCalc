@@ -1,6 +1,6 @@
 <script lang="ts">
   import { newBeam, newRafter, removeAction, store } from "./project.svelte";
-  import { ACTION_KINDS, pct, utilClass } from "./types";
+  import { ACTION_KINDS, EXPOSURES, IMPORTANCE_CLASSES, pct, utilClass } from "./types";
 
   let editingActions = $state(false);
   const p = $derived(store.project);
@@ -60,4 +60,23 @@
       </div>
     {/each}
   {/if}
+
+  <div class="side-title spaced"><span>Zăpadă (CR 1-1-3/2012)</span></div>
+  <div class="snow-edit">
+    <label><span>s<sub>k</sub> [kN/m²]</span><input type="number" step="0.1" min="0" bind:value={p.snow.s_k} /></label>
+    <label><span>Clasă importanță</span>
+      <select bind:value={p.snow.importance}>{#each IMPORTANCE_CLASSES as c}<option value={c.id}>{c.label}</option>{/each}</select>
+    </label>
+    <label><span>Expunere</span>
+      <select bind:value={p.snow.exposure}>{#each EXPOSURES as c}<option value={c.id}>{c.label}</option>{/each}</select>
+    </label>
+    <label><span>C<sub>t</sub></span><input type="number" step="0.05" min="0" bind:value={p.snow.c_t} /></label>
+    <label class="inline"><input type="checkbox" bind:checked={p.snow.snow_guards} /> Parazăpezi / atic (μ ≥ 0,8)</label>
+  </div>
 </nav>
+
+<style>
+  .snow-edit { display: grid; gap: 6px; }
+  .snow-edit label { display: grid; gap: 2px; font-size: 12px; }
+  .snow-edit label.inline { display: flex; align-items: center; gap: 6px; }
+</style>

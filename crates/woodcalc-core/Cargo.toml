@@ -12,6 +12,7 @@ wc-materials = { path = "../wc-materials" }
 wc-actions = { path = "../wc-actions" }
 wc-ec5 = { path = "../wc-ec5" }
 wc-statics = { path = "../wc-statics" }
+wc-loads = { path = "../wc-loads" }
 
 [dev-dependencies]
 serde_json.workspace = true

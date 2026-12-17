@@ -1,0 +1,13 @@
+[package]
+name = "wc-loads"
+description = "Încărcări climatice: zăpadă conform CR 1-1-3/2012"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+
+[dev-dependencies]
+serde_json.workspace = true
