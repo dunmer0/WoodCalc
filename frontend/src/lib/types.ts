@@ -536,7 +536,7 @@ export interface BracingResult {
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
 /** Legătura cu un planșeu din proiect: reazemul lui și cum e prins */
-export interface WallFloorRef { id: string; side: "left" | "right"; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number } | null }
+export interface WallFloorRef { id: string; side: "left" | "right"; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number; panel_fix?: { fastener: Fastener; per_row: number; end_t: number } | null } | null }
 export interface WallSourceRef { kind: "roof" | "truss" | "wall"; id: string; side: "left" | "right" }
 export interface WallSpec {
   name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;

@@ -136,9 +136,10 @@
     ws.source = { kind, id, side: ws.source?.side ?? "left" };
   }
   const defaultLedger = () => ({
-    member: { ...$state.snapshot(w.members.top_plate), section: { b: 50, h: 150 } },
-    fastener: { kind: "screw", d: 8, length: 160, f_u: 800, predrilled: false } as Fastener,
+    member: { ...$state.snapshot(w.members.top_plate), section: { b: 50, h: 200 } },
+    fastener: { kind: "screw", d: 8, length: 140, f_u: 800, predrilled: false } as Fastener,
     count: 4,
+    panel_fix: { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false } as Fastener, per_row: 3, end_t: 50 },
   });
   const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
   const num = (v: string) => (v === "" ? null : Number(v));
@@ -364,6 +365,17 @@
           {#if ws.floor?.on_face && ws.floor.ledger}
             <MemberForm bind:member={ws.floor.ledger.member} {materials} legend="Rigla de bordaj a planșeului (b = grosimea, prinsă de montanți)" stability={false} bearing={false} />
             <FastenerForm bind:fastener={ws.floor.ledger.fastener} kinds={["screw", "bolt", "nail_ring"]} />
+            <fieldset>
+              <legend>Prinderea panourilor de planșeu de riglă</legend>
+              <label class="inline"><input type="checkbox" checked={!!ws.floor.ledger.panel_fix} onchange={(e) => (ws.floor!.ledger!.panel_fix = e.currentTarget.checked ? { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false } as Fastener, per_row: 3, end_t: 50 } : null)} /> Verifică șuruburile din capul fiecărui panou</label>
+              {#if ws.floor.ledger.panel_fix}
+                <div class="grid">
+                  <label><span>Șuruburi sus (și tot atâtea jos) la fiecare panou</span><input type="number" step="1" min="1" bind:value={ws.floor.ledger.panel_fix.per_row} /></label>
+                  <label><span>Grosimea piesei de capăt a panoului [mm]</span><input type="number" step="5" min="20" bind:value={ws.floor.ledger.panel_fix.end_t} /></label>
+                </div>
+                <FastenerForm bind:fastener={ws.floor.ledger.panel_fix.fastener} kinds={["screw", "bolt", "nail_ring"]} />
+              {/if}
+            </fieldset>
           {/if}
           <h4>Încărcări suplimentare [kN/m, în jos] (planșeu, alte acoperișuri)</h4>
           <table class="input small">

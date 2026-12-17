@@ -148,6 +148,23 @@ pub struct FloorLedger {
     pub fastener: Fastener,
     /// Tije în fiecare montant (grup de montanți)
     pub count: usize,
+    /// Prinderea fiecărui panou de planșeu de riglă (tije în forfecare, în capul panoului)
+    #[serde(default)]
+    pub panel_fix: Option<LedgerPanelFix>,
+}
+
+/// Tijele dintre un panou de planșeu și rigla de bordaj: `per_row` sus și `per_row` jos.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LedgerPanelFix {
+    pub fastener: Fastener,
+    pub per_row: usize,
+    /// Grosimea piesei de capăt a panoului, străpunsă de tijă [mm]
+    #[serde(default = "fifty")]
+    pub end_t: f64,
+}
+
+fn fifty() -> f64 {
+    50.0
 }
 
 /// Legătura cu un planșeu din proiect.
@@ -1756,6 +1773,61 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     spec,
                     report,
                 });
+                if let Some(pf) = lg.panel_fix {
+                    // reacțiunea unui modul de planșeu (lățimea modulului = interaxul planșeului)
+                    let bw = fl.floor.spacing.max(0.05);
+                    let min = wc_connections::spacing::min_spacing(
+                        &pf.fastener,
+                        wc_common::units::in_kg_m3(lg.member.material.props().rho_k),
+                        90.0,
+                        false,
+                    );
+                    let fspec = JointSpec {
+                        joint: JointType::TimberSingle,
+                        fastener: pf.fastener,
+                        member1: JointMember {
+                            material: lg.member.material,
+                            t: pf.end_t,
+                            h: lh.max(in_mm(lg.member.section.h)),
+                        },
+                        member2: Some(JointMember {
+                            material: lg.member.material,
+                            t: in_mm(lg.member.section.b),
+                            h: lh,
+                        }),
+                        angle_deg: 0.0,
+                        both_faces: false,
+                        rows: 2,
+                        per_row: pf.per_row.max(1),
+                        a1: (bw * 1000.0 / pf.per_row.max(1) as f64).max(min.a1),
+                        a2: (lh - 2.0 * min.a4_c.max(min.a4_t)).max(min.a2),
+                        a3: 200.0,
+                        service_class: lg.member.service_class,
+                        seismic: false,
+                        member2_end: false,
+                        skip_spacing: false,
+                        strap: None,
+                    };
+                    let pforces: Vec<JointActionForces> = loads
+                        .iter()
+                        .map(|l| JointActionForces {
+                            v: l.q_face * bw,
+                            ..Default::default()
+                        })
+                        .collect();
+                    let mut pcases = cases_from_actions(&actions, &pforces);
+                    pcases.retain(|c| c.v.abs() > 1e-9);
+                    let report = check_joint(&fspec, &pcases);
+                    joints.push(RoofJointResult {
+                        name: "Prinderea panoului de planșeu de riglă".into(),
+                        description: format!(
+                            "{} + {} tije în capul fiecărui panou (sus și jos), reacțiunea pe un modul de {bw:.2} m",
+                            pf.per_row, pf.per_row
+                        ),
+                        spec: fspec,
+                        report,
+                    });
+                }
             }
             None => notes.push(
                 "Planșeul e prins la fața peretelui, dar nu e dată rigla de bordaj: prinderea nu se verifică."
@@ -3014,9 +3086,14 @@ mod tests {
             side: WallSide::Left,
             on_face: true,
             ledger: Some(FloorLedger {
-                member: md(50.0, 150.0),
-                fastener: Fastener::new(FastenerKind::Screw, 8.0, 160.0, 800.0),
+                member: md(50.0, 200.0),
+                fastener: Fastener::new(FastenerKind::Screw, 8.0, 140.0, 800.0),
                 count: 4,
+                panel_fix: Some(LedgerPanelFix {
+                    fastener: Fastener::new(FastenerKind::Screw, 8.0, 100.0, 800.0),
+                    per_row: 3,
+                    end_t: 50.0,
+                }),
             }),
         });
         let r2 = analyze_wall(&w).unwrap();
@@ -3034,6 +3111,12 @@ mod tests {
             .joints
             .iter()
             .any(|j| j.name == "Prinderea riglei de bordaj"));
+        let pj = r2
+            .joints
+            .iter()
+            .find(|j| j.name == "Prinderea panoului de planșeu de riglă")
+            .unwrap();
+        assert!(pj.report.max_utilization > 0.0);
     }
 
     #[test]
