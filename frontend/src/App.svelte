@@ -14,6 +14,7 @@
   import RoofView from "./lib/RoofView.svelte";
   import TrussView from "./lib/TrussView.svelte";
   import JointView from "./lib/JointView.svelte";
+  import ConnectorView from "./lib/ConnectorView.svelte";
   import WallView from "./lib/WallView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
@@ -168,7 +169,7 @@
     {#if store.selectedWall !== null}
       <WallView {materials} />
     {:else if store.selectedJoint !== null}
-      <JointView {materials} />
+      {#if store.project.joints[store.selectedJoint]?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.selectedTruss !== null}
       <TrussView {materials} />
     {:else if store.selectedRoof !== null}

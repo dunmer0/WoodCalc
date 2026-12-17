@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -88,6 +88,40 @@ export interface JointState {
   forces: JointActionForces[];
   direct: JointCase[];
   lastUtil: number | null;
+  /** Conector metalic gata făcut (colțar, papuc…) în loc de îmbinarea cu tije */
+  connector?: ConnectorState;
+}
+
+export interface ConnectorState {
+  spec: ConnectorSpec;
+  /** pe acțiuni × direcții [kN] */
+  forces: number[][];
+  direct: ConnectorCase[];
+  /** Dimensiunile produsului, pentru schiță */
+  dims: number[];
+}
+
+export function connectorFromProduct(p: ConnectorProduct, keep?: ConnectorState): ConnectorState {
+  const nail = { ...defaultFastener("nail_ring"), length: 40, head_d: 8 };
+  const member = { material: "C24", t: 100, h: 200 };
+  return {
+    spec: {
+      kind: p.kind, model: p.model, plate_t: p.plate_t, count: keep?.spec.count ?? 1,
+      flanges: p.flanges.map((f, i) => ({ name: f.name, count: f.count, fastener: { ...(keep?.spec.flanges[i]?.fastener ?? nail) }, member: { ...(keep?.spec.flanges[i]?.member ?? member) } })),
+      capacities: p.directions.map((d) => ({ direction: d.direction, r_k: null, r_k_steel: null, shear_flanges: [...d.shear_flanges] })),
+      interaction: "linear", service_class: keep?.spec.service_class ?? "SC2", eta: "",
+    },
+    forces: keep?.forces.map((row) => p.directions.map((_, k) => row[k] ?? 0)) ?? [],
+    direct: [{ name: "Ipoteza 1", duration: "short_term", forces: p.directions.map(() => 0) }],
+    dims: [...p.dims],
+  };
+}
+
+export function newConnector(name: string): JointState {
+  const j = newJoint(name);
+  j.connector = connectorFromProduct(CONNECTOR_PRODUCTS[6]);
+  j.connector.forces = [[1.5, 0, 0], [2, 0, 0]];
+  return j;
 }
 
 export interface TrussState {
@@ -444,7 +478,7 @@ export function removeAction(i: number) {
   }
   const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
   for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
-  for (const j of p.joints) j.forces.splice(i, 1);
+  for (const j of p.joints) { j.forces.splice(i, 1); j.connector?.forces.splice(i, 1); }
   for (const w of p.walls) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
