@@ -13,7 +13,7 @@
 </script>
 
 <fieldset>
-  <legend>Element</legend>
+  <legend>Material, secțiune, stabilitate</legend>
   <div class="grid">
     <label><span>Material</span>
       <select bind:value={member.material}>

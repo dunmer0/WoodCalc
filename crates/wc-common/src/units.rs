@@ -12,6 +12,7 @@
 //! | lungime de calcul | m                  |
 //! | dimensiuni secțiune, săgeți | mm       |
 //! | tensiuni, module  | N/mm²              |
+//! | arie, moment de inerție | mm², mm⁴     |
 //! | densitate         | kg/m³              |
 
 use uom::si::energy::kilojoule;
@@ -52,6 +53,12 @@ pub fn m(x: f64) -> Length {
 }
 pub fn mm(x: f64) -> Length {
     Length::new::<millimeter>(x)
+}
+pub fn mm2(x: f64) -> Area {
+    mm(x) * mm(1.0)
+}
+pub fn mm4(x: f64) -> SecondMoment {
+    mm(x) * mm(1.0) * mm(1.0) * mm(1.0)
 }
 pub fn n_mm2(x: f64) -> Pressure {
     Pressure::new::<newton_per_square_millimeter>(x)
@@ -154,6 +161,8 @@ serde_unit!(
 serde_unit!(serde_m, serde_opt_m, Length, in_m, m);
 serde_unit!(serde_mm, serde_opt_mm, Length, in_mm, mm);
 serde_unit!(serde_n_mm2, serde_opt_n_mm2, Pressure, in_n_mm2, n_mm2);
+serde_unit!(serde_mm2, serde_opt_mm2, Area, in_mm2, mm2);
+serde_unit!(serde_mm4, serde_opt_mm4, SecondMoment, in_mm4, mm4);
 serde_unit!(serde_kg_m3, serde_opt_kg_m3, MassDensity, in_kg_m3, kg_m3);
 
 #[cfg(test)]

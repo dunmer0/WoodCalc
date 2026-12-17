@@ -1,43 +1,193 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { listMaterials } from "./lib/api";
-  import ActionsMode from "./lib/ActionsMode.svelte";
-  import DirectMode from "./lib/DirectMode.svelte";
-  import MemberForm from "./lib/MemberForm.svelte";
-  import type { MaterialEntry, MemberDesign } from "./lib/types";
+  import { analyzeBeam, listMaterials } from "./lib/api";
+  import BeamScheme from "./lib/BeamScheme.svelte";
+  import ChecksPanel from "./lib/ChecksPanel.svelte";
+  import CombosTable from "./lib/CombosTable.svelte";
+  import Diagram from "./lib/Diagram.svelte";
+  import DirectPanel from "./lib/DirectPanel.svelte";
+  import ElementData from "./lib/ElementData.svelte";
+  import { exportProject, importProject, persist, store } from "./lib/project.svelte";
+  import Sidebar from "./lib/Sidebar.svelte";
+  import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
-  let loadError = $state("");
-  let mode: "direct" | "actions" = $state("actions");
-  let member: MemberDesign = $state({
-    material: "C24",
-    section: { b: 100, h: 200 },
-    service_class: "SC1",
-    k_sys: 1,
-    stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null },
-    bearing: null,
-  });
+  let backendError = $state("");
+  let analysis = $state<BeamAnalysis | null>(null);
+  let analysisError = $state("");
+  let selectedCombo = $state<number | null>(null);
+  let tab: "diagrams" | "data" | "combos" = $state("diagrams");
+  let directChecks: CheckResult[] = $state([]);
+  let fileInput: HTMLInputElement | undefined = $state();
+
+  const el = $derived(store.project.elements[store.selected]);
+  const total = $derived(analysis ? analysis.parts.reduce((a, p) => a + p.projected, 0) : 0);
+  const combo = $derived(analysis && selectedCombo !== null ? analysis.combos[selectedCombo] : null);
 
   onMount(async () => {
     try {
       materials = await listMaterials();
-    } catch (e) {
-      loadError = "Backend-ul Rust nu este disponibil (rulează aplicația cu `npm run tauri dev`).";
+    } catch {
+      backendError = "Backend-ul Rust nu este disponibil. Pornește aplicația cu `npm run tauri dev`.";
     }
   });
+
+  // Salvare automată
+  $effect(() => {
+    JSON.stringify(store.project);
+    persist();
+  });
+
+  // Recalcul automat (cu întârziere) la orice schimbare a elementului sau a acțiunilor
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastKey = "";
+  $effect(() => {
+    if (!el || el.mode !== "loads") return;
+    const key = JSON.stringify([el.beam, store.project.actions]);
+    if (key === lastKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => recalc(key), 250);
+  });
+
+  async function recalc(key = JSON.stringify([el.beam, store.project.actions])) {
+    lastKey = key;
+    const current = el;
+    try {
+      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const r = await analyzeBeam($state.snapshot(current.beam), actions);
+      analysis = r;
+      analysisError = "";
+      selectedCombo = r.governing;
+      current.lastUtil = r.max_utilization;
+    } catch (e) {
+      analysis = null;
+      analysisError = String(e);
+    }
+  }
+
+  $effect(() => {
+    // la schimbarea elementului selectat, golim rezultatele vechi
+    store.selected;
+    analysis = null;
+    lastKey = "";
+    directChecks = [];
+  });
+
+  const groups = $derived.by(() => {
+    if (!el) return [];
+    if (el.mode === "direct") return [{ title: "SLU", checks: directChecks }];
+    if (!analysis) return [];
+    const uls = combo ? combo.report.checks : [];
+    const sls = analysis.sls.flatMap((s) => {
+      const part = analysis!.parts[s.part];
+      const name = part.kind === "span" ? `deschidere ${analysis!.parts.filter((p) => p.kind === "span").indexOf(part) + 1}` : "consolă";
+      return s.checks.map((c) => ({ ...c, title: `${c.title.replace(/ \(predominantă: .*\)/, "")} · ${name}` }));
+    });
+    return [
+      { title: combo ? `SLU · ${combo.combination.name} · x = ${fmtNum(combo.governing_x)} m` : "SLU", checks: uls },
+      { title: "SLS · săgeți", checks: sls },
+    ];
+  });
+
+  const sectionText = $derived(
+    el ? `${el.beam.member.material} · ${el.beam.member.section.b}×${el.beam.member.section.h} mm · cls. serviciu ${el.beam.member.service_class.slice(2)}${el.beam.tributary_width ? ` · interax ${fmtNum(el.beam.tributary_width)} m` : ""}` : "",
+  );
+
+  async function onImport(e: Event) {
+    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      await importProject(f);
+    } catch (err) {
+      alert(String(err));
+    }
+  }
 </script>
 
-<header>
-  <h1>WoodCalc</h1>
-  <span>Verificare element din lemn · SR EN 1995-1-1 + NB · CR 0-2012</span>
-</header>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8a5a2b" stroke-width="2" aria-hidden="true"><path d="M3 20 12 4l9 16"></path><path d="M7 13h10"></path></svg>
+      <strong>WoodCalc</strong>
+      <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
+    </div>
+    {#if el}
+      <div role="group" aria-label="Mod de calcul" class="segmented">
+        <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
+        <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
+      </div>
+    {/if}
+    <div class="spacer"></div>
+    <button class="outline" onclick={() => recalc()}>Recalculează</button>
+    <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
+    <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
+    <button class="dark" onclick={exportProject}>Salvează proiect</button>
+  </header>
 
-<main>
-  {#if loadError}<p class="bad">{loadError}</p>{/if}
-  <MemberForm bind:member {materials} />
-  <nav>
-    <button class:active={mode === "actions"} onclick={() => (mode = "actions")}>Din acțiuni (combinații automate)</button>
-    <button class:active={mode === "direct"} onclick={() => (mode = "direct")}>Eforturi de calcul directe</button>
-  </nav>
-  {#if mode === "actions"}<ActionsMode {member} />{:else}<DirectMode {member} />{/if}
-</main>
+  {#if backendError}<div class="banner">{backendError}</div>{/if}
+
+  <div class="panes">
+    <Sidebar />
+
+    <main class="center">
+      {#if el}
+        <div class="title-row">
+          <h1>{el.beam.name}</h1>
+          <span class="muted">{sectionText}</span>
+        </div>
+
+        {#if el.mode === "direct"}
+          <DirectPanel bind:el={store.project.elements[store.selected]} actions={store.project.actions} {materials} bind:checks={directChecks} />
+        {:else}
+          <div role="tablist" class="tabs">
+            <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Schemă și diagrame</button>
+            <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date element</button>
+            <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
+          </div>
+
+          {#if analysisError}<p class="bad">{analysisError}</p>{/if}
+
+          {#if tab === "data"}
+            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} />
+          {:else if !analysis}
+            <p class="muted">Se calculează…</p>
+          {:else if tab === "diagrams"}
+            <figure class="panel">
+              <figcaption class="muted small">
+                Schemă statică · panta {el.beam.beam.slope_deg}° · greutate proprie {fmtNum(analysis.self_weight, 3)} kN/m
+                {#if combo} · combinația {combo.combination.name}{/if}
+              </figcaption>
+              <BeamScheme element={el.beam} parts={analysis.parts} supportX={analysis.support_x} actions={store.project.actions} />
+            </figure>
+            {#if combo}
+              <div class="combo-pick">
+                <label><span>Combinația afișată</span>
+                  <select bind:value={selectedCombo}>
+                    {#each analysis.combos as c, i}<option value={i}>{c.combination.name}{i === analysis.governing ? " ★ determinantă" : ""}</option>{/each}
+                  </select>
+                </label>
+                <div class="reactions mono small">
+                  {#each combo.reactions as r, i}<span>R{i + 1} = {fmtNum(r.fz)} kN</span>{/each}
+                </div>
+              </div>
+              <div class="diagrams">
+                <Diagram title="M" unit="kNm" invert color="#1d5fa8" fill="#dde9f7" {total} supports={analysis.support_x}
+                  series={combo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.m })))} />
+                <Diagram title="V" unit="kN" color="#b85c1a" fill="#fde7d6" {total} supports={analysis.support_x}
+                  series={combo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.v })))} />
+                <Diagram title="N" unit="kN" color="#5a3f99" fill="#e8e3f3" {total} supports={analysis.support_x}
+                  series={combo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.n })))} />
+                <Diagram title="w_net,fin" unit="mm" invert color="#2e7d4f" fill="#dcefe3" {total} supports={analysis.support_x}
+                  series={analysis.sls.map((s) => s.curve.map((p) => ({ x: p.x, y: p.w_fin })))} />
+              </div>
+            {/if}
+          {:else}
+            <CombosTable combos={analysis.combos} governing={analysis.governing} bind:selected={selectedCombo} />
+          {/if}
+        {/if}
+      {/if}
+    </main>
+
+    <ChecksPanel {groups} />
+  </div>
+</div>

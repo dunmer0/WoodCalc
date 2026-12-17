@@ -14,12 +14,16 @@ crates/
   wc-materials   clase de rezistență (EN 338, EN 14080), secțiuni, kmod/kdef/γM/kh
   wc-actions     acțiuni, factori ψ, combinații CR 0-2012
   wc-ec5         verificări SLU și SLS (EC5)
+  wc-statics     calcul static 2D pe bare (metoda deplasărilor), modele de grinzi
   woodcalc-core  fațadă: re-exportă crate-urile și adaugă fluxurile compuse
 app/src-tauri    aplicația Tauri: doar comenzi subțiri peste woodcalc-core
 frontend/        interfața Svelte 5 + Vite + TypeScript (separată de Rust)
 ```
 
 Toate calculele stau în crate-urile Rust; frontend-ul doar afișează și apelează comenzile Tauri.
+
+Pentru testarea interfeței în browser fără Tauri, `cargo run -p woodcalc-core --example invoke`
+execută o comandă primită ca JSON pe stdin (`{"cmd": "analyze_beam", "args": {...}}`).
 
 ## Unități și convenții
 

@@ -1,0 +1,69 @@
+<script lang="ts">
+  // Schema statică: geometria reală (cu pantă), reazeme, încărcări și cote pe proiecție.
+  import { fmtNum, type Action, type BeamElement, type BeamPart } from "./types";
+
+  let { element, parts, supportX, actions }: { element: BeamElement; parts: BeamPart[]; supportX: number[]; actions: Action[] } = $props();
+
+  const W = 800, H = 230, PAD = 70;
+  const total = $derived(parts.reduce((a, p) => a + p.projected, 0) || 1);
+  const tan = $derived(Math.tan((element.beam.slope_deg * Math.PI) / 180));
+  const rise = $derived(total * tan);
+  const scale = $derived(Math.min((W - 2 * PAD) / total, (H - 110) / Math.max(rise, 1e-9)));
+  const X = (x: number) => PAD + x * scale;
+  const Z = (x: number) => H - 70 - x * tan * scale;
+  const kinds = $derived(element.beam.supports);
+  const loadsText = $derived(
+    element.loads.map((l) => {
+      const a = actions[l.action]?.name ?? "?";
+      const u = l.load.type === "area" ? "kN/m²" : l.load.type === "line" ? "kN/m" : "kN";
+      const where = l.load.type === "point" ? ` la x = ${fmtNum(l.load.x)} m` : "";
+      return `${a}: ${fmtNum(l.load.value)} ${u}${where}`;
+    }),
+  );
+</script>
+
+<svg viewBox="0 0 {W} {H}" role="img" aria-label="Schema statică a elementului {element.name}">
+  <!-- încărcare distribuită (simbolic) -->
+  <g stroke="#1d5fa8" stroke-width="1.1">
+    <line x1={X(0)} y1={Z(0) - 34} x2={X(total)} y2={Z(total) - 34} />
+    {#each Array.from({ length: 13 }, (_, i) => (i / 12) * total) as x}
+      <line x1={X(x)} y1={Z(x) - 34} x2={X(x)} y2={Z(x) - 8} />
+      <path d="M{X(x) - 3} {Z(x) - 13} L{X(x)} {Z(x) - 7} L{X(x) + 3} {Z(x) - 13}" fill="none" />
+    {/each}
+  </g>
+  {#each element.loads.filter((l) => l.load.type === "point") as l}
+    {#if l.load.type === "point"}
+      <g stroke="#b3261e" stroke-width="2">
+        <line x1={X(l.load.x)} y1={Z(l.load.x) - 60} x2={X(l.load.x)} y2={Z(l.load.x) - 6} />
+        <path d="M{X(l.load.x) - 5} {Z(l.load.x) - 14} L{X(l.load.x)} {Z(l.load.x) - 5} L{X(l.load.x) + 5} {Z(l.load.x) - 14}" fill="none" />
+      </g>
+    {/if}
+  {/each}
+  <!-- bara -->
+  <line x1={X(0)} y1={Z(0)} x2={X(total)} y2={Z(total)} stroke="#8a5a2b" stroke-width="7" stroke-linecap="round" />
+  <line x1={X(0)} y1={Z(0)} x2={X(total)} y2={Z(total)} stroke="#e2c9a6" stroke-width="4" stroke-linecap="round" />
+  <!-- reazeme -->
+  {#each supportX as sx, i}
+    {#if kinds[i] === "fixed"}
+      <g stroke="#1c2127" stroke-width="1.5">
+        <line x1={X(sx)} y1={Z(sx) - 16} x2={X(sx)} y2={Z(sx) + 16} />
+        {#each [-12, -4, 4, 12] as d}<line x1={X(sx)} y1={Z(sx) + d} x2={X(sx) - 8} y2={Z(sx) + d + 6} />{/each}
+      </g>
+    {:else}
+      <path d="M{X(sx)} {Z(sx) + 4} l-10 16 h20 z" fill="#fff" stroke="#1c2127" stroke-width="1.5" />
+      {#if kinds[i] === "roller"}<line x1={X(sx) - 13} y1={Z(sx) + 25} x2={X(sx) + 13} y2={Z(sx) + 25} stroke="#1c2127" stroke-width="1.5" />{/if}
+    {/if}
+  {/each}
+  <!-- cote pe proiecție -->
+  <g font-size="12" fill="#5b6570" class="mono" text-anchor="middle">
+    <line x1={X(0)} y1={H - 22} x2={X(total)} y2={H - 22} stroke="#9aa5b1" />
+    {#each parts as p}
+      <line x1={X(p.x_start)} y1={H - 28} x2={X(p.x_start)} y2={H - 16} stroke="#9aa5b1" />
+      <text x={X(p.x_start + p.projected / 2)} y={H - 28}>{fmtNum(p.projected)} m</text>
+    {/each}
+    <line x1={X(total)} y1={H - 28} x2={X(total)} y2={H - 16} stroke="#9aa5b1" />
+  </g>
+  <g font-size="12" fill="#1d5fa8" class="mono">
+    {#each loadsText as t, i}<text x={W - 8} y={16 + i * 15} text-anchor="end">{t}</text>{/each}
+  </g>
+</svg>
