@@ -8,6 +8,7 @@
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store } from "./lib/project.svelte";
+  import ProjectLoads from "./lib/ProjectLoads.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
@@ -43,18 +44,18 @@
   let lastKey = "";
   $effect(() => {
     if (!el || el.mode !== "loads") return;
-    const key = JSON.stringify([el.beam, store.project.actions]);
+    const key = JSON.stringify([el.beam, store.project.actions, store.project.snow]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
   });
 
-  async function recalc(key = JSON.stringify([el.beam, store.project.actions])) {
+  async function recalc(key = JSON.stringify([el.beam, store.project.actions, store.project.snow])) {
     lastKey = key;
     const current = el;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeBeam($state.snapshot(current.beam), actions);
+      const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow));
       analysis = r;
       analysisError = "";
       selectedCombo = r.governing;
@@ -118,11 +119,14 @@
       </div>
     {/if}
     <div class="spacer"></div>
+    <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
     <button class="outline" onclick={() => recalc()}>Recalculează</button>
     <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
     <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
     <button class="dark" onclick={exportProject}>Salvează proiect</button>
   </header>
+
+  <ProjectLoads />
 
   {#if backendError}<div class="banner">{backendError}</div>{/if}
 
@@ -148,7 +152,7 @@
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 
           {#if tab === "data"}
-            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} />
+            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} />
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}
@@ -157,7 +161,7 @@
                 Schemă statică · panta {el.beam.beam.slope_deg}° · greutate proprie {fmtNum(analysis.self_weight, 3)} kN/m
                 {#if combo} · combinația {combo.combination.name}{/if}
               </figcaption>
-              <BeamScheme element={el.beam} parts={analysis.parts} supportX={analysis.support_x} actions={store.project.actions} />
+              <BeamScheme element={el.beam} parts={analysis.parts} supportX={analysis.support_x} actions={store.project.actions} snow={analysis.snow} />
             </figure>
             {#if combo}
               <div class="combo-pick">

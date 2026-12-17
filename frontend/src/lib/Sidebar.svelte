@@ -1,6 +1,6 @@
 <script lang="ts">
   import { newBeam, newRafter, removeAction, store } from "./project.svelte";
-  import { ACTION_KINDS, pct, utilClass } from "./types";
+  import { ACTION_KINDS, EXPOSURES, fmtNum, pct, utilClass } from "./types";
 
   let editingActions = $state(false);
   const p = $derived(store.project);
@@ -60,4 +60,13 @@
       </div>
     {/each}
   {/if}
+
+  <div class="side-title spaced">
+    <span>Încărcări proiect</span>
+    <button class="link small" onclick={() => (store.loadsOpen = true)}>editează</button>
+  </div>
+  <div class="action-row">
+    <span>Zăpadă</span>
+    <span class="muted small">s<sub>k</sub> {fmtNum(p.snow.s_k)} · cls. {p.snow.importance} · {EXPOSURES.find((x) => x.id === p.snow.exposure)?.label.split(" ")[0]}</span>
+  </div>
 </nav>

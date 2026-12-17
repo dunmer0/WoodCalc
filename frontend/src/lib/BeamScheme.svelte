@@ -1,8 +1,8 @@
 <script lang="ts">
   // Schema statică: geometria reală (cu pantă), reazeme, încărcări și cote pe proiecție.
-  import { fmtNum, type Action, type BeamElement, type BeamPart } from "./types";
+  import { fmtNum, type Action, type BeamElement, type BeamPart, type SnowDetail } from "./types";
 
-  let { element, parts, supportX, actions }: { element: BeamElement; parts: BeamPart[]; supportX: number[]; actions: Action[] } = $props();
+  let { element, parts, supportX, actions, snow = [] }: { element: BeamElement; parts: BeamPart[]; supportX: number[]; actions: Action[]; snow?: SnowDetail[] } = $props();
 
   const W = 800, H = 230, PAD = 70;
   const total = $derived(parts.reduce((a, p) => a + p.projected, 0) || 1);
@@ -12,14 +12,20 @@
   const X = (x: number) => PAD + x * scale;
   const Z = (x: number) => H - 70 - x * tan * scale;
   const kinds = $derived(element.beam.supports);
-  const loadsText = $derived(
-    element.loads.map((l) => {
+  const autoSnow = $derived(snow.find((s) => s.auto));
+  const loadsText = $derived([
+    ...element.loads.map((l, i) => {
       const a = actions[l.action]?.name ?? "?";
+      if (l.load.type === "snow") {
+        const d = snow.find((s) => s.load === i);
+        return d ? `${a}: zăpadă μ1 = ${fmtNum(d.mu)}, s = ${fmtNum(d.s)} kN/m²` : `${a}: zăpadă CR 1-1-3`;
+      }
       const u = l.load.type === "area" ? "kN/m²" : l.load.type === "line" ? "kN/m" : "kN";
       const where = l.load.type === "point" ? ` la x = ${fmtNum(l.load.x)} m` : "";
       return `${a}: ${fmtNum(l.load.value)} ${u}${where}`;
     }),
-  );
+    ...(autoSnow ? [`zăpadă din proiect: μ1 = ${fmtNum(autoSnow.mu)}, s = ${fmtNum(autoSnow.s)} kN/m²`] : []),
+  ]);
 </script>
 
 <svg viewBox="0 0 {W} {H}" role="img" aria-label="Schema statică a elementului {element.name}">

@@ -7,6 +7,7 @@ use woodcalc_core::beam_analysis::{analyze_beam, BeamAnalysisInput};
 use woodcalc_core::catalog;
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign};
+use woodcalc_core::loads::{roof_snow, RoofShape, SnowSite};
 use woodcalc_core::workflows::{check_element_with_actions, ElementWithActions};
 
 fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
@@ -35,6 +36,11 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(
                 analyze_beam(&i).map_err(|e| e.to_string())?,
             ))
+        }
+        "roof_snow" => {
+            let site: SnowSite = arg(args, "site")?;
+            let roof: RoofShape = arg(args, "roof")?;
+            to(serde_json::to_value(roof_snow(&site, roof)))
         }
         _ => Err(format!("comandă necunoscută: {cmd}")),
     }
