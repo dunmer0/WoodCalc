@@ -81,6 +81,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Vânt automat pe acoperiș plan (zonele F–I) pentru grinzile cu zăbrele
 - [x] Fermă de mansardă (cameră între montanți, clește / grindă de tavan, talpa inferioară încovoiată de planșeu)
 - [x] Ferme desenate în interfață: noduri și bare (cu mouse-ul sau în tabel), roluri, prinderi automate / articulate / rigide pe fiecare capăt; orice tip parametric poate fi folosit ca șablon
+- [x] Oricâte reazeme pe ferma desenată (fix / simplu în orice nod), reacțiunile pe fiecare reazem
 - [ ] Șabloane pentru ferme cu o apă (mono) și cu talpă inferioară ridicată (foarfecă); se pot desena deja
 - [ ] Ferma încărcată din pane (forțe concentrate în noduri din calculul penei)
 

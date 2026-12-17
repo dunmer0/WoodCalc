@@ -76,17 +76,21 @@
       ? {
           nodes: l.nodes.map((n) => [Math.round(n[0] * 1000) / 1000, Math.round(n[1] * 1000) / 1000] as [number, number]),
           bars: l.bars.map((b) => ({ i: b.i, j: b.j, role: b.role, hinge_i: b.hinge_i ?? null, hinge_j: b.hinge_j ?? null })),
-          supports: [...l.supports] as [number, number],
+          supports: l.supports.map((x) => ({ ...x })),
         }
       : {
           nodes: [[0, 0], [8, 0], [4, 2.3]],
           bars: [{ i: 0, j: 2, role: "top_chord" }, { i: 2, j: 1, role: "top_chord" }, { i: 0, j: 1, role: "bottom_chord" }],
-          supports: [0, 1],
+          supports: [{ node: 0, kind: "pinned" }, { node: 1, kind: "roller" }],
         };
     ts.truss.truss = { kind: "custom", ...c };
   }
   const hasCollar = $derived(t?.kind === "roof" ? t.web === "attic" : t?.kind === "custom" ? t.bars.some((b) => b.role === "collar") : false);
-  const spanOf = $derived(t?.kind === "custom" ? Math.abs((t.nodes[t.supports[1]]?.[0] ?? 0) - (t.nodes[t.supports[0]]?.[0] ?? 0)) : (t?.span ?? 0));
+  const spanOf = $derived.by(() => {
+    if (t?.kind !== "custom") return t?.span ?? 0;
+    const xs = t.supports.map((s) => t.nodes[s.node]?.[0] ?? 0);
+    return xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+  });
   const roleLabel = (r: string) => TRUSS_ROLES.find((x) => x.id === r)?.label ?? r;
   const panelsNeeded = $derived(t && (t.kind === "parallel" || (t.kind === "roof" && (t.web === "howe" || t.web === "pratt"))));
 
@@ -141,7 +145,8 @@
   const reactionText = (s: number) => {
     if (!analysis) return "";
     const r = analysis.supports[s];
-    return `apăsare max ${fmtNum(r.down)} kN (${r.down_combo})${r.up < 0 ? ` · ridicare ${fmtNum(-r.up)} kN (${r.up_combo})` : ""}${r.horizontal > 0.01 ? ` · H ${fmtNum(r.horizontal)} kN` : ""}`;
+    const down = r.down > 0 ? `apăsare max ${fmtNum(r.down)} kN (${r.down_combo})` : "fără apăsare";
+    return `${down}${r.up < 0 ? ` · ridicare ${fmtNum(-r.up)} kN (${r.up_combo})` : ""}${r.horizontal > 0.01 ? ` · H ${fmtNum(r.horizontal)} kN` : ""}`;
   };
 </script>
 
@@ -190,8 +195,9 @@
           <TrussDrawing layout={analysis.layout} {analysis} combo={view === "util" ? combo : (combo ?? analysis.governing)} {view} selected={sel} onselect={(b) => (sel = b)} />
         </figure>
         <div class="reactions mono small">
-          <span>Reazem stânga: {reactionText(0)}</span>
-          <span>Reazem dreapta: {reactionText(1)}</span>
+          {#each analysis.supports as _, k}
+            <span>{analysis.supports.length === 2 ? (k === 0 ? "Reazem stânga" : "Reazem dreapta") : `R${k + 1} (x = ${fmtNum(analysis.layout.nodes[analysis.layout.supports[k].node][0])} m, ${analysis.layout.supports[k].kind === "pinned" ? "fix" : "simplu"})`}: {reactionText(k)}</span>
+          {/each}
         </div>
         {#if failing.length}
           <p class="bad">Nu trec: {#each failing as f, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = f.i)}>{f.b.name} ({pct(f.b.max_utilization)})</button>{/each}</p>

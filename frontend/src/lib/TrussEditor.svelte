@@ -106,20 +106,19 @@
     frozen = null;
   }
   function deleteNode(n: number) {
-    if (truss.supports.includes(n)) return;
     truss.bars = truss.bars.filter((b) => b.i !== n && b.j !== n).map((b) => ({ ...b, i: b.i > n ? b.i - 1 : b.i, j: b.j > n ? b.j - 1 : b.j }));
     truss.nodes.splice(n, 1);
-    truss.supports = truss.supports.map((s) => (s > n ? s - 1 : s)) as [number, number];
+    truss.supports = truss.supports.filter((s) => s.node !== n).map((s) => ({ ...s, node: s.node > n ? s.node - 1 : s.node }));
     selNode = null;
   }
   function deleteBar(b: number) {
     truss.bars.splice(b, 1);
     selBar = null;
   }
-  function setSupport(k: 0 | 1, n: number) {
-    const other = truss.supports[1 - k];
-    if (other === n) truss.supports[1 - k] = truss.supports[k];
-    truss.supports[k] = n;
+  const supportOf = (n: number) => truss.supports.find((s) => s.node === n)?.kind ?? "none";
+  function setSupport(n: number, kind: string) {
+    const rest = truss.supports.filter((s) => s.node !== n);
+    truss.supports = kind === "none" ? rest : [...rest, { node: n, kind: kind as "pinned" | "roller" }];
   }
   const hingeValue = (h: boolean | null | undefined) => (h === true ? "pin" : h === false ? "rigid" : "auto");
   const parseHinge = (v: string) => (v === "pin" ? true : v === "rigid" ? false : null);
@@ -181,10 +180,11 @@
         {/each}
       {/if}
     {/each}
-    {#each truss.supports as s, k}
-      {#if truss.nodes[s]}
-        <path d="M{X(truss.nodes[s][0])},{Y(truss.nodes[s][1]) + 6} l-9,14 h18 Z" class="support" />
-        {#if k === 1}<line x1={X(truss.nodes[s][0]) - 11} y1={Y(truss.nodes[s][1]) + 24} x2={X(truss.nodes[s][0]) + 11} y2={Y(truss.nodes[s][1]) + 24} class="support-line" />{/if}
+    {#each truss.supports as s}
+      {#if truss.nodes[s.node]}
+        {@const p = truss.nodes[s.node]}
+        <path d="M{X(p[0])},{Y(p[1]) + 6} l-9,14 h18 Z" class="support" />
+        {#if s.kind === "roller"}<line x1={X(p[0]) - 11} y1={Y(p[1]) + 24} x2={X(p[0]) + 11} y2={Y(p[1]) + 24} class="support-line" />{/if}
       {/if}
     {/each}
     {#each truss.nodes as n, k}
@@ -201,9 +201,14 @@
       <strong>Nodul {n + 1}</strong>
       <label><span>x [m]</span><input type="number" step="0.05" bind:value={truss.nodes[n][0]} /></label>
       <label><span>z [m]</span><input type="number" step="0.05" bind:value={truss.nodes[n][1]} /></label>
-      <button class="ghost small" onclick={() => setSupport(0, n)} disabled={truss.supports[0] === n}>Reazem fix aici</button>
-      <button class="ghost small" onclick={() => setSupport(1, n)} disabled={truss.supports[1] === n}>Reazem simplu aici</button>
-      <button class="ghost small" onclick={() => deleteNode(n)} disabled={truss.supports.includes(n)}>Șterge nodul</button>
+      <label><span>Reazem</span>
+        <select value={supportOf(n)} onchange={(e) => setSupport(n, e.currentTarget.value)}>
+          <option value="none">fără reazem</option>
+          <option value="pinned">fix (articulație)</option>
+          <option value="roller">simplu (doar vertical)</option>
+        </select>
+      </label>
+      <button class="ghost small" onclick={() => deleteNode(n)}>Șterge nodul</button>
     </div>
   {:else if selBar !== null && truss.bars[selBar]}
     {@const b = truss.bars[selBar]}
@@ -224,7 +229,7 @@
       <button class="ghost small" onclick={() => deleteBar(selBar!)}>Șterge bara</button>
     </div>
   {/if}
-  <p class="hint">Automat: zăbrelele sunt articulate, iar tălpile și cleștele trec continuu peste nodurile în care continuă în linie dreaptă (la reazem și la coamă rezultă articulații). Reazemul fix (triunghi) e articulat, cel simplu (triunghi cu linie) lasă deplasarea pe orizontală.</p>
+  <p class="hint">Automat: zăbrelele sunt articulate, iar tălpile și cleștele trec continuu peste nodurile în care continuă în linie dreaptă (la reazem și la coamă rezultă articulații). Reazemele se pun din nod („Reazem”), oricâte: fix (triunghi, blochează și orizontal) sau simplu (triunghi cu linie, doar vertical); cel puțin două, dintre care cel puțin unul fix.</p>
 
   <details>
     <summary>Tabel noduri și bare ({truss.nodes.length} noduri, {truss.bars.length} bare)</summary>
