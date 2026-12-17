@@ -215,6 +215,8 @@ export interface RoofGeometry {
   ridge_hinge?: boolean;
   collar?: boolean;
   collar_height?: number | null;
+  /** Distanța maximă dintre ancorele cosoroabei [m] */
+  anchor_spacing?: number;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }
@@ -224,7 +226,7 @@ export type RafterJoint =
   | { kind: "over_purlin" }
   | { kind: "gerber"; offset: number }
   | { kind: "overlap" };
-export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign; collar?: MemberDesign }
+export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign; collar?: MemberDesign; wall_plate?: MemberDesign }
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
@@ -233,7 +235,15 @@ export interface AxialMember { name: string; length: number; n_per_action: numbe
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
 export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
 export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[] }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null }
+export interface WallPlateResult {
+  name: string; length: number; anchor_spacing: number; anchors: number;
+  /** pe acțiuni, de la un căprior [kN]: orizontal (+ spre exterior), vertical (+ apasă, − ridică) */
+  h_per_action: number[]; v_per_action: number[];
+  press_d: number; uplift_d: number; horizontal_d: number;
+  anchor_shear_d: number; anchor_tension_d: number;
+  report: ElementReport; max_utilization: number;
+}
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[] }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

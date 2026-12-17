@@ -14,4 +14,5 @@ pub mod beam_analysis;
 pub mod catalog;
 pub mod roof;
 pub mod roof_pair;
+pub mod wall_plate;
 pub mod workflows;

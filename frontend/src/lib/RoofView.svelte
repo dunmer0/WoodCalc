@@ -9,7 +9,7 @@
   import RoofElevation from "./RoofElevation.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone,
+    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -55,7 +55,7 @@
   }
 
   // Lista elementelor calculate
-  type Item = { key: string; label: string; util: number; kind: "beam" | "axial"; beam?: BeamAnalysis; axial?: AxialMember };
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult };
   const items = $derived.by<Item[]>(() => {
     if (!analysis) return [];
     const out: Item[] = analysis.rafter_right
@@ -65,6 +65,7 @@
         ]
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
+    (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
     analysis.purlins.forEach((p, i) => {
       out.push({ key: `purlin:${i}`, label: p.name, util: p.analysis.max_utilization, kind: "beam", beam: p.analysis });
       // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
@@ -93,6 +94,7 @@
     if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: analysis.rafter_right ? "Căprior stânga" : "Căprior", util: analysis.rafter.max_utilization });
     if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
     if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
+    (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
       p.posts.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: a.max_utilization }));
@@ -104,9 +106,14 @@
   const beamCombo = $derived(current?.beam && current.beam.governing !== null ? current.beam.combos[current.beam.governing] : null);
   const total = $derived(current?.beam ? current.beam.parts.reduce((a, p) => a + p.projected, 0) : 0);
   const axialRes = $derived(current?.axial && current.axial.report.governing !== null ? current.axial.report.results[current.axial.report.governing] : null);
+  const plateRes = $derived(current?.plate && current.plate.report.governing !== null ? current.plate.report.results[current.plate.report.governing] : null);
 
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
     if (!current) return [];
+    if (current.kind === "plate" && plateRes) {
+      const f = plateRes.forces;
+      return [{ title: `${current.label} · SLU · ${plateRes.combination.name} · M orizontal = ${fmtNum(Math.abs(f.m_z))} kNm, M ridicare = ${fmtNum(Math.abs(f.m_y))} kNm`, checks: plateRes.report.checks }];
+    }
     if (current.kind === "axial" && axialRes) {
       return [{ title: `${current.label} · SLU · ${axialRes.combination.name} · N = ${fmtNum(axialRes.forces.n)} kN`, checks: axialRes.report.checks }];
     }
@@ -129,6 +136,8 @@
   // proiectele vechi nu au secțiunea cleștilor
   $effect(() => {
     if (rs && !rs.roof.members.collar) rs.roof.members.collar = { ...$state.snapshot(rs.roof.members.brace), section: { b: 80, h: 160 } };
+    if (rs && !rs.roof.members.wall_plate) rs.roof.members.wall_plate = { ...$state.snapshot(rs.roof.members.post), section: { b: 150, h: 150 } };
+    if (rs && rs.roof.geometry.anchor_spacing === undefined) rs.roof.geometry.anchor_spacing = 1;
   });
 
   // popii în poziții alese
@@ -204,7 +213,7 @@
           <p class="small">
             Împingerea la cosoroabe (SLU): <strong class="mono">H<sub>d</sub> = {fmtNum(Math.abs(analysis.thrust.design_max))} kN pe căprior = {fmtNum(Math.abs(analysis.thrust.design_per_m))} kN/m</strong>
             <span class="muted">({analysis.thrust.combination}{analysis.thrust.design_max < 0 ? ", spre interior" : ""}).</span>
-            {#if !g.collar}<span class="muted">Fără clești, ea trebuie preluată de cosoroabă, de ancoraje și de pereți; verificarea lor vine odată cu cosoroabele.</span>{/if}
+            {#if !g.collar}<span class="muted">Fără clești, o preiau cosoroabele și ancorele lor (vezi „Cosoroabă” în listă), apoi pereții.</span>{/if}
           </p>
         {/if}
         {#if failing.length}
@@ -261,6 +270,21 @@
           </table>
           {#if !analysis.wind_e}<p class="hint">Fără dimensiunile clădirii („Încărcări proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</p>{/if}
         {/if}
+        {:else if current?.plate}
+          {@const p = current.plate}
+          <h3 class="sub">{p.name} · {fmtNum(p.length)} m, {p.anchors} ancore la {fmtNum(p.anchor_spacing)} m</h3>
+          <table class="input mono small">
+            <thead><tr><th>Valori de calcul (SLU, CR 0)</th><th>Pe căprior</th><th>Pe ancoră</th></tr></thead>
+            <tbody>
+              <tr><td>Apăsare pe cosoroabă (strivire sub căprior)</td><td>{fmtNum(p.press_d)} kN</td><td class="muted">pe zid</td></tr>
+              <tr><td>Forță orizontală (împingere, vânt)</td><td>{fmtNum(p.horizontal_d)} kN</td><td>{fmtNum(p.anchor_shear_d)} kN forfecare</td></tr>
+              <tr><td>Ridicare (suctiune)</td><td>{fmtNum(p.uplift_d)} kN</td><td>{fmtNum(p.anchor_tension_d)} kN smulgere</td></tr>
+            </tbody>
+          </table>
+          <p class="hint">Cosoroaba reazemă continuu pe zid la apăsare. Forțele orizontale și ridicarea le preiau doar ancorele, așa că pe aceste direcții ea lucrează ca grindă continuă pe ancore (încovoiere oblică, EC5 6.1.6). Ancorele (buloane, conexpanduri) se verifică la etapa de îmbinări, cu forțele de mai sus.</p>
+          <p class="hint">Forțe caracteristice de la un căprior, pe acțiuni:
+            {#each p.h_per_action as h, a}{a ? " · " : ""}{(current.key === "plate:1" && analysis.rafter_right ? analysis.rafter_right : analysis.rafter).actions[a]?.name ?? `A${a + 1}`}: H = {fmtNum(h)}, V = {fmtNum(p.v_per_action[a])} kN{/each}
+          </p>
         {:else if current?.axial && axialRes}
           <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
           <p class="hint">Forțe caracteristice pe acțiuni:
@@ -278,6 +302,7 @@
             <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="75" bind:value={g.slope_deg} /></label>
             <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={g.overhang} /></label>
             <label><span>Interax căpriori [m]</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            <label><span>Distanța între ancorele cosoroabei [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.anchor_spacing} /></label>
           </div>
           <div class="grid">
             <label class="inline"><input type="checkbox" checked={g.purlin_x !== null} onchange={(e) => togglePurlin(e.currentTarget.checked)} /> Pane intermediare</label>
@@ -385,6 +410,7 @@
         <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false} />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
+        {#if rs.roof.members.wall_plate}<MemberForm bind:member={rs.roof.members.wall_plate} {materials} legend="Cosoroabă (b = lățimea pe zid, h = înălțimea)" stability={false} bearing={false} />{/if}
         {#if g.collar && !g.ridge_purlin && g.ridge_hinge && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clești (b = lățimea totală a scândurilor)" stability={false} bearing={false} />{/if}
         {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}
       </div>

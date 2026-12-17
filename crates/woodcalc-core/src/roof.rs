@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
-use wc_common::units::{in_kn, in_kn_per_m, in_m, kn, m};
+use wc_common::units::{in_kn, in_kn_per_m, in_m, in_mm, kn, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::snow::SnowSite;
@@ -27,6 +27,7 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement,
     ElementLoad, ElementWind, LoadSpec, SlsOptions,
 };
+use crate::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
 
 fn yes() -> bool {
@@ -94,6 +95,13 @@ pub struct RoofGeometry {
     /// `None` = la nivelul penei intermediare
     #[serde(default)]
     pub collar_height: Option<f64>,
+    /// Distanța maximă dintre ancorele cosoroabei [m]
+    #[serde(default = "default_anchor_spacing")]
+    pub anchor_spacing: f64,
+}
+
+fn default_anchor_spacing() -> f64 {
+    1.0
 }
 
 impl RoofGeometry {
@@ -174,6 +182,15 @@ pub struct RoofMembers {
     pub brace: MemberDesign,
     #[serde(default = "default_collar")]
     pub collar: MemberDesign,
+    #[serde(default = "default_wall_plate")]
+    pub wall_plate: MemberDesign,
+}
+
+fn default_wall_plate() -> MemberDesign {
+    MemberDesign {
+        section: wc_materials::RectSection::mm(150.0, 150.0),
+        ..default_collar()
+    }
 }
 
 fn default_collar() -> MemberDesign {
@@ -277,6 +294,9 @@ pub struct RoofAnalysis {
     pub collar: Option<AxialMember>,
     #[serde(default)]
     pub thrust: Option<Thrust>,
+    /// Cosoroabele (una dacă apele sunt identice, altfel stânga și dreapta)
+    #[serde(default)]
+    pub wall_plates: Vec<WallPlateResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1285,6 +1305,37 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         });
     }
 
+    // ---------------- Cosoroabele ----------------
+    let plate = |name: &str, src: &BeamAnalysis| {
+        let (h, v): (Vec<f64>, Vec<f64>) = src
+            .action_reactions
+            .iter()
+            .map(|r| (in_kn(r[0].fx), in_kn(r[0].fz)))
+            .unzip();
+        check_wall_plate(
+            name.into(),
+            &inp.members.wall_plate,
+            in_mm(inp.members.rafter.section.b),
+            g.rafter_spacing,
+            layout.purlin_length,
+            &layout.rafters,
+            g.anchor_spacing,
+            &src.actions,
+            h,
+            v,
+        )
+    };
+    let wall_plates: Vec<WallPlateResult> = match &rafter_right {
+        Some(rr) => vec![
+            plate("Cosoroabă stânga", &rafter),
+            plate("Cosoroabă dreapta", rr),
+        ],
+        None => vec![plate("Cosoroabă", &rafter)],
+    }
+    .into_iter()
+    .flatten()
+    .collect();
+
     let max_utilization = purlins
         .iter()
         .flat_map(|p| {
@@ -1294,6 +1345,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         })
         .chain(rafter_right.iter().map(|r| r.max_utilization))
         .chain(collar.iter().map(|c| c.max_utilization))
+        .chain(wall_plates.iter().map(|c| c.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
@@ -1306,6 +1358,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         rafter_right,
         collar,
         thrust,
+        wall_plates,
     })
 }
 
@@ -1336,6 +1389,7 @@ mod tests {
                 post: member(150.0, 150.0),
                 brace: member(100.0, 100.0),
                 collar: member(80.0, 160.0),
+                wall_plate: member(150.0, 150.0),
             },
             dead_load: 0.5,
             rafter_loads: vec![],
@@ -1369,6 +1423,7 @@ mod tests {
             ridge_hinge: false,
             collar: false,
             collar_height: None,
+            anchor_spacing: 1.0,
         }
     }
 
@@ -1710,6 +1765,16 @@ mod tests {
         // căpriorul e comprimat (efort axial din împingere)
         assert!(in_kn(gc.governing_n) < 0.0);
         assert!(r.purlins.is_empty());
+        // cosoroabele primesc împingerea și apăsarea de la fiecare căprior
+        assert_eq!(r.wall_plates.len(), 2);
+        for p in &r.wall_plates {
+            assert!((p.h_per_action[0] - h).abs() < 1e-6);
+            assert!((p.v_per_action[0] - w * a).abs() < 1e-6);
+            assert!((p.horizontal_d - 1.35 * h).abs() < 1e-6);
+            assert!((p.press_d - 1.35 * w * a).abs() < 1e-6);
+            assert!(p.uplift_d == 0.0 && p.anchor_tension_d == 0.0);
+            assert!(p.anchor_shear_d > 0.0 && p.max_utilization > 0.0);
+        }
     }
 
     #[test]
