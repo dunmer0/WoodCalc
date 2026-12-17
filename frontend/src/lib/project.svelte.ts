@@ -216,6 +216,27 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
   };
 }
 
+/**
+ * Șarpantă din panouri PAECO: panouri cu cadru dublu (50×100, câte 2 pe față la îmbinare,
+ * module de 1 m), rezemate pe pereți și cap în cap la coamă, fără pană; clește jos. Pantă 45°.
+ */
+export function newPaecoRoof(name: string): RoofState {
+  const rs = newRoof(name);
+  const g = rs.roof.geometry;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  Object.assign(g, {
+    span: 8, slope_deg: 45, overhang: 0.5, rafter_spacing: 1.0,
+    purlin_x: null, ridge_purlin: false, ridge_hinge: true, collar: true, collar_height: 1.0,
+    brace_offset: null, post_height_purlin: null, post_height_ridge: null,
+  });
+  rs.roof.members.rafter = { ...m(50, 100), stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null } };
+  rs.roof.members.collar = m(2 * 50, 150);
+  rs.roof.members.wall_plate = m(100, 50);
+  rs.roof.dead_load = 1.2;
+  rs.roof.panel = { per_face: 2 };
+  return rs;
+}
+
 export function defaultTrussType(kind: "roof" | "parallel"): TrussType {
   return kind === "roof"
     ? { kind: "roof", web: "fink", span: 9, slope_deg: 30, overhang: 0.5, panels: 6 }

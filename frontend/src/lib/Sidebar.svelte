@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newBeam, newConnector, newFloor, newJoint, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
+  import { newBeam, newConnector, newFloor, newJoint, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -17,8 +17,8 @@
     p.elements.splice(i, 1);
     store.selected = Math.max(0, Math.min(store.selected, p.elements.length - 1));
   }
-  function addRoof() {
-    p.roofs.push(newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
+  function addRoof(paeco = false) {
+    p.roofs.push(paeco ? newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`) : newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
     store.selectedRoof = p.roofs.length - 1;
     store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
   }
@@ -96,6 +96,7 @@
 
   <div class="side-title spaced">Șarpante</div>
   {#each p.roofs as r, i}
+    {#if !r.roof.panel}
     <div class="tree-row">
       <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => { store.selectedRoof = i; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
         <span>{r.roof.name}</span>
@@ -103,9 +104,10 @@
       </button>
       <button class="small ghost" aria-label="Șterge {r.roof.name}" onclick={() => removeRoof(i)}>✕</button>
     </div>
+    {/if}
   {/each}
   <div class="side-actions">
-    <button class="dashed" onclick={addRoof}>+ Șarpantă pe scaune</button>
+    <button class="dashed" onclick={() => addRoof()}>+ Șarpantă pe scaune</button>
   </div>
 
   <div class="side-title spaced">Ferme</div>
@@ -182,6 +184,20 @@
   <div class="side-actions">
     <button class="dashed" onclick={() => addFloor(false)}>+ Planșeu dulapi</button>
     <button class="dashed" onclick={() => addFloor(true)}>+ Planșeu panouri</button>
+  </div>
+  {#each p.roofs as r, i}
+    {#if r.roof.panel}
+    <div class="tree-row">
+      <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => { store.selectedRoof = i; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
+        <span>{r.roof.name}</span>
+        {#if r.lastUtil !== null}<span class="mono {utilClass(r.lastUtil)}">{pct(r.lastUtil)}</span>{/if}
+      </button>
+      <button class="small ghost" aria-label="Șterge {r.roof.name}" onclick={() => removeRoof(i)}>✕</button>
+    </div>
+    {/if}
+  {/each}
+  <div class="side-actions">
+    <button class="dashed" onclick={() => addRoof(true)}>+ Șarpantă din panouri</button>
   </div>
 
   <div class="side-title spaced">

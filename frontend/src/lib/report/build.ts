@@ -158,7 +158,8 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   const actions = actionsOf(p);
   const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const g = roof.geometry;
-  s.subtitle = `șarpantă pe scaune · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
+  s.subtitle = `${roof.panel ? "șarpantă din panouri PAECO" : "șarpantă pe scaune"} · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
+  if (roof.panel) s.data.push(["Alcătuire", `panouri cu cadru dublu, module de ${f2(g.rafter_spacing)} m, ${roof.panel.per_face} piese pe față la îmbinare; rezemate pe pereți și cap în cap la coamă (articulație), fără pană; fețele identice, fără conlucrare: se calculează o față cu jumătate din fâșia modulului; miezul de paie nu se ia în calcul`]);
   const jk = g.rafter_joint?.kind ?? "continuous";
   s.data.push(
     ["Deschidere / pantă", `L = ${f2(g.span)} m · α = ${g.slope_deg}° · streașină ${f2(g.overhang)} m`],

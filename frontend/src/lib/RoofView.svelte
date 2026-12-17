@@ -211,7 +211,7 @@
   <main class="center">
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
-      <span class="muted">șarpantă pe scaune · L = {fmtNum(g.span)} m · α = {g.slope_deg}° · interax căpriori {fmtNum(g.rafter_spacing)} m</span>
+      <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`}</span>
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
@@ -334,7 +334,8 @@
             <label><span>Deschidere între cosoroabe [m]</span><input type="number" step="0.1" min="1" bind:value={g.span} /></label>
             <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="75" bind:value={g.slope_deg} /></label>
             <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={g.overhang} /></label>
-            <label><span>Interax căpriori [m]</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            <label><span>{rs.roof.panel ? "Lățimea modulului [m]" : "Interax căpriori [m]"}</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            {#if rs.roof.panel}<label><span>Piese pe față la îmbinarea modulelor</span><input type="number" step="1" min="1" max="3" bind:value={rs.roof.panel.per_face} /></label>{/if}
             <label><span>Distanța dintre șipci [m] (gol = astereală)</span><input type="number" step="0.05" min="0.1" bind:value={g.batten_spacing} /></label>
             <label><span>Distanța între ancorele cosoroabei [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.anchor_spacing} /></label>
           </div>
@@ -441,10 +442,11 @@
           </div>
           {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
+          {#if rs.roof.panel}<p class="hint">Panou cu cadru dublu: cele două fețe sunt identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului. Se calculează o față: căpriorul = {rs.roof.panel.per_face} piese alăturate, la jumătate din lățimea modulului; cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.</p>{/if}
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 
-        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false}
+        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend={rs.roof.panel ? "O piesă a căpriorului panoului (pe o față)" : "Căprior"} bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />

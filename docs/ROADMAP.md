@@ -161,7 +161,8 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [x] Pereți de compartimentare: timberframe fără plăci, dulapi 50×200
 - [x] Planșee: dulapi simpli sau panouri cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări), SLU, săgeți,
       vibrații EC5 7.3.3; legătura cu peretele: rezemat pe panou sau prins la fața lui pe riglă de bordaj (cu prinderea)
-- [ ] Panouri de acoperiș PAECO
+- [x] Panouri de acoperiș PAECO: perechi de căpriori cu cadru dublu, cap în cap la coamă, clește jos (o față calculată)
+- [ ] Conlucrarea fețelor panoului prin traverse (Vierendeel pe grosime), dacă se confirmă
 
 ## Etapa 7 – breviar de calcul ✅
 

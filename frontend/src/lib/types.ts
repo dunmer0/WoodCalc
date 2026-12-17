@@ -260,6 +260,8 @@ export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
   joints?: RoofJoints;
+  /** Panouri de acoperiș PAECO cu cadru dublu: `per_face` piese pe față la îmbinarea modulelor */
+  panel?: { per_face: number } | null;
 }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }

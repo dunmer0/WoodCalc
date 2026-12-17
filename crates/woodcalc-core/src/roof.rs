@@ -316,6 +316,30 @@ pub struct PurlinRoofInput {
     /// Îmbinările (ancore, clești, înnădirea căpriorului)
     #[serde(default)]
     pub joints: crate::joints::RoofJoints,
+    /// Panouri de acoperiș cu cadru dublu (PAECO) în loc de căpriori
+    #[serde(default)]
+    pub panel: Option<RoofPanel>,
+}
+
+/// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
+/// unul lângă altul: la îmbinarea modulelor sunt `per_face` căpriori pe fiecare față. Fețele sunt
+/// identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului: se calculează o
+/// față, cu `rafter_spacing` = lățimea modulului / 2 și căpriorul = `per_face` piese alăturate.
+/// Cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RoofPanel {
+    pub per_face: usize,
+}
+
+/// Intrarea echivalentă pentru o față a panoului.
+fn panel_face_input(inp: &PurlinRoofInput, p: RoofPanel) -> PurlinRoofInput {
+    let mut f = inp.clone();
+    f.panel = None;
+    f.geometry.rafter_spacing = inp.geometry.rafter_spacing / 2.0;
+    let r = &inp.members.rafter;
+    f.members.rafter.section =
+        wc_materials::RectSection::new(r.section.b * p.per_face.max(1) as f64, r.section.h);
+    f
 }
 
 /// Un element comprimat (pop, contrafișă).
@@ -1065,6 +1089,9 @@ fn axial_member(
 }
 
 pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofError> {
+    if let Some(p) = inp.panel {
+        return analyze_purlin_roof(&panel_face_input(inp, p));
+    }
     let g = &inp.geometry;
     let (rafter_beam, purlin_idx, ridge_idx) = rafter_model(g)?;
 
@@ -1603,6 +1630,7 @@ mod tests {
             wind: None,
             seismic: None,
             joints: Default::default(),
+            panel: None,
         }
     }
 
@@ -1943,6 +1971,25 @@ mod tests {
             g.post_height_purlin = Some(2.0);
         }
         input(g)
+    }
+
+    #[test]
+    fn paeco_panel_roof_is_one_face() {
+        // panou cu 2 piese pe față la modul de 1 m = o față cu 2 piese la 0,5 m
+        let mut inp = arch(false, true);
+        inp.geometry.slope_deg = 45.0;
+        inp.geometry.collar_height = Some(0.8);
+        inp.geometry.rafter_spacing = 1.0;
+        inp.members.rafter.section = wc_materials::RectSection::mm(50.0, 100.0);
+        inp.panel = Some(RoofPanel { per_face: 2 });
+        let p = analyze_purlin_roof(&inp).unwrap();
+        let mut eq = inp.clone();
+        eq.panel = None;
+        eq.geometry.rafter_spacing = 0.5;
+        eq.members.rafter.section = wc_materials::RectSection::mm(100.0, 100.0);
+        let e = analyze_purlin_roof(&eq).unwrap();
+        assert!((p.max_utilization - e.max_utilization).abs() < 1e-12);
+        assert!(p.collar.is_some());
     }
 
     #[test]
