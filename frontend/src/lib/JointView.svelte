@@ -6,7 +6,7 @@
   import JointReportView from "./JointReportView.svelte";
   import JointSketch from "./JointSketch.svelte";
   import { store } from "./project.svelte";
-  import { DURATIONS, JOINT_TYPES, type CheckResult, type JointReport, type JointType, type MaterialEntry } from "./types";
+  import { DURATIONS, JOINT_TYPES, PERFORATED_PLATES, RAFTER_TIES, defaultFastener, type CheckResult, type JointReport, type JointType, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
   const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
@@ -68,6 +68,23 @@
     }
   });
 
+  // conectori gata făcuți: placa (bandă) cu cuie, prinsă pe piesa 1
+  function preset(model: string) {
+    const p = PERFORATED_PLATES.find((x) => x.model === model);
+    const t = RAFTER_TIES.find((x) => x.model === model);
+    if (!p && !t) return;
+    const w = p?.width ?? t!.width;
+    js.spec.joint = { kind: "steel_single", plate_t: p?.plate_t ?? t!.plate_t };
+    js.spec.fastener = { ...defaultFastener("nail_ring"), length: 40, head_d: 8 };
+    js.spec.rows = p?.rows ?? 2;
+    js.spec.per_row = p?.per_row ?? Math.ceil(t!.nails_rafter / 2);
+    js.spec.a1 = p ? Math.round((p.length / 2 - 10) / Math.max(p.per_row - 1, 1)) : 15;
+    js.spec.a2 = p ? Math.round((w - 20) / Math.max(p.rows - 1, 1)) : w / 2;
+    js.spec.a3 = 20;
+    js.spec.skip_spacing = true;
+    js.spec.strap = { width: w, t: p?.plate_t ?? t!.plate_t, hole_d: 5, holes_across: p?.rows ?? 2, f_u: 270 };
+    js.name = `${js.name.split(" · ")[0]} · ${model}`;
+  }
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
     if (!report) return [];
     const g = report.governing !== null ? report.cases[report.governing] : null;
@@ -88,7 +105,7 @@
     {#if error}<p class="bad">{error}</p>{/if}
 
     <figure class="panel">
-      <figcaption class="muted small">Schiță în planul îmbinării: piesa 1 orizontală (fibrele în lungul ei), piesa 2 la unghiul dat, tijele grupului (centrat pe înălțimea piesei 1). Forțele: N în lungul piesei 1, V perpendicular, M în centrul grupului.</figcaption>
+      <figcaption class="muted small">Stânga: în planul îmbinării, piesa 1 orizontală (fibrele în lungul ei), piesa 2 la unghiul α, tijele grupului centrat pe înălțimea piesei 1, cu distanțele a1…a4. N acționează în lungul piesei 1, V perpendicular, M în centrul grupului. Dreapta: secțiune prin tijă, cu grosimile t1 / t2 din formulele Johansen și planurile de forfecare.</figcaption>
       <JointSketch spec={js.spec} />
     </figure>
 
@@ -115,6 +132,25 @@
           {/if}
           <label class="inline" title="NP 005-2022 4.5.1: ierarhizarea cedării ductile față de cea fragilă (γRd = 1,2)"><input type="checkbox" bind:checked={js.spec.seismic} /> Îmbinare disipativă (NP 005, DCM/DCH)</label>
         </div>
+        {#if js.spec.joint.kind === "steel_single"}
+          <div class="grid">
+            <label><span>Conector gata făcut (completează datele)</span>
+              <select value="" onchange={(e) => { preset(e.currentTarget.value); e.currentTarget.value = ""; }}>
+                <option value="">— alege —</option>
+                <optgroup label="Plăci perforate">{#each PERFORATED_PLATES as p}<option value={p.model}>{p.model}</option>{/each}</optgroup>
+                <optgroup label="Ancore de căprior (o latură)">{#each RAFTER_TIES as t}<option value={t.model}>{t.model}</option>{/each}</optgroup>
+              </select>
+            </label>
+            <label class="inline" title="Găurile sunt date de piesă (ETA); distanțele nu se mai compară cu EC5"><input type="checkbox" checked={!!js.spec.skip_spacing} onchange={(e) => (js.spec.skip_spacing = e.currentTarget.checked)} /> Distanțele din piesa metalică (ETA)</label>
+            <label class="inline"><input type="checkbox" checked={!!js.spec.strap} onchange={(e) => (js.spec.strap = e.currentTarget.checked ? { width: 40, t: 2, hole_d: 5, holes_across: 2, f_u: 270 } : null)} /> Verifică tabla la întindere</label>
+            {#if js.spec.strap}
+              <label><span>Tablă: lățime [mm]</span><input type="number" min="10" bind:value={js.spec.strap.width} /></label>
+              <label><span>Găuri pe secțiune × Ø [mm]</span><span class="pair"><input type="number" min="0" bind:value={js.spec.strap.holes_across} /><input type="number" min="1" step="0.5" bind:value={js.spec.strap.hole_d} /></span></label>
+              <label><span>f<sub>u</sub> tablă [N/mm²]</span><input type="number" min="200" bind:value={js.spec.strap.f_u} /></label>
+            {/if}
+          </div>
+          <p class="hint">Conectorii gata făcuți se verifică aici prin cuiele de pe o latură (EC5 8.9, placă subțire) și prin întinderea tablei; pentru colțare și papuci de grindă (îndoirea piesei) valorile din ETA-ul producătorului rămân determinante. Plăcuțele custom (verificare de oțel EC3) sunt pe roadmap.</p>
+        {/if}
         <h4>Tija</h4>
         <FastenerForm bind:fastener={js.spec.fastener} />
       </fieldset>
@@ -201,3 +237,8 @@
   </main>
   <ChecksPanel {groups} />
 {/if}
+
+<style>
+  .pair { display: flex; gap: 6px; }
+  .pair input { width: 50%; }
+</style>

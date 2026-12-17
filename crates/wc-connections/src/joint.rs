@@ -100,6 +100,32 @@ pub struct JointSpec {
     /// Îmbinarea e la capătul piesei 2 (forța ⊥ fibre merge pe o singură parte, EC5 8.1.4(2))
     #[serde(default)]
     pub member2_end: bool,
+    /// Distanțele dintre găuri sunt date de piesa metalică (agrementul producătorului, ETA):
+    /// nu se mai compară cu minimele EC5
+    #[serde(default)]
+    pub skip_spacing: bool,
+    /// Banda metalică (ancoră de căprior, platbandă): se verifică la întindere pe secțiunea netă
+    #[serde(default)]
+    pub strap: Option<Strap>,
+}
+
+/// Bandă metalică perforată. Dimensiuni în mm, fu în N/mm².
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Strap {
+    pub width: f64,
+    pub t: f64,
+    pub hole_d: f64,
+    /// Găuri pe o secțiune transversală
+    pub holes_across: usize,
+    pub f_u: f64,
+}
+
+impl Strap {
+    /// Ruperea pe secțiunea netă: 0,9·fu·Anet / γM2 (SR EN 1993-1-1 6.2.3) [N]
+    pub fn n_rd(&self) -> f64 {
+        let a = (self.width - self.holes_across as f64 * self.hole_d).max(0.0) * self.t;
+        0.9 * self.f_u * a / crate::axial::GAMMA_M2
+    }
 }
 
 /// O ipoteză de calcul pentru îmbinare (valori de calcul). Forțe în kN, moment în kNm.
@@ -604,7 +630,34 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             vals.push(v(name, have, "mm"));
             vals.push(v(&format!("{name},min"), need, "mm"));
         }
-        checks.push(check(ms.table, "Distanțe minime (piesa 1)", u_sp, vals));
+        if s.skip_spacing {
+            checks.push(check(
+                "agrement producător (ETA)",
+                "Distanțe între găuri date de piesa metalică",
+                0.0,
+                vec![],
+            ));
+        } else {
+            checks.push(check(ms.table, "Distanțe minime (piesa 1)", u_sp, vals));
+        }
+        if let Some(st) = &s.strap {
+            let f = c.n.hypot(c.v) * 1000.0;
+            let rd = st.n_rd();
+            checks.push(check(
+                "SR EN 1993-1-1 6.2.3",
+                "Întinderea benzii metalice (secțiunea netă)",
+                if rd > 0.0 { f / rd } else { f64::INFINITY },
+                vec![
+                    v("F_Ed", f / 1000.0, "kN"),
+                    v(
+                        "A_net",
+                        (st.width - st.holes_across as f64 * st.hole_d) * st.t,
+                        "mm²",
+                    ),
+                    v("N_u,Rd", rd / 1000.0, "kN"),
+                ],
+            ));
+        }
 
         let utilization = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
         // ipoteza determinantă după capacitate (distanțele minime sunt aceleași în toate)
@@ -737,6 +790,8 @@ mod tests {
             service_class: ServiceClass::SC2,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         }
     }
 
@@ -871,6 +926,8 @@ mod tests {
             service_class: ServiceClass::SC2,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let r = check_joint(&s, &[case(20.0)]);
         assert_eq!(r.fasteners, 24);
@@ -899,6 +956,8 @@ mod tests {
             service_class: ServiceClass::SC2,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let mut c = case(0.0);
         c.v = 3.0;

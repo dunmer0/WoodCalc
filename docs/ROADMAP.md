@@ -99,10 +99,16 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Înnădirile căpriorilor: eclise pe pană, articulația Gerber (V, N, M = V·e), petrecere peste pană (grup cu momentul de pe reazem)
 - [x] Nodurile fermelor: plăci de oțel pe ambele fețe cu cuie / șuruburi sau buloane; numărul de tije necesar pe fiecare bară,
       talpa continuă preia rezultanta zăbrelelor; lunecarea în săgeată
+- [x] Schițe cotate pentru fiecare îmbinare: toate tijele, a1…a4, h, unghiul, plăcile, secțiunea cu planurile de forfecare
+- [x] Ancore metalice de căprior (bandă perforată în Z, tip LK1–LK4) la cosoroabă și la pane: ridicarea din vânt, cuiele pe
+      fiecare latură (oțel-lemn, placă subțire), întinderea benzii pe secțiunea netă (EN 1993-1-1 6.2.3)
 - [ ] Plăci multi-cui (ambutisate, după agrementul producătorului), eclise din lemn / placaj la noduri
 - [ ] Ruperea în bloc / forfecarea în rând (Anexa A), ancorarea în beton (SR EN 1992-4)
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
 - [ ] Combinația seismică (NP 005 / P100-1) cu βsd și kmod instantaneu
+- [ ] Colțare, papuci de grindă și alți conectori gata făcuți: capacitățile declarate în ETA (bibliotecă de produse)
+- [ ] Plăci metalice custom (calcul de oțel, SR EN 1993-1-1 / 1-8): secțiune netă, strivirea găurilor, ruperea în bloc,
+      voalarea / flambajul plăcii comprimate, sudurile
 
 ## Etapa 6 – pereți timberframe
 

@@ -1239,6 +1239,8 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             service_class: bp.service_class,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let mut report = check_joint(&spec, &cases_from_actions(&actions, &forces));
         report.notes.push(
@@ -1295,6 +1297,8 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             service_class: st.service_class,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let mut cases = cases_from_actions(&actions, &hd_forces);
         cases.retain(|c| c.n > 0.0);
