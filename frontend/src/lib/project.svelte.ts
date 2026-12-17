@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite } from "./types";
+import { defaultFastener, type Action, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -191,6 +191,13 @@ export function newJoint(name: string): JointState {
   };
 }
 
+export function defaultRafterTie(): RafterTie {
+  return {
+    enabled: true, model: "LK1 / LK2 32×170×2", fastener: { ...defaultFastener("nail_ring"), length: 40, head_d: 8 },
+    nails_rafter: 8, nails_support: 6, plate_t: 2, width: 32, hole_d: 5, f_u: 270, per_rafter: 1, at_purlins: true,
+  };
+}
+
 export function defaultRoofJoints(): RoofJoints {
   const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
   return {
@@ -201,6 +208,7 @@ export function defaultRoofJoints(): RoofJoints {
     splice_side_t: 40,
     overlap: { fastener: bolt(16), rows: 1, per_row: 3, a1: 250, a2: 64, a3: 120 },
     seismic: false,
+    rafter_tie: defaultRafterTie(),
   };
 }
 
@@ -241,7 +249,10 @@ function upgrade(p: Project): Project {
   p.roofs ??= [];
   p.trusses ??= [];
   p.joints ??= [];
-  for (const r of p.roofs) r.roof.joints ??= defaultRoofJoints();
+  for (const r of p.roofs) {
+    r.roof.joints ??= defaultRoofJoints();
+    r.roof.joints.rafter_tie ??= defaultRafterTie();
+  }
   for (const t of p.trusses) t.truss.joints ??= defaultTrussJoints();
   for (const t of p.trusses) t.truss.members.collar ??= { ...t.truss.members.vertical, section: { b: 80, h: 160 } };
   for (const el of p.elements) {

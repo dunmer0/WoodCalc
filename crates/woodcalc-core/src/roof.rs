@@ -1514,6 +1514,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             rafter_design: &inp.members.rafter,
             collar_design: &inp.members.collar,
             wall_plate_design: &inp.members.wall_plate,
+            purlin_design: &inp.members.purlin,
             rafter: &rafter,
             collar_n: collar.as_ref().map(|c| c.n_per_action.as_slice()),
             plates: plate_src,
@@ -2256,5 +2257,47 @@ mod tests {
             .values
             .iter()
             .any(|v| v.symbol == "σm,z,d" && v.value > 0.0)));
+    }
+
+    #[test]
+    fn rafter_ties_take_wind_uplift() {
+        // Suctiune de 1 kN/m² pe căprior: ancorele LK2 de la cosoroabă și coamă preiau ridicarea.
+        let mut g = geom();
+        g.slope_deg = 30.0;
+        let mut inp = input(g);
+        inp.actions.push(Action::new("W", ActionKind::Wind));
+        inp.rafter_loads.push(ElementLoad {
+            action: 1,
+            load: LoadSpec::Area {
+                value: -1.0,
+                direction: LoadDirection::Perpendicular,
+            },
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let ties: Vec<_> = r
+            .joints
+            .iter()
+            .filter(|j| j.name.starts_with("Ancoră căprior"))
+            .collect();
+        // cosoroabă + coamă, câte două laturi (pe căprior / pe reazem)
+        assert_eq!(
+            ties.len(),
+            4,
+            "{:?}",
+            ties.iter().map(|t| &t.name).collect::<Vec<_>>()
+        );
+        for t in &ties {
+            let rep = &t.report;
+            assert!(rep.governing.is_some());
+            let strap = rep
+                .cases
+                .iter()
+                .flat_map(|c| c.checks.iter())
+                .filter(|c| c.reference.contains("1993"))
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max);
+            assert!(strap > 0.0, "{}", t.name);
+            assert!(rep.max_utilization > 0.0 && rep.max_utilization.is_finite());
+        }
     }
 }

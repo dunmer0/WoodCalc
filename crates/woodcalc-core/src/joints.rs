@@ -121,6 +121,51 @@ pub struct RoofJoints {
     /// Verificările NP 005 pentru îmbinări disipative
     #[serde(default)]
     pub seismic: bool,
+    /// Ancorele metalice de căprior (tip LK, bandă perforată în Z) la cosoroabă și la pană
+    #[serde(default = "default_tie")]
+    pub rafter_tie: RafterTie,
+}
+
+/// Ancoră metalică de căprior: bandă perforată prinsă cu cuie pe fața căpriorului și pe fața
+/// cosoroabei / penei; preia ridicarea din vânt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RafterTie {
+    pub enabled: bool,
+    /// Modelul (pentru raport), ex. „LK2 32×170×2”
+    #[serde(default)]
+    pub model: String,
+    pub fastener: Fastener,
+    /// Cuie pe latura de pe căprior, respectiv pe cosoroabă / pană
+    pub nails_rafter: usize,
+    pub nails_support: usize,
+    /// Tabla: grosime, lățime, diametrul găurilor [mm], fu [N/mm²]
+    pub plate_t: f64,
+    pub width: f64,
+    pub hole_d: f64,
+    pub f_u: f64,
+    /// Ancore pe căprior la fiecare reazem (1 sau 2, câte una pe fiecare față)
+    pub per_rafter: usize,
+    /// Și la pana intermediară / de coamă
+    #[serde(default = "yes")]
+    pub at_purlins: bool,
+}
+
+fn default_tie() -> RafterTie {
+    let mut f = Fastener::new(FastenerKind::NailRing, 4.0, 40.0, 600.0);
+    f.head_d = Some(8.0);
+    RafterTie {
+        enabled: true,
+        model: "LK2 32×170×2".into(),
+        fastener: f,
+        nails_rafter: 8,
+        nails_support: 6,
+        plate_t: 2.0,
+        width: 32.0,
+        hole_d: 5.0,
+        f_u: 270.0,
+        per_rafter: 1,
+        at_purlins: true,
+    }
 }
 
 fn yes() -> bool {
@@ -175,6 +220,7 @@ impl Default for RoofJoints {
             splice_side_t: default_side_t(),
             overlap: default_overlap(),
             seismic: false,
+            rafter_tie: default_tie(),
         }
     }
 }
@@ -221,6 +267,8 @@ fn spec_of(
         service_class: sc,
         seismic,
         member2_end: false,
+        skip_spacing: false,
+        strap: None,
     }
 }
 
@@ -270,6 +318,7 @@ pub struct RoofJointSources<'a> {
     pub rafter_design: &'a MemberDesign,
     pub collar_design: &'a MemberDesign,
     pub wall_plate_design: &'a MemberDesign,
+    pub purlin_design: &'a MemberDesign,
     pub rafter: &'a BeamAnalysis,
     /// Pentru clești: N pe acțiuni (acțiunile căpriorului)
     pub collar_n: Option<&'a [f64]>,
@@ -319,6 +368,8 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
             service_class: wp.service_class,
             seismic: j.seismic,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let mut cases = cases_from_actions(actions, &forces);
         for c in &mut cases {
@@ -476,6 +527,126 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
             report,
         });
     }
+    if j.rafter_tie.enabled {
+        out.extend(rafter_ties(j, s));
+    }
+    out
+}
+
+/// Ancorele de căprior: la cosoroabă și (opțional) la pane, din reacțiunile căpriorului.
+fn rafter_ties(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult> {
+    let t = &j.rafter_tie;
+    let g = s.geometry;
+    let a = s.rafter;
+    let x0 = g.overhang.max(0.0);
+    let mut supports = vec![(x0, "cosoroabă", s.wall_plate_design)];
+    if t.at_purlins {
+        if let Some(px) = g.purlin_x {
+            supports.push((x0 + px, "pană intermediară", s.purlin_design));
+        }
+        if g.ridge_purlin {
+            supports.push((x0 + g.half(), "pană de coamă", s.purlin_design));
+        }
+    }
+    let strap = wc_connections::joint::Strap {
+        width: t.width,
+        t: t.plate_t,
+        hole_d: t.hole_d,
+        holes_across: if t.width >= 6.0 * t.hole_d { 2 } else { 1 },
+        f_u: t.f_u,
+    };
+    let leg = |m: JointMember, nails: usize| JointSpec {
+        joint: JointType::SteelSingle { plate_t: t.plate_t },
+        fastener: t.fastener,
+        member1: m,
+        member2: None,
+        angle_deg: 0.0,
+        both_faces: false,
+        rows: if t.width >= 6.0 * t.hole_d { 2 } else { 1 },
+        per_row: nails
+            .div_ceil(if t.width >= 6.0 * t.hole_d { 2 } else { 1 })
+            .max(1),
+        a1: 15.0,
+        a2: (t.width / 2.0).max(1.0),
+        a3: 20.0,
+        service_class: s.rafter_design.service_class,
+        seismic: false,
+        member2_end: false,
+        skip_spacing: true,
+        strap: Some(strap),
+    };
+    let sin = g.slope_deg.to_radians().sin();
+    let cos = g.slope_deg.to_radians().cos();
+    let per = t.per_rafter.max(1) as f64;
+    let mut out = Vec::new();
+    for (x, name, design) in supports {
+        // ridicarea pe ancoră, pe acțiuni: −reacțiunea verticală a căpriorului
+        let up: Vec<JointActionForces> = a
+            .action_reactions
+            .iter()
+            .map(|rs| {
+                let fz = rs
+                    .iter()
+                    .find(|r| (in_m(r.x) - x).abs() < 1e-6)
+                    .map(|r| in_kn(r.fz))
+                    .unwrap_or(0.0);
+                JointActionForces {
+                    v: -fz / per,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let mut cases = cases_from_actions(&a.actions, &up);
+        for c in &mut cases {
+            c.v = c.v.max(0.0);
+        }
+        if cases.iter().all(|c| c.v <= 1e-9) {
+            continue;
+        }
+        let support_m = JointMember {
+            material: design.material,
+            t: in_mm(design.section.b),
+            h: in_mm(design.section.h),
+        };
+        let rafter_m = member_of(s.rafter_design, in_mm(s.rafter_design.section.b));
+        let rafter_cases: Vec<JointCase> = cases
+            .iter()
+            .map(|c| JointCase {
+                n: c.v * sin,
+                v: c.v * cos,
+                ..c.clone()
+            })
+            .collect();
+        let note = "Ancora preia ridicarea; împingerea orizontală ⊥ cosoroabă iese din planul benzii și se preia prin chertare / reazem. Distanțele dintre găuri sunt ale piesei (ETA); capacitatea declarată de producător are prioritate.";
+        for (leg_name, spec, cs) in [
+            ("pe căprior", leg(rafter_m, t.nails_rafter), rafter_cases),
+            (
+                if name == "cosoroabă" {
+                    "pe cosoroabă"
+                } else {
+                    "pe pană"
+                },
+                leg(support_m, t.nails_support),
+                cases.clone(),
+            ),
+        ] {
+            let mut report = check_joint(&spec, &cs);
+            report.notes.push(note.into());
+            out.push(RoofJointResult {
+                name: format!("Ancoră căprior–{name} · {leg_name}"),
+                description: format!(
+                    "{} · {} cuie Ø{} × {} pe latură · {} pe căprior la fiecare reazem; forța = ridicarea din reacțiunea căpriorului",
+                    if t.model.is_empty() { "bandă perforată" } else { t.model.as_str() },
+                    spec.rows * spec.per_row,
+                    t.fastener.d,
+                    t.fastener.length,
+                    t.per_rafter.max(1)
+                ),
+                spec,
+                report,
+            });
+        }
+    }
     out
 }
 
@@ -547,6 +718,8 @@ pub struct TrussNodeGroup {
     pub k_ser: f64,
     pub utilization: f64,
     pub ok: bool,
+    /// Alcătuirea grupului (pentru schiță)
+    pub spec: JointSpec,
     pub report: JointReport,
 }
 
@@ -593,6 +766,8 @@ pub fn size_truss_group(
         service_class: design.service_class,
         seismic: tj.seismic,
         member2_end: false,
+        skip_spacing: false,
+        strap: None,
     };
     match required_per_row(&spec, cases, tj.max_per_row.max(1)) {
         Some((n, r)) => {
@@ -669,6 +844,8 @@ mod tests {
             service_class: ServiceClass::SC2,
             seismic: false,
             member2_end: false,
+            skip_spacing: false,
+            strap: None,
         };
         let inp = JointAnalysisInput {
             spec,

@@ -1312,6 +1312,7 @@ fn truss_joints(
                     k_ser: ks,
                     utilization: crate::joints::capacity_utilization(&report),
                     ok,
+                    spec,
                     report,
                 });
             }
@@ -1345,6 +1346,7 @@ fn truss_joints(
                 k_ser: ks,
                 utilization: crate::joints::capacity_utilization(&report),
                 ok,
+                spec,
                 report,
             });
         }

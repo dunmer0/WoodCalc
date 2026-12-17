@@ -371,6 +371,12 @@ export interface JointSpec {
   joint: JointType; fastener: Fastener; member1: JointMember; member2: JointMember | null;
   angle_deg: number; both_faces: boolean; rows: number; per_row: number; a1: number; a2: number; a3: number;
   service_class: ServiceClass; seismic: boolean; member2_end: boolean;
+  skip_spacing?: boolean; strap?: Strap | null;
+}
+export interface Strap { width: number; t: number; hole_d: number; holes_across: number; f_u: number }
+export interface RafterTie {
+  enabled: boolean; model: string; fastener: Fastener; nails_rafter: number; nails_support: number;
+  plate_t: number; width: number; hole_d: number; f_u: number; per_rafter: number; at_purlins: boolean;
 }
 export interface JointCase { name: string; duration: LoadDuration; n: number; v: number; m: number; f_ax: number }
 export interface JointActionForces { n: number; v: number; m: number; f_ax: number }
@@ -384,14 +390,14 @@ export interface JointReport {
 export interface BoltGroup { fastener: Fastener; rows: number; per_row: number; a1: number; a2: number; a3: number }
 export interface RoofJoints {
   anchor: { fastener: Fastener }; collar: BoltGroup; collar_double: boolean; splice: BoltGroup; splice_side_t: number;
-  overlap: BoltGroup; seismic: boolean;
+  overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie;
 }
 export interface RoofJointResult { name: string; description: string; spec: JointSpec; report: JointReport }
 export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number };
 export interface TrussJoints { enabled: boolean; node: TrussNodeKind; fastener: Fastener; slip: boolean; max_per_row: number; seismic: boolean }
 export interface TrussNodeGroup {
   node: number; bar: number | null; label: string; force: number; angle: number; rows: number; per_row: number;
-  fasteners: number; a1: number; a2: number; a3: number; k_ser: number; utilization: number; ok: boolean; report: JointReport;
+  fasteners: number; a1: number; a2: number; a3: number; k_ser: number; utilization: number; ok: boolean; spec: JointSpec; report: JointReport;
 }
 
 export const FASTENER_KINDS: { id: FastenerKind; label: string }[] = [
@@ -427,3 +433,17 @@ export const defaultFastener = (kind: FastenerKind): Fastener => {
     case "dowel": return { kind, d: 12, length: 0, f_u: 360, predrilled: true };
   }
 };
+
+/** Ancore de căprior (bandă perforată în Z, tablă zincată DX51D, fu ≈ 270 N/mm²), cuie Ø4 / șuruburi Ø5 */
+export const RAFTER_TIES: { model: string; width: number; length: number; plate_t: number; nails_rafter: number; nails_support: number }[] = [
+  { model: "LK1 / LK2 32×170×2", width: 32, length: 170, plate_t: 2, nails_rafter: 8, nails_support: 6 },
+  { model: "LK3 / LK4 32×210×2", width: 32, length: 210, plate_t: 2, nails_rafter: 10, nails_support: 6 },
+];
+
+/** Plăci perforate gata făcute (prinse cu cuie pe fiecare piesă) */
+export const PERFORATED_PLATES: { model: string; width: number; length: number; plate_t: number; hole_d: number; rows: number; per_row: number }[] = [
+  { model: "Placă perforată 100×40×2 (PP2)", width: 40, length: 100, plate_t: 2, hole_d: 5, rows: 2, per_row: 2 },
+  { model: "Placă perforată 120×60×2", width: 60, length: 120, plate_t: 2, hole_d: 5, rows: 3, per_row: 3 },
+  { model: "Placă perforată 200×80×2 (PP9)", width: 80, length: 200, plate_t: 2, hole_d: 5, rows: 4, per_row: 5 },
+  { model: "Placă perforată 240×100×2", width: 100, length: 240, plate_t: 2, hole_d: 5, rows: 5, per_row: 6 },
+];

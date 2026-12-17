@@ -2,6 +2,7 @@
   // Nodurile fermei: plăci de oțel cu tije, număr de tije necesar pe fiecare bară, lunecarea.
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
+  import JointSketch from "./JointSketch.svelte";
   import { fmtNum, pct, utilClass, type TrussJoints, type TrussNodeGroup, type TrussNodeKind } from "./types";
 
   let { joints = $bindable(), groups, selected = $bindable() }: { joints: TrussJoints; groups: TrussNodeGroup[]; selected: number | null } = $props();
@@ -56,6 +57,7 @@
   </table>
   {#if cur}
     <h3 class="sub">{cur.label}</h3>
+    {#if cur.spec}<figure class="panel"><JointSketch spec={cur.spec} label={cur.label} /></figure>{/if}
     <JointReportView report={cur.report} maxCases={5} />
   {/if}
 {/if}
