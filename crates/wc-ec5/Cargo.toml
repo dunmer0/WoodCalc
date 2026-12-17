@@ -1,0 +1,15 @@
+[package]
+name = "wc-ec5"
+description = "Verificări SLU/SLS conform SR EN 1995-1-1 + A1 + NB"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+wc-materials = { path = "../wc-materials" }
+wc-actions = { path = "../wc-actions" }
+
+[dev-dependencies]
+serde_json.workspace = true

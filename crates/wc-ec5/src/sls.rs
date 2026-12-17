@@ -1,0 +1,273 @@
+//! Stări limită de exploatare: săgeți (EC5 2.3.2.2, 7.2 și NB Tabel 7.2/7.3 RO).
+
+use serde::{Deserialize, Serialize};
+
+use wc_actions::Action;
+use wc_common::{v, CheckResult, ServiceClass};
+use wc_materials::coefficients as coef;
+use wc_materials::{RectSection, StrengthClass};
+
+/// Tipul elementului pentru limita săgeții finale nete (NB Tabel 7.3 RO).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeflectionCategory {
+    FloorTimberFinish,
+    FloorPlasterFinish,
+    RoofBattens,
+    RaftersAndPurlins,
+    ValleyPurlins,
+    WallRailsTimberFinish,
+    WallRailsPlasterFinish,
+    WindowMullions,
+    TrussDowelJoints,
+    TrussOtherJoints,
+    GluedBeam,
+}
+
+impl DeflectionCategory {
+    pub const ALL: &'static [DeflectionCategory] = &[
+        Self::FloorTimberFinish,
+        Self::FloorPlasterFinish,
+        Self::RoofBattens,
+        Self::RaftersAndPurlins,
+        Self::ValleyPurlins,
+        Self::WallRailsTimberFinish,
+        Self::WallRailsPlasterFinish,
+        Self::WindowMullions,
+        Self::TrussDowelJoints,
+        Self::TrussOtherJoints,
+        Self::GluedBeam,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FloorTimberFinish => "Grinzi planșeu, finisaj din lemn",
+            Self::FloorPlasterFinish => "Grinzi planșeu, finisaj din tencuială",
+            Self::RoofBattens => "Șarpantă: astereală și șipci",
+            Self::RaftersAndPurlins => "Șarpantă: pane și căpriori",
+            Self::ValleyPurlins => "Șarpantă: pane la dolii",
+            Self::WallRailsTimberFinish => "Rigle și stâlpi pereți, finisaj din lemn",
+            Self::WallRailsPlasterFinish => "Rigle și stâlpi pereți, finisaj din tencuială",
+            Self::WindowMullions => "Șprosurile ferestrelor",
+            Self::TrussDowelJoints => "Ferme / grinzi cu inimă plină, îmbinări cu tije",
+            Self::TrussOtherJoints => "Ferme / grinzi cu inimă plină, alte îmbinări",
+            Self::GluedBeam => "Grinzi realizate prin încleiere",
+        }
+    }
+
+    /// Raportul l / w_net,fin admis: (construcție definitivă, provizorie).
+    pub fn limits(self) -> (f64, f64) {
+        match self {
+            Self::FloorTimberFinish => (250.0, 200.0),
+            Self::FloorPlasterFinish => (300.0, 250.0),
+            Self::RoofBattens => (150.0, 150.0),
+            Self::RaftersAndPurlins => (200.0, 150.0),
+            Self::ValleyPurlins => (400.0, 300.0),
+            Self::WallRailsTimberFinish => (250.0, 200.0),
+            Self::WallRailsPlasterFinish => (300.0, 250.0),
+            Self::WindowMullions => (200.0, 200.0),
+            Self::TrussDowelJoints => (400.0, 350.0),
+            Self::TrussOtherJoints => (500.0, 400.0),
+            Self::GluedBeam => (500.0, 500.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeamScheme {
+    SimplySupported,
+    Cantilever,
+}
+
+/// Săgeata instantanee sub încărcare uniform distribuită, cu deformația din forfecare.
+/// `q` [kN/m], `span` [m] → [mm]. Folosește E0,mean și Gmean (EC5 2.2.3(2)).
+pub fn udl_deflection(
+    scheme: BeamScheme,
+    q: f64,
+    span: f64,
+    e: f64,
+    g: f64,
+    s: &RectSection,
+) -> f64 {
+    let l = span * 1000.0;
+    let ei = e * s.i_y();
+    let ga = g * s.area();
+    match scheme {
+        BeamScheme::SimplySupported => {
+            5.0 * q * l.powi(4) / (384.0 * ei) + 1.2 * q * l * l / (8.0 * ga)
+        }
+        BeamScheme::Cantilever => q * l.powi(4) / (8.0 * ei) + 1.2 * q * l * l / (2.0 * ga),
+    }
+}
+
+/// Date pentru verificarea săgeții.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeflectionInput {
+    pub material: StrengthClass,
+    pub service_class: ServiceClass,
+    pub section: RectSection,
+    pub scheme: BeamScheme,
+    /// Deschiderea de calcul [m]
+    pub span: f64,
+    pub category: DeflectionCategory,
+    #[serde(default)]
+    pub provisional: bool,
+    /// Contrasăgeata w_c [mm]
+    #[serde(default)]
+    pub precamber: f64,
+    /// Limita l / w_inst pentru combinația caracteristică (NB Tabel 7.2 RO, implicit 300 / 150 consolă)
+    #[serde(default)]
+    pub inst_limit: Option<f64>,
+}
+
+/// Verifică săgețile pentru acțiunile date și săgețile instantanee [mm] produse de fiecare
+/// (aceeași ordine ca `actions`). Se ia pe rând fiecare acțiune variabilă ca predominantă.
+pub fn check_deflection(
+    inp: &DeflectionInput,
+    actions: &[Action],
+    w_inst: &[f64],
+) -> Vec<CheckResult> {
+    let kdef = coef::k_def(inp.material.kind(), inp.service_class);
+    let l = inp.span * 1000.0;
+    let vars: Vec<usize> = (0..actions.len())
+        .filter(|&i| !actions[i].kind.is_permanent())
+        .collect();
+    let leaders: Vec<Option<usize>> = if vars.is_empty() {
+        vec![None]
+    } else {
+        vars.iter().map(|&i| Some(i)).collect()
+    };
+
+    let mut best_inst: Option<(f64, Option<usize>)> = None;
+    let mut best_fin: Option<(f64, Option<usize>)> = None;
+    for lead in leaders {
+        let mut inst = 0.0;
+        let mut fin = 0.0;
+        for (i, a) in actions.iter().enumerate() {
+            let w = w_inst[i];
+            let psi = a.kind.psi();
+            // Grupurile exclusive: în afară de predominantă, se reține doar o acțiune pe grup (cea mai defavorabilă).
+            if a.kind.is_permanent() {
+                inst += w;
+                fin += w * (1.0 + kdef);
+            } else if Some(i) == lead {
+                inst += w;
+                fin += w * (1.0 + psi.psi2 * kdef);
+            } else if a.exclusive_group.is_none() || !excluded(actions, w_inst, i, lead) {
+                inst += psi.psi0 * w;
+                fin += w * (psi.psi0 + psi.psi2 * kdef);
+            }
+        }
+        if best_inst.is_none_or(|(b, _)| inst > b) {
+            best_inst = Some((inst, lead));
+        }
+        if best_fin.is_none_or(|(b, _)| fin > b) {
+            best_fin = Some((fin, lead));
+        }
+    }
+    let (inst, lead_i) = best_inst.unwrap_or((0.0, None));
+    let (fin, lead_f) = best_fin.unwrap_or((0.0, None));
+    let net = fin - inp.precamber;
+
+    let inst_ratio = inp.inst_limit.unwrap_or(match inp.scheme {
+        BeamScheme::SimplySupported => 300.0,
+        BeamScheme::Cantilever => 150.0,
+    });
+    let (def, prov) = inp.category.limits();
+    let mut fin_ratio = if inp.provisional { prov } else { def };
+    // Consolele: limita se aplică la 2·l (practica uzuală)
+    let l_ref = match inp.scheme {
+        BeamScheme::SimplySupported => l,
+        BeamScheme::Cantilever => 2.0 * l,
+    };
+    if fin_ratio <= 0.0 {
+        fin_ratio = 200.0;
+    }
+    let name = |lead: Option<usize>| {
+        lead.map(|i| actions[i].name.clone())
+            .unwrap_or_else(|| "—".into())
+    };
+
+    vec![
+        CheckResult {
+            reference: "EC5 7.2, NB Tabel 7.2 (RO)".into(),
+            title: format!("Săgeată instantanee (predominantă: {})", name(lead_i)),
+            utilization: inst / (l_ref / inst_ratio),
+            values: vec![
+                v("w_inst", inst, "mm"),
+                v("w_lim", l_ref / inst_ratio, "mm"),
+                v("kdef", kdef, "-"),
+            ],
+        },
+        CheckResult {
+            reference: "EC5 2.3.2.2, NB Tabel 7.3 (RO)".into(),
+            title: format!("Săgeată finală netă (predominantă: {})", name(lead_f)),
+            utilization: net.max(0.0) / (l_ref / fin_ratio),
+            values: vec![
+                v("w_fin", fin, "mm"),
+                v("w_c", inp.precamber, "mm"),
+                v("w_net,fin", net, "mm"),
+                v("w_lim", l_ref / fin_ratio, "mm"),
+            ],
+        },
+    ]
+}
+
+/// Adevărat dacă acțiunea `i` trebuie omisă pentru că alt membru al grupului ei
+/// este predominant sau dă o săgeată mai mare.
+fn excluded(actions: &[Action], w: &[f64], i: usize, lead: Option<usize>) -> bool {
+    let g = actions[i].exclusive_group.as_deref();
+    if let Some(l) = lead {
+        if actions[l].exclusive_group.as_deref() == g {
+            return true;
+        }
+    }
+    actions.iter().enumerate().any(|(j, a)| {
+        j != i && a.exclusive_group.as_deref() == g && (w[j] > w[i] || (w[j] == w[i] && j < i))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wc_actions::ActionKind;
+
+    #[test]
+    fn ss_udl_bending_part() {
+        let s = RectSection::new(100.0, 200.0);
+        let w = udl_deflection(
+            BeamScheme::SimplySupported,
+            2.0,
+            4.0,
+            11000.0,
+            f64::INFINITY,
+            &s,
+        );
+        // 5·2·4000⁴/(384·11000·6.667e7) = 9.091 mm
+        assert!((w - 9.0909).abs() < 1e-3, "{w}");
+    }
+
+    #[test]
+    fn final_deflection_formula() {
+        let inp = DeflectionInput {
+            material: StrengthClass::C24,
+            service_class: ServiceClass::SC1,
+            section: RectSection::new(100.0, 200.0),
+            scheme: BeamScheme::SimplySupported,
+            span: 4.0,
+            category: DeflectionCategory::RaftersAndPurlins,
+            provisional: false,
+            precamber: 0.0,
+            inst_limit: None,
+        };
+        let actions = vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("S", ActionKind::Snow),
+        ];
+        let r = check_deflection(&inp, &actions, &[4.0, 6.0]);
+        // w_fin = 4·1.6 + 6·(1 + 0.4·0.6) = 6.4 + 7.44 = 13.84; limita 4000/200 = 20
+        assert!((r[1].utilization - 13.84 / 20.0).abs() < 1e-9);
+        assert!((r[0].utilization - 10.0 / (4000.0 / 300.0)).abs() < 1e-9);
+    }
+}

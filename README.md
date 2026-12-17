@@ -1,0 +1,37 @@
+# WoodCalc
+
+Aplicație desktop pentru calculul elementelor structurale din lemn (șarpante, pereți
+timberframe, ferme, structuri custom), cu calcule simplificate conform
+SR EN 1995-1-1 + NB, NP 005-2022 și CR 0-2012.
+
+Vezi [docs/ROADMAP.md](docs/ROADMAP.md) pentru plan.
+
+## Structură
+
+```
+crates/
+  wc-common      tipuri comune: clase de exploatare, durată, rezultate verificări
+  wc-materials   clase de rezistență (EN 338, EN 14080), secțiuni, kmod/kdef/γM/kh
+  wc-actions     acțiuni, factori ψ, combinații CR 0-2012
+  wc-ec5         verificări SLU și SLS (EC5)
+  woodcalc-core  fațadă: re-exportă crate-urile și adaugă fluxurile compuse
+app/src-tauri    aplicația Tauri: doar comenzi subțiri peste woodcalc-core
+frontend/        interfața Svelte 5 + Vite + TypeScript (separată de Rust)
+```
+
+Toate calculele stau în crate-urile Rust; frontend-ul doar afișează și apelează comenzile Tauri.
+
+## Unități și convenții
+
+- Forțe kN, momente kNm, lungimi de calcul m, secțiuni mm, tensiuni N/mm²
+- N pozitiv = întindere; `h` este înălțimea secțiunii (axa tare y-y)
+
+## Dezvoltare
+
+```sh
+cargo test --workspace --exclude woodcalc-app   # testele nucleului
+cd frontend && npm install
+npm run tauri dev                               # pornește aplicația
+```
+
+Pe Linux, Tauri cere `libwebkit2gtk-4.1-dev`.

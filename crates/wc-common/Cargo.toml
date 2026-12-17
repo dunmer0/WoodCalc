@@ -1,0 +1,12 @@
+[package]
+name = "wc-common"
+description = "Tipuri comune WoodCalc (clase de exploatare, durată, rezultate verificări)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

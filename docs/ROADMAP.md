@@ -1,0 +1,57 @@
+# WoodCalc – roadmap
+
+Calcul simplificat al elementelor din lemn (fără elemente finite), conform
+SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
+
+## Decizii
+
+- Zăpada și vântul se introduc de utilizator (s_k, q_b sau încărcări pe element);
+  aplicația calculează doar coeficienții. Fără zonare CR 1-1-3 / CR 1-1-4.
+- Combinațiile după CR 0-2012. kmod se ia după acțiunea de durata cea mai scurtă din combinație.
+- Calcul static simplificat: formule de bară și metoda deplasărilor pe bare 2D.
+- Ordinea: elemente individuale în nucleu, apoi compunerea lor în modele parametrice (șarpantă, pereți, ferme).
+
+## Etapa 1 – nucleu și verificări element ✅ (acest PR)
+
+- [x] Materiale EN 338 (C14–C40) și EN 14080 (GL20h–GL32h, GL24c–GL32c)
+- [x] kmod, kdef, γM (NB: valorile recomandate), kh, kcr = 0,67, km, βc
+- [x] SLU: întindere, compresiune, încovoiere oblică, forfecare, compresiune ⊥ fibre (reazem),
+      întindere/compresiune cu încovoiere, flambaj (6.23/6.24), deversare (6.33/6.35)
+- [x] SLS: săgeată instantanee și finală netă (EC5 2.3.2.2), limite NB Tabel 7.2/7.3 (RO)
+- [x] Combinații CR 0-2012: SLU fundamental, SLS caracteristic / frecvent / cvasipermanent, grupuri exclusive
+- [x] Mod „eforturi directe” și mod „eforturi caracteristice pe acțiuni” cu combinații automate
+- [x] Aplicația Tauri + frontend Svelte separat
+
+## Etapa 2 – încărcări și calcul static
+
+- [ ] Încărcări pe bară: uniform distribuite, concentrate, trapezoidale; pe proiecție sau pe lungimea înclinată
+- [ ] Solver 2D (metoda deplasărilor): grinzi simple, continue, console, cadre simple
+- [ ] Diagrame N, V, M și săgeți din solver (inclusiv deformația din forfecare)
+- [ ] Coeficienți de formă zăpadă (acoperiș cu una/două pante) și coeficienți de presiune vânt pentru cazurile uzuale
+- [ ] Interfață SLS (săgeți) și combinații în aplicație
+- [ ] Salvare / deschidere proiect (JSON)
+
+## Etapa 3 – șarpantă parametrică
+
+- [ ] Șarpantă pe scaun: căpriori, pane, popi, contrafișe, cosoroabe, clești
+- [ ] Transmiterea încărcărilor în lanț: căprior → pană → pop → talpă
+- [ ] Alegerea elementelor de calculat, schema statică simplificată pentru fiecare
+- [ ] Desen schematic al secțiunii transversale
+
+## Etapa 4 – pereți timberframe și ferme
+
+- [ ] Montanți (compresiune + vânt, flambaj), buiandrugi, tălpi (compresiune ⊥ fibre)
+- [ ] Ferme cu noduri articulate (solver 2D), verificarea barelor
+- [ ] Structuri custom din bare
+
+## Etapa 5 – îmbinări (EC5 cap. 8) – amânate, de nu uitat
+
+- [ ] Cuie, șuruburi, buloane, tije: capacitatea pe tijă (Johansen), nef, distanțe minime
+- [ ] Îmbinări lemn-lemn și lemn-oțel, plăci metalice
+- [ ] Îmbinări tradiționale (chertări), dacă e nevoie
+- [ ] Cerințele NP 005-2022 pentru zone seismice
+
+## Etapa 6 – raport
+
+- [ ] Raport de calcul PDF cu formule, referințe și scheme
+- [ ] Export / import proiect

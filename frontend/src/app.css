@@ -1,0 +1,41 @@
+:root {
+  font-family: system-ui, "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: #2b2118;
+  background: #f7f3ee;
+  --wood: #8b5e34;
+  --ok: #2e7d32;
+  --bad: #c62828;
+}
+body { margin: 0; }
+header { background: var(--wood); color: #fff; padding: 0.6rem 1.2rem; display: flex; gap: 1rem; align-items: baseline; }
+header h1 { margin: 0; font-size: 1.4rem; }
+main { padding: 1rem 1.2rem; max-width: 1200px; }
+fieldset { border: 1px solid #d8cbbb; border-radius: 6px; background: #fff; margin-bottom: 1rem; }
+legend { font-weight: 600; padding: 0 0.4rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.6rem; margin: 0.4rem 0; }
+label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; }
+label.inline { flex-direction: row; align-items: center; margin-top: 0.6rem; }
+input, select { padding: 0.3rem; border: 1px solid #c9b9a6; border-radius: 4px; font: inherit; }
+table.input input { width: 6rem; }
+table.input input.name { width: 5rem; }
+button { background: var(--wood); color: #fff; border: 0; border-radius: 4px; padding: 0.45rem 0.9rem; cursor: pointer; margin-top: 0.6rem; }
+button.secondary { background: #b89b7b; }
+button.small { padding: 0.2rem 0.5rem; margin: 0; background: #b89b7b; }
+nav { display: flex; gap: 0.4rem; margin-bottom: 0.6rem; }
+nav button { background: #d8cbbb; color: #2b2118; margin: 0; }
+nav button.active { background: var(--wood); color: #fff; }
+table { border-collapse: collapse; width: 100%; background: #fff; }
+th, td { border-bottom: 1px solid #eee3d6; padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+td.ref { color: #7a6a58; white-space: nowrap; }
+td.vals span { display: inline-block; margin-right: 0.8rem; white-space: nowrap; }
+.ok { color: var(--ok); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+.bar { width: 80px; height: 6px; background: #eee; border-radius: 3px; display: inline-block; margin-right: 0.4rem; }
+.bar div { height: 100%; background: currentColor; border-radius: 3px; }
+table.combos tr { cursor: pointer; }
+table.combos tr.governing { background: #fff4e0; }
+table.combos tr.sel { outline: 2px solid var(--wood); }
+.hint { color: #7a6a58; font-size: 0.85rem; margin: 0.3rem 0; }
+h4 { margin: 0.8rem 0 0.2rem; }
+label.narrow { max-width: 260px; }

@@ -1,0 +1,13 @@
+[package]
+name = "wc-materials"
+description = "Materiale lemn (EN 338, EN 14080), secțiuni și coeficienți EC5 + NB"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+
+[dev-dependencies]
+serde_json.workspace = true

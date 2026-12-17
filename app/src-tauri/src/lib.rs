@@ -1,0 +1,43 @@
+//! Stratul Tauri: doar comenzi subțiri peste `woodcalc-core`, fără logică de calcul.
+
+use woodcalc_core::catalog::{self, DeflectionCategoryEntry, MaterialEntry};
+use woodcalc_core::common::LoadDuration;
+use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
+use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
+
+#[tauri::command]
+fn list_materials() -> Vec<MaterialEntry> {
+    catalog::materials()
+}
+
+#[tauri::command]
+fn list_deflection_categories() -> Vec<DeflectionCategoryEntry> {
+    catalog::deflection_categories()
+}
+
+#[tauri::command]
+fn check_member_forces(
+    member: MemberDesign,
+    forces: DesignForces,
+    duration: LoadDuration,
+) -> MemberReport {
+    check_member(&member, &forces, duration)
+}
+
+#[tauri::command]
+fn check_element_with_actions(input: ElementWithActions) -> Result<ElementReport, String> {
+    workflows::check_element_with_actions(&input).map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            list_materials,
+            list_deflection_categories,
+            check_member_forces,
+            check_element_with_actions
+        ])
+        .run(tauri::generate_context!())
+        .expect("eroare la pornirea aplicației");
+}
