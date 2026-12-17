@@ -110,7 +110,9 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       (c = γI,e·ag·β0·λ/q, F = c·(G + 0,4·S), AE+ / AE−); βsd = 0,8 la îmbinările disipative (DCM/DCH)
 - [ ] Seism: γM pentru gruparea seismică la DCM/DCH (acum γM fundamental, acoperitor), spectrul complet cu T1,
       forțe seismice pe pereți (diafragme, NP 005 cap. 5) și pe cosoroabe din masa planșeului
-- [ ] Colțare, papuci de grindă și alți conectori gata făcuți: capacitățile declarate în ETA (bibliotecă de produse)
+- [x] Colțare, papuci de grindă, ancore, plăci perforate gata făcute: bibliotecă (geometrie + cuie), R_k din ETA pe direcții
+      (lemn cu kmod/γM, oțel cu γM0), interacțiune liniară / pătratică, estimare EC5 din cuie unde lipsește ETA; în breviar
+- [ ] Bibliotecă cu valorile ETA completate pentru produsele folosite curent (de la producător / furnizor)
 - [ ] Plăci metalice custom (calcul de oțel, SR EN 1993-1-1 / 1-8): secțiune netă, strivirea găurilor, ruperea în bloc,
       voalarea / flambajul plăcii comprimate, sudurile
 

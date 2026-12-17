@@ -36,3 +36,8 @@ export const analyzeJoint = (spec: JointSpec, actions: Action[], forces: JointAc
 import type { WallAnalysis } from "./types";
 
 export const analyzeWall = (input: Record<string, unknown>) => invoke<WallAnalysis>("analyze_wall", { input });
+
+import type { ConnectorCase, ConnectorReport, ConnectorSpec } from "./types";
+
+export const analyzeConnector = (spec: ConnectorSpec, actions: Action[], forces: number[][], direct: ConnectorCase[]) =>
+  invoke<ConnectorReport>("analyze_connector", { input: { spec, actions, forces, direct } });
