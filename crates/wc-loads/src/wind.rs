@@ -1,0 +1,501 @@
+//! Vântul pe acoperiș, CR 1-1-4/2012.
+//!
+//! we = γIw · cpe · qp(ze)   (3.1),   wi = γIw · cpi · qp(zi)
+//!
+//! - qb: presiunea de referință a vântului [kN/m²], dată de utilizator (fără zonare)
+//! - qp(z) = ce(z) · qb, ce(z) = cpq(z) · cr²(z)   (2.13 – 2.15)
+//! - cr²(z) = kr²(z0) · ln²(z/z0) pentru zmin ≤ z ≤ 200 m, altfel cr(zmin)   (2.6)
+//! - Iv(z) = kI / (2,5 · ln(z/z0))   (2.11), cpq(z) = 1 + 2·g·Iv(z), g = 3,5
+//! - cpe: Tabel 4.3a (acoperiș cu o pantă, θ = 0° și 180°) și Tabel 4.4a (două pante, θ = 0°);
+//!   pentru 1 m² < A < 10 m²: cpe = cpe,1 − (cpe,1 − cpe,10) · log10(A)
+
+use serde::{Deserialize, Serialize};
+
+use crate::snow::ImportanceClass;
+
+impl ImportanceClass {
+    /// γIw, CR 1-1-4/2012 3.1
+    pub fn gamma_iw(self) -> f64 {
+        match self {
+            ImportanceClass::I | ImportanceClass::II => 1.15,
+            ImportanceClass::III | ImportanceClass::IV => 1.0,
+        }
+    }
+}
+
+/// Categoria de teren, CR 1-1-4/2012 Tabel 2.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerrainCategory {
+    /// Mare, lacuri, zone deschise spre vânt
+    #[serde(rename = "0")]
+    Zero,
+    /// Lacuri, zone plate fără obstacole
+    I,
+    /// Vegetație joasă, obstacole izolate
+    II,
+    /// Sate, zone suburbane, păduri
+    III,
+    /// Zone urbane dens construite
+    IV,
+}
+
+impl TerrainCategory {
+    /// z0 – lungimea de rugozitate [m]
+    pub fn z0(self) -> f64 {
+        match self {
+            TerrainCategory::Zero => 0.003,
+            TerrainCategory::I => 0.01,
+            TerrainCategory::II => 0.05,
+            TerrainCategory::III => 0.3,
+            TerrainCategory::IV => 1.0,
+        }
+    }
+    /// zmin [m]
+    pub fn z_min(self) -> f64 {
+        match self {
+            TerrainCategory::Zero | TerrainCategory::I => 1.0,
+            TerrainCategory::II => 2.0,
+            TerrainCategory::III => 5.0,
+            TerrainCategory::IV => 10.0,
+        }
+    }
+    /// kr(z0) = 0,189 · (z0/0,05)^0,07   (Tabel 2.2)
+    pub fn k_r(self) -> f64 {
+        0.189 * (self.z0() / 0.05).powf(0.07)
+    }
+    /// kI = √β, β = 4,5 − 0,856·ln z0 ≤ 7,5   (2.12, Tabel 2.3)
+    pub fn k_i(self) -> f64 {
+        (4.5 - 0.856 * self.z0().ln()).min(7.5).sqrt()
+    }
+}
+
+/// Factorul de vârf g, CR 1-1-4/2012 2.5
+pub const PEAK_FACTOR: f64 = 3.5;
+
+/// Profilul presiunii vântului la o înălțime z.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindProfile {
+    pub z: f64,
+    pub cr2: f64,
+    pub iv: f64,
+    pub cpq: f64,
+    pub ce: f64,
+    /// qp(z) [kN/m²]
+    pub qp: f64,
+}
+
+pub fn wind_profile(q_b: f64, terrain: TerrainCategory, z: f64) -> WindProfile {
+    let zz = z.clamp(terrain.z_min(), 200.0);
+    let ln = (zz / terrain.z0()).ln();
+    let cr2 = (terrain.k_r() * ln).powi(2);
+    let iv = terrain.k_i() / (2.5 * ln);
+    let cpq = 1.0 + 2.0 * PEAK_FACTOR * iv;
+    let ce = cpq * cr2;
+    WindProfile {
+        z,
+        cr2,
+        iv,
+        cpq,
+        ce,
+        qp: ce * q_b,
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Datele de amplasament pentru vânt (la nivel de proiect).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindSite {
+    /// qb – presiunea de referință [kN/m²]
+    pub q_b: f64,
+    pub terrain: TerrainCategory,
+    /// ze – înălțimea de referință (pentru acoperiș: înălțimea construcției) [m]
+    pub z_e: f64,
+    pub importance: ImportanceClass,
+    /// Se ține cont de presiunea interioară cpi = +0,2 / −0,3 (4.2.9, când nu se poate stabili altfel)
+    #[serde(default = "yes")]
+    pub internal_pressure: bool,
+}
+
+impl WindSite {
+    pub fn profile(&self) -> WindProfile {
+        wind_profile(self.q_b, self.terrain, self.z_e)
+    }
+    /// (cpi cel mai defavorabil la presiune, cpi cel mai defavorabil la suctiune)
+    pub fn cpi(&self) -> (f64, f64) {
+        if self.internal_pressure {
+            (-0.3, 0.2)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
+
+/// Tipul acoperișului pentru coeficienții de presiune.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindRoof {
+    /// O pantă: înfășurătoarea direcțiilor θ = 0° și θ = 180°
+    Monopitch,
+    /// Două pante, θ = 0° (zonele I, J pe apa sub vânt)
+    Duopitch,
+}
+
+/// Zona de pe acoperiș (Fig. 4.7 / 4.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoofZone {
+    F,
+    G,
+    H,
+    I,
+    J,
+}
+
+/// (cpe,10 negativ, cpe,10 pozitiv, cpe,1 negativ, cpe,1 pozitiv); 0 = cazul nu există
+type Cpe = [f64; 4];
+
+const ANGLES: [f64; 6] = [5.0, 15.0, 30.0, 45.0, 60.0, 75.0];
+
+const fn c(n10: f64, p10: f64, n1: f64, p1: f64) -> Cpe {
+    [n10, p10, n1, p1]
+}
+
+/// Tabel 4.4a, θ = 0°: [unghi][F, G, H, I, J]. Zonele F, G, H coincid cu Tabel 4.3a, θ = 0°.
+const DUO_0: [[Cpe; 5]; 6] = [
+    [
+        c(-1.7, 0.0, -2.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.6, 0.2, -0.6, 0.2),
+        c(-0.6, 0.2, -0.6, 0.2),
+    ],
+    [
+        c(-0.9, 0.2, -2.0, 0.2),
+        c(-0.8, 0.2, -1.5, 0.2),
+        c(-0.3, 0.2, -0.3, 0.2),
+        c(-0.4, 0.0, -0.4, 0.0),
+        c(-1.0, 0.0, -1.5, 0.0),
+    ],
+    [
+        c(-0.5, 0.7, -1.5, 0.7),
+        c(-0.5, 0.7, -1.5, 0.7),
+        c(-0.2, 0.4, -0.2, 0.4),
+        c(-0.4, 0.0, -0.4, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.6, 0.0, 0.6),
+        c(-0.2, 0.0, -0.2, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+    ],
+    [
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(-0.2, 0.0, -0.2, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+    ],
+    [
+        c(0.0, 0.8, 0.0, 0.8),
+        c(0.0, 0.8, 0.0, 0.8),
+        c(0.0, 0.8, 0.0, 0.8),
+        c(-0.2, 0.0, -0.2, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+    ],
+];
+
+/// Tabel 4.3a, θ = 180°: [unghi][F, G, H]
+const MONO_180: [[Cpe; 3]; 6] = [
+    [
+        c(-2.3, 0.0, -2.5, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-2.5, 0.0, -2.8, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -2.3, 0.0),
+        c(-0.8, 0.0, -1.5, 0.0),
+        c(-0.8, 0.0, -0.8, 0.0),
+    ],
+    [
+        c(-0.6, 0.0, -1.3, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-0.7, 0.0, -0.7, 0.0),
+    ],
+    [
+        c(-0.5, 0.0, -1.0, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-0.5, 0.0, -1.0, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+];
+
+/// Acoperiș terasă (α < 5°), muchii ascuțite, Tabel 4.2: F, G, H, I (J → I)
+const FLAT: [Cpe; 4] = [
+    c(-1.8, 0.0, -2.5, 0.0),
+    c(-1.2, 0.0, -2.0, 0.0),
+    c(-0.7, 0.0, -1.2, 0.0),
+    c(-0.2, 0.2, -0.2, 0.2),
+];
+
+fn zone_index(z: RoofZone) -> usize {
+    match z {
+        RoofZone::F => 0,
+        RoofZone::G => 1,
+        RoofZone::H => 2,
+        RoofZone::I => 3,
+        RoofZone::J => 4,
+    }
+}
+
+/// Interpolare liniară după unghi (α limitat la 5° … 75°)
+fn interp(alpha: f64, at: impl Fn(usize) -> Cpe) -> Cpe {
+    let a = alpha.clamp(ANGLES[0], ANGLES[5]);
+    let k = ANGLES
+        .windows(2)
+        .position(|w| a <= w[1])
+        .unwrap_or(ANGLES.len() - 2);
+    let t = (a - ANGLES[k]) / (ANGLES[k + 1] - ANGLES[k]);
+    let (lo, hi) = (at(k), at(k + 1));
+    std::array::from_fn(|i| lo[i] + t * (hi[i] - lo[i]))
+}
+
+/// cpe pentru aria încărcată A [m²]
+fn for_area(c10: f64, c1: f64, area: f64) -> f64 {
+    if area <= 1.0 {
+        c1
+    } else if area >= 10.0 {
+        c10
+    } else {
+        c1 - (c1 - c10) * area.log10()
+    }
+}
+
+/// Coeficienții de presiune exterioară pentru o zonă.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ExternalPressure {
+    /// cpe pentru cazul cu suctiune (≤ 0)
+    pub cpe_neg: f64,
+    /// cpe pentru cazul cu presiune (≥ 0)
+    pub cpe_pos: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum WindError {
+    /// Zona nu există pentru tipul de acoperiș (I, J doar la două pante)
+    ZoneNotOnRoof,
+}
+
+impl std::fmt::Display for WindError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "zonele I și J există doar la acoperișurile în două ape (CR 1-1-4 Tabel 4.4a)"
+        )
+    }
+}
+
+/// cpe pentru acoperiș, unghiul α [°] și aria încărcată A [m²].
+pub fn roof_cpe(
+    roof: WindRoof,
+    zone: RoofZone,
+    alpha_deg: f64,
+    area: f64,
+) -> Result<ExternalPressure, WindError> {
+    let zi = zone_index(zone);
+    if roof == WindRoof::Monopitch && zi > 2 {
+        return Err(WindError::ZoneNotOnRoof);
+    }
+    let v: Cpe = if alpha_deg < 5.0 {
+        FLAT[zi.min(3)]
+    } else {
+        let theta0 = interp(alpha_deg, |k| DUO_0[k][zi]);
+        match roof {
+            WindRoof::Duopitch => theta0,
+            WindRoof::Monopitch => {
+                let theta180 = interp(alpha_deg, |k| MONO_180[k][zi]);
+                [
+                    theta0[0].min(theta180[0]),
+                    theta0[1].max(theta180[1]),
+                    theta0[2].min(theta180[2]),
+                    theta0[3].max(theta180[3]),
+                ]
+            }
+        }
+    };
+    Ok(ExternalPressure {
+        cpe_neg: for_area(v[0], v[2], area),
+        cpe_pos: for_area(v[1], v[3], area),
+    })
+}
+
+/// Presiunile nete pe acoperiș (exterior − interior), pozitiv = spre suprafață.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RoofWind {
+    pub gamma_iw: f64,
+    pub profile: WindProfile,
+    pub cpe: ExternalPressure,
+    pub cpi_pressure: f64,
+    pub cpi_suction: f64,
+    /// w la presiune [kN/m²] = γIw · qp · (cpe,pos − cpi)
+    pub w_pressure: f64,
+    /// w la suctiune [kN/m²] = γIw · qp · (cpe,neg − cpi), negativ
+    pub w_suction: f64,
+}
+
+pub fn roof_wind(
+    site: &WindSite,
+    roof: WindRoof,
+    zone: RoofZone,
+    alpha_deg: f64,
+    area: f64,
+) -> Result<RoofWind, WindError> {
+    let cpe = roof_cpe(roof, zone, alpha_deg, area)?;
+    let profile = site.profile();
+    let g = site.importance.gamma_iw();
+    let (cpi_p, cpi_s) = site.cpi();
+    Ok(RoofWind {
+        gamma_iw: g,
+        profile,
+        cpe,
+        cpi_pressure: cpi_p,
+        cpi_suction: cpi_s,
+        w_pressure: g * profile.qp * (cpe.cpe_pos - cpi_p),
+        w_suction: g * profile.qp * (cpe.cpe_neg - cpi_s),
+    })
+}
+
+/// Vântul pe o zonă, pentru tabelul de ansamblu din interfață.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ZoneWind {
+    pub zone: RoofZone,
+    pub wind: RoofWind,
+}
+
+/// Toate zonele unui acoperiș (F, G, H; plus I, J la două pante).
+pub fn roof_wind_zones(
+    site: &WindSite,
+    roof: WindRoof,
+    alpha_deg: f64,
+    area: f64,
+) -> Vec<ZoneWind> {
+    let zones: &[RoofZone] = match roof {
+        WindRoof::Monopitch => &[RoofZone::F, RoofZone::G, RoofZone::H],
+        WindRoof::Duopitch => &[
+            RoofZone::F,
+            RoofZone::G,
+            RoofZone::H,
+            RoofZone::I,
+            RoofZone::J,
+        ],
+    };
+    zones
+        .iter()
+        .filter_map(|&zone| {
+            roof_wind(site, roof, zone, alpha_deg, area)
+                .ok()
+                .map(|wind| ZoneWind { zone, wind })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_factors_match_tables() {
+        // Tabel 2.2: kr = 0,155 / 0,169 / 0,189 / 0,214 / 0,233
+        let kr: Vec<f64> = [
+            TerrainCategory::Zero,
+            TerrainCategory::I,
+            TerrainCategory::II,
+            TerrainCategory::III,
+            TerrainCategory::IV,
+        ]
+        .iter()
+        .map(|t| (t.k_r() * 1000.0).round() / 1000.0)
+        .collect();
+        assert_eq!(kr, vec![0.155, 0.169, 0.189, 0.214, 0.233]);
+        // Tabel 2.3: kI = 2,74 / 2,74 / 2,66 / 2,35 / 2,12
+        let ki: Vec<f64> = [
+            TerrainCategory::Zero,
+            TerrainCategory::I,
+            TerrainCategory::II,
+            TerrainCategory::III,
+            TerrainCategory::IV,
+        ]
+        .iter()
+        .map(|t| (t.k_i() * 100.0).round() / 100.0)
+        .collect();
+        assert_eq!(ki, vec![2.74, 2.74, 2.66, 2.35, 2.12]);
+    }
+
+    #[test]
+    fn profile_category_ii_10m() {
+        let p = wind_profile(0.5, TerrainCategory::II, 10.0);
+        let ln = (10.0_f64 / 0.05).ln();
+        let kr = 0.189;
+        assert!((p.cr2 - (kr * ln).powi(2)).abs() < 1e-9);
+        let iv = (4.5 - 0.856 * 0.05_f64.ln()).sqrt() / (2.5 * ln);
+        assert!((p.iv - iv).abs() < 1e-12);
+        assert!((p.ce - (1.0 + 7.0 * iv) * p.cr2).abs() < 1e-12);
+        assert!((p.qp - 0.5 * p.ce).abs() < 1e-12);
+        // sub zmin se folosește zmin
+        let low = wind_profile(0.5, TerrainCategory::IV, 4.0);
+        let at_min = wind_profile(0.5, TerrainCategory::IV, 10.0);
+        assert_eq!(low.qp, at_min.qp);
+    }
+
+    #[test]
+    fn duopitch_interpolation() {
+        // 35° zona H: între 30° (−0,2 / +0,4) și 45° (0,0 / +0,6)
+        let c = roof_cpe(WindRoof::Duopitch, RoofZone::H, 35.0, 20.0).unwrap();
+        assert!((c.cpe_neg - (-0.2 + (0.2) * 5.0 / 15.0)).abs() < 1e-12);
+        assert!((c.cpe_pos - (0.4 + 0.2 * 5.0 / 15.0)).abs() < 1e-12);
+        // 15° zona F, A = 1 m²: cpe,1
+        let f = roof_cpe(WindRoof::Duopitch, RoofZone::F, 15.0, 1.0).unwrap();
+        assert_eq!(f.cpe_neg, -2.0);
+        // A = 3,16 m² ≈ jumătate în log: −2,0 − (−2,0 + 0,9)·0,5
+        let a = roof_cpe(WindRoof::Duopitch, RoofZone::F, 15.0, 10f64.sqrt()).unwrap();
+        assert!((a.cpe_neg - (-1.45)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn monopitch_envelope_and_zones() {
+        // 15° zona H: θ=0 −0,3/+0,2, θ=180 −0,9 → înfășurătoare −0,9 / +0,2
+        let c = roof_cpe(WindRoof::Monopitch, RoofZone::H, 15.0, 10.0).unwrap();
+        assert_eq!((c.cpe_neg, c.cpe_pos), (-0.9, 0.2));
+        assert_eq!(
+            roof_cpe(WindRoof::Monopitch, RoofZone::I, 15.0, 10.0),
+            Err(WindError::ZoneNotOnRoof)
+        );
+    }
+
+    #[test]
+    fn net_pressures_with_internal() {
+        let site = WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 8.0,
+            importance: ImportanceClass::II,
+            internal_pressure: true,
+        };
+        let w = roof_wind(&site, WindRoof::Duopitch, RoofZone::H, 30.0, 10.0).unwrap();
+        let qp = site.profile().qp;
+        assert!((w.w_pressure - 1.15 * qp * (0.4 + 0.3)).abs() < 1e-12);
+        assert!((w.w_suction - 1.15 * qp * (-0.2 - 0.2)).abs() < 1e-12);
+    }
+}

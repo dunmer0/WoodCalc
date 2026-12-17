@@ -34,7 +34,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Salvare automată și export / import proiect (JSON)
 - [x] Zăpadă CR 1-1-3/2012: γIs, Ce, Ct, μ1/μ2, cazurile (i)–(iii) pentru acoperiș în două ape, parazăpezi (crate `wc-loads`, încărcare „Zăpadă CR 1-1-3” pe element)
 - [ ] Aglomerări de zăpadă la acoperișuri cu mai multe deschideri / lângă obstacole (μ2, μ3 …), folosite la șarpanta parametrică
-- [ ] Presiuni de vânt (CR 1-1-4) pentru cazurile uzuale
+- [x] Vânt CR 1-1-4/2012: qp(z) din qb și categoria de teren, γIw, cpe pe zone F–J (acoperiș cu una/două pante, cpe,1/cpe,10 după arie), cpi +0,2/−0,3, aplicat automat ca W+ / W−
+- [ ] Vânt: direcția θ = 90°, pereți verticali (zonele A–E, pentru stâlpii de timberframe), orografie, presiune interioară cu deschidere dominantă
 - [ ] Încărcări trapezoidale și pe porțiuni din interfață (solverul le suportă deja)
 - [ ] Salvare prin dialogul nativ Tauri
 

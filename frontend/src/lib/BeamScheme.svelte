@@ -1,8 +1,8 @@
 <script lang="ts">
   // Schema statică: geometria reală (cu pantă), reazeme, încărcări și cote pe proiecție.
-  import { fmtNum, type Action, type BeamElement, type BeamPart, type SnowDetail } from "./types";
+  import { fmtNum, type Action, type BeamElement, type BeamPart, type SnowDetail, type WindDetail } from "./types";
 
-  let { element, parts, supportX, actions, snow = [] }: { element: BeamElement; parts: BeamPart[]; supportX: number[]; actions: Action[]; snow?: SnowDetail[] } = $props();
+  let { element, parts, supportX, actions, snow = [], wind = null }: { element: BeamElement; parts: BeamPart[]; supportX: number[]; actions: Action[]; snow?: SnowDetail[]; wind?: WindDetail | null } = $props();
 
   const W = 800, H = 230, PAD = 70;
   const total = $derived(parts.reduce((a, p) => a + p.projected, 0) || 1);
@@ -25,6 +25,7 @@
       return `${a}: ${fmtNum(l.load.value)} ${u}${where}`;
     }),
     ...(autoSnow ? [`zăpadă din proiect: μ1 = ${fmtNum(autoSnow.mu)}, s = ${fmtNum(autoSnow.s)} kN/m²`] : []),
+    ...(wind ? [`vânt zona ${wind.zone}: ${fmtNum(wind.wind.w_pressure)} / ${fmtNum(wind.wind.w_suction)} kN/m²`] : []),
   ]);
 </script>
 

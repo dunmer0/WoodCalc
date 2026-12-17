@@ -1,8 +1,8 @@
 <script lang="ts">
   import MemberForm from "./MemberForm.svelte";
-  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind } from "./types";
+  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
 
-  let { element = $bindable(), actions, materials, snow = [] }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[] } = $props();
+  let { element = $bindable(), actions, materials, snow = [], wind = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null } = $props();
 
   const SUPPORTS: { id: SupportKind; label: string }[] = [
     { id: "pinned", label: "Articulație" },
@@ -34,6 +34,15 @@
   }
   const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" ? "kN/m" : t === "snow" ? "× μ1" : "kN");
   const snowOf = (i: number) => snow.find((s) => s.load === i);
+  function toggleWind(on: boolean) {
+    element.auto_wind = on ? { roof: "duopitch", zone: "H", area: null } : null;
+  }
+  function setWindRoof(r: "monopitch" | "duopitch") {
+    if (!element.auto_wind) return;
+    element.auto_wind.roof = r;
+    if (r === "monopitch" && (element.auto_wind.zone === "I" || element.auto_wind.zone === "J")) element.auto_wind.zone = "H";
+  }
+  const manualWind = $derived(element.loads.some((l) => actions[l.action]?.kind === "wind"));
   function toggleCantilever(side: "cantilever_left" | "cantilever_right", on: boolean) {
     element.beam[side] = on ? 0.5 : null;
   }
@@ -47,13 +56,6 @@
       <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="80" bind:value={element.beam.slope_deg} /></label>
       <label><span>Lățime aferentă / interax [m]</span><input type="number" step="0.05" min="0" bind:value={element.tributary_width} /></label>
       <label class="inline"><input type="checkbox" bind:checked={element.self_weight} /> Greutate proprie automată</label>
-      <label class="inline"><input type="checkbox" bind:checked={element.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
-      {#if element.auto_snow}{@const d = snow.find((s) => s.auto)}
-        <p class="hint mono">
-          {#if d}α = {fmtNum(d.alpha_deg, 0)}° · μ1 = {fmtNum(d.mu)} · s = {fmtNum(d.s)} kN/m² · q = {fmtNum(d.q)} kN/m
-          {:else if element.loads.some((l) => l.load.type === "snow")}Elementul are o încărcare de zăpadă dată manual; aceea se folosește.{/if}
-        </p>
-      {/if}
     </div>
     <p class="hint">Lungimile se dau pe proiecția orizontală.</p>
     <table class="input">
@@ -79,6 +81,44 @@
   </fieldset>
 
   <MemberForm bind:member={element.member} {materials} />
+
+  <fieldset>
+    <legend>Încărcări climatice din proiect</legend>
+    <p class="hint">Valorile de bază (s<sub>k</sub>, q<sub>b</sub>, teren, clasă) se dau o singură dată în „Încărcări proiect”; aici alegi doar dacă și unde se aplică.</p>
+    <label class="inline"><input type="checkbox" bind:checked={element.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
+    {#if element.auto_snow}{@const d = snow.find((s) => s.auto)}
+        <p class="hint mono">
+          {#if d}α = {fmtNum(d.alpha_deg, 0)}° · μ1 = {fmtNum(d.mu)} · s = {fmtNum(d.s)} kN/m² · q = {fmtNum(d.q)} kN/m
+          {:else if element.loads.some((l) => l.load.type === "snow")}Elementul are o încărcare de zăpadă dată manual; aceea se folosește.{/if}
+        </p>
+    {/if}
+    <label class="inline"><input type="checkbox" checked={element.auto_wind !== null} onchange={(e) => toggleWind(e.currentTarget.checked)} /> Vânt din proiect (CR 1-1-4)</label>
+    {#if element.auto_wind}
+      <div class="grid">
+        <label><span>Acoperiș</span>
+          <select value={element.auto_wind.roof} onchange={(e) => setWindRoof(e.currentTarget.value as "monopitch" | "duopitch")}>
+            {#each WIND_ROOFS as r}<option value={r.id}>{r.label}</option>{/each}
+          </select>
+        </label>
+        <label><span>Zona (CR 1-1-4 Fig. 4.7/4.8)</span>
+          <select bind:value={element.auto_wind.zone}>
+            {#each ROOF_ZONES.filter((z) => !z.duoOnly || element.auto_wind?.roof === "duopitch") as z}<option value={z.id}>{z.label}</option>{/each}
+          </select>
+        </label>
+        <label><span>Aria încărcată [m²] (gol = lungime × interax)</span>
+          <input type="number" step="0.5" min="0" placeholder={wind ? fmtNum(wind.area) : ""} bind:value={element.auto_wind.area} />
+        </label>
+      </div>
+      <p class="hint mono">
+        {#if manualWind}Elementul are încărcări date manual pe o acțiune de vânt; acelea se folosesc.
+        {:else if wind}α = {fmtNum(wind.alpha_deg, 0)}° · A = {fmtNum(wind.area)} m² · c<sub>pe</sub> = {fmtNum(wind.wind.cpe.cpe_pos)} / {fmtNum(wind.wind.cpe.cpe_neg)}
+          · c<sub>pi</sub> = {fmtNum(wind.wind.cpi_pressure, 1)} / +{fmtNum(wind.wind.cpi_suction, 1)} · q<sub>p</sub> = {fmtNum(wind.wind.profile.qp, 3)} kN/m²<br />
+          presiune: w = {fmtNum(wind.wind.w_pressure, 3)} kN/m² → {fmtNum(wind.q_pressure, 3)} kN/m ·
+          suctiune: w = {fmtNum(wind.wind.w_suction, 3)} kN/m² → {fmtNum(wind.q_suction, 3)} kN/m (perpendicular pe bară)
+        {/if}
+      </p>
+    {/if}
+  </fieldset>
 
   <fieldset>
     <legend>Încărcări caracteristice</legend>
