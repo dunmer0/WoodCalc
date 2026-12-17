@@ -581,21 +581,60 @@ fn rafter_wind_cases(
     Ok((out, e.map(|(e0, e90)| WindStripWidths { e0, e90 })))
 }
 
+/// Zăpada pe un acoperiș în două ape calculat împreună (pereche de căpriori, fermă):
+/// (i) μ1 pe ambele ape; (ii) 0,5·μ1 pe apa din stânga și μ1 pe cea din dreapta, ca acțiuni
+/// exclusive. Întoarce indexurile acțiunilor (i) și (ii).
+pub(crate) fn pair_snow(
+    actions: &mut Vec<Action>,
+    loads_l: &mut Vec<ElementLoad>,
+    loads_r: &mut Vec<ElementLoad>,
+) -> (usize, usize) {
+    let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
+        Some(i) => i,
+        None => {
+            actions.push(Action::new("S", ActionKind::Snow));
+            actions.len() - 1
+        }
+    };
+    let group = actions[si]
+        .exclusive_group
+        .clone()
+        .unwrap_or_else(|| "zăpadă".into());
+    actions[si].exclusive_group = Some(group.clone());
+    let s2 = actions[si].clone();
+    actions.push(Action {
+        name: format!("{} (ii)", s2.name),
+        ..s2
+    });
+    let sii = actions.len() - 1;
+    let snow = |action, factor| ElementLoad {
+        action,
+        load: LoadSpec::Snow {
+            alpha_deg: None,
+            factor,
+        },
+    };
+    loads_l.push(snow(si, 1.0));
+    loads_l.push(snow(sii, 0.5));
+    loads_r.push(snow(si, 1.0));
+    loads_r.push(snow(sii, 1.0));
+    (si, sii)
+}
+
 /// Ipotezele de vânt pe perechea de căpriori (vântul bate din stânga). Pe fiecare ipoteză:
 /// apa din stânga (expusă) și apa din dreapta, fiecare cu zonele ei, ca acțiuni din același grup
 /// exclusiv: presiune, suctiune și, la θ = 0°, presiune pe apa expusă + suctiune pe cealaltă.
-fn pair_wind_cases(
-    inp: &PurlinRoofInput,
+/// `w` = distanța dintre elementele încărcate (căpriori, ferme) [m].
+pub(crate) fn pair_wind_cases(
+    site: Option<WindSite>,
+    w: f64,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
     loads_l: &mut Vec<ElementLoad>,
     loads_r: &mut Vec<ElementLoad>,
 ) -> Result<(Vec<RafterWindCase>, Option<WindStripWidths>), RoofError> {
     use RoofZone::*;
-    let site = inp
-        .wind
-        .ok_or(RoofError::Analysis(AnalysisError::MissingWindSite))?;
-    let w = inp.geometry.rafter_spacing;
+    let site = site.ok_or(RoofError::Analysis(AnalysisError::MissingWindSite))?;
     let parts = beam.parts();
     let length: f64 = parts.iter().map(|p| in_m(p.length)).sum();
     let l: f64 = parts.iter().map(|p| in_m(p.projected)).sum();
@@ -1074,7 +1113,14 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     let (rafter, mut rafter_wind, wind_e) = if pair {
         let mut loads_r = loads.clone();
         let (cases, e) = if envelope {
-            pair_wind_cases(inp, &rafter_beam, &mut actions, &mut loads, &mut loads_r)?
+            pair_wind_cases(
+                inp.wind,
+                g.rafter_spacing,
+                &rafter_beam,
+                &mut actions,
+                &mut loads,
+                &mut loads_r,
+            )?
         } else {
             (vec![], None)
         };
@@ -1084,35 +1130,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 .iter()
                 .any(|l| matches!(l.load, LoadSpec::Snow { .. }))
         {
-            let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
-                Some(i) => i,
-                None => {
-                    actions.push(Action::new("S", ActionKind::Snow));
-                    actions.len() - 1
-                }
-            };
-            let group = actions[si]
-                .exclusive_group
-                .clone()
-                .unwrap_or_else(|| "zăpadă".into());
-            actions[si].exclusive_group = Some(group.clone());
-            let s2 = actions[si].clone();
-            actions.push(Action {
-                name: format!("{} (ii)", s2.name),
-                ..s2
-            });
-            let sii = actions.len() - 1;
-            let snow = |action, factor| ElementLoad {
-                action,
-                load: LoadSpec::Snow {
-                    alpha_deg: None,
-                    factor,
-                },
-            };
-            loads.push(snow(si, 1.0));
-            loads.push(snow(sii, 0.5));
-            loads_r.push(snow(si, 1.0));
-            loads_r.push(snow(sii, 1.0));
+            let (si, sii) = pair_snow(&mut actions, &mut loads, &mut loads_r);
             // zăpada atârnată, din s-ul fiecărei ape (0,5·μ1 pe stânga la cazul (ii))
             if let (Some(full), Some(half)) = (eave_snow_load(inp, 1.0), eave_snow_load(inp, 0.5)) {
                 loads.push(eave_point(si, full));

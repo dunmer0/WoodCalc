@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, RoofSpec, SnowSite, WindSite } from "./types";
+import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, RoofSpec, SnowSite, TrussSpec, TrussType, WindSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -25,6 +25,14 @@ export interface Project {
   elements: ElementState[];
   /** Șarpante pe scaune (etapa 3) */
   roofs: RoofState[];
+  /** Ferme (etapa 4) */
+  trusses: TrussState[];
+}
+
+export interface TrussState {
+  id: string;
+  truss: TrussSpec;
+  lastUtil: number | null;
 }
 
 export interface RoofState {
@@ -100,6 +108,36 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
   };
 }
 
+export function defaultTrussType(kind: TrussType["kind"]): TrussType {
+  return kind === "roof"
+    ? { kind: "roof", web: "fink", span: 9, slope_deg: 30, overhang: 0.5, panels: 6 }
+    : { kind: "parallel", web: "pratt", span: 10, height: 1.2, panels: 8 };
+}
+
+export function newTruss(kind: TrussType["kind"], name: string): TrussState {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  return {
+    id: uid(),
+    lastUtil: null,
+    truss: {
+      name,
+      truss: defaultTrussType(kind),
+      members: { top_chord: m(80, 180), bottom_chord: m(80, 160), diagonal: m(80, 120), vertical: m(80, 120) },
+      spacing: kind === "roof" ? 1.0 : 2.0,
+      roof_dead_load: 0.6,
+      ceiling_dead_load: kind === "roof" ? 0.3 : 0,
+      top_loads: [],
+      bottom_loads: [],
+      auto_snow: true,
+      auto_wind: true,
+      continuous_chords: true,
+      top_lateral: null,
+      bottom_lateral: null,
+      sls_category: "truss_other_joints",
+    },
+  };
+}
+
 export function newBeam(name: string): ElementState {
   const e = newRafter(name);
   e.beam.member.stability = { l_ef_y: null, l_ef_z: null, l_ef_ltb: null };
@@ -132,6 +170,7 @@ export function defaultProject(): Project {
     wind: defaultWind(),
     elements: [newRafter()],
     roofs: [],
+    trusses: [],
   };
 }
 
@@ -140,6 +179,7 @@ function upgrade(p: Project): Project {
   p.snow ??= defaultSnow();
   p.wind ??= defaultWind(p.snow.importance);
   p.roofs ??= [];
+  p.trusses ??= [];
   for (const el of p.elements) {
     el.beam.auto_snow ??= false;
     el.beam.auto_wind ??= null;
@@ -160,7 +200,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null });
 
 export function persist() {
   try {
@@ -184,6 +224,8 @@ export async function importProject(file: File) {
   if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
   store.project = upgrade(p);
   store.selected = 0;
+  store.selectedRoof = null;
+  store.selectedTruss = null;
   persist();
 }
 
@@ -193,5 +235,11 @@ export function removeAction(i: number) {
   p.actions.splice(i, 1);
   for (const el of p.elements) {
     el.beam.loads = el.beam.loads.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
+  }
+  const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
+  for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
+  for (const t of p.trusses) {
+    t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
+    t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;
   }
 }

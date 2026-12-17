@@ -1,0 +1,268 @@
+<script lang="ts">
+  // Ferme de acoperiș și grinzi cu zăbrele: date, schemă cu eforturi, verificările fiecărei bare.
+  import { analyzeTruss } from "./api";
+  import ChecksPanel from "./ChecksPanel.svelte";
+  import LoadsTable from "./LoadsTable.svelte";
+  import MemberForm from "./MemberForm.svelte";
+  import { defaultTrussType, store } from "./project.svelte";
+  import TrussDrawing from "./TrussDrawing.svelte";
+  import {
+    DEFLECTION_CATEGORIES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, fmtNum, pct, utilClass,
+    type CheckResult, type MaterialEntry, type TrussAnalysis, type TrussType,
+  } from "./types";
+
+  let { materials }: { materials: MaterialEntry[] } = $props();
+
+  const ts = $derived(store.project.trusses[store.selectedTruss ?? 0]);
+  let analysis = $state<TrussAnalysis | null>(null);
+  let error = $state("");
+  let tab: "scheme" | "data" = $state("scheme");
+  let view: "util" | "n" | "m" = $state("util");
+  let combo = $state<number | null>(null);
+  let sel = $state<number | null>(null);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastKey = "";
+  $effect(() => {
+    if (!ts) return;
+    const key = JSON.stringify([ts.truss, store.project.actions, store.project.snow, store.project.wind]);
+    if (key === lastKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => recalc(key), 250);
+  });
+  $effect(() => {
+    store.selectedTruss;
+    analysis = null;
+    lastKey = "";
+    sel = null;
+    combo = null;
+  });
+
+  async function recalc(key: string) {
+    lastKey = key;
+    const current = ts;
+    try {
+      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      const keep = analysis && combo !== null && combo < r.combos.length && analysis.combos[combo]?.combination.name === r.combos[combo].combination.name;
+      analysis = r;
+      error = "";
+      if (!keep) combo = r.governing;
+      if (sel !== null && sel >= r.bars.length) sel = null;
+      current.lastUtil = r.max_utilization;
+    } catch (e) {
+      analysis = null;
+      error = String(e);
+    }
+  }
+
+  const t = $derived(ts?.truss.truss);
+  const roof = $derived(t?.kind === "roof");
+  function setKind(kind: TrussType["kind"]) {
+    ts.truss.truss = defaultTrussType(kind);
+    if (kind === "parallel") ts.truss.auto_wind = false;
+  }
+  const roleLabel = (r: string) => TRUSS_ROLES.find((x) => x.id === r)?.label ?? r;
+  const panelsNeeded = $derived(t && (t.kind === "parallel" || t.web === "howe" || t.web === "pratt"));
+
+  const bar = $derived(analysis && sel !== null ? analysis.bars[sel] : null);
+  const failing = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).filter(({ b }) => b.max_utilization > 1 + 1e-9) : []);
+  const worst = $derived(analysis ? analysis.bars.reduce((w, b, i) => (b.max_utilization > analysis!.bars[w].max_utilization ? i : w), 0) : 0);
+  // Pe fiecare rol, bara cea mai solicitată
+  const byRole = $derived(
+    analysis
+      ? TRUSS_ROLES.map((r) => {
+          const list = analysis!.bars.map((b, i) => ({ b, i })).filter(({ b }) => b.role === r.id);
+          return list.length ? { role: r, ...list.reduce((w, x) => (x.b.max_utilization > w.b.max_utilization ? x : w)) } : null;
+        }).filter((x) => x !== null)
+      : [],
+  );
+
+  const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (!analysis) return [];
+    const b = bar ?? analysis.bars[worst];
+    const out = [
+      {
+        title: `${b.name} (${roleLabel(b.role).toLowerCase()}) · SLU · ${analysis.combos[b.combo].combination.name} · N = ${fmtNum(b.n)} kN, M = ${fmtNum(b.m)} kNm la x = ${fmtNum(b.x)} m`,
+        checks: b.report.checks,
+      },
+    ];
+    out.push({ title: "SLS · săgeata fermei", checks: analysis.sls.checks.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: .*\)/, "") })) });
+    return out;
+  });
+  // tabelul barelor: pe roluri, apoi după număr
+  const order = $derived(
+    analysis
+      ? analysis.bars
+          .map((b, i) => ({ b, i }))
+          .sort((a, c) => TRUSS_ROLES.findIndex((r) => r.id === a.b.role) - TRUSS_ROLES.findIndex((r) => r.id === c.b.role) || Number(a.b.name.replace(/\D/g, "")) - Number(c.b.name.replace(/\D/g, "")))
+      : [],
+  );
+  const reactionText = (s: number) => {
+    if (!analysis) return "";
+    const r = analysis.supports[s];
+    return `apăsare max ${fmtNum(r.down)} kN (${r.down_combo})${r.up < 0 ? ` · ridicare ${fmtNum(-r.up)} kN (${r.up_combo})` : ""}${r.horizontal > 0.01 ? ` · H ${fmtNum(r.horizontal)} kN` : ""}`;
+  };
+</script>
+
+{#if ts && t}
+  <main class="center">
+    <div class="title-row">
+      <h1>{ts.truss.name}</h1>
+      <span class="muted">
+        {roof ? "fermă de acoperiș" : "grindă cu zăbrele"} · L = {fmtNum(t.span)} m ·
+        {t.kind === "roof" ? `α = ${t.slope_deg}°` : `h = ${fmtNum(t.height)} m`} · la {fmtNum(ts.truss.spacing)} m
+      </span>
+    </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date fermă</button>
+    </div>
+    {#if error}<p class="bad">{error}</p>{/if}
+
+    {#if tab === "scheme"}
+      {#if !analysis}
+        <p class="muted">Se calculează…</p>
+      {:else}
+        <div class="combo-pick">
+          <div role="group" aria-label="Ce se afișează" class="segmented">
+            <button class:active={view === "util"} aria-pressed={view === "util"} onclick={() => (view = "util")}>Utilizare</button>
+            <button class:active={view === "n"} aria-pressed={view === "n"} onclick={() => (view = "n")}>N [kN]</button>
+            <button class:active={view === "m"} aria-pressed={view === "m"} onclick={() => (view = "m")}>M [kNm]</button>
+          </div>
+          <label><span>Combinația</span>
+            <select value={combo ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
+              {#if view === "util"}<option value={-1}>înfășurătoarea tuturor combinațiilor</option>{/if}
+              {#each analysis.combos as c, i}<option value={i}>{c.combination.name}{i === analysis.governing ? " ★ determinantă" : ""}</option>{/each}
+            </select>
+          </label>
+        </div>
+        <figure class="panel">
+          <figcaption class="muted small">
+            {#if view === "n"}Albastru = întindere, roșu = compresiune (grosimea ∝ |N|).{:else if view === "m"}Momentul pe tălpi, pe fibra întinsă.{:else}Culoarea = utilizarea maximă (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).{/if}
+            Click pe o bară pentru verificări. Greutate proprie fermă {fmtNum(analysis.self_weight)} kN.
+          </figcaption>
+          <TrussDrawing layout={analysis.layout} {analysis} combo={view === "util" ? combo : (combo ?? analysis.governing)} {view} selected={sel} onselect={(b) => (sel = b)} />
+        </figure>
+        <div class="reactions mono small">
+          <span>Reazem stânga: {reactionText(0)}</span>
+          <span>Reazem dreapta: {reactionText(1)}</span>
+        </div>
+        {#if failing.length}
+          <p class="bad">Nu trec: {#each failing as f, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = f.i)}>{f.b.name} ({pct(f.b.max_utilization)})</button>{/each}</p>
+        {:else if analysis.sls.max_utilization > 1}
+          <p class="bad">Barele trec, dar săgeata depășește limita ({pct(analysis.sls.max_utilization)}).</p>
+        {:else}
+          <p class="ok small">Toate barele și săgeata trec.</p>
+        {/if}
+        <p class="small">
+          {#each byRole as r, k}{k ? " · " : ""}<button class="link" onclick={() => (sel = r.i)}>{r.role.label}: {r.b.name}</button> <span class="mono {utilClass(r.b.max_utilization)}">{pct(r.b.max_utilization)}</span>{/each}
+          · <span>săgeată <span class="mono {utilClass(analysis.sls.max_utilization)}">{pct(analysis.sls.max_utilization)}</span></span>
+        </p>
+
+        <table class="input truss-bars mono small">
+          <thead><tr><th>Bară</th><th>Rol</th><th>L [m]</th><th>N<sub>t,d</sub> max [kN]</th><th>N<sub>c,d</sub> max [kN]</th><th>|M<sub>d</sub>| max [kNm]</th><th>L<sub>f,y</sub> / L<sub>f,z</sub> [m]</th><th>Utilizare</th><th>Combinația</th></tr></thead>
+          <tbody>
+            {#each order as { b, i }}
+              <tr class:active={sel === i}>
+                <td><button class="link" onclick={() => (sel = i)}>{b.name}</button></td>
+                <td class="muted">{roleLabel(b.role)}</td>
+                <td>{fmtNum(b.length)}</td>
+                <td>{b.n_max > 0.005 ? fmtNum(b.n_max) : "–"}</td>
+                <td>{b.n_min < -0.005 ? fmtNum(-b.n_min) : "–"}</td>
+                <td>{b.m_max > 0.005 ? fmtNum(b.m_max) : "–"}</td>
+                <td>{fmtNum(b.stability.l_ef_y ?? 0)} / {fmtNum(b.stability.l_ef_z ?? 0)}</td>
+                <td class={utilClass(b.max_utilization)}>{pct(b.max_utilization)}</td>
+                <td class="muted">{analysis.combos[b.combo]?.combination.name}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if bar}
+          <p class="hint">{bar.name}, eforturi axiale caracteristice pe acțiuni (la mijlocul barei, + întindere):
+            {#each bar.n_per_action as n, a}{a ? " · " : ""}{analysis.actions[a]?.name}: {fmtNum(n)} kN{/each}
+          </p>
+        {/if}
+        {#if analysis.wind_cases.length}
+          <p class="hint">Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga. Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</p>
+        {/if}
+        <p class="hint">Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. Săgeata nu include lunecarea în îmbinări (se adaugă la etapa de îmbinări).</p>
+      {/if}
+    {:else}
+      <div class="form-stack">
+        <fieldset>
+          <legend>Tip și geometrie</legend>
+          <div class="grid">
+            <label><span>Nume</span><input bind:value={ts.truss.name} /></label>
+            <label><span>Tip</span>
+              <select value={t.kind} onchange={(e) => setKind(e.currentTarget.value as TrussType["kind"])}>
+                <option value="roof">Fermă de acoperiș (în două ape)</option>
+                <option value="parallel">Grindă cu zăbrele cu tălpi paralele</option>
+              </select>
+            </label>
+            {#if t.kind === "roof"}
+              <label><span>Zăbrele</span><select bind:value={t.web}>{#each ROOF_WEBS as w}<option value={w.id}>{w.label}</option>{/each}</select></label>
+            {:else}
+              <label><span>Zăbrele</span><select bind:value={t.web}>{#each PARALLEL_WEBS as w}<option value={w.id}>{w.label}</option>{/each}</select></label>
+            {/if}
+            <label><span>Deschidere între reazeme [m]</span><input type="number" step="0.1" min="1" bind:value={t.span} /></label>
+            {#if t.kind === "roof"}
+              <label><span>Pantă [°]</span><input type="number" step="1" min="5" max="75" bind:value={t.slope_deg} /></label>
+              <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={t.overhang} /></label>
+            {:else}
+              <label><span>Înălțime între axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={t.height} /></label>
+            {/if}
+            {#if panelsNeeded}
+              <label><span>Număr de panouri{t.kind === "parallel" && t.web.startsWith("warren") ? "" : " (par)"}</span><input type="number" step={t.kind === "parallel" && t.web.startsWith("warren") ? 1 : 2} min={t.kind === "roof" ? 4 : 2} max="40" bind:value={t.panels} /></label>
+            {/if}
+            <label><span>Distanța dintre ferme [m]</span><input type="number" step="0.1" min="0.3" bind:value={ts.truss.spacing} /></label>
+          </div>
+          <label class="inline" title="Tălpile trec continuu peste noduri (cazul obișnuit: tălpi dintr-o bucată, plăci multi-cui sau eclise); zăbrelele sunt articulate. Nebifat: toate nodurile articulate, tălpile lucrează ca grinzi simple între noduri (acoperitor pentru moment).">
+            <input type="checkbox" bind:checked={ts.truss.continuous_chords} /> Tălpi continue în noduri (zăbrelele articulate)
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Încărcări</legend>
+          <div class="grid">
+            <label><span>{roof ? "Învelitoare + astereală / șipci [kN/m², pe pantă]" : "Încărcare permanentă pe talpa superioară [kN/m²]"}</span><input type="number" step="0.05" min="0" bind:value={ts.truss.roof_dead_load} /></label>
+            <label><span>Tavan / izolație pe talpa inferioară [kN/m²]</span><input type="number" step="0.05" min="0" bind:value={ts.truss.ceiling_dead_load} /></label>
+            <label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
+            {#if roof}<label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_wind} /> Vânt din proiect (CR 1-1-4), toate pozițiile</label>{/if}
+          </div>
+          <p class="hint">
+            Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Încărcări proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
+          </p>
+          <h4>Încărcări suplimentare pe talpa superioară {roof ? "(pe ambele ape; x pe orizontală de la capătul streașinii)" : "(x de la reazemul din stânga)"}</h4>
+          <LoadsTable bind:loads={ts.truss.top_loads} actions={store.project.actions} length={t.kind === "roof" ? t.span / 2 + t.overhang : t.span} />
+          <h4>Încărcări suplimentare pe talpa inferioară (x de la reazemul din stânga)</h4>
+          <LoadsTable bind:loads={ts.truss.bottom_loads} actions={store.project.actions} length={t.span} />
+        </fieldset>
+
+        <fieldset>
+          <legend>Stabilitate și săgeată</legend>
+          <div class="grid">
+            <label><span>Legături laterale talpa superioară [m] (gol = în noduri)</span><input type="number" step="0.05" min="0.1" bind:value={ts.truss.top_lateral} /></label>
+            <label><span>Legături laterale talpa inferioară [m] (gol = în noduri)</span><input type="number" step="0.05" min="0.1" bind:value={ts.truss.bottom_lateral} /></label>
+            <label><span>Săgeata (NB Tabel 7.3)</span>
+              <select bind:value={ts.truss.sls_category}>{#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}</select>
+            </label>
+          </div>
+          <p class="hint">Flambaj în planul fermei: lungimea barei (între noduri). Din plan: distanța dintre legăturile laterale (pane, șipci prinse de contravântuiri, tavan); aceeași distanță se ia și pentru deversarea tălpilor. Zăbrelele: lungimea barei pe ambele direcții.</p>
+        </fieldset>
+
+        <MemberForm bind:member={ts.truss.members.top_chord} {materials} legend="Talpă superioară" stability={false} bearing={false} />
+        <MemberForm bind:member={ts.truss.members.bottom_chord} {materials} legend="Talpă inferioară" stability={false} bearing={false} />
+        <MemberForm bind:member={ts.truss.members.diagonal} {materials} legend="Diagonale" stability={false} bearing={false} />
+        <MemberForm bind:member={ts.truss.members.vertical} {materials} legend="Montanți" stability={false} bearing={false} />
+      </div>
+    {/if}
+  </main>
+
+  <ChecksPanel {groups} />
+{/if}
+
+<style>
+  .truss-bars tr.active td { background: #eef4fb; }
+  .reactions { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0; }
+</style>

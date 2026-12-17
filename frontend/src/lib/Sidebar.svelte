@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newBeam, newRafter, newRoof, removeAction, store } from "./project.svelte";
+  import { newBeam, newRafter, newRoof, newTruss, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -10,6 +10,7 @@
     p.elements.push(kind === "rafter" ? newRafter(`Căprior C${n}`) : newBeam(`Grindă G${n}`));
     store.selected = p.elements.length - 1;
     store.selectedRoof = null;
+    store.selectedTruss = null;
   }
   function removeElement(i: number) {
     if (p.elements.length <= 1) return;
@@ -19,6 +20,16 @@
   function addRoof() {
     p.roofs.push(newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
     store.selectedRoof = p.roofs.length - 1;
+    store.selectedTruss = null;
+  }
+  function addTruss(kind: "roof" | "parallel") {
+    p.trusses.push(newTruss(kind, kind === "roof" ? `Fermă F${p.trusses.length + 1}` : `Grindă cu zăbrele Z${p.trusses.length + 1}`));
+    store.selectedTruss = p.trusses.length - 1;
+    store.selectedRoof = null;
+  }
+  function removeTruss(i: number) {
+    p.trusses.splice(i, 1);
+    store.selectedTruss = null;
   }
   function removeRoof(i: number) {
     p.roofs.splice(i, 1);
@@ -35,7 +46,7 @@
   <div class="side-title">Structură</div>
   {#each p.elements as el, i}
     <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedRoof === null && i === store.selected} onclick={() => { store.selected = i; store.selectedRoof = null; }}>
+      <button class="tree-item" class:active={store.selectedRoof === null && store.selectedTruss === null && i === store.selected} onclick={() => { store.selected = i; store.selectedRoof = null; store.selectedTruss = null; }}>
         <span>{el.beam.name} · {sectionLabel(i)}</span>
         {#if el.lastUtil !== null}<span class="mono {utilClass(el.lastUtil)}">{pct(el.lastUtil)}</span>{/if}
       </button>
@@ -50,7 +61,7 @@
   <div class="side-title spaced">Șarpante</div>
   {#each p.roofs as r, i}
     <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => (store.selectedRoof = i)}>
+      <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => { store.selectedRoof = i; store.selectedTruss = null; }}>
         <span>{r.roof.name}</span>
         {#if r.lastUtil !== null}<span class="mono {utilClass(r.lastUtil)}">{pct(r.lastUtil)}</span>{/if}
       </button>
@@ -59,6 +70,21 @@
   {/each}
   <div class="side-actions">
     <button class="dashed" onclick={addRoof}>+ Șarpantă pe scaune</button>
+  </div>
+
+  <div class="side-title spaced">Ferme</div>
+  {#each p.trusses as t, i}
+    <div class="tree-row">
+      <button class="tree-item" class:active={store.selectedTruss === i} onclick={() => { store.selectedTruss = i; store.selectedRoof = null; }}>
+        <span>{t.truss.name}</span>
+        {#if t.lastUtil !== null}<span class="mono {utilClass(t.lastUtil)}">{pct(t.lastUtil)}</span>{/if}
+      </button>
+      <button class="small ghost" aria-label="Șterge {t.truss.name}" onclick={() => removeTruss(i)}>✕</button>
+    </div>
+  {/each}
+  <div class="side-actions">
+    <button class="dashed" onclick={() => addTruss("roof")}>+ Fermă de acoperiș</button>
+    <button class="dashed" onclick={() => addTruss("parallel")}>+ Grindă cu zăbrele</button>
   </div>
 
   <div class="side-title spaced">

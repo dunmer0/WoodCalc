@@ -282,3 +282,65 @@ export function utilClass(u: number): "ok" | "warn" | "bad" {
 
 export const fmtNum = (x: number, d = 2) => x.toLocaleString("ro-RO", { minimumFractionDigits: d, maximumFractionDigits: d });
 export const pct = (u: number) => `${Math.round(u * 100)}%`;
+
+// ---------------- Ferme (etapa 4) ----------------
+export type RoofWeb = "king_post" | "fink" | "howe" | "pratt";
+export type ParallelWeb = "pratt" | "howe" | "warren" | "warren_verticals";
+export type TrussType =
+  | { kind: "roof"; web: RoofWeb; span: number; slope_deg: number; overhang: number; panels: number }
+  | { kind: "parallel"; web: ParallelWeb; span: number; height: number; panels: number };
+export type TrussRole = "top_chord" | "bottom_chord" | "diagonal" | "vertical";
+export interface TrussMembers { top_chord: MemberDesign; bottom_chord: MemberDesign; diagonal: MemberDesign; vertical: MemberDesign }
+export interface TrussSpec {
+  name: string;
+  truss: TrussType;
+  members: TrussMembers;
+  spacing: number;
+  roof_dead_load: number;
+  ceiling_dead_load: number;
+  top_loads: ElementLoad[];
+  bottom_loads: ElementLoad[];
+  auto_snow: boolean;
+  auto_wind: boolean;
+  continuous_chords: boolean;
+  top_lateral: number | null;
+  bottom_lateral: number | null;
+  sls_category: DeflectionCategory;
+}
+export interface TrussBar { i: number; j: number; role: TrussRole; name: string }
+export interface TrussLayout {
+  nodes: [number, number][]; bars: TrussBar[]; top_left: number[]; top_right: number[]; bottom: number[];
+  supports: [number, number]; span: number; height: number; slope_deg: number; overhang: number;
+}
+export interface TrussBarResult {
+  name: string; role: TrussRole; length: number; stability: Stability;
+  n_max: number; n_min: number; m_max: number; combo: number; x: number; n: number; m: number; v: number;
+  report: MemberReport; max_utilization: number; n_per_action: number[];
+}
+export interface BarForces { n: number; m: [number, number][]; utilization: number }
+export interface TrussCombo { combination: Combination; bars: BarForces[]; reactions: [[number, number], [number, number]]; max_utilization: number }
+export interface SupportSummary { down: number; down_combo: string; up: number; up_combo: string; horizontal: number }
+export interface TrussAnalysis {
+  layout: TrussLayout; actions: Action[]; bars: TrussBarResult[]; combos: TrussCombo[]; governing: number | null;
+  sls: { checks: CheckResult[]; x: number; curve: [number, number][]; max_utilization: number };
+  supports: [SupportSummary, SupportSummary]; action_reactions: [[number, number], [number, number]][];
+  snow: SnowDetail[]; wind_cases: RafterWindCase[]; self_weight: number; max_utilization: number; ok: boolean;
+}
+export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [
+  { id: "king_post", label: "Cu pop central (2 panouri)" },
+  { id: "fink", label: "Fink / W (3 panouri jos)" },
+  { id: "howe", label: "Howe (montanți întinși, diagonale comprimate)" },
+  { id: "pratt", label: "Pratt (montanți comprimați, diagonale întinse)" },
+];
+export const PARALLEL_WEBS: { id: ParallelWeb; label: string }[] = [
+  { id: "pratt", label: "Pratt (diagonale întinse)" },
+  { id: "howe", label: "Howe (diagonale comprimate)" },
+  { id: "warren", label: "Warren (zig-zag, fără montanți)" },
+  { id: "warren_verticals", label: "Warren cu montanți" },
+];
+export const TRUSS_ROLES: { id: TrussRole; label: string }[] = [
+  { id: "top_chord", label: "Talpă superioară" },
+  { id: "bottom_chord", label: "Talpă inferioară" },
+  { id: "diagonal", label: "Diagonale" },
+  { id: "vertical", label: "Montanți" },
+];

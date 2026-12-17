@@ -6,6 +6,7 @@ use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
 use woodcalc_core::loads::{self, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind};
 use woodcalc_core::roof::{self, PurlinRoofInput, RoofAnalysis};
+use woodcalc_core::truss::{self, TrussAnalysis, TrussInput};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
 #[tauri::command]
@@ -52,6 +53,11 @@ fn analyze_roof(input: PurlinRoofInput) -> Result<RoofAnalysis, String> {
     roof::analyze_purlin_roof(&input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
+    truss::analyze_truss(&input).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -71,7 +77,8 @@ pub fn run() {
             analyze_beam,
             roof_snow,
             roof_wind_zones,
-            analyze_roof
+            analyze_roof,
+            analyze_truss
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

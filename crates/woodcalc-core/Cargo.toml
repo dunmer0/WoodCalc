@@ -13,6 +13,7 @@ wc-actions = { path = "../wc-actions" }
 wc-ec5 = { path = "../wc-ec5" }
 wc-statics = { path = "../wc-statics" }
 wc-loads = { path = "../wc-loads" }
+wc-truss = { path = "../wc-truss" }
 
 [dev-dependencies]
 serde_json.workspace = true
