@@ -434,10 +434,17 @@ pub fn check_posts(
     let mut best: Option<WallMemberResult> = None;
     let mut cases = Vec::new();
     let mut axial_best: Option<crate::vierendeel::VierendeelJointResult> = None;
+    // nodul cu pătrunderea cea mai mică (talpa cea mai groasă sub capul șurubului)
+    let (_, bch) = top_bottom(pg, top);
+    let head_chord = if bch.section.h > t.section.h {
+        bch
+    } else {
+        t.clone()
+    };
     let vspec = VierendeelSpec {
         depth: model.depth / 1000.0,
         panels: model.panels,
-        chord: t.clone(),
+        chord: head_chord,
         chord_layers: 1,
         post: pg.post.clone(),
         joint: VierendeelJoint::Screwed,

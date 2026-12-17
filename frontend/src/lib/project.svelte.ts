@@ -235,12 +235,13 @@ export function newPaecoRoof(name: string): RoofState {
   // învelitoarea + șipci; greutatea panoului (lemn + paie) se adaugă automat
   rs.roof.dead_load = 0.6;
   // după DWG-ul casei din Sânpetru Almașului: fața exterioară 50×100, cea interioară 50×150,
-  // panou de 400 mm, traverse 50×50×400 alăturate tălpilor la ~0,775 m
+  // panou de 400 mm, traverse la ~0,775 m; nodul ca la buiandrug: 4 Ø6 axiale 2×2, prin talpa
+  // interioară de 150 → Ø6×200
   rs.roof.panel = {
     per_face: 2,
     girder: {
-      ...defaultPanelGirder(), joint_kind: "lateral", post: m(50, 50), post_spacing: 0.775,
-      fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, a1: 50, a3: 25, bottom: m(50, 150),
+      ...defaultPanelGirder(), post_spacing: 0.775,
+      fastener: { ...defaultFastener("screw"), d: 6, length: 200 }, bottom: m(50, 150),
     },
   };
   rs.roof.geometry.collar_height = 0;
@@ -248,18 +249,19 @@ export function newPaecoRoof(name: string): RoofState {
 }
 
 /**
- * Panou PAECO ca grindă Vierendeel (după încercarea panoului de tavan): grosime 400 mm, traverse
- * 50×100 între tălpi la 0,5 m, 2 șuruburi Ø6×160 prin talpă în capul fiecărei traverse, la 25 mm
- * între ele în lungul tălpii, paie 110 kg/m³.
+ * Panou PAECO ca grindă Vierendeel (ca la buiandrug): traversa (montantul) 100×50 între tălpi, la
+ * 0,5 m, prinsă cu 4 șuruburi Ø6 axiale în grilă 2×2 (rânduri la 50 mm în lungul tălpii, 25 mm de
+ * margine), lungimea aleasă pentru talpa cea mai groasă (aici 200 → Ø6×260, pătrundere 60 mm);
+ * panou de 400 mm, paie 110 kg/m³.
  */
 export function defaultPanelGirder(): PanelGirder {
   return {
     thickness: 400,
-    post: { ...defaultMember(), service_class: "SC2", section: { b: 50, h: 100 } },
+    post: { ...defaultMember(), service_class: "SC2", section: { b: 100, h: 50 } },
     post_spacing: 0.5,
     joint_kind: "axial",
-    fastener: { ...defaultFastener("screw"), d: 6, length: 160 },
-    count: 2, a1: 25, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
+    fastener: { ...defaultFastener("screw"), d: 6, length: 260 },
+    count: 4, a1: 50, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
   };
 }
 

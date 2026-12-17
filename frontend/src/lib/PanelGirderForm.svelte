@@ -27,7 +27,7 @@
       </label>
       <label><span>{(girder.joint_kind ?? "axial") === "axial" ? "Șuruburi în fiecare capăt (2 rânduri)" : "Tije în fiecare capăt de traversă"}</span><input type="number" step="1" min="1" max="6" bind:value={girder.count} /></label>
       {#if (girder.joint_kind ?? "axial") === "axial"}
-        <label><span>Brațul dintre rânduri, în lungul tălpii [mm]</span><input type="number" step="5" min="0" bind:value={girder.a1} /></label>
+        <label><span>Brațul dintre cele 2 rânduri, în lungul tălpii [mm]</span><input type="number" step="5" min="0" bind:value={girder.a1} /></label>
       {:else}
         <label><span>a₁ între tije, în lungul traversei [mm]</span><input type="number" step="5" min="10" bind:value={girder.a1} /></label>
         <label><span>a₃ de la tijă la capătul traversei [mm]</span><input type="number" step="5" min="5" bind:value={girder.a3} /></label>
@@ -41,6 +41,6 @@
     {/if}
     <MemberForm bind:member={girder.post} {materials} legend="Traversa (b = în lungul panoului, h = în latul lui)" stability={false} bearing={false} />
     <FastenerForm bind:fastener={girder.fastener} kinds={["screw", "nail_smooth", "nail_ring"]} />
-    <p class="hint">Fețele sunt tălpile, traversele sunt montanții. Nodul e semi-rigid. Cu șuruburi axiale: k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub>, iar nodul se verifică la smulgere, F<sub>ax</sub> = (|M|/z + N/2)/n. Cu tije laterale: k<sub>r</sub> = Σ K<sub>u</sub>·r². Rigiditatea se calibrează pe cadrul exact, iar eforturile din tălpi, traverse și noduri se obțin din diagramele barei echivalente. Paiele intră doar ca greutate permanentă, pe tot panoul.</p>
+    <p class="hint">Fețele sunt tălpile, traversele sunt montanții. Nodul e semi-rigid. Cu șuruburi axiale (lungimea dată pentru talpa cea mai groasă): k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub>, iar nodul se verifică la smulgere, F<sub>ax</sub> = (|M|/z + N/2)/n. Cu tije laterale: k<sub>r</sub> = Σ K<sub>u</sub>·r². Rigiditatea se calibrează pe cadrul exact, iar eforturile din tălpi, traverse și noduri se obțin din diagramele barei echivalente. Paiele intră doar ca greutate permanentă, pe tot panoul.</p>
   {/if}
 </fieldset>
