@@ -8,6 +8,7 @@
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store } from "./lib/project.svelte";
+  import ProjectLoads from "./lib/ProjectLoads.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
@@ -118,11 +119,14 @@
       </div>
     {/if}
     <div class="spacer"></div>
+    <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
     <button class="outline" onclick={() => recalc()}>Recalculează</button>
     <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
     <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
     <button class="dark" onclick={exportProject}>Salvează proiect</button>
   </header>
+
+  <ProjectLoads />
 
   {#if backendError}<div class="banner">{backendError}</div>{/if}
 

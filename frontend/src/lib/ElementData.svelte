@@ -47,6 +47,13 @@
       <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="80" bind:value={element.beam.slope_deg} /></label>
       <label><span>Lățime aferentă / interax [m]</span><input type="number" step="0.05" min="0" bind:value={element.tributary_width} /></label>
       <label class="inline"><input type="checkbox" bind:checked={element.self_weight} /> Greutate proprie automată</label>
+      <label class="inline"><input type="checkbox" bind:checked={element.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
+      {#if element.auto_snow}{@const d = snow.find((s) => s.auto)}
+        <p class="hint mono">
+          {#if d}α = {fmtNum(d.alpha_deg, 0)}° · μ1 = {fmtNum(d.mu)} · s = {fmtNum(d.s)} kN/m² · q = {fmtNum(d.q)} kN/m
+          {:else if element.loads.some((l) => l.load.type === "snow")}Elementul are o încărcare de zăpadă dată manual; aceea se folosește.{/if}
+        </p>
+      {/if}
     </div>
     <p class="hint">Lungimile se dau pe proiecția orizontală.</p>
     <table class="input">
@@ -77,9 +84,9 @@
     <legend>Încărcări caracteristice</legend>
     <p class="hint">
       Pe suprafață se înmulțesc cu lățimea aferentă. Pe proiecție = zăpadă; pe lungime = greutăți;
-      perpendicular = vânt (pozitiv = presiune, negativ = suctiune). „Zăpadă CR 1-1-3” calculează
-      s = γIs·μ1·Ce·Ct·sk din datele de zăpadă ale proiectului; unghiul gol = panta elementului,
-      iar factorul (implicit 1) permite cazurile cu 0,5·μ1 de la acoperișurile în două ape.
+      perpendicular = vânt (pozitiv = presiune, negativ = suctiune). Zăpada vine de regulă din
+      „Zăpadă din proiect”; tipul „Zăpadă CR 1-1-3” de aici e doar pentru cazuri speciale (alt unghi
+      sau factor, de ex. 0,5·μ1 la acoperișul în două ape) și înlocuiește zăpada automată.
     </p>
     <table class="input">
       <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare / factor</th><th>x [m] / α [°]</th><th>Direcție</th><th></th></tr></thead>

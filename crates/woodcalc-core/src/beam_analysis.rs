@@ -86,6 +86,10 @@ pub struct BeamElement {
     /// Adaugă greutatea proprie a barei la prima acțiune permanentă
     #[serde(default)]
     pub self_weight: bool,
+    /// Adaugă zăpada din datele proiectului (CR 1-1-3, α = panta elementului) la prima acțiune
+    /// de tip zăpadă. Se ignoră dacă elementul are deja o încărcare `Snow` dată manual.
+    #[serde(default)]
+    pub auto_snow: bool,
     #[serde(default)]
     pub loads: Vec<ElementLoad>,
     pub sls: SlsOptions,
@@ -103,8 +107,10 @@ pub struct BeamAnalysisInput {
 /// Cum s-a obținut o încărcare din zăpadă (pentru afișare).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SnowDetail {
-    /// Indexul încărcării în lista elementului
+    /// Indexul încărcării în lista elementului (pentru zăpada automată: după încărcările date)
     pub load: usize,
+    /// Zăpadă adăugată automat din datele proiectului
+    pub auto: bool,
     pub alpha_deg: f64,
     pub gamma_is: f64,
     pub c_e: f64,
@@ -300,6 +306,33 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
         });
     }
 
+    let has_manual_snow = loads
+        .iter()
+        .any(|l| matches!(l.load, LoadSpec::Snow { .. }));
+    let auto_snow_from = loads.len();
+    if el.auto_snow && !has_manual_snow {
+        let idx = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
+            Some(i) => i,
+            None => {
+                let a = inp
+                    .actions
+                    .iter()
+                    .find(|a| a.kind == ActionKind::Snow)
+                    .cloned()
+                    .unwrap_or_else(|| Action::new("S", ActionKind::Snow));
+                actions.push(a);
+                actions.len() - 1
+            }
+        };
+        loads.push(ElementLoad {
+            action: idx,
+            load: LoadSpec::Snow {
+                alpha_deg: None,
+                factor: 1.0,
+            },
+        });
+    }
+
     // Încărcările pe grindă, grupate pe acțiuni
     let mut per_action: Vec<Vec<BeamLoad>> = vec![Vec::new(); actions.len()];
     let point_xs: Vec<f64> = loads
@@ -326,6 +359,7 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
                 let q = s * in_m(w);
                 snow.push(SnowDetail {
                     load: li,
+                    auto: li >= auto_snow_from,
                     alpha_deg: alpha,
                     gamma_is: site.importance.gamma_is(),
                     c_e: site.exposure.c_e(),
@@ -616,6 +650,7 @@ mod tests {
             beam,
             tributary_width: Some(m(0.9)),
             self_weight: false,
+            auto_snow: false,
             loads,
             sls: SlsOptions {
                 category: DeflectionCategory::RaftersAndPurlins,
@@ -863,5 +898,62 @@ mod tests {
             snow: None,
         });
         assert!(matches!(r, Err(AnalysisError::MissingSnowSite)));
+    }
+
+    fn site() -> SnowSite {
+        SnowSite {
+            s_k: 2.0,
+            importance: wc_loads::ImportanceClass::III,
+            exposure: wc_loads::ExposureCondition::Normal,
+            c_t: 1.0,
+            snow_guards: false,
+        }
+    }
+
+    #[test]
+    fn auto_snow_from_project() {
+        // Zăpada din proiect, α = panta de 35°, acțiunea S din proiect (nefolosită manual)
+        let mut b = BeamModel::simple(m(4.0));
+        b.slope_deg = 35.0;
+        let mut e = element(b, vec![line(0, 1.0)]);
+        e.auto_snow = true;
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+            snow: Some(site()),
+        })
+        .unwrap();
+        assert_eq!(r.actions.len(), 2);
+        assert_eq!(r.actions[1].name, "S");
+        assert_eq!(r.snow.len(), 1);
+        assert!(r.snow[0].auto);
+        assert!((r.snow[0].q - 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn manual_snow_replaces_auto() {
+        let mut e = element(
+            BeamModel::simple(m(4.0)),
+            vec![ElementLoad {
+                action: 0,
+                load: LoadSpec::Snow {
+                    alpha_deg: Some(0.0),
+                    factor: 0.5,
+                },
+            }],
+        );
+        e.auto_snow = true;
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![Action::new("S", ActionKind::Snow)],
+            snow: Some(site()),
+        })
+        .unwrap();
+        assert_eq!(r.snow.len(), 1);
+        assert!(!r.snow[0].auto);
+        assert!((r.snow[0].mu - 0.4).abs() < 1e-9);
     }
 }

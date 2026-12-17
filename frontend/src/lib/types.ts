@@ -105,6 +105,8 @@ export interface BeamElement {
   beam: BeamModel;
   tributary_width: number | null;
   self_weight: boolean;
+  /** Zăpada din datele proiectului, α = panta elementului */
+  auto_snow: boolean;
   loads: ElementLoad[];
   sls: { category: DeflectionCategory; provisional: boolean; precamber: number };
 }
@@ -138,7 +140,7 @@ export interface BeamAnalysis {
 export type ImportanceClass = "I" | "II" | "III" | "IV";
 export type ExposureCondition = "complete" | "normal" | "reduced";
 export interface SnowSite { s_k: number; importance: ImportanceClass; exposure: ExposureCondition; c_t: number; snow_guards: boolean }
-export interface SnowDetail { load: number; alpha_deg: number; gamma_is: number; c_e: number; c_t: number; s_k: number; mu: number; s: number; q: number }
+export interface SnowDetail { load: number; auto: boolean; alpha_deg: number; gamma_is: number; c_e: number; c_t: number; s_k: number; mu: number; s: number; q: number }
 export type RoofShape = { type: "monopitch"; alpha_deg: number } | { type: "duopitch"; alpha1_deg: number; alpha2_deg: number };
 export interface SnowCaseLoad { case: string; label: string; mu_left: number; mu_right: number; s_left: number; s_right: number }
 

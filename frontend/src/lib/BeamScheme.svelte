@@ -12,8 +12,9 @@
   const X = (x: number) => PAD + x * scale;
   const Z = (x: number) => H - 70 - x * tan * scale;
   const kinds = $derived(element.beam.supports);
-  const loadsText = $derived(
-    element.loads.map((l, i) => {
+  const autoSnow = $derived(snow.find((s) => s.auto));
+  const loadsText = $derived([
+    ...element.loads.map((l, i) => {
       const a = actions[l.action]?.name ?? "?";
       if (l.load.type === "snow") {
         const d = snow.find((s) => s.load === i);
@@ -23,7 +24,8 @@
       const where = l.load.type === "point" ? ` la x = ${fmtNum(l.load.x)} m` : "";
       return `${a}: ${fmtNum(l.load.value)} ${u}${where}`;
     }),
-  );
+    ...(autoSnow ? [`zăpadă din proiect: μ1 = ${fmtNum(autoSnow.mu)}, s = ${fmtNum(autoSnow.s)} kN/m²`] : []),
+  ]);
 </script>
 
 <svg viewBox="0 0 {W} {H}" role="img" aria-label="Schema statică a elementului {element.name}">
