@@ -106,8 +106,25 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 
 ## Etapa 6 – pereți timberframe
 
-- [ ] Montanți (compresiune + vânt, flambaj), buiandrugi, tălpi (compresiune ⊥ fibre)
-- [ ] Vânt pe pereți (zonele A–E, h/d)
+- [x] Vânt pe pereți CR 1-1-4 Tabel 4.1 (zonele A–E, interpolare după h/d, cpe,1 / cpe,10, cpi +0,2 / −0,3),
+      forța pe fațadă (cpe,D − cpe,E) pentru diafragme (`wc-loads::wall_wind`)
+- [x] Montanți articulați la capete: compresiune + vânt ⊥ perete + excentricitatea încărcării, flambaj după axa tare
+      pe toată înălțimea, axa slabă blocată de placare (NP 005 5.3.1.4) sau între rigidizări; toate zonele A–E ca
+      ipoteze exclusive
+- [x] Talpa superioară (încovoiere între montanți, forță concentrată de la căpriori / ferme rare) și strivirea
+      tălpilor sub / peste montanți (EC5 6.1.5)
+- [x] Goluri: buiandrug simplu rezemat (SLU, strivire pe reazem, săgeată), montanți scurți și întregi lângă gol
+- [x] Încărcări pe talpa superioară luate direct dintr-o șarpantă pe scaune (cosoroaba) sau dintr-o fermă (reazemul),
+      pe acțiuni; vântul pe acoperiș ca înfășurătoare (apăsare pentru montanți, ridicare pentru ancorare)
+- [x] Plăci OSB/3 și placaj prinse cu cuie / șuruburi: fh,k (8.20 / 8.22), kmod (Tabel 3.1 din A1), kmod = √(k1·k2)
+      (`wc-connections::panel`)
+- [x] Diafragma (șaiba) EC5 9.2.4.2 metoda A: panourile pline dintre goluri, bi ≥ h/4, ci, ×1,2 pe margini, una sau
+      două fețe; forța de ancorare Ft = Fv·h/b, montantul de capăt comprimat, ancorele tălpii (lunecare + vânt ⊥) și
+      ancorajul la răsturnare (placă cu tije, EC5 cap. 8)
+- [x] Reguli NP 005 5.3.1.2 (s ≤ 65 cm, minimum 45 mm), voalarea plăcii b_net/t ≤ 100, distanța tijelor pe margini
+- [ ] Diafragma metoda B (9.2.4.3), plăci diferite pe cele două fețe (75% / 50%), gips-carton
+- [ ] Pereți pe mai multe niveluri (încărcări de la planșee calculate, platform / balon), seism (NP 005 / P100-1)
+- [ ] Planșee ca diafragme (9.2.3)
 
 ## Etapa 7 – raport
 

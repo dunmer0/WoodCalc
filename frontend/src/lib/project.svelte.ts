@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite } from "./types";
+import { defaultFastener, type Action, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -29,6 +29,16 @@ export interface Project {
   trusses: TrussState[];
   /** Îmbinări independente (etapa 5) */
   joints: JointState[];
+  /** Pereți timberframe (etapa 6) */
+  walls: WallState[];
+}
+
+export interface WallState {
+  id: string;
+  wall: WallSpec;
+  /** Încărcările de pe talpa superioară luate dintr-o șarpantă / fermă din proiect */
+  source: WallSourceRef | null;
+  lastUtil: number | null;
 }
 
 export interface JointState {
@@ -191,6 +201,49 @@ export function newJoint(name: string): JointState {
   };
 }
 
+export function newWall(name: string): WallState {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h }, k_sys: 1.1 });
+  const plate = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  return {
+    id: uid(),
+    lastUtil: null,
+    source: null,
+    wall: {
+      name,
+      height: 2.7,
+      length: 6,
+      stud_spacing: 0.625,
+      members: { stud: m(45, 145), top_plate: plate(145, 45), bottom_plate: plate(145, 45), lintel: plate(90, 240) },
+      end_studs: 2,
+      sheathing: {
+        sides: 1,
+        panel: { kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } },
+        spacing: 150,
+        panel_width: 1.25,
+      },
+      nogging_spacing: null,
+      dead_load: 0.4,
+      top_loads: [{ action: 0, value: 3 }, { action: 1, value: 4 }],
+      eccentricity: 0,
+      load_spacing: null,
+      auto_wind: true,
+      wind_zone: null,
+      openings: [{ x: 2, width: 1.2, height: 2.1, king_studs: 1, jack_studs: 1 }],
+      racking: {
+        enabled: true,
+        facade_area: 10,
+        forces: [],
+        anchor: { ...defaultFastener("bolt"), d: 12 },
+        anchor_spacing: 1,
+        hold_down: { kind: "nail_ring", d: 4, length: 60, f_u: 600, predrilled: false },
+        hold_down_count: 16,
+        hold_down_plate_t: 3,
+      },
+      lintel_sls: "floor_plaster_finish",
+    },
+  };
+}
+
 export function defaultRoofJoints(): RoofJoints {
   const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
   return {
@@ -231,6 +284,7 @@ export function defaultProject(): Project {
     roofs: [],
     trusses: [],
     joints: [],
+    walls: [],
   };
 }
 
@@ -241,6 +295,7 @@ function upgrade(p: Project): Project {
   p.roofs ??= [];
   p.trusses ??= [];
   p.joints ??= [];
+  p.walls ??= [];
   for (const r of p.roofs) r.roof.joints ??= defaultRoofJoints();
   for (const t of p.trusses) t.truss.joints ??= defaultTrussJoints();
   for (const t of p.trusses) t.truss.members.collar ??= { ...t.truss.members.vertical, section: { b: 80, h: 160 } };
@@ -264,7 +319,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null });
 
 export function persist() {
   try {
@@ -291,6 +346,7 @@ export async function importProject(file: File) {
   store.selectedRoof = null;
   store.selectedTruss = null;
   store.selectedJoint = null;
+  store.selectedWall = null;
   persist();
 }
 
@@ -304,6 +360,10 @@ export function removeAction(i: number) {
   const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
   for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
   for (const j of p.joints) j.forces.splice(i, 1);
+  for (const w of p.walls) {
+    w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
+    w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
+  }
   for (const t of p.trusses) {
     t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
     t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;
