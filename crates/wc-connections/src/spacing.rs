@@ -1,0 +1,193 @@
+//! Distanțe minime între tije și față de capete / margini, și numărul efectiv nef.
+//!
+//! Notații EC5 Fig. 8.7: a1 în lungul fibrelor, a2 perpendicular pe fibre, a3 față de capăt,
+//! a4 față de margine; indicele t = capăt / margine solicitată, c = nesolicitată.
+
+use serde::{Deserialize, Serialize};
+
+use crate::fastener::Fastener;
+
+/// Distanțele minime [mm].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MinSpacing {
+    pub a1: f64,
+    pub a2: f64,
+    pub a3_t: f64,
+    pub a3_c: f64,
+    pub a4_t: f64,
+    pub a4_c: f64,
+    /// Referința tabelului
+    pub table: &'static str,
+}
+
+/// Distanțele minime pentru unghiul α dintre forță și fibre.
+/// `steel` = îmbinare oțel-lemn (la cuie a1 și a2 se înmulțesc cu 0,7, EC5 8.3.1.4(1)).
+pub fn min_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64, steel: bool) -> MinSpacing {
+    let a = alpha_deg.to_radians();
+    let (c, s) = (a.cos().abs(), a.sin().abs());
+    let d = f.d_ef();
+    if f.nail_rules() {
+        let d = f.d;
+        let small = d < 5.0;
+        let mut out = if f.predrilled {
+            MinSpacing {
+                a1: (4.0 + c) * d,
+                a2: (3.0 + s) * d,
+                a3_t: (7.0 + 5.0 * c) * d,
+                a3_c: 7.0 * d,
+                a4_t: if small {
+                    (3.0 + 2.0 * s) * d
+                } else {
+                    (3.0 + 4.0 * s) * d
+                },
+                a4_c: 3.0 * d,
+                table: "EC5 Tabel 8.2 (cu găuri)",
+            }
+        } else if rho_k <= 420.0 {
+            MinSpacing {
+                a1: if small {
+                    (5.0 + 5.0 * c) * d
+                } else {
+                    (5.0 + 7.0 * c) * d
+                },
+                a2: 5.0 * d,
+                a3_t: (10.0 + 5.0 * c) * d,
+                a3_c: 10.0 * d,
+                a4_t: if small {
+                    (5.0 + 2.0 * s) * d
+                } else {
+                    (5.0 + 5.0 * s) * d
+                },
+                a4_c: 5.0 * d,
+                table: "EC5 Tabel 8.2 (fără găuri, ρk ≤ 420)",
+            }
+        } else {
+            MinSpacing {
+                a1: (7.0 + 8.0 * c) * d,
+                a2: 7.0 * d,
+                a3_t: (15.0 + 5.0 * c) * d,
+                a3_c: 15.0 * d,
+                a4_t: if small {
+                    (7.0 + 2.0 * s) * d
+                } else {
+                    (7.0 + 5.0 * s) * d
+                },
+                a4_c: 7.0 * d,
+                table: "EC5 Tabel 8.2 (fără găuri, 420 < ρk ≤ 500)",
+            }
+        };
+        if steel {
+            out.a1 *= 0.7;
+            out.a2 *= 0.7;
+        }
+        return out;
+    }
+    let a4_t = ((2.0 + 2.0 * s) * d).max(3.0 * d);
+    match f.kind {
+        crate::FastenerKind::Dowel => MinSpacing {
+            a1: (3.0 + 2.0 * c) * d,
+            a2: 3.0 * d,
+            a3_t: (7.0 * d).max(80.0),
+            a3_c: ((7.0 * d).max(80.0) * s).max(3.0 * d),
+            a4_t,
+            a4_c: 3.0 * d,
+            table: "EC5 Tabel 8.5",
+        },
+        _ => MinSpacing {
+            a1: (4.0 + c) * d,
+            a2: 4.0 * d,
+            a3_t: (7.0 * d).max(80.0),
+            a3_c: ((1.0 + 6.0 * s) * d).max(4.0 * d),
+            a4_t,
+            a4_c: 3.0 * d,
+            table: "EC5 Tabel 8.4",
+        },
+    }
+}
+
+/// Raportul nef / n pentru un rând de `n` tije în lungul fibrelor, la distanța a1, cu forța la
+/// unghiul α față de fibre. α = 0: (8.17) cuie / (8.34) buloane; α = 90°: nef = n; între ele se
+/// interpolează liniar (EC5 8.5.1.1(4)).
+pub fn k_ef(f: &Fastener, n: usize, a1: f64, alpha_deg: f64) -> f64 {
+    if n <= 1 {
+        return 1.0;
+    }
+    let nn = n as f64;
+    let d = f.d_ef();
+    let nef0 = if f.nail_rules() {
+        // Tabel 8.1: kef după a1
+        let r = a1 / f.d;
+        let pts: &[(f64, f64)] = if f.predrilled {
+            &[(4.0, 0.5), (7.0, 0.7), (10.0, 0.85), (14.0, 1.0)]
+        } else {
+            &[(7.0, 0.7), (10.0, 0.85), (14.0, 1.0)]
+        };
+        let kef = interp(pts, r);
+        nn.powf(kef)
+    } else {
+        nn.min(nn.powf(0.9) * (a1 / (13.0 * d)).powf(0.25))
+    };
+    let t = (alpha_deg.abs().min(90.0)) / 90.0;
+    (nef0 + (nn - nef0) * t) / nn
+}
+
+fn interp(pts: &[(f64, f64)], x: f64) -> f64 {
+    if x <= pts[0].0 {
+        return pts[0].1;
+    }
+    for w in pts.windows(2) {
+        if x <= w[1].0 {
+            let t = (x - w[0].0) / (w[1].0 - w[0].0);
+            return w[0].1 + t * (w[1].1 - w[0].1);
+        }
+    }
+    pts[pts.len() - 1].1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FastenerKind;
+
+    #[test]
+    fn bolt_spacing_table_8_4() {
+        let b = Fastener::bolt(12.0, 400.0);
+        let s = min_spacing(&b, 350.0, 0.0, false);
+        assert!((s.a1 - 60.0).abs() < 1e-9);
+        assert!((s.a2 - 48.0).abs() < 1e-9);
+        assert!((s.a3_t - 84.0).abs() < 1e-9);
+        assert!((s.a4_t - 36.0).abs() < 1e-9);
+        let s = min_spacing(&b, 350.0, 90.0, false);
+        assert!((s.a1 - 48.0).abs() < 1e-9);
+        assert!((s.a4_t - 48.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nail_spacing() {
+        let n = Fastener::new(FastenerKind::NailSmooth, 4.0, 100.0, 600.0);
+        let s = min_spacing(&n, 350.0, 0.0, false);
+        assert!((s.a1 - 40.0).abs() < 1e-9);
+        assert!((s.a3_t - 60.0).abs() < 1e-9);
+        let s = min_spacing(&n, 350.0, 0.0, true);
+        assert!((s.a1 - 28.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nef_bolts() {
+        // 4 buloane M12 la a1 = 84 (7d): nef = 4^0,9·(84/156)^0,25 = 3,48·0,8566 = 2,98
+        let b = Fastener::bolt(12.0, 400.0);
+        let k = k_ef(&b, 4, 84.0, 0.0);
+        assert!((k * 4.0 - 4f64.powf(0.9) * (84.0f64 / 156.0).powf(0.25)).abs() < 1e-9);
+        assert_eq!(k_ef(&b, 4, 84.0, 90.0), 1.0);
+        assert_eq!(k_ef(&b, 1, 84.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn nef_nails() {
+        let n = Fastener::new(FastenerKind::NailSmooth, 4.0, 100.0, 600.0);
+        // a1 = 10d → kef = 0,85
+        let k = k_ef(&n, 5, 40.0, 0.0);
+        assert!((k * 5.0 - 5f64.powf(0.85)).abs() < 1e-9);
+        assert_eq!(k_ef(&n, 5, 56.0, 0.0), 1.0);
+    }
+}

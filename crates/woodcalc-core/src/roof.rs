@@ -309,6 +309,9 @@ pub struct PurlinRoofInput {
     pub snow: Option<SnowSite>,
     #[serde(default)]
     pub wind: Option<WindSite>,
+    /// Îmbinările (ancore, clești, înnădirea căpriorului)
+    #[serde(default)]
+    pub joints: crate::joints::RoofJoints,
 }
 
 /// Un element comprimat (pop, contrafișă).
@@ -371,6 +374,9 @@ pub struct RoofAnalysis {
     /// Cosoroabele (una dacă apele sunt identice, altfel stânga și dreapta)
     #[serde(default)]
     pub wall_plates: Vec<WallPlateResult>,
+    /// Îmbinările verificate (EC5 cap. 8)
+    #[serde(default)]
+    pub joints: Vec<crate::joints::RoofJointResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1490,6 +1496,30 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     .flatten()
     .collect();
 
+    let plate_src: Vec<(String, &[f64], &[f64], f64)> = wall_plates
+        .iter()
+        .map(|w| {
+            (
+                w.name.clone(),
+                w.h_per_action.as_slice(),
+                w.v_per_action.as_slice(),
+                w.anchor_ratio,
+            )
+        })
+        .collect();
+    let joints = crate::joints::roof_joints(
+        &inp.joints,
+        &crate::joints::RoofJointSources {
+            geometry: g,
+            rafter_design: &inp.members.rafter,
+            collar_design: &inp.members.collar,
+            wall_plate_design: &inp.members.wall_plate,
+            rafter: &rafter,
+            collar_n: collar.as_ref().map(|c| c.n_per_action.as_slice()),
+            plates: plate_src,
+        },
+    );
+
     let max_utilization = purlins
         .iter()
         .flat_map(|p| {
@@ -1505,6 +1535,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .chain(rafter_right.iter().map(|r| r.max_utilization))
         .chain(collar.iter().map(|c| c.max_utilization))
         .chain(wall_plates.iter().map(|c| c.max_utilization))
+        .chain(joints.iter().map(|j| j.report.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
@@ -1518,6 +1549,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         collar,
         thrust,
         wall_plates,
+        joints,
     })
 }
 
@@ -1559,6 +1591,7 @@ mod tests {
             actions: vec![Action::new("G", ActionKind::Permanent)],
             snow: None,
             wind: None,
+            joints: Default::default(),
         }
     }
 

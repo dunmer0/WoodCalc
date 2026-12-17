@@ -1,0 +1,14 @@
+[package]
+name = "wc-connections"
+description = "Îmbinări cu tije (cuie, șuruburi, buloane, dornuri) conform SR EN 1995-1-1 cap. 8 și NP 005-2022"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+wc-materials = { path = "../wc-materials" }
+
+[dev-dependencies]
+serde_json.workspace = true

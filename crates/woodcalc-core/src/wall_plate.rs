@@ -38,6 +38,9 @@ pub struct WallPlateResult {
     /// Forțele de calcul maxime pe o ancoră [kN]: forfecare (orizontal) și smulgere (ridicare)
     pub anchor_shear_d: f64,
     pub anchor_tension_d: f64,
+    /// Reacțiunea maximă pe o ancoră la 1 kN pe fiecare căprior (din grinda continuă pe ancore)
+    #[serde(default)]
+    pub anchor_ratio: f64,
     pub report: ElementReport,
     pub max_utilization: f64,
 }
@@ -176,6 +179,7 @@ pub fn check_wall_plate(
         horizontal_d,
         anchor_shear_d: horizontal_d * ru,
         anchor_tension_d: uplift_d * ru,
+        anchor_ratio: ru,
         report: ElementReport { results, governing },
         max_utilization,
     })

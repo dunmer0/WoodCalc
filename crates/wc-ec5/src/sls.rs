@@ -134,8 +134,29 @@ pub fn check_deflection(
     actions: &[Action],
     w_inst: &[Length],
 ) -> Vec<CheckResult> {
-    let w_inst: Vec<f64> = w_inst.iter().map(|w| in_mm(*w)).collect();
+    check_deflection_with_slip(inp, actions, w_inst, &[], 1.0)
+}
+
+/// Ca [`check_deflection`], cu o parte din săgeată provenită din lunecarea îmbinărilor
+/// (`w_slip`, pe acțiuni). Pentru partea din lunecare deformația în timp folosește
+/// `slip_kdef_factor`·kdef: 2,0 la îmbinări lemn-lemn (EC5 2.3.2.2(3)), 1,0 la oțel-lemn.
+pub fn check_deflection_with_slip(
+    inp: &DeflectionInput,
+    actions: &[Action],
+    w_inst: &[Length],
+    w_slip: &[Length],
+    slip_kdef_factor: f64,
+) -> Vec<CheckResult> {
+    let slip: Vec<f64> = (0..w_inst.len())
+        .map(|i| w_slip.get(i).map(|w| in_mm(*w)).unwrap_or(0.0))
+        .collect();
+    let w_inst: Vec<f64> = w_inst
+        .iter()
+        .zip(&slip)
+        .map(|(w, s)| in_mm(*w) + s)
+        .collect();
     let kdef = coef::k_def(inp.material.kind(), inp.service_class);
+    let kdef_s = kdef * slip_kdef_factor;
     let l = in_mm(inp.span);
     let vars: Vec<usize> = (0..actions.len())
         .filter(|&i| !actions[i].kind.is_permanent())
@@ -153,17 +174,19 @@ pub fn check_deflection(
         let mut fin = 0.0;
         for (i, a) in actions.iter().enumerate() {
             let w = w_inst[i];
+            let ws = slip[i];
+            let wm = w - ws;
             let psi = a.kind.psi();
             // Grupurile exclusive: în afară de predominantă, se reține doar o acțiune pe grup (cea mai defavorabilă).
             if a.kind.is_permanent() {
                 inst += w;
-                fin += w * (1.0 + kdef);
+                fin += wm * (1.0 + kdef) + ws * (1.0 + kdef_s);
             } else if Some(i) == lead {
                 inst += w;
-                fin += w * (1.0 + psi.psi2 * kdef);
+                fin += wm * (1.0 + psi.psi2 * kdef) + ws * (1.0 + psi.psi2 * kdef_s);
             } else if a.exclusive_group.is_none() || !excluded(actions, &w_inst, i, lead) {
                 inst += psi.psi0 * w;
-                fin += w * (psi.psi0 + psi.psi2 * kdef);
+                fin += wm * (psi.psi0 + psi.psi2 * kdef) + ws * (psi.psi0 + psi.psi2 * kdef_s);
             }
         }
         if best_inst.is_none_or(|(b, _)| inst > b) {
@@ -277,5 +300,9 @@ mod tests {
         // w_fin = 4·1.6 + 6·(1 + 0.4·0.6) = 6.4 + 7.44 = 13.84; limita 4000/200 = 20
         assert!((r[1].utilization - 13.84 / 20.0).abs() < 1e-9);
         assert!((r[0].utilization - 10.0 / (4000.0 / 300.0)).abs() < 1e-9);
+        // 1 mm din lunecare la G, îmbinări lemn-lemn: (1 + 2·0,6) în loc de (1 + 0,6)
+        let r2 = check_deflection_with_slip(&inp, &actions, &[mm(3.0), mm(6.0)], &[mm(1.0)], 2.0);
+        assert!((r2[1].utilization - (13.84 + 0.6) / 20.0).abs() < 1e-9);
+        assert!((r2[0].utilization - r[0].utilization).abs() < 1e-9);
     }
 }
