@@ -215,11 +215,12 @@ export type RafterJoint =
 export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign }
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
-  rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null;
+  rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
 }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number }
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean }
+export interface RafterWindCase { zone: RoofZone; wind: RoofWind; q_pressure: number; q_suction: number; action_pressure: number | null; action_suction: number | null }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[] }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

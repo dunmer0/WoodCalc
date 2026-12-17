@@ -16,11 +16,11 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
-use wc_common::units::{in_kn, in_kn_per_m, kn, m};
+use wc_common::units::{in_kn, in_kn_per_m, in_m, kn, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::snow::SnowSite;
-use wc_loads::wind::{RoofZone, WindRoof, WindSite};
+use wc_loads::wind::{roof_wind_zones, RoofWind, RoofZone, WindRoof, WindSite};
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
 
 use crate::beam_analysis::{
@@ -129,6 +129,11 @@ pub struct PurlinRoofInput {
     /// Zona de vânt pentru căprior (implicit H); `None` = fără vânt automat
     #[serde(default)]
     pub wind_zone: Option<RoofZone>,
+    /// Căpriorul se verifică pe toate zonele de vânt (F, G, H, I, J), fiecare cu presiune și
+    /// suctiune, ca ipoteze exclusive; combinațiile CR 0 dau înfășurătoarea. Are prioritate față
+    /// de `wind_zone`.
+    #[serde(default)]
+    pub wind_all_zones: bool,
     pub actions: Vec<Action>,
     #[serde(default)]
     pub snow: Option<SnowSite>,
@@ -167,6 +172,90 @@ pub struct RoofAnalysis {
     /// Utilizarea maximă, pe tot sistemul
     pub max_utilization: f64,
     pub ok: bool,
+    /// Ipotezele de vânt pe căprior, când se verifică toate zonele
+    #[serde(default)]
+    pub rafter_wind: Vec<RafterWindCase>,
+}
+
+/// O zonă de vânt aplicată pe tot căpriorul (perpendicular pe bară).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RafterWindCase {
+    pub zone: RoofZone,
+    pub wind: RoofWind,
+    /// [kN/m] presiune (≥ 0) și suctiune (≤ 0)
+    pub q_pressure: f64,
+    pub q_suction: f64,
+    /// Indexurile acțiunilor în `rafter.actions` (`None` dacă încărcarea e nulă)
+    pub action_pressure: Option<usize>,
+    pub action_suction: Option<usize>,
+}
+
+/// Adaugă pe căprior toate zonele de vânt pentru acoperiș în două ape, ca acțiuni din același grup
+/// exclusiv. Acțiunile de vânt din proiect se refolosesc (redenumite cu zona), restul se adaugă.
+fn rafter_wind_cases(
+    inp: &PurlinRoofInput,
+    beam: &BeamModel,
+    actions: &mut Vec<Action>,
+    loads: &mut Vec<ElementLoad>,
+) -> Result<Vec<RafterWindCase>, RoofError> {
+    let site = inp
+        .wind
+        .ok_or(RoofError::Analysis(AnalysisError::MissingWindSite))?;
+    let w = inp.geometry.rafter_spacing;
+    let length: f64 = beam.parts().iter().map(|p| in_m(p.length)).sum();
+    let zones = roof_wind_zones(&site, WindRoof::Duopitch, beam.slope_deg, length * w);
+    let group = actions
+        .iter()
+        .find(|a| a.kind == ActionKind::Wind)
+        .and_then(|a| a.exclusive_group.clone())
+        .unwrap_or_else(|| "vânt".into());
+    let mut free: std::collections::VecDeque<usize> = actions
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == ActionKind::Wind)
+        .map(|(i, _)| i)
+        .collect();
+    let mut take = |name: String, actions: &mut Vec<Action>| -> usize {
+        match free.pop_front() {
+            Some(i) => {
+                actions[i].name = name;
+                actions[i].exclusive_group = Some(group.clone());
+                i
+            }
+            None => {
+                actions.push(Action::new(&name, ActionKind::Wind).in_group(&group));
+                actions.len() - 1
+            }
+        }
+    };
+    let mut out = Vec::new();
+    for zw in zones {
+        let zn = format!("{:?}", zw.zone);
+        let ap = take(format!("W+ {zn}"), actions);
+        let asu = take(format!("W− {zn}"), actions);
+        let (q_p, q_s) = (zw.wind.w_pressure * w, zw.wind.w_suction * w);
+        for (a, q) in [(ap, q_p), (asu, q_s)] {
+            if q != 0.0 {
+                loads.push(ElementLoad {
+                    action: a,
+                    load: LoadSpec::Line {
+                        value: q,
+                        direction: LoadDirection::Perpendicular,
+                    },
+                });
+            }
+        }
+        out.push(RafterWindCase {
+            zone: zw.zone,
+            wind: zw.wind,
+            q_pressure: q_p,
+            q_suction: q_s,
+            // indexuri în lista de intrare; se trec pe lista căpriorului după analiză
+            action_pressure: Some(ap),
+            action_suction: Some(asu),
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -377,6 +466,15 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             },
         });
     }
+    let has_manual_wind = loads
+        .iter()
+        .any(|l| actions.get(l.action).map(|a| a.kind) == Some(ActionKind::Wind));
+    let envelope = inp.wind_all_zones && !has_manual_wind;
+    let mut rafter_wind = if envelope {
+        rafter_wind_cases(inp, &rafter_beam, &mut actions, &mut loads)?
+    } else {
+        vec![]
+    };
     let rafter_el = BeamElement {
         name: format!("{} · căprior", inp.name),
         member: inp.members.rafter.clone(),
@@ -384,7 +482,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         tributary_width: Some(m(g.rafter_spacing)),
         self_weight: true,
         auto_snow: inp.auto_snow,
-        auto_wind: inp.wind_zone.map(|zone| ElementWind {
+        auto_wind: inp.wind_zone.filter(|_| !envelope).map(|zone| ElementWind {
             roof: WindRoof::Duopitch,
             zone,
             area: None,
@@ -398,10 +496,23 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     };
     let rafter = analyze_beam(&BeamAnalysisInput {
         element: rafter_el,
-        actions,
+        actions: actions.clone(),
         snow: inp.snow,
         wind: inp.wind,
     })?;
+    // analyze_beam păstrează doar acțiunile care încarcă efectiv căpriorul: indexurile se refac după nume
+    for c in &mut rafter_wind {
+        let remap = |i: Option<usize>| {
+            i.and_then(|i| {
+                rafter
+                    .actions
+                    .iter()
+                    .position(|a| a.name == actions[i].name)
+            })
+        };
+        c.action_pressure = remap(c.action_pressure);
+        c.action_suction = remap(c.action_suction);
+    }
     let ra = &rafter.actions;
     // reazemele căpriorului: 0 = cosoroabă, apoi pane (ordinea din rafter_model)
     let support_of = |idx: usize| -> Vec<f64> {
@@ -557,6 +668,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         purlins,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,
+        rafter_wind,
     })
 }
 
@@ -591,6 +703,7 @@ mod tests {
             rafter_loads: vec![],
             auto_snow: false,
             wind_zone: None,
+            wind_all_zones: false,
             actions: vec![Action::new("G", ActionKind::Permanent)],
             snow: None,
             wind: None,
@@ -746,5 +859,73 @@ mod tests {
         g.ridge_purlin = false;
         g.rafter_joint = RafterJoint::OverPurlin;
         assert!(analyze_purlin_roof(&input(g)).is_err());
+    }
+
+    #[test]
+    fn rafter_wind_envelope_covers_every_zone() {
+        use wc_loads::{ImportanceClass, TerrainCategory};
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.post_height_ridge = None;
+        let mut inp = input(g);
+        inp.wind = Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 8.0,
+            importance: ImportanceClass::III,
+            internal_pressure: true,
+        });
+        inp.actions = vec![
+            Action::new("G", ActionKind::Permanent),
+            // acțiune fără încărcare pe căprior: dispare din lista căpriorului, indexurile se refac
+            Action::new("Q", ActionKind::ImposedResidential),
+            Action::new("W+", ActionKind::Wind).in_group("vânt"),
+            Action::new("W−", ActionKind::Wind).in_group("vânt"),
+        ];
+        let single: Vec<f64> = [
+            RoofZone::F,
+            RoofZone::G,
+            RoofZone::H,
+            RoofZone::I,
+            RoofZone::J,
+        ]
+        .iter()
+        .map(|&z| {
+            let mut i = inp.clone();
+            i.wind_zone = Some(z);
+            analyze_purlin_roof(&i).unwrap().rafter.max_utilization
+        })
+        .collect();
+        inp.wind_all_zones = true;
+        let r = analyze_purlin_roof(&inp).unwrap();
+        assert_eq!(r.rafter_wind.len(), 5);
+        // 1 permanentă + 10 de vânt (W+/W− din proiect refolosite pentru zona F)
+        assert_eq!(r.rafter.actions.len(), 11);
+        assert_eq!(r.rafter.actions[1].name, "W+ F");
+        for c in &r.rafter_wind {
+            let name = |i: Option<usize>| i.map(|i| r.rafter.actions[i].name.clone());
+            assert_eq!(name(c.action_pressure), Some(format!("W+ {:?}", c.zone)));
+            assert_eq!(name(c.action_suction), Some(format!("W− {:?}", c.zone)));
+        }
+        assert!(r.rafter.actions[1..]
+            .iter()
+            .all(|a| a.exclusive_group.as_deref() == Some("vânt")));
+        // nicio combinație nu are două ipoteze de vânt simultan
+        assert!(r.rafter.combos.iter().all(|c| {
+            c.combination.factors[1..]
+                .iter()
+                .filter(|&&f| f != 0.0)
+                .count()
+                <= 1
+        }));
+        // înfășurătoarea = cea mai defavorabilă zonă
+        let worst = single.iter().copied().fold(0.0, f64::max);
+        assert!(
+            (r.rafter.max_utilization - worst).abs() < 1e-9,
+            "{single:?} vs {}",
+            r.rafter.max_utilization
+        );
+        // pana primește toate ipotezele (reacțiuni pe fiecare acțiune)
+        assert_eq!(r.purlins[0].analysis.actions.len(), 11);
     }
 }
