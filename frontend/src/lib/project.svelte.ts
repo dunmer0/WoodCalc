@@ -54,7 +54,7 @@ export function newRafter(name = "Căprior C1"): ElementState {
     mode: "loads",
     beam: {
       name,
-      member: { ...defaultMember(), stability: { l_ef_y: 4.2, l_ef_z: 1.0, l_ef_ltb: 1.0 } },
+      member: { ...defaultMember(), stability: { l_ef_y: 5.13, l_ef_z: 1.0, l_ef_ltb: 1.0 } },
       beam: { spans: [4.2], supports: ["pinned", "roller"], cantilever_left: null, cantilever_right: 0.6, slope_deg: 35 },
       tributary_width: 0.9,
       self_weight: true,
@@ -87,6 +87,7 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
         ridge_hinge: false,
         collar: false,
         anchor_spacing: 1,
+        batten_spacing: 0.35,
       },
       members: { rafter, purlin: m(150, 200), post: m(150, 150), brace: m(100, 120), collar: m(80, 160), wall_plate: m(150, 150) },
       dead_load: 0.6,

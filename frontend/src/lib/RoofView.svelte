@@ -138,6 +138,7 @@
     if (rs && !rs.roof.members.collar) rs.roof.members.collar = { ...$state.snapshot(rs.roof.members.brace), section: { b: 80, h: 160 } };
     if (rs && !rs.roof.members.wall_plate) rs.roof.members.wall_plate = { ...$state.snapshot(rs.roof.members.post), section: { b: 150, h: 150 } };
     if (rs && rs.roof.geometry.anchor_spacing === undefined) rs.roof.geometry.anchor_spacing = 1;
+    if (rs && rs.roof.geometry.batten_spacing === undefined) rs.roof.geometry.batten_spacing = 0.35;
   });
 
   // popii în poziții alese
@@ -302,6 +303,7 @@
             <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="75" bind:value={g.slope_deg} /></label>
             <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={g.overhang} /></label>
             <label><span>Interax căpriori [m]</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            <label><span>Distanța dintre șipci [m] (gol = astereală)</span><input type="number" step="0.05" min="0.1" bind:value={g.batten_spacing} /></label>
             <label><span>Distanța între ancorele cosoroabei [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.anchor_spacing} /></label>
           </div>
           <div class="grid">
@@ -408,7 +410,8 @@
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 
-        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false} />
+        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false}
+          autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
         {#if rs.roof.members.wall_plate}<MemberForm bind:member={rs.roof.members.wall_plate} {materials} legend="Cosoroabă (b = lățimea pe zid, h = înălțimea)" stability={false} bearing={false} />{/if}

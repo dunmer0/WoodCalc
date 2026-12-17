@@ -219,6 +219,8 @@ export interface RoofGeometry {
   anchor_spacing?: number;
   /** Zăpada atârnată la streașină (CR 1-1-3 6.3) */
   eave_snow?: boolean;
+  /** Distanța dintre șipci [m]; null = astereală continuă */
+  batten_spacing?: number | null;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }

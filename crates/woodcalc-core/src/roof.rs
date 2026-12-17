@@ -102,6 +102,36 @@ pub struct RoofGeometry {
     /// forță concentrată la capătul căpriorului, pe acțiunea zăpezii
     #[serde(default)]
     pub eave_snow: bool,
+    /// Distanța dintre șipci, care țin căpriorul lateral [m]; `None` = astereală continuă
+    /// (căpriorul e blocat din planul șarpantei)
+    #[serde(default = "default_batten_spacing")]
+    pub batten_spacing: Option<f64>,
+}
+
+fn default_batten_spacing() -> Option<f64> {
+    Some(0.35)
+}
+
+/// Lungimile de flambaj ale căpriorului, completate automat unde utilizatorul nu a dat valori:
+/// - în plan (y-y): cea mai lungă porțiune dintre reazeme, măsurată pe pantă (consola de la
+///   coamă, dacă există, cu β = 2);
+/// - din plan (z-z): distanța dintre șipci (sau blocat, la astereală continuă);
+/// - deversare: cea mai lungă porțiune dintre reazeme (acoperitor: la suctiune și peste pană
+///   talpa comprimată e cea de jos, neținută de șipci).
+pub fn rafter_stability(g: &RoofGeometry, beam: &BeamModel, user: Stability) -> Stability {
+    let cos = g.slope_deg.to_radians().cos();
+    let longest = beam
+        .spans
+        .iter()
+        .map(|s| in_m(*s))
+        .chain(beam.cantilever_right.map(|c| 2.0 * in_m(c)))
+        .fold(0.0, f64::max)
+        / cos;
+    Stability {
+        l_ef_y: user.l_ef_y.or(Some(m(longest))),
+        l_ef_z: user.l_ef_z.or(g.batten_spacing.filter(|b| *b > 0.0).map(m)),
+        l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+    }
 }
 
 /// Forța din zăpada atârnată la capătul streașinii [kN pe căprior], pentru factorul de formă dat.
@@ -996,9 +1026,11 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         provisional: false,
         precamber: m(0.0),
     };
+    let mut rafter_member = inp.members.rafter.clone();
+    rafter_member.stability = rafter_stability(g, &rafter_beam, rafter_member.stability);
     let rafter_el = |name: &str, loads: Vec<ElementLoad>, auto: bool| BeamElement {
         name: format!("{} · {name}", inp.name),
-        member: inp.members.rafter.clone(),
+        member: rafter_member.clone(),
         beam: rafter_beam.clone(),
         tributary_width: Some(m(g.rafter_spacing)),
         self_weight: true,
@@ -1471,6 +1503,7 @@ mod tests {
             collar_height: None,
             anchor_spacing: 1.0,
             eave_snow: false,
+            batten_spacing: None,
         }
     }
 
@@ -2048,5 +2081,31 @@ mod tests {
                 assert!((d2 - p - half).abs() < 1e-9, "{d2} p={p}");
             }
         }
+    }
+
+    #[test]
+    fn rafter_buckling_lengths() {
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.purlin_x = Some(2.4);
+        g.batten_spacing = Some(0.35);
+        let (b, _, _) = rafter_model(&g).unwrap();
+        let st = rafter_stability(&g, &b, Stability::default());
+        let l = 2.4 / 35f64.to_radians().cos();
+        assert!((in_m(st.l_ef_y.unwrap()) - l).abs() < 1e-9);
+        assert!((in_m(st.l_ef_ltb.unwrap()) - l).abs() < 1e-9);
+        assert!((in_m(st.l_ef_z.unwrap()) - 0.35).abs() < 1e-9);
+        // valorile date de utilizator au prioritate; fără șipci (astereală) z-z e blocat
+        g.batten_spacing = None;
+        let st = rafter_stability(
+            &g,
+            &b,
+            Stability {
+                l_ef_y: Some(m(1.0)),
+                ..Default::default()
+            },
+        );
+        assert!((in_m(st.l_ef_y.unwrap()) - 1.0).abs() < 1e-9);
+        assert!(st.l_ef_z.is_none());
     }
 }
