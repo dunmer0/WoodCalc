@@ -132,7 +132,9 @@
     if (!current) return [];
     if (current.kind === "stud" && current.stud) {
       const st = current.stud;
-      return [{ title: `${st.name} · ${st.combination} · M = ${fmtNum(st.forces.m_y)} kNm, V = ${fmtNum(st.forces.v_z)} kN`, checks: st.report.checks }];
+      const d = analysis?.collar_wall?.displacement;
+      const dt = d ? ` · deplasarea capului peretelui w_inst = ${fmtNum(d.w_inst)} mm, w_fin = ${fmtNum(d.w_fin)} mm (${d.combination})` : "";
+      return [{ title: `${st.name} · ${st.combination} · M = ${fmtNum(st.forces.m_y)} kNm, V = ${fmtNum(st.forces.v_z)} kN${dt}`, checks: st.report.checks }];
     }
     if (current.kind === "plate" && plateRes) {
       const f = plateRes.forces;

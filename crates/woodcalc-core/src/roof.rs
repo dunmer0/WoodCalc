@@ -2102,6 +2102,11 @@ mod tests {
                 .max_utilization
         };
         assert!(top(&rf) < top(&r));
+        let d = &cw.displacement;
+        assert!(d.w_inst > 0.0 && d.w_fin > d.w_inst);
+        // încovoierea: H·e²·L/(3EI), montant 100×100 C24 (E 11000)
+        let ei = 11000.0 * 100.0f64.powi(4) / 12.0;
+        assert!((d.bending_per_kn - 400.0f64.powi(2) * 1200.0 / (3.0 * ei) * 1e3).abs() < 1e-9);
         // R_c = H·L/(L−e) = 1,5·H; M = H·e
         assert!((cw.collar_factor - 1.5).abs() < 1e-12);
         assert!((r.collar.as_ref().unwrap().n_per_action[0] - 1.5 * h).abs() < 1e-9);

@@ -207,7 +207,8 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     const st = a.collar_wall.stud;
     s.blocks.push({
       title: st.name, util: st.max_utilization,
-      lines: [st.description, `Forța din clește = ${f2(a.collar_wall.collar_factor)}·H; la talpa de jos ${f2(a.collar_wall.base_factor)}·H spre exterior`],
+      lines: [st.description, `Forța din clește = ${f2(a.collar_wall.collar_factor)}·H; la talpa de jos ${f2(a.collar_wall.base_factor)}·H spre exterior`,
+        `Deplasarea orizontală a capului peretelui (informativ): w_inst = ${f2(a.collar_wall.displacement.w_inst)} mm, w_fin = ${f2(a.collar_wall.displacement.w_fin)} mm (${a.collar_wall.displacement.combination}); pe 1 kN: încovoiere ${f2(a.collar_wall.displacement.bending_per_kn)}, lunecare cap ${f2(a.collar_wall.displacement.top_slip_per_kn)}, lunecare clește ${f2(a.collar_wall.displacement.collar_slip_per_kn)} mm`],
       groups: [{ title: `SLU · ${st.combination} · ${forcesText(st.forces)}`, checks: st.report.checks, report: st.report }], figs: [],
     });
   }

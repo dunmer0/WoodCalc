@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
-use wc_common::units::{in_kg_m3, in_mm, kn, knm};
+use wc_common::units::{in_kg_m3, in_mm, in_n_mm2, kn, knm};
 use wc_connections::{check_joint, Fastener, JointMember, JointSpec, JointType};
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 
@@ -50,7 +50,24 @@ pub struct CollarWallResult {
     pub collar_factor: f64,
     pub base_factor: f64,
     pub joints: Vec<RoofJointResult>,
+    pub displacement: CollarWallDisplacement,
     pub max_utilization: f64,
+}
+
+/// Deplasarea orizontală a capului peretelui (la talpa de sus) din împingerea H, informativ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollarWallDisplacement {
+    /// Pe H = 1 kN [mm/kN]: încovoierea montantului H·e²·L/(3·EI), lunecarea tijelor din capul
+    /// montantului H/(n·Kser) și a celor din clește R_c/(n·Kser)·L/(L−e)
+    pub bending_per_kn: f64,
+    pub top_slip_per_kn: f64,
+    pub collar_slip_per_kn: f64,
+    /// Combinația caracteristică cea mai defavorabilă
+    pub combination: String,
+    /// w_inst [mm]
+    pub w_inst: f64,
+    /// w_fin = w_inst + kdef·w_qp (lemn) + 2·kdef·w_qp (îmbinări lemn-lemn) [mm]
+    pub w_fin: f64,
 }
 
 fn rows_for(count: usize) -> usize {
@@ -251,6 +268,45 @@ pub fn analyze_collar_wall(
         report: check_joint(&spec, &cases),
         spec,
     });
+    // deplasarea capului peretelui
+    let props = |md: &MemberDesign| md.material.props();
+    let rho_m = |md: &MemberDesign| in_kg_m3(props(md).rho_mean);
+    let ei = in_n_mm2(props(&stud).e0_mean) * in_mm(stud.section.b) * in_mm(stud.section.h).powi(3)
+        / 12.0;
+    let (lm, em) = (l * 1e3, e * 1e3);
+    let c_b = em * em * lm / (3.0 * ei) * 1e3; // mm/kN
+    let k_top = wc_connections::slip::k_ser(&cw.top_fastener, rho_m(tp), Some(rho_m(&stud)));
+    let k_col = wc_connections::slip::k_ser(&cw.collar_fastener, rho_m(collar), Some(rho_m(&stud)));
+    let c_t = 1e3 / (cw.top_count.max(1) as f64 * k_top);
+    let c_c = 1e3 * fc * fc / (collars.max(1.0) * cw.collar_count.max(1) as f64 * k_col);
+    let kdef = wc_materials::coefficients::k_def(stud.material.kind(), stud.service_class);
+    let w_of = |c: &wc_actions::Combination| -> f64 {
+        c.factors
+            .iter()
+            .zip(thrust)
+            .map(|(f, h)| f * h)
+            .sum::<f64>()
+    };
+    let (mut w_inst, mut combination) = (0.0_f64, String::new());
+    for c in combinations::sls(actions, wc_actions::CombinationKind::SlsCharacteristic) {
+        let h = w_of(&c).abs();
+        if h * (c_b + c_t + c_c) > w_inst {
+            w_inst = h * (c_b + c_t + c_c);
+            combination = c.name.clone();
+        }
+    }
+    let h_qp = combinations::sls(actions, wc_actions::CombinationKind::SlsQuasiPermanent)
+        .iter()
+        .map(|c| w_of(c).abs())
+        .fold(0.0, f64::max);
+    let displacement = CollarWallDisplacement {
+        bending_per_kn: c_b,
+        top_slip_per_kn: c_t,
+        collar_slip_per_kn: c_c,
+        combination,
+        w_inst,
+        w_fin: w_inst + h_qp * (kdef * c_b + 2.0 * kdef * (c_t + c_c)),
+    };
     let max_utilization = joints
         .iter()
         .map(|j| j.report.max_utilization)
@@ -260,6 +316,7 @@ pub fn analyze_collar_wall(
         collar_factor: fc,
         base_factor: fb,
         joints,
+        displacement,
         max_utilization,
     })
 }

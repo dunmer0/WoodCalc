@@ -286,7 +286,8 @@ export interface CollarWall {
   stud: MemberDesign; stud_height: number; depth: number; top_plate: MemberDesign;
   top_fastener: Fastener; top_count: number; collar_fastener: Fastener; collar_count: number; friction: number;
 }
-export interface CollarWallResult { stud: WallMemberResult; collar_factor: number; base_factor: number; joints: RoofJointResult[]; max_utilization: number }
+export interface CollarWallResult { stud: WallMemberResult; collar_factor: number; base_factor: number; joints: RoofJointResult[]; displacement: CollarWallDisplacement; max_utilization: number }
+export interface CollarWallDisplacement { bending_per_kn: number; top_slip_per_kn: number; collar_slip_per_kn: number; combination: string; w_inst: number; w_fin: number }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
 export interface PurlinLateral { h_per_action: number[]; h_d: number; post_top_d: number[] }
