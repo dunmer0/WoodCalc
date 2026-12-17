@@ -1,0 +1,54 @@
+// Relațiile de verificare afișate în breviar, după referința din normă a fiecărei verificări.
+// Indicii se scriu ca în LaTeX (σ_{m,y,d}, k_m); `symHtml` îi transformă în HTML.
+
+const F: [RegExp, string[]][] = [
+  [/\(6\.1\)/, ["σ_{t,0,d} = N_d / A ≤ f_{t,0,d}"]],
+  [/\(6\.2\)/, ["σ_{c,0,d} = N_d / A ≤ f_{c,0,d}"]],
+  [/6\.1\.5/, ["σ_{c,90,d} = F_{c,90,d} / A_{ef} ≤ k_{c,90} · f_{c,90,d}"]],
+  [/\(6\.11\)/, ["σ_{m,y,d} / f_{m,y,d} + k_m · σ_{m,z,d} / f_{m,z,d} ≤ 1", "k_m · σ_{m,y,d} / f_{m,y,d} + σ_{m,z,d} / f_{m,z,d} ≤ 1   (k_m = 0,7)"]],
+  [/\(6\.13\)/, ["τ_d = 1,5 · V_d / (k_{cr} · b · h) ≤ f_{v,d}"]],
+  [/\(6\.17\)/, ["σ_{t,0,d} / f_{t,0,d} + σ_{m,y,d} / f_{m,y,d} + k_m · σ_{m,z,d} / f_{m,z,d} ≤ 1", "σ_{t,0,d} / f_{t,0,d} + k_m · σ_{m,y,d} / f_{m,y,d} + σ_{m,z,d} / f_{m,z,d} ≤ 1"]],
+  [/\(6\.19\)/, ["(σ_{c,0,d} / f_{c,0,d})² + σ_{m,y,d} / f_{m,y,d} + k_m · σ_{m,z,d} / f_{m,z,d} ≤ 1", "(σ_{c,0,d} / f_{c,0,d})² + k_m · σ_{m,y,d} / f_{m,y,d} + σ_{m,z,d} / f_{m,z,d} ≤ 1"]],
+  [/\(6\.23\)/, ["σ_{c,0,d} / (k_{c,y} · f_{c,0,d}) + σ_{m,y,d} / f_{m,y,d} + k_m · σ_{m,z,d} / f_{m,z,d} ≤ 1", "λ_{rel,y} = λ_y / π · √(f_{c,0,k} / E_{0,05});  k_{c,y} = 1 / (k_y + √(k_y² − λ_{rel,y}²))"]],
+  [/\(6\.24\)/, ["σ_{c,0,d} / (k_{c,z} · f_{c,0,d}) + k_m · σ_{m,y,d} / f_{m,y,d} + σ_{m,z,d} / f_{m,z,d} ≤ 1", "k_z = 0,5 · (1 + β_c · (λ_{rel,z} − 0,3) + λ_{rel,z}²),  β_c = 0,2 (masiv) / 0,1 (încleiat)"]],
+  [/\(6\.33\)/, ["σ_{m,d} ≤ k_{crit} · f_{m,d}", "λ_{rel,m} = √(f_{m,k} / σ_{m,crit});  σ_{m,crit} = 0,78 · b² · E_{0,05} / (h · L_{ef})"]],
+  [/\(6\.35\)/, ["(σ_{m,d} / (k_{crit} · f_{m,d}))² + σ_{c,d} / (k_{c,z} · f_{c,0,d}) ≤ 1"]],
+  [/7\.2, NB/, ["w_{inst} ≤ l / 300 (consolă: 2l / 300)"]],
+  [/2\.3\.2\.2/, [
+    "w_{fin} = w_{inst,G}·(1 + k_{def}) + w_{inst,Q1}·(1 + ψ_{2,1}·k_{def}) + Σ w_{inst,Qi}·(ψ_{0,i} + ψ_{2,i}·k_{def})",
+    "w_{net,fin} = w_{fin} − w_c ≤ w_{lim}",
+  ]],
+  [/8\.1\.4/, ["F_{90,Rk} = 14 · b · w · √(h_e / (1 − h_e / h));  F_{v,Ed} ≤ k_{mod} · F_{90,Rk} / γ_M"]],
+  [/\(8\.18\)/, ["F_{v,Rd} = k_{mod} · F_{v,Rk} / γ_M;  F_{v,ef,Rk} = n_{ef} · F_{v,Rk}"]],
+  [/\(8\.23\)|\(8\.24\)/, ["F_{ax,Rk} = min(f_{ax,k} · d · t_{pen};  f_{ax,k} · d · t + f_{head,k} · d_h²)"]],
+  [/\(8\.28\)/, ["F_{ax,Ed} / F_{ax,Rd} + F_{v,Ed} / F_{v,Rd} ≤ 1"]],
+  [/\(8\.29\)/, ["(F_{ax,Ed} / F_{ax,Rd})² + (F_{v,Ed} / F_{v,Rd})² ≤ 1"]],
+  [/8\.5\.2/, ["F_{ax,Rk} = 3 · f_{c,90,k} · A_{șaibă} (strivirea lemnului sub șaibă)"]],
+  [/\(8\.38\)/, ["F_{ax,α,Rk} = n_{ef} · f_{ax,k} · d · l_{ef} · k_d / (1,2 · cos²α + sin²α)"]],
+  [/^EC5 8\.6$|^EC5 8\.2 \(/, ["F_{v,Rd} = k_{mod} · F_{v,Rk} / γ_M;  F_{v,Rk} = min(modurile Johansen);  F_{v,Ed} ≤ n_{ef} · F_{v,Rd}"]],
+  [/9\.2\.4\.2 \(9\.20\)/, ["F_{v,Rd} = Σ F_{i,v,Rd};  F_{i,v,Rd} = F_{f,Rd} · b_i · c_i / s;  c_i = 1 (b_i ≥ b_0) sau b_i / b_0"]],
+  [/1993-1-1 6\.2\.3/, ["N_{t,Ed} ≤ N_{u,Rd} = 0,9 · A_{net} · f_u / γ_{M2}"]],
+  [/NP 005-2022 4\.5\.1/, ["R_{d,fragil} ≥ γ_{Rd} · R_{d,ductil},  γ_{Rd} = 1,2"]],
+];
+
+/** Relațiile pentru o referință, sau o listă goală dacă nu avem una în bibliotecă. */
+export function formulasFor(reference: string): string[] {
+  for (const [re, f] of F) if (re.test(reference)) return f;
+  return [];
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Formatează o relație scrisă cu indici în stil LaTeX (σ_{m,y,d}, k_m) ca HTML. */
+export function symHtml(text: string): string {
+  return esc(text).replace(/_\{([^}]*)\}|_([A-Za-z0-9]+)/g, (_m, a: string | undefined, b: string | undefined) => `<sub>${a ?? b}</sub>`);
+}
+
+/** Un singur simbol din lista de valori (fără ambiguitate): prima literă + indice. */
+export function symbolHtml(symbol: string): string {
+  if (/[\s/()]/.test(symbol) || symbol.length < 2) return esc(symbol);
+  const i = symbol.indexOf("_");
+  if (i > 0) return `${esc(symbol.slice(0, i))}<sub>${esc(symbol.slice(i + 1))}</sub>`;
+  const chars = [...symbol];
+  return `${esc(chars[0])}<sub>${esc(chars.slice(1).join(""))}</sub>`;
+}
