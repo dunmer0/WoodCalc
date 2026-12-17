@@ -139,19 +139,44 @@ pub fn analyze_collar_wall(
     let forces: Vec<JointActionForces> = thrust
         .iter()
         .map(|h| JointActionForces {
-            v: 3.0 * h,
+            v: *h,
             ..Default::default()
         })
         .collect();
     let mut cases = cases_from_actions(actions, &forces);
     cases.retain(|c| c.v.abs() > 1e-9);
+    let mut report = check_joint(&spec, &cases);
+    // tije în lemnul de capăt al montantului: capacitatea laterală se ia 1/3
+    for c in report.cases.iter_mut() {
+        for ch in c
+            .checks
+            .iter_mut()
+            .filter(|ch| ch.title.starts_with("Capacitatea laterală"))
+        {
+            ch.utilization *= 3.0;
+            ch.reference = format!("{} · în lemn de capăt: 1/3 din capacitate", ch.reference);
+        }
+        c.utilization = c.checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
+    }
+    report.governing = report
+        .cases
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.utilization.total_cmp(&b.1.utilization))
+        .map(|(i, _)| i);
+    report.max_utilization = report
+        .cases
+        .iter()
+        .map(|c| c.utilization)
+        .chain(report.geometry.iter().map(|g| g.utilization))
+        .fold(0.0, f64::max);
     joints.push(RoofJointResult {
         name: "Prinderea montantului de talpa de sus".into(),
         description: format!(
-            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitate 1/3: forța de calcul ×3)",
+            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitatea laterală 1/3)",
             cw.top_count
         ),
-        report: check_joint(&spec, &cases),
+        report,
         spec,
     });
     // 2) cleștele → montantul: R_c = H·L/(L−e)

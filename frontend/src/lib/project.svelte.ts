@@ -255,14 +255,14 @@ export function newPaecoRoof(name: string): RoofState {
  * panou de 400 mm, paie 110 kg/m³.
  */
 /**
- * Clește prins în montanții pereților (detaliul PAECO): montant 100×100 (două piese 50×100) de
- * 1,2 m, cleștele la 0,4 m sub talpa de sus; montantul prins de talpă cu 4 Ø6×100, cleștele de
+ * Clește prins în montanții pereților (detaliul PAECO): montant dublat 100×100 (două piese 50×100)
+ * de 0,5 m, cleștele chiar sub talpa de sus (axa la 0,075 m); montantul prins de talpă cu 4 Ø6×100, cleștele de
  * montant cu 4 Ø8×140.
  */
 export function defaultCollarWall(): CollarWall {
   const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
   return {
-    stud: m(100, 100), stud_height: 1.2, depth: 0.4, top_plate: m(100, 50),
+    stud: m(100, 100), stud_height: 0.5, depth: 0.075, top_plate: m(100, 50),
     top_fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, top_count: 4,
     collar_fastener: { ...defaultFastener("screw"), d: 8, length: 140 }, collar_count: 4,
   };
