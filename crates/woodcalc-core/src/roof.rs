@@ -70,6 +70,25 @@ pub struct RoofGeometry {
     pub post_height_purlin: Option<f64>,
     #[serde(default)]
     pub post_height_ridge: Option<f64>,
+    /// Cum se înnădește căpriorul la pana intermediară
+    #[serde(default)]
+    pub rafter_joint: RafterJoint,
+}
+
+/// Înnădirea căpriorului la pana intermediară.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RafterJoint {
+    /// Căprior dintr-o bucată (continuu peste pană)
+    #[default]
+    Continuous,
+    /// Înnădire pe pană: articulație deasupra reazemului, două grinzi simplu rezemate
+    OverPurlin,
+    /// Articulație Gerber în deschidere, la `offset` metri (pe orizontală) de pană;
+    /// pozitiv spre coamă, negativ spre cosoroabă
+    Gerber { offset: f64 },
+    /// Petrecere (eclisă / suprapunere) peste pană: static continuu; îmbinarea se verifică în etapa 5
+    Overlap,
 }
 
 impl RoofGeometry {
@@ -214,6 +233,7 @@ pub fn rafter_model(
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, xs.len() - 1));
     let top_free = half - xs.last().copied().unwrap_or(half);
+    let hinges = rafter_hinges(g, &xs, purlin_idx)?;
     Ok((
         BeamModel {
             spans,
@@ -221,10 +241,48 @@ pub fn rafter_model(
             cantilever_left: (g.overhang > 0.0).then(|| m(g.overhang)),
             cantilever_right: (top_free > 1e-9).then(|| m(top_free)),
             slope_deg: g.slope_deg,
+            hinges,
         },
         purlin_idx,
         ridge_idx,
     ))
+}
+
+/// Articulațiile căpriorului (x pe orizontală de la capătul streașinii) după tipul înnădirii.
+fn rafter_hinges(
+    g: &RoofGeometry,
+    xs: &[f64],
+    purlin_idx: Option<usize>,
+) -> Result<Vec<wc_common::units::Length>, RoofError> {
+    let x_of = |x: f64| m(g.overhang.max(0.0) + x);
+    let needs_purlin = || -> Result<(usize, f64), RoofError> {
+        let i =
+            purlin_idx.ok_or_else(|| geo_err("înnădirea căpriorului cere o pană intermediară"))?;
+        if !g.ridge_purlin {
+            return Err(geo_err(
+                "înnădirea căpriorului cere și pană de coamă (altfel căpriorul devine mecanism)",
+            ));
+        }
+        Ok((i, xs[i]))
+    };
+    match g.rafter_joint {
+        RafterJoint::Continuous | RafterJoint::Overlap => Ok(vec![]),
+        RafterJoint::OverPurlin => {
+            let (_, px) = needs_purlin()?;
+            Ok(vec![x_of(px)])
+        }
+        RafterJoint::Gerber { offset } => {
+            let (i, px) = needs_purlin()?;
+            let x = px + offset;
+            let (lo, hi) = (xs[i - 1], xs[i + 1]);
+            if offset.abs() < 1e-6 || x <= lo + 1e-6 || x >= hi - 1e-6 {
+                return Err(geo_err(
+                    "articulația Gerber trebuie să fie în deschidere, între pană și reazemul vecin",
+                ));
+            }
+            Ok(vec![x_of(x)])
+        }
+    }
 }
 
 /// Pozițiile reazemelor penei: popi și vârfurile contrafișelor (în lungul penei, de la primul pop).
@@ -365,6 +423,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         cantilever_left: None,
         cantilever_right: None,
         slope_deg: 0.0,
+        hinges: vec![],
     };
 
     let mut purlin_defs: Vec<(String, usize, f64, f64, Option<f64>)> = Vec::new();
@@ -552,6 +611,7 @@ mod tests {
             brace_angle_deg: 45.0,
             post_height_purlin: None,
             post_height_ridge: Some(3.0),
+            rafter_joint: RafterJoint::Continuous,
         }
     }
 
@@ -625,5 +685,66 @@ mod tests {
             analyze_purlin_roof(&input(g)),
             Err(RoofError::Geometry(_))
         ));
+    }
+
+    fn spliced(joint: RafterJoint) -> RoofAnalysis {
+        // Căprior orizontal 8 m: cosoroabă, pană intermediară la 4 m, pană de coamă la 8 m (deschidere 16 m)
+        let mut g = geom();
+        g.span = 16.0;
+        g.purlin_x = Some(4.0);
+        g.post_height_purlin = Some(3.0);
+        g.rafter_joint = joint;
+        analyze_purlin_roof(&input(g)).unwrap()
+    }
+
+    fn rafter_reactions(r: &RoofAnalysis) -> Vec<f64> {
+        r.rafter.action_reactions[0]
+            .iter()
+            .map(|x| in_kn(x.fz))
+            .collect()
+    }
+
+    #[test]
+    fn rafter_splice_over_purlin() {
+        let r = spliced(RafterJoint::OverPurlin);
+        let q = 0.5 + in_kn_per_m(self_weight_of(&input(geom()).members.rafter));
+        // două grinzi simplu rezemate de 4 m: R = qL/2, qL, qL/2
+        for (a, b) in rafter_reactions(&r).iter().zip([2.0 * q, 4.0 * q, 2.0 * q]) {
+            assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+        }
+        // continuu ar da ~1,25·qL pe pană (puțin mai puțin din deformația din forfecare)
+        let cont = rafter_reactions(&spliced(RafterJoint::Continuous));
+        assert!((cont[1] / (1.25 * 4.0 * q) - 1.0).abs() < 0.02, "{cont:?}");
+    }
+
+    #[test]
+    fn rafter_gerber_and_overlap() {
+        let q = 0.5 + in_kn_per_m(self_weight_of(&input(geom()).members.rafter));
+        // articulație la 1 m spre coamă: grinda suspendată de 3 m → R coamă = 1,5 q
+        let g = rafter_reactions(&spliced(RafterJoint::Gerber { offset: 1.0 }));
+        assert!((g[2] - 1.5 * q).abs() < 1e-9, "{g:?}");
+        // spre cosoroabă: oglindit
+        let g = rafter_reactions(&spliced(RafterJoint::Gerber { offset: -1.0 }));
+        assert!((g[0] - 1.5 * q).abs() < 1e-9, "{g:?}");
+        // petrecerea e static continuă
+        assert_eq!(
+            rafter_reactions(&spliced(RafterJoint::Overlap)),
+            rafter_reactions(&spliced(RafterJoint::Continuous))
+        );
+    }
+
+    #[test]
+    fn rafter_splice_needs_both_purlins() {
+        let mut g = geom();
+        g.rafter_joint = RafterJoint::OverPurlin;
+        assert!(analyze_purlin_roof(&input(g)).is_err());
+        g.span = 16.0;
+        g.purlin_x = Some(4.0);
+        g.post_height_purlin = Some(3.0);
+        g.rafter_joint = RafterJoint::Gerber { offset: 4.0 };
+        assert!(analyze_purlin_roof(&input(g)).is_err());
+        g.ridge_purlin = false;
+        g.rafter_joint = RafterJoint::OverPurlin;
+        assert!(analyze_purlin_roof(&input(g)).is_err());
     }
 }

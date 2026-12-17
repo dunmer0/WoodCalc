@@ -8,7 +8,7 @@
   import RoofDrawing from "./RoofDrawing.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RoofAnalysis, type RoofZone,
+    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -40,7 +40,10 @@
     const current = rs;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeRoof($state.snapshot(current.roof), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      const roof = $state.snapshot(current.roof);
+      // înnădirea are sens doar cu pană intermediară și pană de coamă
+      if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
+      const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
@@ -98,6 +101,18 @@
   }
   function toggleBraces(on: boolean) {
     g.brace_offset = on ? 1 : null;
+  }
+  const joint = $derived<RafterJoint>(g?.rafter_joint ?? { kind: "continuous" });
+  function setJoint(kind: RafterJoint["kind"]) {
+    if (kind === "gerber") {
+      const right = g.span / 2 - (g.purlin_x ?? 0);
+      g.rafter_joint = { kind, offset: Math.round(right * 0.18 * 20) / 20 };
+    } else {
+      g.rafter_joint = { kind };
+    }
+  }
+  function setGerber(offset: number) {
+    g.rafter_joint = { kind: "gerber", offset };
   }
 </script>
 
@@ -170,6 +185,23 @@
             {#if g.purlin_x !== null}<label><span>Pana intermediară, de la cosoroabă [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.purlin_x} /></label>{/if}
             <label class="inline"><input type="checkbox" bind:checked={g.ridge_purlin} /> Pană de coamă</label>
           </div>
+          {#if g.purlin_x !== null && g.ridge_purlin}
+            <div class="grid">
+              <label><span>Căpriorul la pana intermediară</span>
+                <select value={joint.kind} onchange={(e) => setJoint(e.currentTarget.value as RafterJoint["kind"])}>
+                  <option value="continuous">dintr-o bucată (continuu)</option>
+                  <option value="over_purlin">înnădit pe pană (articulație pe reazem)</option>
+                  <option value="gerber">articulație Gerber în deschidere</option>
+                  <option value="overlap">petrecut / eclisat peste pană (continuu)</option>
+                </select>
+              </label>
+              {#if joint.kind === "gerber"}
+                <label><span>Articulația, de la pană pe orizontală [m] (+ spre coamă, − spre cosoroabă)</span><input type="number" step="0.05" value={joint.offset} oninput={(e) => setGerber(Number(e.currentTarget.value))} /></label>
+              {/if}
+            </div>
+            {#if joint.kind === "gerber"}<p class="hint">Uzual la 0,15…0,2 din deschidere față de pană; acolo momentul din căprior e mic, iar înnădirea preia în principal forfecare.</p>{/if}
+            {#if joint.kind === "overlap"}<p class="hint">Petrecerea transmite moment, deci căpriorul se calculează continuu. Verificarea îmbinării (tije, eclise) vine în etapa 5.</p>{/if}
+          {/if}
           {#if !g.ridge_purlin}<p class="hint">Fără pană de coamă, capătul de sus al căpriorului se consideră liber (consolă) – acoperitor pentru moment; sprijinirea reciprocă la coamă și cleștii nu sunt încă modelați.</p>{/if}
           <h4>Scaune (popi) și contrafișe</h4>
           <div class="grid">

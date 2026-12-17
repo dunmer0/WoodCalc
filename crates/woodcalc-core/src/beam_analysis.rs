@@ -932,6 +932,7 @@ mod tests {
                 cantilever_left: None,
                 cantilever_right: Some(m(0.8)),
                 slope_deg: 0.0,
+                hinges: vec![],
             },
             vec![line(0, 1.5), line(1, 2.0)],
         );

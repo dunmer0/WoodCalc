@@ -83,6 +83,7 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
         span: 9, slope_deg: 35, overhang: 0.6, rafter_spacing: 0.9,
         purlin_x: 2.4, ridge_purlin: true, frame_spacing: 4, frame_bays: 3,
         brace_offset: 1, brace_angle_deg: 45, post_height_purlin: null, post_height_ridge: null,
+        rafter_joint: { kind: "continuous" },
       },
       members: { rafter, purlin: m(150, 200), post: m(150, 150), brace: m(100, 120) },
       dead_load: 0.6,
