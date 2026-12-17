@@ -154,7 +154,8 @@ export interface SnowCaseLoad { case: string; label: string; mu_left: number; mu
 export type TerrainCategory = "0" | "I" | "II" | "III" | "IV";
 export type WindRoof = "monopitch" | "duopitch";
 export type RoofZone = "F" | "G" | "H" | "I" | "J";
-export interface WindSite { q_b: number; terrain: TerrainCategory; z_e: number; importance: ImportanceClass; internal_pressure: boolean }
+export interface Building { length: number; width: number }
+export interface WindSite { q_b: number; terrain: TerrainCategory; z_e: number; importance: ImportanceClass; internal_pressure: boolean; building?: Building | null }
 export interface WindProfile { z: number; cr2: number; iv: number; cpq: number; ce: number; qp: number }
 export interface RoofWind {
   gamma_iw: number; profile: WindProfile; cpe: { cpe_neg: number; cpe_pos: number };
@@ -219,8 +220,9 @@ export interface RoofSpec {
 }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number }
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
-export interface RafterWindCase { zone: RoofZone; wind: RoofWind; q_pressure: number; q_suction: number; action_pressure: number | null; action_suction: number | null }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[] }
+export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
+export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

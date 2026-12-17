@@ -7,7 +7,13 @@
 //! - cr²(z) = kr²(z0) · ln²(z/z0) pentru zmin ≤ z ≤ 200 m, altfel cr(zmin)   (2.6)
 //! - Iv(z) = kI / (2,5 · ln(z/z0))   (2.11), cpq(z) = 1 + 2·g·Iv(z), g = 3,5
 //! - cpe: Tabel 4.3a (acoperiș cu o pantă, θ = 0° și 180°) și Tabel 4.4a (două pante, θ = 0°);
-//!   pentru 1 m² < A < 10 m²: cpe = cpe,1 − (cpe,1 − cpe,10) · log10(A)
+//! - cpe la două pante, θ = 90°: Tabel 4.4b (zonele F, G, H, I; doar suctiune)
+//! - zonele (Fig. 4.8): e = min(b, 2h), b = dimensiunea perpendiculară pe vânt
+//!   - θ = 0°: F/G pe fâșia e/10 de la streașina expusă (F la colțuri, e/4 de la fronton), H restul
+//!     apei expuse; J pe fâșia e/10 lângă coamă pe apa neexpusă, I restul
+//!   - θ = 90°: F/G pe fâșia e/10 de la fronton (F pe e/4 de la streașină, G restul), H între e/10 și
+//!     e/2, I mai departe
+//! - pentru 1 m² < A < 10 m²: cpe = cpe,1 − (cpe,1 − cpe,10) · log10(A)
 
 use serde::{Deserialize, Serialize};
 
@@ -117,6 +123,30 @@ pub struct WindSite {
     /// Se ține cont de presiunea interioară cpi = +0,2 / −0,3 (4.2.9, când nu se poate stabili altfel)
     #[serde(default = "yes")]
     pub internal_pressure: bool,
+    /// Dimensiunile clădirii în plan, pentru lățimea fâșiilor F/G/J; `None` = fiecare zonă se pune
+    /// pe toată bara (acoperitor)
+    #[serde(default)]
+    pub building: Option<Building>,
+}
+
+/// Dimensiunile în plan ale clădirii [m]; înălțimea h este `z_e`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Building {
+    /// Lungimea, în lungul coamei
+    pub length: f64,
+    /// Lățimea, perpendicular pe coamă (în sensul căpriorilor)
+    pub width: f64,
+}
+
+impl WindSite {
+    /// e = min(b, 2h) pentru vânt perpendicular pe coamă (θ = 0°, b = lungimea) și paralel
+    /// cu coama (θ = 90°, b = lățimea)
+    pub fn e_lengths(&self) -> Option<(f64, f64)> {
+        self.building.map(|b| {
+            let h2 = 2.0 * self.z_e;
+            (b.length.min(h2), b.width.min(h2))
+        })
+    }
 }
 
 impl WindSite {
@@ -205,6 +235,47 @@ const DUO_0: [[Cpe; 5]; 6] = [
         c(0.0, 0.8, 0.0, 0.8),
         c(-0.2, 0.0, -0.2, 0.0),
         c(-0.3, 0.0, -0.3, 0.0),
+    ],
+];
+
+/// Tabel 4.4b, θ = 90°: [unghi][F, G, H, I], doar valori negative
+/// (la I tabelul are o singură valoare: cpe,1 = cpe,10)
+const DUO_90: [[Cpe; 4]; 6] = [
+    [
+        c(-1.6, 0.0, -2.2, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+    ],
+    [
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -1.5, 0.0),
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -1.5, 0.0),
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -1.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.0, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -1.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.0, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
     ],
 ];
 
@@ -341,6 +412,27 @@ pub fn roof_cpe(
     })
 }
 
+/// cpe pentru acoperiș în două ape, vânt paralel cu coama (θ = 90°), zonele F, G, H, I.
+pub fn duopitch_cpe_90(
+    zone: RoofZone,
+    alpha_deg: f64,
+    area: f64,
+) -> Result<ExternalPressure, WindError> {
+    let zi = zone_index(zone);
+    if zi > 3 {
+        return Err(WindError::ZoneNotOnRoof);
+    }
+    let v: Cpe = if alpha_deg < 5.0 {
+        FLAT[zi]
+    } else {
+        interp(alpha_deg, |k| DUO_90[k][zi])
+    };
+    Ok(ExternalPressure {
+        cpe_neg: for_area(v[0], v[2], area),
+        cpe_pos: for_area(v[1], v[3], area),
+    })
+}
+
 /// Presiunile nete pe acoperiș (exterior − interior), pozitiv = spre suprafață.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RoofWind {
@@ -362,11 +454,24 @@ pub fn roof_wind(
     alpha_deg: f64,
     area: f64,
 ) -> Result<RoofWind, WindError> {
-    let cpe = roof_cpe(roof, zone, alpha_deg, area)?;
+    Ok(net_wind(site, roof_cpe(roof, zone, alpha_deg, area)?))
+}
+
+/// Ca `roof_wind`, pentru acoperiș în două ape cu vânt paralel cu coama (θ = 90°).
+pub fn duopitch_wind_90(
+    site: &WindSite,
+    zone: RoofZone,
+    alpha_deg: f64,
+    area: f64,
+) -> Result<RoofWind, WindError> {
+    Ok(net_wind(site, duopitch_cpe_90(zone, alpha_deg, area)?))
+}
+
+fn net_wind(site: &WindSite, cpe: ExternalPressure) -> RoofWind {
     let profile = site.profile();
     let g = site.importance.gamma_iw();
     let (cpi_p, cpi_s) = site.cpi();
-    Ok(RoofWind {
+    RoofWind {
         gamma_iw: g,
         profile,
         cpe,
@@ -374,7 +479,7 @@ pub fn roof_wind(
         cpi_suction: cpi_s,
         w_pressure: g * profile.qp * (cpe.cpe_pos - cpi_p),
         w_suction: g * profile.qp * (cpe.cpe_neg - cpi_s),
-    })
+    }
 }
 
 /// Vântul pe o zonă, pentru tabelul de ansamblu din interfață.
@@ -414,6 +519,22 @@ pub fn roof_wind_zones(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duopitch_90_table() {
+        // Tabel 4.4b: α = 30°, A ≥ 10 m²: F −1,1, G −1,4, H −0,8, I −0,5; la A ≤ 1 m²: F −1,5
+        let c = |z, a| duopitch_cpe_90(z, 30.0, a).unwrap().cpe_neg;
+        assert_eq!(c(RoofZone::F, 10.0), -1.1);
+        assert_eq!(c(RoofZone::G, 10.0), -1.4);
+        assert_eq!(c(RoofZone::H, 10.0), -0.8);
+        assert_eq!(c(RoofZone::I, 1.0), -0.5);
+        assert_eq!(c(RoofZone::F, 1.0), -1.5);
+        assert!(duopitch_cpe_90(RoofZone::J, 30.0, 10.0).is_err());
+        assert_eq!(
+            duopitch_cpe_90(RoofZone::H, 30.0, 10.0).unwrap().cpe_pos,
+            0.0
+        );
+    }
 
     #[test]
     fn terrain_factors_match_tables() {
@@ -492,6 +613,7 @@ mod tests {
             z_e: 8.0,
             importance: ImportanceClass::II,
             internal_pressure: true,
+            building: None,
         };
         let w = roof_wind(&site, WindRoof::Duopitch, RoofZone::H, 30.0, 10.0).unwrap();
         let qp = site.profile().qp;

@@ -169,21 +169,22 @@
           </div>
         {#if current?.key === "rafter" && analysis.rafter_wind.length}
           {@const f = beamCombo?.combination.factors ?? []}
-          <h3 class="sub">Vânt pe căprior, toate zonele (CR 1-1-4, θ = 0°)</h3>
+          <h3 class="sub">Vânt pe căprior, toate pozițiile (CR 1-1-4{analysis.wind_e ? `, e = ${fmtNum(analysis.wind_e.e0)} m la 0°, ${fmtNum(analysis.wind_e.e90)} m la 90°` : ""})</h3>
           <table class="input wind-cases mono small">
-            <thead><tr><th>Zona</th><th>c<sub>pe</sub> −/+</th><th>w suctiune [kN/m] (cu c<sub>pi</sub>)</th><th>w presiune [kN/m] (cu c<sub>pi</sub>)</th></tr></thead>
+            <thead><tr><th>Poziția căpriorului</th><th>Zone pe căprior (x pe orizontală de la streașină)</th><th>w suctiune [kN/m]</th><th>w presiune [kN/m]</th></tr></thead>
             <tbody>
               {#each analysis.rafter_wind as c}
                 {@const gov = [c.action_pressure, c.action_suction].some((a) => a !== null && (f[a] ?? 0) !== 0)}
                 <tr class:active={gov}>
-                  <td>{c.zone}{gov ? " · determinantă" : ""}</td>
-                  <td>{fmtNum(c.wind.cpe.cpe_neg)} / {fmtNum(c.wind.cpe.cpe_pos)}</td>
-                  <td>{fmtNum(c.q_suction)}</td>
-                  <td>{fmtNum(c.q_pressure)}</td>
+                  <td>{c.label}{gov ? " · determinantă" : ""}</td>
+                  <td>{#each c.strips as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}</td>
+                  <td>{c.strips.map((s) => fmtNum(s.q_suction)).join(" / ")}</td>
+                  <td>{c.action_pressure === null ? "–" : c.strips.map((s) => fmtNum(s.q_pressure)).join(" / ")}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
+          {#if !analysis.wind_e}<p class="hint">Fără dimensiunile clădirii („Încărcări proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</p>{/if}
         {/if}
         {:else if current?.axial && axialRes}
           <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
@@ -247,13 +248,13 @@
             <label class="inline"><input type="checkbox" bind:checked={rs.roof.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
             <label><span>Vânt din proiect (CR 1-1-4), zona pentru căprior</span>
               <select value={rs.roof.wind_all_zones ? "all" : (rs.roof.wind_zone ?? "")} onchange={(e) => setWind(e.currentTarget.value)}>
-                <option value="all">toate zonele (F, G, H, I, J), cea mai defavorabilă</option>
+                <option value="all">toate pozițiile pe acoperiș, cea mai defavorabilă</option>
                 <option value="">fără vânt</option>
                 {#each ROOF_ZONES as z}<option value={z.id}>{z.label}</option>{/each}
               </select>
             </label>
           </div>
-          {#if rs.roof.wind_all_zones}<p class="hint">Fiecare zonă se pune pe tot căpriorul, cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
+          {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 
