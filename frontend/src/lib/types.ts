@@ -210,7 +210,11 @@ export interface RoofGeometry {
   posts?: PostSpec[] | null;
   purlin_length?: number | null;
   rafter_offset?: number;
+  ridge_hinge?: boolean;
+  collar?: boolean;
+  collar_height?: number | null;
 }
+export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }
 export interface RoofLayout { purlin_length: number; rafters: number[]; posts: PostSpec[]; brace_offset: number; brace_angle_deg: number }
 export type RafterJoint =
@@ -218,7 +222,7 @@ export type RafterJoint =
   | { kind: "over_purlin" }
   | { kind: "gerber"; offset: number }
   | { kind: "overlap" };
-export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign }
+export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign; collar?: MemberDesign }
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
@@ -226,8 +230,8 @@ export interface RoofSpec {
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null }
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[] }
 export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
-export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout }
+export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[] }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

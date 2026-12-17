@@ -102,6 +102,8 @@ pub enum LoadDirection {
     GravityLength,
     /// Perpendiculară pe bară, pozitiv spre −z local (presiune de vânt pe o bară cu z local în sus)
     Perpendicular,
+    /// Orizontală, pozitiv spre +x global (forțe de legătură, împingeri)
+    Horizontal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -308,6 +310,7 @@ fn local_components(dir: LoadDirection, q: f64, c: f64, s: f64) -> (f64, f64) {
             (-ql * s, -ql * c)
         }
         LoadDirection::Perpendicular => (0.0, -q),
+        LoadDirection::Horizontal => (q * c, -q * s),
     }
 }
 

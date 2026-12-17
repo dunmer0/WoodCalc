@@ -255,10 +255,14 @@ pub struct BeamAnalysis {
 pub enum AnalysisError {
     Beam(BeamError),
     Statics(StaticsError),
-    BadAction { load: usize },
+    BadAction {
+        load: usize,
+    },
     MissingTributaryWidth,
     MissingSnowSite,
     MissingWindSite,
+    /// Căpriorii perechii nu au aceleași acțiuni sau geometrie
+    PairMismatch,
     Wind(WindError),
 }
 
@@ -279,6 +283,10 @@ impl std::fmt::Display for AnalysisError {
             AnalysisError::MissingSnowSite => write!(
                 f,
                 "pentru zăpada după CR 1-1-3 trebuie completate datele de amplasament (sk, clasă, expunere)"
+            ),
+            AnalysisError::PairMismatch => write!(
+                f,
+                "perechea de căpriori: geometria sau acțiunile celor două ape nu se potrivesc"
             ),
             AnalysisError::MissingWindSite => write!(
                 f,
@@ -312,7 +320,24 @@ pub fn self_weight_of(member: &MemberDesign) -> LineLoad {
     kn_per_m(n_per_m / 1000.0)
 }
 
+/// Încărcările elementului transformate pe acțiuni, înainte de calculul static.
+#[derive(Debug, Clone)]
+pub struct PreparedBeam {
+    /// Acțiunile care încarcă efectiv elementul (plus cele adăugate automat)
+    pub actions: Vec<Action>,
+    /// Încărcările pe grindă pentru fiecare acțiune
+    pub per_action: Vec<Vec<BeamLoad>>,
+    pub self_weight: LineLoad,
+    pub snow: Vec<SnowDetail>,
+    pub wind: Option<WindDetail>,
+}
+
 pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisError> {
+    analyze_prepared(&inp.element, prepare_beam(inp)?)
+}
+
+/// Prima parte a calculului: acțiunile și încărcările pe fiecare acțiune.
+pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisError> {
     let el = &inp.element;
     for (i, l) in el.loads.iter().enumerate() {
         if l.action >= inp.actions.len() {
@@ -522,6 +547,59 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
     // Aceleași puncte de divizare pentru toate acțiunile (forțe nule la toate abscisele forțelor concentrate)
     for list in per_action.iter_mut() {
         for &x in &point_xs {
+            list.push(BeamLoad::Point {
+                p: kn(0.0),
+                x: m(x),
+                direction: LoadDirection::GravityLength,
+            });
+        }
+    }
+
+    Ok(PreparedBeam {
+        actions,
+        per_action,
+        self_weight: sw,
+        snow,
+        wind,
+    })
+}
+
+/// A doua parte: calcul static pe acțiuni, combinații CR 0, verificări EC5.
+/// Se pot adăuga încărcări în `per_action` între cele două etape (ex. forțe de legătură).
+pub fn analyze_prepared(
+    el: &BeamElement,
+    prep: PreparedBeam,
+) -> Result<BeamAnalysis, AnalysisError> {
+    let PreparedBeam {
+        actions,
+        mut per_action,
+        self_weight: sw,
+        snow,
+        wind,
+    } = prep;
+    // Aceleași puncte de divizare pentru toate acțiunile (și pentru forțele adăugate ulterior)
+    let mut xs: Vec<f64> = per_action
+        .iter()
+        .flatten()
+        .filter_map(|l| match *l {
+            BeamLoad::Point { x, .. } => Some(x.value),
+            _ => None,
+        })
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    for list in per_action.iter_mut() {
+        let have: Vec<f64> = list
+            .iter()
+            .filter_map(|l| match *l {
+                BeamLoad::Point { x, .. } => Some(x.value),
+                _ => None,
+            })
+            .collect();
+        for &x in xs
+            .iter()
+            .filter(|x| !have.iter().any(|h| (h - **x).abs() < 1e-9))
+        {
             list.push(BeamLoad::Point {
                 p: kn(0.0),
                 x: m(x),
