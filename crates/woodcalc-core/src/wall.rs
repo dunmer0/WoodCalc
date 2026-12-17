@@ -403,7 +403,12 @@ fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
         }
         WallSource::Truss { truss, side } => {
             let r = analyze_truss(truss).map_err(|e| WallError::Source(e.to_string()))?;
-            let k = if *side == WallSide::Right { 1 } else { 0 };
+            // reazemul de la capăt: primul (stânga) sau ultimul (dreapta)
+            let k = if *side == WallSide::Right {
+                r.layout.supports.len() - 1
+            } else {
+                0
+            };
             let s = truss.spacing;
             Ok(SourceLoads {
                 label: format!(

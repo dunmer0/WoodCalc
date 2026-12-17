@@ -23,7 +23,7 @@ use wc_statics::{
     solve, BeamModel, Frame, FrameResult, LoadCase, LoadDirection, Member, MemberLoad, Node,
     Support, SupportKind,
 };
-use wc_truss::{layout, Role, TrussLayout, TrussType};
+use wc_truss::{layout, Role, SupportType, TrussLayout, TrussType};
 
 use crate::beam_analysis::{
     prepare_beam, self_weight_of, AnalysisError, BeamAnalysisInput, BeamElement, ElementLoad,
@@ -166,8 +166,8 @@ pub struct BarForces {
 pub struct TrussCombo {
     pub combination: Combination,
     pub bars: Vec<BarForces>,
-    /// Reacțiunile [fx, fz] [kN] la reazemul din stânga și din dreapta (fz pozitiv în sus)
-    pub reactions: [[f64; 2]; 2],
+    /// Reacțiunile [fx, fz] [kN] pe fiecare reazem, de la stânga la dreapta (fz pozitiv în sus)
+    pub reactions: Vec<[f64; 2]>,
     pub max_utilization: f64,
 }
 
@@ -202,9 +202,10 @@ pub struct TrussAnalysis {
     pub combos: Vec<TrussCombo>,
     pub governing: Option<usize>,
     pub sls: TrussSls,
-    pub supports: [SupportSummary; 2],
-    /// Reacțiunile pe acțiuni: [stânga, dreapta] × [fx, fz] [kN]
-    pub action_reactions: Vec<[[f64; 2]; 2]>,
+    /// Reacțiunile extreme pe fiecare reazem (ordinea din `layout.supports`)
+    pub supports: Vec<SupportSummary>,
+    /// Reacțiunile pe acțiuni: reazem × [fx, fz] [kN]
+    pub action_reactions: Vec<Vec<[f64; 2]>>,
     pub snow: Vec<SnowDetail>,
     pub wind_cases: Vec<RafterWindCase>,
     /// Greutatea proprie a fermei [kN]
@@ -346,10 +347,14 @@ fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: bool) -> Fra
     Frame {
         nodes,
         members: out,
-        supports: vec![
-            Support::pinned(t.supports[0]),
-            Support::roller(t.supports[1]),
-        ],
+        supports: t
+            .supports
+            .iter()
+            .map(|s| match s.kind {
+                SupportType::Pinned => Support::pinned(s.node),
+                SupportType::Roller => Support::roller(s.node),
+            })
+            .collect(),
         segments: 6,
     }
 }
@@ -653,7 +658,10 @@ fn ridge_x(t: &TrussLayout) -> f64 {
         .flat_map(|b| [b.i, b.j])
         .max_by(|&p, &q| t.nodes[p][1].total_cmp(&t.nodes[q][1]))
         .map(|n| t.nodes[n][0])
-        .unwrap_or((t.nodes[t.supports[0]][0] + t.nodes[t.supports[1]][0]) / 2.0)
+        .unwrap_or_else(|| {
+            let xs = t.supports.iter().map(|s| t.nodes[s.node][0]);
+            (xs.clone().fold(f64::MAX, f64::min) + xs.fold(f64::MIN, f64::max)) / 2.0
+        })
 }
 
 pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisError> {
@@ -665,7 +673,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
     }
     let roof = t.is_roof();
     let nb = t.bars.len();
-    let x_ref = t.nodes[t.supports[0]][0];
+    let x_ref = t.nodes[t.supports[0].node][0];
     let ridge = ridge_x(&t);
     let has_span = |b: &usize| (bar_x(&t, *b).1 - bar_x(&t, *b).0).abs() > 1e-6;
     let of_role = |r: Role| -> Vec<usize> {
@@ -901,9 +909,14 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         .iter()
         .map(|lc| solve(&frame, lc))
         .collect::<Result<_, _>>()?;
-    let action_reactions: Vec<[[f64; 2]; 2]> = results
+    let ns = t.supports.len();
+    let action_reactions: Vec<Vec<[f64; 2]>> = results
         .iter()
-        .map(|r| [0, 1].map(|s| [in_kn(r.reactions[s].fx), in_kn(r.reactions[s].fz)]))
+        .map(|r| {
+            (0..ns)
+                .map(|s| [in_kn(r.reactions[s].fx), in_kn(r.reactions[s].fz)])
+                .collect()
+        })
         .collect();
 
     // ---------------- SLU ----------------
@@ -986,9 +999,9 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                 utilization: util,
             });
         }
-        let mut reactions = [[0.0; 2]; 2];
+        let mut reactions = vec![[0.0; 2]; ns];
         for (a, f) in c.factors.iter().enumerate() {
-            for s in 0..2 {
+            for s in 0..ns {
                 for k in 0..2 {
                     reactions[s][k] += f * action_reactions[a][s][k];
                 }
@@ -1061,7 +1074,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         }
         r
     };
-    let supports = [summary(0), summary(1)];
+    let supports: Vec<SupportSummary> = (0..ns).map(summary).collect();
 
     // ---------------- Îmbinările din noduri ----------------
     let (joints, compliance) = if inp.joints.enabled {
@@ -1095,7 +1108,12 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         service_class: bd.service_class,
         section: bd.section,
         scheme: BeamScheme::SimplySupported,
-        span: m(t.span),
+        // cea mai mare deschidere dintre reazeme
+        span: m(t
+            .supports
+            .windows(2)
+            .map(|w| t.nodes[w[1].node][0] - t.nodes[w[0].node][0])
+            .fold(0.0, f64::max)),
         category: inp.sls_category,
         provisional: false,
         precamber: mm(0.0),
@@ -1670,5 +1688,36 @@ mod tests {
             .iter()
             .filter(|b| b.role == Role::Vertical)
             .any(|b| b.m_max > 0.05));
+    }
+
+    #[test]
+    fn three_supports_share_the_load() {
+        // două reazeme apropiate în stânga (x = 0 și 1 m), unul în dreapta
+        let mut inp = input(TrussType::Parallel {
+            web: ParallelWeb::Pratt,
+            span: 8.0,
+            height: 1.0,
+            panels: 8,
+        });
+        inp.top_loads = vec![q_line(10.0)];
+        let t = wc_truss::layout(&inp.truss).unwrap();
+        let mut c = t.to_custom();
+        let b1 = (0..c.nodes.len())
+            .find(|&n| c.nodes[n] == [1.0, 0.0])
+            .unwrap();
+        c.supports.push(wc_truss::TrussSupport::roller(b1));
+        inp.truss = TrussType::Custom(c);
+        let r = analyze_truss(&inp).unwrap();
+        let q = action(&r, "Q");
+        assert_eq!(r.action_reactions[q].len(), 3);
+        let total: f64 = r.action_reactions[q].iter().map(|x| x[1]).sum();
+        close(total, 80.0, 1e-6);
+        // ca la o grindă continuă cu o deschidere scurtă la capăt: reazemul interior ia cel
+        // mai mult, iar cel de la capăt e tras în sus (trebuie ancorat)
+        let fz: Vec<f64> = r.action_reactions[q].iter().map(|x| x[1]).collect();
+        assert!(fz[1] > fz[2] && fz[0] < 0.0, "{fz:?}");
+        assert!(r.supports[0].up < 0.0);
+        assert_eq!(r.supports.len(), 3);
+        assert_eq!(r.combos[0].reactions.len(), 3);
     }
 }

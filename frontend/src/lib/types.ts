@@ -294,7 +294,9 @@ export type TrussType =
 export type TrussRole = "top_chord" | "bottom_chord" | "diagonal" | "vertical" | "collar";
 /** Prinderea la capăt: null = automat, true = articulat, false = rigid */
 export interface CustomBar { i: number; j: number; role: TrussRole; hinge_i?: boolean | null; hinge_j?: boolean | null }
-export interface CustomTruss { nodes: [number, number][]; bars: CustomBar[]; supports: [number, number] }
+export type SupportType = "pinned" | "roller";
+export interface TrussSupport { node: number; kind: SupportType }
+export interface CustomTruss { nodes: [number, number][]; bars: CustomBar[]; supports: TrussSupport[] }
 export interface TrussMembers { top_chord: MemberDesign; bottom_chord: MemberDesign; diagonal: MemberDesign; vertical: MemberDesign; collar: MemberDesign }
 export interface TrussSpec {
   name: string;
@@ -316,7 +318,7 @@ export interface TrussSpec {
 export interface TrussBar { i: number; j: number; role: TrussRole; name: string; hinge_i?: boolean | null; hinge_j?: boolean | null }
 export interface TrussLayout {
   nodes: [number, number][]; bars: TrussBar[]; top_left: number[]; top_right: number[]; bottom: number[];
-  supports: [number, number]; span: number; height: number; slope_deg: number; overhang: number;
+  supports: TrussSupport[]; span: number; height: number; slope_deg: number; overhang: number;
 }
 export interface TrussBarResult {
   name: string; role: TrussRole; length: number; stability: Stability;
@@ -324,12 +326,12 @@ export interface TrussBarResult {
   report: MemberReport; max_utilization: number; n_per_action: number[];
 }
 export interface BarForces { n: number; m: [number, number][]; utilization: number }
-export interface TrussCombo { combination: Combination; bars: BarForces[]; reactions: [[number, number], [number, number]]; max_utilization: number }
+export interface TrussCombo { combination: Combination; bars: BarForces[]; reactions: [number, number][]; max_utilization: number }
 export interface SupportSummary { down: number; down_combo: string; up: number; up_combo: string; horizontal: number }
 export interface TrussAnalysis {
   layout: TrussLayout; actions: Action[]; bars: TrussBarResult[]; combos: TrussCombo[]; governing: number | null;
   sls: { checks: CheckResult[]; x: number; curve: [number, number][]; max_utilization: number };
-  supports: [SupportSummary, SupportSummary]; action_reactions: [[number, number], [number, number]][];
+  supports: SupportSummary[]; action_reactions: [number, number][][];
   snow: SnowDetail[]; wind_cases: RafterWindCase[]; self_weight: number; joints?: TrussNodeGroup[]; max_utilization: number; ok: boolean;
 }
 export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [

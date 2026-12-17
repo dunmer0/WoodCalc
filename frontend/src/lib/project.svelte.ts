@@ -309,6 +309,14 @@ function upgrade(p: Project): Project {
     r.roof.joints.rafter_tie ??= defaultRafterTie();
   }
   for (const t of p.trusses) t.truss.joints ??= defaultTrussJoints();
+  for (const t of p.trusses) {
+    // fermele desenate salvate cu reazemele vechi [stânga, dreapta]
+    const tt = t.truss.truss as { kind: string; supports?: unknown[] };
+    if (tt.kind === "custom" && typeof tt.supports?.[0] === "number") {
+      const [a, b] = tt.supports as number[];
+      tt.supports = [{ node: a, kind: "pinned" }, { node: b, kind: "roller" }];
+    }
+  }
   for (const t of p.trusses) t.truss.members.collar ??= { ...t.truss.members.vertical, section: { b: 80, h: 160 } };
   for (const el of p.elements) {
     el.beam.auto_snow ??= false;

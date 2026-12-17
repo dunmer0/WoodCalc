@@ -99,14 +99,61 @@ pub struct CustomBar {
     pub hinge_j: Option<bool>,
 }
 
-/// Fermă din noduri și bare oarecare. Reazemul din stânga e articulat, cel din dreapta simplu.
+/// Tipul unui reazem al fermei.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportType {
+    /// Articulație: blochează deplasarea pe verticală și pe orizontală
+    Pinned,
+    /// Reazem simplu: blochează doar deplasarea pe verticală
+    Roller,
+}
+
+/// Un reazem: nodul și tipul lui.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrussSupport {
+    pub node: usize,
+    pub kind: SupportType,
+}
+
+impl TrussSupport {
+    pub fn pinned(node: usize) -> Self {
+        Self {
+            node,
+            kind: SupportType::Pinned,
+        }
+    }
+    pub fn roller(node: usize) -> Self {
+        Self {
+            node,
+            kind: SupportType::Roller,
+        }
+    }
+}
+
+/// Reazemele în JSON: lista nouă sau perechea veche [articulație, reazem simplu].
+fn de_supports<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<TrussSupport>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Pair([usize; 2]),
+        List(Vec<TrussSupport>),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::Pair([a, b]) => vec![TrussSupport::pinned(a), TrussSupport::roller(b)],
+        Either::List(l) => l,
+    })
+}
+
+/// Fermă din noduri și bare oarecare, cu oricâte reazeme.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomTruss {
     /// Nodurile [x, z] în m
     pub nodes: Vec<[f64; 2]>,
     pub bars: Vec<CustomBar>,
-    /// Nodurile de reazem: articulație, reazem simplu
-    pub supports: [usize; 2],
+    /// Reazemele (cel puțin două, cel puțin o articulație)
+    #[serde(deserialize_with = "de_supports")]
+    pub supports: Vec<TrussSupport>,
 }
 
 /// Rolul unei bare în fermă (fiecare rol are propria secțiune).
@@ -169,8 +216,9 @@ pub struct TrussLayout {
     pub top_right: Vec<usize>,
     /// Barele tălpii inferioare, de la stânga la dreapta
     pub bottom: Vec<usize>,
-    /// Nodurile de reazem: stânga (articulație), dreapta (reazem simplu)
-    pub supports: [usize; 2],
+    /// Reazemele, de la stânga la dreapta (la tipurile parametrice: articulație la stânga,
+    /// reazem simplu la dreapta)
+    pub supports: Vec<TrussSupport>,
     pub span: f64,
     /// Înălțimea maximă a fermei (la coamă sau între tălpi) [m]
     pub height: f64,
@@ -343,7 +391,7 @@ impl TrussLayout {
                     hinge_j: b.hinge_j,
                 })
                 .collect(),
-            supports: self.supports,
+            supports: self.supports.clone(),
         }
     }
 }
@@ -357,10 +405,26 @@ fn custom(c: &CustomTruss) -> Result<TrussLayout, TrussError> {
     if c.nodes.iter().flatten().any(|v| !v.is_finite()) {
         return err("Coordonatele nodurilor trebuie să fie numere".into());
     }
-    let [s0, s1] = c.supports;
-    if s0 >= nn || s1 >= nn || s0 == s1 {
-        return err("Alege două noduri diferite pentru reazeme".into());
+    let mut supports = c.supports.clone();
+    if supports.len() < 2 {
+        return err("Ferma trebuie să aibă cel puțin două reazeme".into());
     }
+    if supports.iter().any(|s| s.node >= nn) {
+        return err("Un reazem e pus pe un nod inexistent".into());
+    }
+    if supports
+        .iter()
+        .enumerate()
+        .any(|(k, s)| supports[..k].iter().any(|o| o.node == s.node))
+    {
+        return err("Un nod are două reazeme".into());
+    }
+    if !supports.iter().any(|s| s.kind == SupportType::Pinned) {
+        return err(
+            "Cel puțin un reazem trebuie să fie articulație (să preia forța orizontală)".into(),
+        );
+    }
+    supports.sort_by(|a, b| c.nodes[a.node][0].total_cmp(&c.nodes[b.node][0]));
     let mut b = Builder {
         nodes: c.nodes.clone(),
         bars: Vec::new(),
@@ -397,7 +461,7 @@ fn custom(c: &CustomTruss) -> Result<TrussLayout, TrussError> {
         .flat_map(|&k| [b.bars[k].i, b.bars[k].j])
         .max_by(|&p, &q| c.nodes[p][1].total_cmp(&c.nodes[q][1]))
         .map(xs)
-        .unwrap_or((xs(s0) + xs(s1)) / 2.0);
+        .unwrap_or_else(|| (xs(supports[0].node) + xs(supports[supports.len() - 1].node)) / 2.0);
     let mid = |k: usize| (xs(b.bars[k].i) + xs(b.bars[k].j)) / 2.0;
     let bottom: Vec<usize> = (0..b.bars.len())
         .filter(|&k| b.bars[k].role == Role::BottomChord)
@@ -408,8 +472,8 @@ fn custom(c: &CustomTruss) -> Result<TrussLayout, TrussError> {
         top_left: top.iter().copied().filter(|&k| mid(k) < ridge_x).collect(),
         top_right: top.iter().copied().filter(|&k| mid(k) >= ridge_x).collect(),
         bottom,
-        supports: c.supports,
-        span: (xs(s1) - xs(s0)).abs(),
+        span: xs(supports[supports.len() - 1].node) - xs(supports[0].node),
+        supports,
         height: zmax - zmin,
         slope_deg: 0.0,
         overhang: 0.0,
@@ -571,7 +635,7 @@ fn roof(
         top_left,
         top_right,
         bottom,
-        supports: [bn[0], bn[last]],
+        supports: vec![TrussSupport::pinned(bn[0]), TrussSupport::roller(bn[last])],
         span: l,
         height: l / 2.0 * tan,
         slope_deg,
@@ -669,7 +733,10 @@ fn parallel(web: ParallelWeb, l: f64, h: f64, n: usize) -> Result<TrussLayout, T
         top_left: top,
         top_right: vec![],
         bottom,
-        supports: [bn[0], bn[bn.len() - 1]],
+        supports: vec![
+            TrussSupport::pinned(bn[0]),
+            TrussSupport::roller(bn[bn.len() - 1]),
+        ],
         span: l,
         height: h,
         slope_deg: 0.0,
@@ -755,7 +822,7 @@ mod tests {
             })
             .unwrap();
             assert!(determinate(&t), "{web:?}");
-            assert_eq!(t.bars[t.bottom[0]].i, t.supports[0]);
+            assert_eq!(t.bars[t.bottom[0]].i, t.supports[0].node);
         }
     }
 
@@ -779,6 +846,25 @@ mod tests {
         let mut bad = t.to_custom();
         bad.bars.push(bad.bars[0]);
         assert!(layout(&TrussType::Custom(bad)).is_err());
+        // trei reazeme, date în orice ordine: se sortează de la stânga la dreapta
+        let mut three = t.to_custom();
+        let mid = (0..three.nodes.len())
+            .find(|&n| three.nodes[n] == [3.0, 0.0])
+            .unwrap();
+        three.supports.insert(0, TrussSupport::roller(mid));
+        let l3 = layout(&TrussType::Custom(three.clone())).unwrap();
+        assert_eq!(l3.supports.len(), 3);
+        assert_eq!(l3.supports[1].node, mid);
+        three.supports.retain(|s| s.kind == SupportType::Roller);
+        assert!(layout(&TrussType::Custom(three)).is_err());
+        // formatul vechi [stânga, dreapta]
+        let old: CustomTruss =
+            serde_json::from_str(r#"{"nodes":[[0,0],[4,0],[2,1]],"bars":[],"supports":[0,1]}"#)
+                .unwrap();
+        assert_eq!(
+            old.supports,
+            vec![TrussSupport::pinned(0), TrussSupport::roller(1)]
+        );
     }
 
     #[test]

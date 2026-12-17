@@ -21,6 +21,8 @@
   const nOf = (b: number) => (c ? c.bars[b]?.n : null) ?? null;
   const nMax = $derived(c ? Math.max(1e-9, ...c.bars.map((f) => Math.abs(f.n))) : 1);
   const mMax = $derived(c ? Math.max(1e-9, ...c.bars.flatMap((f) => f.m.map((p) => Math.abs(p[1])))) : 1);
+  const xa = $derived(layout.nodes[layout.supports[0].node][0]);
+  const xb = $derived(layout.nodes[layout.supports[layout.supports.length - 1].node][0]);
   const web = (b: number) => layout.bars[b].role === "diagonal" || layout.bars[b].role === "vertical";
 
   function cls(b: number) {
@@ -89,13 +91,14 @@
   {/each}
   <!-- reazeme -->
   {#each layout.supports as s, k}
-    {@const sx = X(layout.nodes[s][0])}
-    {@const sy = Y(layout.nodes[s][1])}
+    {@const sx = X(layout.nodes[s.node][0])}
+    {@const sy = Y(layout.nodes[s.node][1])}
     <path d="M{sx},{sy + 4} l-9,14 h18 Z" class="support" />
-    {#if k === 1}<line x1={sx - 11} y1={sy + 22} x2={sx + 11} y2={sy + 22} class="support-line" />{/if}
+    {#if s.kind === "roller"}<line x1={sx - 11} y1={sy + 22} x2={sx + 11} y2={sy + 22} class="support-line" />{/if}
+    {#if layout.supports.length > 2}<text x={sx} y={sy + 36} class="dimt">R{k + 1}</text>{/if}
   {/each}
-  <line x1={X(layout.nodes[layout.supports[0]][0])} y1={H - 14} x2={X(layout.nodes[layout.supports[1]][0])} y2={H - 14} class="dim" />
-  <text x={X((layout.nodes[layout.supports[0]][0] + layout.nodes[layout.supports[1]][0]) / 2)} y={H - 18} class="dimt">
+  <line x1={X(xa)} y1={H - 14} x2={X(xb)} y2={H - 14} class="dim" />
+  <text x={X((xa + xb) / 2)} y={H - 18} class="dimt">
     L = {fmtNum(layout.span)} m · h = {fmtNum(layout.height)} m{layout.slope_deg ? ` · α = ${fmtNum(layout.slope_deg, 0)}°` : ""}
   </text>
 </svg>
