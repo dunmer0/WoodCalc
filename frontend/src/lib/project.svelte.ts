@@ -108,13 +108,13 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
   };
 }
 
-export function defaultTrussType(kind: TrussType["kind"]): TrussType {
+export function defaultTrussType(kind: "roof" | "parallel"): TrussType {
   return kind === "roof"
     ? { kind: "roof", web: "fink", span: 9, slope_deg: 30, overhang: 0.5, panels: 6 }
     : { kind: "parallel", web: "pratt", span: 10, height: 1.2, panels: 8 };
 }
 
-export function newTruss(kind: TrussType["kind"], name: string): TrussState {
+export function newTruss(kind: "roof" | "parallel", name: string): TrussState {
   const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
   return {
     id: uid(),
@@ -122,7 +122,7 @@ export function newTruss(kind: TrussType["kind"], name: string): TrussState {
     truss: {
       name,
       truss: defaultTrussType(kind),
-      members: { top_chord: m(80, 180), bottom_chord: m(80, 160), diagonal: m(80, 120), vertical: m(80, 120) },
+      members: { top_chord: m(80, 180), bottom_chord: m(80, 160), diagonal: m(80, 120), vertical: m(80, 120), collar: m(80, 160) },
       spacing: kind === "roof" ? 1.0 : 2.0,
       roof_dead_load: 0.6,
       ceiling_dead_load: kind === "roof" ? 0.3 : 0,
@@ -180,6 +180,7 @@ function upgrade(p: Project): Project {
   p.wind ??= defaultWind(p.snow.importance);
   p.roofs ??= [];
   p.trusses ??= [];
+  for (const t of p.trusses) t.truss.members.collar ??= { ...t.truss.members.vertical, section: { b: 80, h: 160 } };
   for (const el of p.elements) {
     el.beam.auto_snow ??= false;
     el.beam.auto_wind ??= null;

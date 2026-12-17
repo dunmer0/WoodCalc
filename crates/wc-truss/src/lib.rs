@@ -24,6 +24,9 @@ pub enum RoofWeb {
     Howe,
     /// Montanți comprimați, diagonale întinse
     Pratt,
+    /// Fermă de mansardă: cameră între doi montanți, grindă de tavan (clește) sus,
+    /// talpa inferioară încovoiată (planșeul mansardei)
+    Attic,
 }
 
 /// Zăbrelele grinzilor cu zăbrele cu tălpi paralele.
@@ -61,6 +64,12 @@ pub enum TrussType {
         /// Numărul de panouri pe talpa inferioară (Howe / Pratt; număr par, minim 4)
         #[serde(default = "default_panels")]
         panels: usize,
+        /// Mansardă: lățimea camerei între montanți [m] (implicit 0,45·L)
+        #[serde(default)]
+        room_width: Option<f64>,
+        /// Mansardă: cota grinzii de tavan [m] (implicit 2,4 m, sub coamă)
+        #[serde(default)]
+        room_height: Option<f64>,
     },
     /// Grindă cu zăbrele cu tălpi paralele, rezemată la capetele tălpii inferioare
     Parallel {
@@ -72,6 +81,32 @@ pub enum TrussType {
         #[serde(default = "default_panels")]
         panels: usize,
     },
+    /// Fermă desenată de utilizator: noduri și bare oarecare
+    Custom(CustomTruss),
+}
+
+/// O bară a fermei desenate de utilizator.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CustomBar {
+    pub i: usize,
+    pub j: usize,
+    pub role: Role,
+    /// Prinderea la capătul i / j: `None` = automat (zăbrelele articulate, tălpile continue
+    /// peste nodurile unde continuă în linie dreaptă), `Some(true)` = articulat, `Some(false)` = rigid
+    #[serde(default)]
+    pub hinge_i: Option<bool>,
+    #[serde(default)]
+    pub hinge_j: Option<bool>,
+}
+
+/// Fermă din noduri și bare oarecare. Reazemul din stânga e articulat, cel din dreapta simplu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomTruss {
+    /// Nodurile [x, z] în m
+    pub nodes: Vec<[f64; 2]>,
+    pub bars: Vec<CustomBar>,
+    /// Nodurile de reazem: articulație, reazem simplu
+    pub supports: [usize; 2],
 }
 
 /// Rolul unei bare în fermă (fiecare rol are propria secțiune).
@@ -82,6 +117,8 @@ pub enum Role {
     BottomChord,
     Diagonal,
     Vertical,
+    /// Clește / grindă de tavan (ferma de mansardă)
+    Collar,
 }
 
 impl Role {
@@ -91,6 +128,7 @@ impl Role {
             Role::BottomChord => "talpă inferioară",
             Role::Diagonal => "diagonală",
             Role::Vertical => "montant",
+            Role::Collar => "clește",
         }
     }
     fn prefix(self) -> &'static str {
@@ -99,6 +137,7 @@ impl Role {
             Role::BottomChord => "TI",
             Role::Diagonal => "D",
             Role::Vertical => "M",
+            Role::Collar => "C",
         }
     }
 }
@@ -110,6 +149,11 @@ pub struct Bar {
     pub j: usize,
     pub role: Role,
     pub name: String,
+    /// Prinderea aleasă de utilizator la capete (`None` = automat)
+    #[serde(default)]
+    pub hinge_i: Option<bool>,
+    #[serde(default)]
+    pub hinge_j: Option<bool>,
 }
 
 /// Geometria fermei.
@@ -150,8 +194,21 @@ impl TrussLayout {
             .collect()
     }
 
+    /// Acoperiș în pantă (zăpada pe două ape și vântul pe zone): o talpă superioară înclinată.
     pub fn is_roof(&self) -> bool {
-        !self.top_right.is_empty()
+        self.bars
+            .iter()
+            .filter(|b| b.role == Role::TopChord)
+            .any(|b| {
+                let (a, c) = (self.nodes[b.i], self.nodes[b.j]);
+                (c[1] - a[1]).abs() > 0.05 * (c[0] - a[0]).abs()
+            })
+    }
+
+    /// Panta barei [°], față de orizontală (0…90).
+    pub fn bar_slope_deg(&self, b: usize) -> f64 {
+        let (a, c) = (self.nodes[self.bars[b].i], self.nodes[self.bars[b].j]);
+        (c[1] - a[1]).abs().atan2((c[0] - a[0]).abs()).to_degrees()
     }
 }
 
@@ -162,6 +219,7 @@ pub enum TrussError {
     Height,
     Overhang,
     Panels(String),
+    Custom(String),
 }
 
 impl std::fmt::Display for TrussError {
@@ -176,7 +234,7 @@ impl std::fmt::Display for TrussError {
                     "Streașina trebuie să fie pozitivă și mai mică decât jumătate din deschidere"
                 )
             }
-            TrussError::Panels(s) => write!(f, "{s}"),
+            TrussError::Panels(s) | TrussError::Custom(s) => write!(f, "{s}"),
         }
     }
 }
@@ -200,6 +258,8 @@ impl Builder {
             j,
             role,
             name: String::new(),
+            hinge_i: None,
+            hinge_j: None,
         });
         self.bars.len() - 1
     }
@@ -247,14 +307,115 @@ pub fn layout(t: &TrussType) -> Result<TrussLayout, TrussError> {
             slope_deg,
             overhang,
             panels,
-        } => roof(web, span, slope_deg, overhang, panels),
+            room_width,
+            room_height,
+        } => roof(
+            web,
+            span,
+            slope_deg,
+            overhang,
+            panels,
+            (room_width, room_height),
+        ),
         TrussType::Parallel {
             web,
             span,
             height,
             panels,
         } => parallel(web, span, height, panels),
+        TrussType::Custom(ref c) => custom(c),
     }
+}
+
+impl TrussLayout {
+    /// Fermă desenată pornind de la această geometrie (șablon editabil).
+    pub fn to_custom(&self) -> CustomTruss {
+        CustomTruss {
+            nodes: self.nodes.clone(),
+            bars: self
+                .bars
+                .iter()
+                .map(|b| CustomBar {
+                    i: b.i,
+                    j: b.j,
+                    role: b.role,
+                    hinge_i: b.hinge_i,
+                    hinge_j: b.hinge_j,
+                })
+                .collect(),
+            supports: self.supports,
+        }
+    }
+}
+
+fn custom(c: &CustomTruss) -> Result<TrussLayout, TrussError> {
+    let err = |s: String| Err(TrussError::Custom(s));
+    let nn = c.nodes.len();
+    if nn < 3 || c.bars.len() < 3 {
+        return err("Ferma trebuie să aibă cel puțin 3 noduri și 3 bare".into());
+    }
+    if c.nodes.iter().flatten().any(|v| !v.is_finite()) {
+        return err("Coordonatele nodurilor trebuie să fie numere".into());
+    }
+    let [s0, s1] = c.supports;
+    if s0 >= nn || s1 >= nn || s0 == s1 {
+        return err("Alege două noduri diferite pentru reazeme".into());
+    }
+    let mut b = Builder {
+        nodes: c.nodes.clone(),
+        bars: Vec::new(),
+    };
+    for (k, bar) in c.bars.iter().enumerate() {
+        if bar.i >= nn || bar.j >= nn || bar.i == bar.j {
+            return err(format!("Bara {} leagă noduri inexistente", k + 1));
+        }
+        let (a, d) = (c.nodes[bar.i], c.nodes[bar.j]);
+        if ((d[0] - a[0]).powi(2) + (d[1] - a[1]).powi(2)).sqrt() < 1e-3 {
+            return err(format!("Bara {} are lungime nulă", k + 1));
+        }
+        if c.bars[..k]
+            .iter()
+            .any(|o| (o.i == bar.i && o.j == bar.j) || (o.i == bar.j && o.j == bar.i))
+        {
+            return err(format!("Bara {} e dublată", k + 1));
+        }
+        let k = b.bar(bar.i, bar.j, bar.role);
+        b.bars[k].hinge_i = bar.hinge_i;
+        b.bars[k].hinge_j = bar.hinge_j;
+    }
+    if let Some(n) = (0..nn).find(|&n| !c.bars.iter().any(|x| x.i == n || x.j == n)) {
+        return err(format!("Nodul {} nu e legat de nicio bară", n + 1));
+    }
+    b.name_bars();
+    let xs = |n: usize| c.nodes[n][0];
+    // coama: cel mai înalt nod al tălpii superioare
+    let top: Vec<usize> = (0..b.bars.len())
+        .filter(|&k| b.bars[k].role == Role::TopChord)
+        .collect();
+    let ridge_x = top
+        .iter()
+        .flat_map(|&k| [b.bars[k].i, b.bars[k].j])
+        .max_by(|&p, &q| c.nodes[p][1].total_cmp(&c.nodes[q][1]))
+        .map(xs)
+        .unwrap_or((xs(s0) + xs(s1)) / 2.0);
+    let mid = |k: usize| (xs(b.bars[k].i) + xs(b.bars[k].j)) / 2.0;
+    let bottom: Vec<usize> = (0..b.bars.len())
+        .filter(|&k| b.bars[k].role == Role::BottomChord)
+        .collect();
+    let zmin = c.nodes.iter().map(|n| n[1]).fold(f64::MAX, f64::min);
+    let zmax = c.nodes.iter().map(|n| n[1]).fold(f64::MIN, f64::max);
+    Ok(TrussLayout {
+        top_left: top.iter().copied().filter(|&k| mid(k) < ridge_x).collect(),
+        top_right: top.iter().copied().filter(|&k| mid(k) >= ridge_x).collect(),
+        bottom,
+        supports: c.supports,
+        span: (xs(s1) - xs(s0)).abs(),
+        height: zmax - zmin,
+        slope_deg: 0.0,
+        overhang: 0.0,
+        nodes: b.nodes,
+        bars: b.bars,
+    })
 }
 
 fn roof(
@@ -263,6 +424,7 @@ fn roof(
     slope_deg: f64,
     overhang: f64,
     panels: usize,
+    (room_width, room_height): (Option<f64>, Option<f64>),
 ) -> Result<TrussLayout, TrussError> {
     if l.is_nan() || l <= 0.0 {
         return Err(TrussError::Span);
@@ -282,6 +444,28 @@ fn roof(
             vec![0.0, l / 3.0, 2.0 * l / 3.0, l],
             vec![l / 4.0, l / 2.0, 3.0 * l / 4.0],
         ),
+        RoofWeb::Attic => {
+            let w = room_width.unwrap_or(0.45 * l);
+            let xa = (l - w) / 2.0;
+            let hc = room_height.unwrap_or_else(|| (2.4f64).min(0.8 * l / 2.0 * tan));
+            let xc = hc / tan;
+            if !(w > 0.0 && xa > 0.05 * l) {
+                return Err(TrussError::Custom(
+                    "Lățimea camerei trebuie să fie pozitivă și mai mică decât deschiderea".into(),
+                ));
+            }
+            if !(hc > rise(xa) + 0.05 && hc < l / 2.0 * tan - 0.05) {
+                return Err(TrussError::Custom(format!(
+                    "Grinda de tavan trebuie să fie între capul montanților ({:.2} m) și coamă ({:.2} m)",
+                    rise(xa),
+                    l / 2.0 * tan
+                )));
+            }
+            (
+                vec![0.0, xa, l - xa, l],
+                vec![xa / 2.0, xa, xc, l / 2.0, l - xc, l - xa, l - xa / 2.0],
+            )
+        }
         RoofWeb::Howe | RoofWeb::Pratt => {
             even_panels(panels, 4)?;
             let d = l / panels as f64;
@@ -346,6 +530,19 @@ fn roof(
             b.bar(bn[1], ridge, Role::Diagonal);
             b.bar(bn[2], ridge, Role::Diagonal);
             b.bar(bn[2], tn[2], Role::Diagonal);
+        }
+        RoofWeb::Attic => {
+            // tn: 0 = mijlocul tălpii de jos a apei, 1 = capul montantului, 2 = grinda de tavan,
+            // 3 = coama, 4…6 în oglindă
+            b.bar(bn[1], tn[1], Role::Vertical);
+            b.bar(bn[2], tn[5], Role::Vertical);
+            b.bar(bn[1], tn[0], Role::Diagonal);
+            b.bar(bn[2], tn[6], Role::Diagonal);
+            let hc = b.nodes[tn[2]][1];
+            let cm = b.node(l / 2.0, hc);
+            b.bar(tn[2], cm, Role::Collar);
+            b.bar(cm, tn[4], Role::Collar);
+            b.bar(cm, ridge, Role::Vertical);
         }
         RoofWeb::Howe | RoofWeb::Pratt => {
             let n = panels;
@@ -508,6 +705,8 @@ mod tests {
                     slope_deg: 30.0,
                     overhang: 0.0,
                     panels,
+                    room_width: None,
+                    room_height: None,
                 })
                 .unwrap();
                 assert!(determinate(&t), "{web:?} {panels}");
@@ -526,6 +725,8 @@ mod tests {
             slope_deg: 25.0,
             overhang: 0.5,
             panels: 4,
+            room_width: None,
+            room_height: None,
         })
         .unwrap();
         assert_eq!(count(&t, Role::Diagonal), 4);
@@ -556,6 +757,62 @@ mod tests {
             assert!(determinate(&t), "{web:?}");
             assert_eq!(t.bars[t.bottom[0]].i, t.supports[0]);
         }
+    }
+
+    #[test]
+    fn custom_from_template_keeps_geometry() {
+        let t = layout(&TrussType::Roof {
+            web: RoofWeb::Fink,
+            span: 9.0,
+            slope_deg: 25.0,
+            overhang: 0.5,
+            panels: 4,
+            room_width: None,
+            room_height: None,
+        })
+        .unwrap();
+        let c = layout(&TrussType::Custom(t.to_custom())).unwrap();
+        assert_eq!(c.bars, t.bars);
+        assert_eq!(c.top_left.len() + c.top_right.len(), 6);
+        assert!(c.is_roof());
+        assert!((c.span - 9.0).abs() < 1e-9);
+        let mut bad = t.to_custom();
+        bad.bars.push(bad.bars[0]);
+        assert!(layout(&TrussType::Custom(bad)).is_err());
+    }
+
+    #[test]
+    fn attic_truss_has_room() {
+        let t = layout(&TrussType::Roof {
+            web: RoofWeb::Attic,
+            span: 10.0,
+            slope_deg: 45.0,
+            overhang: 0.0,
+            panels: 4,
+            room_width: Some(6.0),
+            room_height: Some(2.5),
+        })
+        .unwrap();
+        assert_eq!(count(&t, Role::Collar), 2);
+        assert_eq!(count(&t, Role::BottomChord), 3);
+        // montanții camerei la 2 m și 8 m, înalți de 2 m (pantă 45°)
+        let verts: Vec<f64> = t
+            .bars
+            .iter()
+            .filter(|b| b.role == Role::Vertical)
+            .map(|b| t.nodes[b.i][0])
+            .collect();
+        assert!(verts.contains(&2.0) && verts.contains(&8.0));
+        assert!(layout(&TrussType::Roof {
+            web: RoofWeb::Attic,
+            span: 10.0,
+            slope_deg: 45.0,
+            overhang: 0.0,
+            panels: 4,
+            room_width: Some(6.0),
+            room_height: Some(2.0),
+        })
+        .is_err());
     }
 
     #[test]
