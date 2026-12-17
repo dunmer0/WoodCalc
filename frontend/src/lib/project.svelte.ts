@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
+import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -295,6 +295,16 @@ export function newWall(name: string): WallState {
   };
 }
 
+/** Buiandrug PAECO: rândul de module scurte de peste gol, cu tălpile continue (grindă Vierendeel). */
+export function defaultVierendeel(depth = 0.85): VierendeelSpec {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  return {
+    depth: Math.round(Math.max(depth, 0.2) * 100) / 100, panels: 3, chord: m(100, 50), chord_layers: 2, post: m(100, 100),
+    joint: { kind: "screwed" },
+    screws: { fastener: { kind: "screw", d: 8, length: 200, f_u: 800, predrilled: false }, per_row: 2, lever: 60 },
+  };
+}
+
 /** Perete din module PAECO (cadru dublu, miez de paie, tencuit): doar cadrul de lemn intră în calcul. */
 export function newPaecoWall(name: string): WallState {
   const ws = newWall(name);
@@ -399,6 +409,7 @@ function upgrade(p: Project): Project {
     w.wall.sheathing.similar_slip ??= true;
     w.wall.racking.method ??= "A";
     w.wall.racking.bracing ??= null;
+    for (const o of w.wall.openings) o.vierendeel ??= null;
     if (w.wall.racking.bracing) w.wall.racking.bracing.bays ??= 1;
     w.wall.frame ??= { kind: "single" };
   }

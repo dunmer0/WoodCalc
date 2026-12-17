@@ -475,7 +475,17 @@ export const PERFORATED_PLATES: { model: string; width: number; length: number; 
 export type PanelKind = "osb3" | "plywood";
 export type WallZone = "A" | "B" | "C" | "D" | "E";
 export interface WallActionValue { action: number; value: number }
-export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number }
+export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number; vierendeel?: VierendeelSpec | null }
+export type VierendeelJoint = { kind: "rigid" } | { kind: "pinned" } | { kind: "screwed" } | { kind: "spring"; k_r: number };
+export interface VierendeelSpec {
+  depth: number; panels: number; chord: MemberDesign; chord_layers: number; post: MemberDesign; joint: VierendeelJoint;
+  screws: { fastener: Fastener; per_row: number; lever: number } | null;
+}
+export interface VierendeelResult {
+  span: number; k_r: number | null; depth: number; panels: number; deflection: number[];
+  top_chord: WallMemberResult; bottom_chord: WallMemberResult; posts: WallMemberResult;
+  joint: { combination: string; m: number; n: number; v: number; checks: CheckResult[]; max_utilization: number }; max_utilization: number;
+}
 export interface SheathingPanel { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }
 export interface WallSheathing {
   sides: number; panel: SheathingPanel; spacing: number; panel_width: number;
@@ -525,7 +535,7 @@ export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_
 export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
   wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
-  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; racking: RackingResult | null; bracing?: BracingResult | null;
+  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; vierendeels?: { name: string; result: VierendeelResult }[]; racking: RackingResult | null; bracing?: BracingResult | null;
   joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
 }
 export const PANEL_KINDS: { id: PanelKind; label: string }[] = [

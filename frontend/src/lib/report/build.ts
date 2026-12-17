@@ -344,6 +344,18 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
       ], figs: [],
     });
   }
+  for (const vr of a.vierendeels ?? []) {
+    const r = vr.result;
+    s.blocks.push({
+      title: `${vr.name} · nodul montant–talpă`, util: r.joint.max_utilization,
+      lines: [
+        `L = ${f2(r.span)} m · ${r.panels} câmpuri · distanța dintre tălpi ${f2(r.depth)} m${r.k_r ? ` · k_r = ${f2(r.k_r, 0)} kNm/rad` : ""}`,
+        `Nodul cel mai solicitat (${r.joint.combination}): M = ${f2(r.joint.m)} kNm, N = ${f2(r.joint.n)} kN, V = ${f2(r.joint.v)} kN`,
+        `Săgeata instantanee pe acțiuni: ${r.deflection.map((w, i) => `${actionName(a.actions, i)} ${f2(w, 1)} mm`).join(" · ")}`,
+      ],
+      groups: r.joint.checks.length ? [{ title: "Șuruburile nodului", checks: r.joint.checks }] : [], figs: [],
+    });
+  }
   if (a.racking) {
     const r = a.racking;
     s.blocks.push({

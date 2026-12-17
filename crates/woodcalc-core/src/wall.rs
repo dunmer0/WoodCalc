@@ -50,6 +50,7 @@ use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
 use crate::roof::{analyze_purlin_roof, PurlinRoofInput};
 use crate::sill::{check_post_on_sill, SillResult};
 use crate::truss::{analyze_truss, TrussInput};
+use crate::vierendeel::{analyze_vierendeel, VierendeelResult, VierendeelSpec};
 
 const GRAVITY: f64 = 9.81;
 
@@ -83,7 +84,7 @@ pub struct WallActionValue {
 }
 
 /// Un gol de ușă / fereastră.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WallOpening {
     /// Poziția marginii din stânga, de la capătul peretelui [m]
     pub x: f64,
@@ -97,6 +98,17 @@ pub struct WallOpening {
     /// Montanți scurți sub buiandrug, de fiecare parte (jack)
     #[serde(default = "one")]
     pub jack_studs: usize,
+    /// Buiandrug din module (tălpi continue + montanți) calculat ca grindă Vierendeel în locul
+    /// grinzii simple
+    #[serde(default)]
+    pub vierendeel: Option<VierendeelSpec>,
+}
+
+/// Buiandrugul Vierendeel al unui gol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallVierendeel {
+    pub name: String,
+    pub result: VierendeelResult,
 }
 
 /// De unde vin încărcările de pe talpa superioară.
@@ -474,6 +486,8 @@ pub struct WallAnalysis {
     pub members: Vec<WallMemberResult>,
     pub bearings: Vec<WallBearing>,
     pub lintels: Vec<LintelResult>,
+    #[serde(default)]
+    pub vierendeels: Vec<WallVierendeel>,
     pub racking: Option<RackingResult>,
     #[serde(default)]
     pub bracing: Option<BracingResult>,
@@ -574,7 +588,7 @@ fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
 // ---------------------------------------------------------------------------------------------
 
 /// Înfășurătoarea SLU a unei bare cu eforturile caracteristice pe acțiuni în mai multe stații.
-fn envelope(
+pub(crate) fn envelope(
     name: String,
     description: String,
     member: &MemberDesign,
@@ -1267,6 +1281,8 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     ];
 
     // ---------------- golurile ----------------
+    let mut rules = Vec::new();
+    let mut vierendeels = Vec::new();
     let mut lintels = Vec::new();
     let lt = &inp.members.lintel;
     let lt_w = in_m(lt.section.b)
@@ -1289,96 +1305,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     }
             })
             .collect();
-        let mut lm = lt.clone();
-        lm.stability = Stability::default();
-        lm.bearing = None;
-        let mid: Vec<DesignForces> = q
-            .iter()
-            .map(|q| DesignForces {
-                m_y: knm(q * span * span / 8.0),
-                ..Default::default()
-            })
-            .collect();
-        let sup: Vec<DesignForces> = q
-            .iter()
-            .map(|q| DesignForces {
-                v_z: kn(q * span / 2.0),
-                ..Default::default()
-            })
-            .collect();
-        let uls = envelope(
-            format!("Buiandrug · {nm}"),
-            format!("simplu rezemat, L = {span:.2} m între axele montanților scurți; deversarea împiedicată de talpa superioară / placare"),
-            &lm,
-            &combos,
-            &[(span / 2.0, mid), (0.0, sup)],
-        );
-        // strivirea pe montanții scurți
         let r: Vec<f64> = q.iter().map(|q| q * span / 2.0).collect();
-        let mut best: Option<WallMemberResult> = None;
-        for c in &combos {
-            let rd: f64 = c.factors.iter().zip(&r).map(|(f, x)| f * x).sum();
-            let mut bm = lm.clone();
-            bm.bearing = Some(Bearing {
-                force: kn(rd.max(0.0)),
-                length: mm(in_mm(st.section.b) * o.jack_studs.max(1) as f64),
-                extension: mm(30.0),
-                k_c90: 1.0,
-            });
-            let rep = check_member(&bm, &DesignForces::default(), c.duration);
-            if best
-                .as_ref()
-                .is_none_or(|b| rep.max_utilization > b.max_utilization)
-            {
-                best = Some(WallMemberResult {
-                    name: format!("Reazemul buiandrugului · {nm}"),
-                    description: format!(
-                        "strivire ⊥ fibre pe {} montant(i) scurt(i), R = {rd:.2} kN",
-                        o.jack_studs.max(1)
-                    ),
-                    combination: c.name.clone(),
-                    x: 0.0,
-                    forces: DesignForces::default(),
-                    max_utilization: rep.max_utilization,
-                    report: rep,
-                });
-            }
-        }
-        let bearing = best.unwrap_or_else(|| uls.clone());
-        let p = lt.material.props();
-        let w_inst: Vec<_> = q
-            .iter()
-            .map(|q| {
-                udl_deflection(
-                    BeamScheme::SimplySupported,
-                    kn_per_m(*q),
-                    m(span),
-                    p.e0_mean,
-                    p.g_mean,
-                    &lt.section,
-                )
-            })
-            .collect();
-        let sls = check_deflection(
-            &DeflectionInput {
-                material: lt.material,
-                service_class: lt.service_class,
-                section: lt.section,
-                scheme: BeamScheme::SimplySupported,
-                span: m(span),
-                category: inp.lintel_sls,
-                provisional: false,
-                precamber: mm(0.0),
-                inst_limit: None,
-            },
-            &actions,
-            &w_inst,
-        );
-        let max_u = sls
-            .iter()
-            .map(|c| c.utilization)
-            .fold(uls.max_utilization.max(bearing.max_utilization), f64::max);
-
         // montanții scurți: reacțiunea buiandrugului
         let nj = o.jack_studs.max(1);
         let jack = multiplied(st, nj);
@@ -1420,22 +1347,148 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                 },
             ),
         ));
-        lintels.push(LintelResult {
-            name: format!("Buiandrug · {nm}"),
-            span,
-            q_per_action: q,
-            uls,
-            bearing,
-            sls,
-            max_utilization: max_u,
-        });
+        if let Some(vs) = &o.vierendeel {
+            let ch = in_m(vs.chord.section.h) * vs.chord_layers.max(1) as f64;
+            if o.height + vs.depth + ch > h + 1e-6 {
+                notes.push(format!(
+                    "{nm}: buiandrugul Vierendeel (gol {:.2} m + {:.2} m între axe + talpă) iese peste înălțimea montanților ({h:.2} m); verifică geometria.",
+                    o.height, vs.depth
+                ));
+            }
+            let vr = analyze_vierendeel(vs, span, &q, &combos)
+                .map_err(|e| WallError::Geometry(format!("{nm}: {e}")))?;
+            for mut mr in [
+                vr.top_chord.clone(),
+                vr.bottom_chord.clone(),
+                vr.posts.clone(),
+            ] {
+                mr.name = format!("{} · {nm}", mr.name);
+                members.push(mr);
+            }
+            // săgeata instantanee din toate acțiunile (acoperitor) ≤ L/300
+            let w: f64 = vr.deflection.iter().map(|x| x.max(0.0)).sum();
+            rules.push(rule(
+                "EC5 7.2 / NB Tabel 7.3",
+                &format!(
+                    "Săgeata buiandrugului Vierendeel · {nm} (Σ acțiuni, instantanee) ≤ L/300"
+                ),
+                w / (span * 1000.0 / 300.0),
+                vec![
+                    v("w_inst", w, "mm"),
+                    v("L/300", span * 1000.0 / 300.0, "mm"),
+                ],
+            ));
+            vierendeels.push(WallVierendeel {
+                name: format!("Buiandrug Vierendeel · {nm}"),
+                result: vr,
+            });
+        } else {
+            let mut lm = lt.clone();
+            lm.stability = Stability::default();
+            lm.bearing = None;
+            let mid: Vec<DesignForces> = q
+                .iter()
+                .map(|q| DesignForces {
+                    m_y: knm(q * span * span / 8.0),
+                    ..Default::default()
+                })
+                .collect();
+            let sup: Vec<DesignForces> = q
+                .iter()
+                .map(|q| DesignForces {
+                    v_z: kn(q * span / 2.0),
+                    ..Default::default()
+                })
+                .collect();
+            let uls = envelope(
+                format!("Buiandrug · {nm}"),
+                format!("simplu rezemat, L = {span:.2} m între axele montanților scurți; deversarea împiedicată de talpa superioară / placare"),
+                &lm,
+                &combos,
+                &[(span / 2.0, mid), (0.0, sup)],
+            );
+            // strivirea pe montanții scurți
+            let r: Vec<f64> = q.iter().map(|q| q * span / 2.0).collect();
+            let mut best: Option<WallMemberResult> = None;
+            for c in &combos {
+                let rd: f64 = c.factors.iter().zip(&r).map(|(f, x)| f * x).sum();
+                let mut bm = lm.clone();
+                bm.bearing = Some(Bearing {
+                    force: kn(rd.max(0.0)),
+                    length: mm(in_mm(st.section.b) * o.jack_studs.max(1) as f64),
+                    extension: mm(30.0),
+                    k_c90: 1.0,
+                });
+                let rep = check_member(&bm, &DesignForces::default(), c.duration);
+                if best
+                    .as_ref()
+                    .is_none_or(|b| rep.max_utilization > b.max_utilization)
+                {
+                    best = Some(WallMemberResult {
+                        name: format!("Reazemul buiandrugului · {nm}"),
+                        description: format!(
+                            "strivire ⊥ fibre pe {} montant(i) scurt(i), R = {rd:.2} kN",
+                            o.jack_studs.max(1)
+                        ),
+                        combination: c.name.clone(),
+                        x: 0.0,
+                        forces: DesignForces::default(),
+                        max_utilization: rep.max_utilization,
+                        report: rep,
+                    });
+                }
+            }
+            let bearing = best.unwrap_or_else(|| uls.clone());
+            let p = lt.material.props();
+            let w_inst: Vec<_> = q
+                .iter()
+                .map(|q| {
+                    udl_deflection(
+                        BeamScheme::SimplySupported,
+                        kn_per_m(*q),
+                        m(span),
+                        p.e0_mean,
+                        p.g_mean,
+                        &lt.section,
+                    )
+                })
+                .collect();
+            let sls = check_deflection(
+                &DeflectionInput {
+                    material: lt.material,
+                    service_class: lt.service_class,
+                    section: lt.section,
+                    scheme: BeamScheme::SimplySupported,
+                    span: m(span),
+                    category: inp.lintel_sls,
+                    provisional: false,
+                    precamber: mm(0.0),
+                    inst_limit: None,
+                },
+                &actions,
+                &w_inst,
+            );
+            let max_u = sls
+                .iter()
+                .map(|c| c.utilization)
+                .fold(uls.max_utilization.max(bearing.max_utilization), f64::max);
+
+            lintels.push(LintelResult {
+                name: format!("Buiandrug · {nm}"),
+                span,
+                q_per_action: q,
+                uls,
+                bearing,
+                sls,
+                max_utilization: max_u,
+            });
+        }
     }
 
     // ---------------- diafragma ----------------
     let mut racking = None;
     let mut bracing: Option<BracingResult> = None;
     let mut joints = Vec::new();
-    let mut rules = Vec::new();
     let has_h = loads.iter().any(|l| l.h.abs() > 1e-12);
     let actx = AnchorCtx {
         inp,
@@ -2048,6 +2101,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         .map(|m| m.max_utilization)
         .chain(bearings.iter().map(|b| b.result.max_utilization))
         .chain(lintels.iter().map(|l| l.max_utilization))
+        .chain(vierendeels.iter().map(|l| l.result.joint.max_utilization))
         .chain(racking.iter().map(|r| r.max_utilization))
         .chain(bracing.iter().map(|r| r.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
@@ -2064,6 +2118,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         members,
         bearings,
         lintels,
+        vierendeels,
         racking,
         bracing,
         joints,
@@ -2373,6 +2428,7 @@ mod tests {
             height: 1.5,
             king_studs: 1,
             jack_studs: 1,
+            vierendeel: None,
         }];
         // gap de 0,8 m între 0,6 și 1,4; peste gol (1,9 → 3,0) nu contează
         w.studs = Some(vec![0.0, 0.6, 1.4, 1.9, 3.0, 3.6, 4.2, 4.955]);
@@ -2408,6 +2464,7 @@ mod tests {
             height: 1.5,
             king_studs: 1,
             jack_studs: 1,
+            vierendeel: None,
         }];
         w.actions.push(Action::new("W", ActionKind::Wind));
         w.racking.forces = vec![WallActionValue {
@@ -2621,5 +2678,47 @@ mod tests {
         assert!((b.f_d_ed - 9.0 / (2.0 * 0.4 / l)).abs() < 1e-9);
         // montanții: momentul de răsturnare pe toată înălțimea, Fh·h/b
         assert!((b.f_vert_ed - 9.0 * 2.5 / (0.4 * 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn paeco_opening_with_vierendeel_lintel() {
+        use crate::vierendeel::{VierendeelJoint, VierendeelScrews, VierendeelSpec};
+        let mut w = paeco();
+        w.length = 5.0;
+        w.height = 3.0;
+        w.openings = vec![WallOpening {
+            x: 1.5,
+            width: 1.8,
+            height: 2.1,
+            king_studs: 1,
+            jack_studs: 1,
+            vierendeel: Some(VierendeelSpec {
+                depth: 0.85,
+                panels: 3,
+                chord: md(100.0, 50.0),
+                chord_layers: 2,
+                post: md(100.0, 100.0),
+                joint: VierendeelJoint::Screwed,
+                screws: Some(VierendeelScrews {
+                    fastener: Fastener::new(FastenerKind::Screw, 8.0, 200.0, 800.0),
+                    per_row: 2,
+                    lever: 60.0,
+                }),
+            }),
+        }];
+        let r = analyze_wall(&w).unwrap();
+        assert!(r.lintels.is_empty());
+        assert_eq!(r.vierendeels.len(), 1);
+        let v = &r.vierendeels[0].result;
+        assert!((v.span - (1.8 + 0.045)).abs() < 1e-9);
+        assert!(r
+            .members
+            .iter()
+            .any(|m| m.name.starts_with("Talpa de sus a buiandrugului")));
+        assert!(r
+            .members
+            .iter()
+            .any(|m| m.name.starts_with("Montanți scurți")));
+        assert!(r.rules.iter().any(|c| c.title.contains("Vierendeel")));
     }
 }

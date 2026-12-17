@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { store } from "./project.svelte";
+  import { defaultVierendeel, store } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -91,6 +91,7 @@
     if (!analysis) return [];
     const out: Row[] = analysis.members.map((m, i) => ({ key: `m:${i}`, name: m.name, description: m.description, combo: m.combination, util: m.max_utilization }));
     analysis.bearings.forEach((b, i) => out.push({ key: `b:${i}`, name: b.name, description: `strivire ⊥ fibre, F = ${fmtNum(b.result.force_d)} kN`, combo: b.result.combination, util: b.result.max_utilization }));
+    (analysis.vierendeels ?? []).forEach((vr, i) => out.push({ key: `v:${i}`, name: `Nodul montant–talpă · ${vr.name.replace("Buiandrug Vierendeel · ", "")}`, description: `M = ${fmtNum(vr.result.joint.m)} kNm, N = ${fmtNum(vr.result.joint.n)} kN, V = ${fmtNum(vr.result.joint.v)} kN${vr.result.k_r ? ` · k_r = ${fmtNum(vr.result.k_r, 0)} kNm/rad` : ""} · săgeată ${fmtNum(vr.result.deflection.reduce((a, x) => a + Math.max(x, 0), 0), 1)} mm`, combo: vr.result.joint.combination, util: vr.result.joint.max_utilization }));
     analysis.lintels.forEach((l, i) => out.push({ key: `l:${i}`, name: l.name, description: `L = ${fmtNum(l.span)} m, SLU + reazem + săgeată`, combo: l.uls.combination, util: l.max_utilization }));
     if (analysis.bracing) {
       const b = analysis.bracing;
@@ -110,6 +111,7 @@
     const [k, s] = key.split(":");
     const i = Number(s);
     if (k === "m") return [{ title: member(analysis.members[i]), checks: analysis.members[i].report.checks }];
+    if (k === "v" && analysis.vierendeels?.[i]) return [{ title: `${analysis.vierendeels[i].name} · nodul · ${analysis.vierendeels[i].result.joint.combination}`, checks: analysis.vierendeels[i].result.joint.checks }];
     if (k === "b") return [{ title: `${analysis.bearings[i].name} · ${analysis.bearings[i].result.combination}`, checks: analysis.bearings[i].result.report.checks }];
     if (k === "l") {
       const l = analysis.lintels[i];
@@ -265,7 +267,7 @@
           {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d), vântul egal pe fețe, fără conlucrare între ele.</p>{/if}
           <h4>Goluri (x de la capătul din stânga)</h4>
           <table class="input small">
-            <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th><th></th></tr></thead>
+            <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th>{#if dbl}<th>buiandrug</th>{/if}<th></th></tr></thead>
             <tbody>
               {#each w.openings as o, i}
                 <tr>
@@ -274,12 +276,44 @@
                   <td><input type="number" step="0.05" min="0.1" bind:value={o.height} /></td>
                   <td><input type="number" step="1" min="1" max="3" bind:value={o.king_studs} /></td>
                   <td><input type="number" step="1" min="1" max="3" bind:value={o.jack_studs} /></td>
+                  {#if dbl}<td><select value={o.vierendeel ? "v" : "b"} onchange={(ev) => (o.vierendeel = ev.currentTarget.value === "v" ? defaultVierendeel(w.height - o.height - 0.1) : null)}><option value="b">grindă simplă</option><option value="v">Vierendeel (module)</option></select></td>{/if}
                   <td><button class="small ghost" aria-label="Șterge golul" onclick={() => w.openings.splice(i, 1)}>✕</button></td>
                 </tr>
               {/each}
             </tbody>
           </table>
-          <button class="dashed" onclick={() => w.openings.push({ x: 0.5, width: 0.9, height: 2.1, king_studs: 1, jack_studs: 1 })}>+ Gol</button>
+          <button class="dashed" onclick={() => w.openings.push({ x: 0.5, width: 0.9, height: 2.1, king_studs: 1, jack_studs: 1, vierendeel: dbl ? defaultVierendeel(w.height - 2.1 - 0.1) : null })}>+ Gol</button>
+          {#each w.openings as o, i}
+            {#if o.vierendeel}
+              {@const vs = o.vierendeel}
+              <h4>Buiandrugul golului {i + 1}: grindă Vierendeel (tălpi continue + montanți, pe o față)</h4>
+              <div class="grid">
+                <label><span>Distanța dintre axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={vs.depth} /></label>
+                <label><span>Câmpuri între montanți</span><input type="number" step="1" min="1" max="12" bind:value={vs.panels} /></label>
+                <label><span>Straturi pe fiecare talpă (neîncleiate)</span><input type="number" step="1" min="1" max="3" bind:value={vs.chord_layers} /></label>
+                <label><span>Nodurile montant–talpă</span>
+                  <select value={vs.joint.kind} onchange={(ev) => { const k = ev.currentTarget.value; vs.joint = k === "spring" ? { kind: "spring", k_r: 50 } : ({ kind: k } as typeof vs.joint); }}>
+                    <option value="screwed">semi-rigide, din șuruburi</option>
+                    <option value="spring">semi-rigide, k_r dat</option>
+                    <option value="rigid">rigide</option>
+                    <option value="pinned">articulate (tălpile lucrează separat)</option>
+                  </select>
+                </label>
+                {#if vs.joint.kind === "spring"}<label><span>k<sub>r</sub> [kNm/rad]</span><input type="number" step="5" min="1" bind:value={vs.joint.k_r} /></label>{/if}
+                {#if vs.screws && vs.joint.kind !== "pinned"}
+                  <label><span>Șuruburi pe rând (2 rânduri)</span><input type="number" step="1" min="1" bind:value={vs.screws.per_row} /></label>
+                  <label><span>Distanța dintre rânduri z [mm]</span><input type="number" step="5" min="10" bind:value={vs.screws.lever} /></label>
+                {/if}
+              </div>
+              <MemberForm bind:member={vs.chord} {materials} legend="Un strat al tălpii (b = lățimea pe grosimea peretelui, h = înălțimea)" stability={false} bearing={false} />
+              <MemberForm bind:member={vs.post} {materials} legend="Montantul (grupul de pe o față; b în planul peretelui)" stability={false} bearing={false} />
+              {#if vs.screws && vs.joint.kind !== "pinned"}
+                <h4>Șuruburile axiale ale nodului (prin talpă, în capul montantului)</h4>
+                <FastenerForm bind:fastener={vs.screws.fastener} kinds={["screw"]} />
+              {/if}
+              <p class="hint">Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
+            {/if}
+          {/each}
         </fieldset>
 
         <fieldset>

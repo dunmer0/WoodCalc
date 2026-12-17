@@ -19,7 +19,14 @@
   const studs = $derived(studPositions(wall));
   const util = (name: string) => analysis?.members.find((m) => m.name.startsWith(name))?.max_utilization ?? null;
   const cls = (u: number | null) => (u === null ? "none" : utilClass(u));
-  const lintelU = (k: number) => analysis?.lintels[k]?.max_utilization ?? null;
+  // buiandrugii simpli și cei Vierendeel au liste separate în rezultate
+  const lintelIdx = (k: number) => wall.openings.slice(0, k).filter((o) => !o.vierendeel).length;
+  const vierIdx = (k: number) => wall.openings.slice(0, k).filter((o) => o.vierendeel).length;
+  const lintelU = (k: number) => analysis?.lintels[lintelIdx(k)]?.max_utilization ?? null;
+  const vierU = (k: number) => {
+    const v = analysis?.vierendeels?.[vierIdx(k)]?.result;
+    return v ? Math.max(v.max_utilization, v.top_chord.max_utilization, v.bottom_chord.max_utilization, v.posts.max_utilization) : null;
+  };
   // panourile contravântuite: jumătate la capătul din stânga, restul la cel din dreapta
   const braced = $derived.by<number[]>(() => {
     const br = wall.racking.enabled ? wall.racking.bracing : null;
@@ -64,7 +71,23 @@
     {@const kingU = util(`Montanți întregi · Gol ${k + 1}`)}
     {@const jackU = util(`Montanți scurți · Gol ${k + 1}`)}
     <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - bp) * scale} class="hole" />
-    <rect x={X(o.x - sb * o.jack_studs)} y={Y(o.height + lh)} width={(o.width + 2 * sb * o.jack_studs) * scale} height={lh * scale} class="m {cls(lintelU(k))}" onclick={() => onselect?.(`l:${k}`)} role="presentation" />
+    {#if o.vierendeel}
+      {@const vs = o.vierendeel}
+      {@const ch = (vs.chord.section.h * Math.max(1, vs.chord_layers)) / 1000}
+      {@const x0 = o.x - sb * o.jack_studs}
+      {@const len = o.width + 2 * sb * o.jack_studs}
+      {@const pw = vs.post.section.b / 1000}
+      {@const u = vierU(k)}
+      <rect x={X(x0)} y={Y(o.height + ch)} width={len * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      <rect x={X(x0)} y={Y(o.height + vs.depth + ch / 2)} width={len * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {#each [...Array(Math.max(1, vs.panels) + 1).keys()] as j}
+        {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
+        <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {/each}
+      {#if u !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + vs.depth + ch) - 4} class="lbl small">Vierendeel {pct(u)}</text>{/if}
+    {:else}
+      <rect x={X(o.x - sb * o.jack_studs)} y={Y(o.height + lh)} width={(o.width + 2 * sb * o.jack_studs) * scale} height={lh * scale} class="m {cls(lintelU(k))}" onclick={() => onselect?.(`l:${lintelIdx(k)}`)} role="presentation" />
+    {/if}
     {#each [0, 1] as side}
       {@const xj = side ? o.x + o.width : o.x - sb * o.jack_studs}
       {@const xk = side ? o.x + o.width + sb * o.jack_studs : o.x - sb * (o.jack_studs + o.king_studs)}
@@ -72,7 +95,7 @@
       <rect x={X(xk)} y={Y(wall.height - tp)} width={sb * o.king_studs * scale} height={(wall.height - tp - bp) * scale} class="m {cls(kingU)}" role="presentation" />
     {/each}
     <text x={X(o.x + o.width / 2)} y={Y(o.height / 2)} class="lbl">{o.width.toFixed(2)}×{o.height.toFixed(2)}</text>
-    {#if lintelU(k) !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + lh) - 4} class="lbl small">buiandrug {pct(lintelU(k)!)}</text>{/if}
+    {#if !o.vierendeel && lintelU(k) !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + lh) - 4} class="lbl small">buiandrug {pct(lintelU(k)!)}</text>{/if}
   {/each}
   <!-- tălpile -->
   <rect x={X(0)} y={Y(wall.height)} width={wall.length * scale} height={tp * scale} class="m {cls(util('Talpă superioară'))}" onclick={() => onselect?.("m:1")} role="presentation" />
