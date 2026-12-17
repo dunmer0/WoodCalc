@@ -20,7 +20,12 @@
         const d = snow.find((s) => s.load === i);
         return d ? `${a}: zăpadă μ1 = ${fmtNum(d.mu)}, s = ${fmtNum(d.s)} kN/m²` : `${a}: zăpadă CR 1-1-3`;
       }
-      const u = l.load.type === "area" ? "kN/m²" : l.load.type === "line" ? "kN/m" : "kN";
+      const u = l.load.type === "area" ? "kN/m²" : l.load.type === "line" || l.load.type === "line_range" ? "kN/m" : "kN";
+      if (l.load.type === "line_range") {
+        const v2 = l.load.value_end ?? null;
+        const val = v2 === null || v2 === l.load.value ? fmtNum(l.load.value) : `${fmtNum(l.load.value)} → ${fmtNum(v2)}`;
+        return `${a}: ${val} ${u} pe x = ${fmtNum(l.load.x1)} … ${fmtNum(l.load.x2)} m`;
+      }
       const where = l.load.type === "point" ? ` la x = ${fmtNum(l.load.x)} m` : "";
       return `${a}: ${fmtNum(l.load.value)} ${u}${where}`;
     }),
@@ -38,6 +43,19 @@
       <path d="M{X(x) - 3} {Z(x) - 13} L{X(x)} {Z(x) - 7} L{X(x) + 3} {Z(x) - 13}" fill="none" />
     {/each}
   </g>
+  <!-- încărcări pe porțiune / trapez: înălțimea proporțională cu valoarea -->
+  {#each element.loads as l}
+    {#if l.load.type === "line_range"}
+      {@const x1 = Math.max(0, Math.min(total, Math.min(l.load.x1, l.load.x2)))}
+      {@const x2 = Math.max(0, Math.min(total, Math.max(l.load.x1, l.load.x2)))}
+      {@const v1 = l.load.x1 <= l.load.x2 ? l.load.value : (l.load.value_end ?? l.load.value)}
+      {@const v2 = l.load.x1 <= l.load.x2 ? (l.load.value_end ?? l.load.value) : l.load.value}
+      {@const k = 40 / Math.max(Math.abs(v1), Math.abs(v2), 1e-9)}
+      <polygon
+        points="{X(x1)},{Z(x1) - 6} {X(x2)},{Z(x2) - 6} {X(x2)},{Z(x2) - 6 - Math.abs(v2) * k} {X(x1)},{Z(x1) - 6 - Math.abs(v1) * k}"
+        fill="rgba(179,38,30,0.12)" stroke="#b3261e" stroke-width="1.5" />
+    {/if}
+  {/each}
   {#each element.loads.filter((l) => l.load.type === "point") as l}
     {#if l.load.type === "point"}
       <g stroke="#b3261e" stroke-width="2">

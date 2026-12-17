@@ -11,8 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use wc_common::units::{
-    in_mm2, in_n_mm2, kn, knm, mm, ratio, serde_kn, serde_knm, serde_mm, serde_n_mm2, serde_opt_m,
-    Force, Length, Moment, Pressure,
+    in_m, in_mm2, in_n_mm2, kn, knm, mm, ratio, serde_kn, serde_knm, serde_mm, serde_n_mm2,
+    serde_opt_m, Force, Length, Moment, Pressure,
 };
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
 use wc_materials::coefficients as coef;
@@ -328,6 +328,7 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             let mut vals = vec![stress("σc,0,d", sigma_n)];
             if let Some(b) = by {
                 vals.extend([
+                    v("Lf,y", in_m(m.stability.l_ef_y.unwrap()), "m"),
                     v("λy", b.lambda, "-"),
                     v("λrel,y", b.lambda_rel, "-"),
                     v("kc,y", b.k_c, "-"),
@@ -335,6 +336,7 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             }
             if let Some(b) = bz {
                 vals.extend([
+                    v("Lf,z", in_m(m.stability.l_ef_z.unwrap()), "m"),
                     v("λz", b.lambda, "-"),
                     v("λrel,z", b.lambda_rel, "-"),
                     v("kc,z", b.k_c, "-"),
@@ -374,6 +376,7 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
     if let (Some(l), true) = (m.stability.l_ef_ltb, in_n_mm2(sigma_my) > EPS) {
         let lt = lateral_torsional(m, l);
         let mut vals = vec![
+            v("Lef", in_m(l), "m"),
             stress("σm,crit", lt.sigma_m_crit),
             v("λrel,m", lt.lambda_rel_m, "-"),
             v("kcrit", lt.k_crit, "-"),

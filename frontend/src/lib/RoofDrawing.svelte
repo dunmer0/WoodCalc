@@ -43,6 +43,7 @@
     if (key === "rafter_right") return analysis.rafter_right?.max_utilization ?? analysis.rafter.max_utilization;
     if (key === "collar") return analysis.collar?.max_utilization ?? null;
     const [kind, i] = key.split(":");
+    if (kind === "plate") return analysis.wall_plates?.[Number(i)]?.max_utilization ?? null;
     const p = analysis.purlins[Number(i)];
     if (!p) return null;
     if (kind === "purlin") return p.analysis.max_utilization;
@@ -61,9 +62,13 @@
 
 <svg viewBox="0 0 {W} {H}" role="img" aria-label="Secțiunea transversală a șarpantei">
   <!-- pereți și cosoroabe -->
-  {#each [0, g.span] as wx}
+  {#each [0, g.span] as wx, side}
+    {@const pk = `plate:${side && (analysis?.wall_plates?.length ?? 0) > 1 ? 1 : 0}`}
     <rect x={X(wx) - 8} y={Y(0)} width="16" height={Math.max(4, Y(minY) - Y(0))} class="wall" />
-    <rect x={X(wx) - 9} y={Y(0) - 9} width="18" height="9" class="plate" />
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <rect x={X(wx) - 9} y={Y(0) - 9} width="18" height="9" class="plate member {cls(pk)}"
+      role="button" tabindex="-1" onclick={() => onselect?.(pk)} />
+    {#if util(pk) !== null}<text x={X(wx)} y={Y(0) + 22} class="dimt">{label(pk)}</text>{/if}
   {/each}
   <line x1={X(0) - 20} y1={Y(minY)} x2={X(g.span) + 20} y2={Y(minY)} class="ground" />
 
@@ -118,6 +123,8 @@
   svg { width: 100%; height: auto; background: #fff; }
   .wall { fill: #eee6da; stroke: #b9a88f; }
   .plate { fill: #c9a36b; stroke: #8a5a2b; }
+  .u-ok.plate { fill: #9fd3b4; stroke: #2e7d4f; } .u-warn.plate { fill: #f3d39a; stroke: #b7791f; } .u-bad.plate { fill: #f1a9a0; stroke: #c0392b; }
+  .sel.plate { stroke-width: 3; }
   .ground { stroke: #999; stroke-dasharray: 4 3; }
   .member { cursor: pointer; }
   .rafter { stroke: #8a5a2b; stroke-width: 7; stroke-linecap: round; }

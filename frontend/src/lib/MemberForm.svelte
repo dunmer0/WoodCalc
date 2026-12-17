@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { MaterialEntry, MemberDesign } from "./types";
 
-  let { member = $bindable(), materials, legend = "Material, secțiune, stabilitate", stability = true, bearing = true }: {
+  let { member = $bindable(), materials, legend = "Material, secțiune, stabilitate", stability = true, bearing = true, autoStability = "" }: {
     member: MemberDesign; materials: MaterialEntry[]; legend?: string; stability?: boolean; bearing?: boolean;
+    /** text afișat când câmpurile goale se completează automat (în loc de „blocat”) */
+    autoStability?: string;
   } = $props();
   let useBearing = $state(member.bearing !== null);
 
@@ -47,7 +49,8 @@
   {/if}
 
   {#if stability}
-  <h4>Stabilitate (gol = blocat)</h4>
+  <h4>Stabilitate ({autoStability ? "gol = automat" : "gol = blocat"})</h4>
+  {#if autoStability}<p class="hint">{autoStability}</p>{/if}
   <div class="grid">
     <label><span>L<sub>f,y</sub> flambaj în planul h [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_y} /></label>
     <label><span>L<sub>f,z</sub> flambaj în planul b [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_z} /></label>

@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
-use wc_common::units::{in_kn, in_kn_per_m, in_m, kn, m};
+use wc_common::units::{in_kn, in_kn_per_m, in_m, in_mm, kn, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::snow::SnowSite;
@@ -27,6 +27,9 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement,
     ElementLoad, ElementWind, LoadSpec, SlsOptions,
 };
+use crate::purlin_lateral::{apply_lateral, PurlinLateral};
+use crate::sill::{check_post_on_sill, SillResult};
+use crate::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
 
 fn yes() -> bool {
@@ -94,6 +97,76 @@ pub struct RoofGeometry {
     /// `None` = la nivelul penei intermediare
     #[serde(default)]
     pub collar_height: Option<f64>,
+    /// Distanța maximă dintre ancorele cosoroabei [m]
+    #[serde(default = "default_anchor_spacing")]
+    pub anchor_spacing: f64,
+    /// Zăpada atârnată la streașină (CR 1-1-3 6.3, recomandată peste 800 m altitudine):
+    /// forță concentrată la capătul căpriorului, pe acțiunea zăpezii
+    #[serde(default)]
+    pub eave_snow: bool,
+    /// Distanța dintre șipci, care țin căpriorul lateral [m]; `None` = astereală continuă
+    /// (căpriorul e blocat din planul șarpantei)
+    #[serde(default = "default_batten_spacing")]
+    pub batten_spacing: Option<f64>,
+    /// Popii reazemă pe tălpi de lemn (se verifică strivirea tălpii sub pop)
+    #[serde(default = "yes")]
+    pub post_sills: bool,
+    /// Căpriorii sunt fixați pe pana intermediară (chertați, bătuți în cuie): pana preia și
+    /// componenta orizontală, iar capetele popilor se țin transversal (clești / contrafișe)
+    #[serde(default)]
+    pub rafters_fixed_on_purlins: bool,
+}
+
+fn default_batten_spacing() -> Option<f64> {
+    Some(0.35)
+}
+
+/// Lungimile de flambaj ale căpriorului, completate automat unde utilizatorul nu a dat valori:
+/// - în plan (y-y): cea mai lungă porțiune dintre reazeme, măsurată pe pantă (consola de la
+///   coamă, dacă există, cu β = 2);
+/// - din plan (z-z): distanța dintre șipci (sau blocat, la astereală continuă);
+/// - deversare: cea mai lungă porțiune dintre reazeme (acoperitor: la suctiune și peste pană
+///   talpa comprimată e cea de jos, neținută de șipci).
+pub fn rafter_stability(g: &RoofGeometry, beam: &BeamModel, user: Stability) -> Stability {
+    let cos = g.slope_deg.to_radians().cos();
+    let longest = beam
+        .spans
+        .iter()
+        .map(|s| in_m(*s))
+        .chain(beam.cantilever_right.map(|c| 2.0 * in_m(c)))
+        .fold(0.0, f64::max)
+        / cos;
+    Stability {
+        l_ef_y: user.l_ef_y.or(Some(m(longest))),
+        l_ef_z: user.l_ef_z.or(g.batten_spacing.filter(|b| *b > 0.0).map(m)),
+        l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+    }
+}
+
+/// Forța din zăpada atârnată la capătul streașinii [kN pe căprior], pentru factorul de formă dat.
+fn eave_snow_load(inp: &PurlinRoofInput, factor: f64) -> Option<f64> {
+    let g = &inp.geometry;
+    if !g.eave_snow || g.overhang <= 0.0 || !inp.auto_snow {
+        return None;
+    }
+    let site = inp.snow?;
+    let s = site.roof_load(wc_loads::snow::mu1(g.slope_deg, site.snow_guards) * factor);
+    Some(wc_loads::snow::eave_overhang(s) * g.rafter_spacing)
+}
+
+fn eave_point(action: usize, value: f64) -> ElementLoad {
+    ElementLoad {
+        action,
+        load: LoadSpec::Point {
+            value,
+            x: 0.0,
+            direction: LoadDirection::GravityLength,
+        },
+    }
+}
+
+fn default_anchor_spacing() -> f64 {
+    1.0
 }
 
 impl RoofGeometry {
@@ -174,6 +247,18 @@ pub struct RoofMembers {
     pub brace: MemberDesign,
     #[serde(default = "default_collar")]
     pub collar: MemberDesign,
+    #[serde(default = "default_wall_plate")]
+    pub wall_plate: MemberDesign,
+    /// Talpa de sub popi
+    #[serde(default = "default_wall_plate")]
+    pub sill: MemberDesign,
+}
+
+fn default_wall_plate() -> MemberDesign {
+    MemberDesign {
+        section: wc_materials::RectSection::mm(150.0, 150.0),
+        ..default_collar()
+    }
 }
 
 fn default_collar() -> MemberDesign {
@@ -242,6 +327,9 @@ pub struct AxialMember {
     /// La contrafișe: indexul popului de care ține
     #[serde(default)]
     pub post: Option<usize>,
+    /// La popi: strivirea tălpii de sub pop
+    #[serde(default)]
+    pub sill: Option<SillResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -254,6 +342,9 @@ pub struct PurlinResult {
     pub rafters: f64,
     pub posts: Vec<AxialMember>,
     pub braces: Vec<AxialMember>,
+    /// Componenta orizontală preluată de pană (căpriori fixați pe pana intermediară)
+    #[serde(default)]
+    pub lateral: Option<PurlinLateral>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -277,6 +368,9 @@ pub struct RoofAnalysis {
     pub collar: Option<AxialMember>,
     #[serde(default)]
     pub thrust: Option<Thrust>,
+    /// Cosoroabele (una dacă apele sunt identice, altfel stânga și dreapta)
+    #[serde(default)]
+    pub wall_plates: Vec<WallPlateResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -460,6 +554,7 @@ fn rafter_wind_cases(
                         action: a,
                         load: LoadSpec::LineRange {
                             value: q(s),
+                            value_end: None,
                             x1: s.x1,
                             x2: s.x2,
                             direction: LoadDirection::Perpendicular,
@@ -587,6 +682,7 @@ fn pair_wind_cases(
                 action: a,
                 load: LoadSpec::LineRange {
                     value: q,
+                    value_end: None,
                     x1: s.x1,
                     x2: s.x2,
                     direction: LoadDirection::Perpendicular,
@@ -728,6 +824,9 @@ pub fn rafter_model(
     let spans: Vec<_> = xs.windows(2).map(|w| m(w[1] - w[0])).collect();
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, xs.len() - 1));
+    if let (Some(i), true) = (purlin_idx, g.rafters_fixed_on_purlins) {
+        supports[i] = SupportKind::Pinned;
+    }
     let top_free = half - xs.last().copied().unwrap_or(half);
     let hinges = rafter_hinges(g, &xs, purlin_idx)?;
     Ok((
@@ -912,6 +1011,7 @@ fn axial_member(
         max_utilization,
         x: 0.0,
         post: None,
+        sill: None,
     }
 }
 
@@ -948,9 +1048,11 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         provisional: false,
         precamber: m(0.0),
     };
+    let mut rafter_member = inp.members.rafter.clone();
+    rafter_member.stability = rafter_stability(g, &rafter_beam, rafter_member.stability);
     let rafter_el = |name: &str, loads: Vec<ElementLoad>, auto: bool| BeamElement {
         name: format!("{} · {name}", inp.name),
-        member: inp.members.rafter.clone(),
+        member: rafter_member.clone(),
         beam: rafter_beam.clone(),
         tributary_width: Some(m(g.rafter_spacing)),
         self_weight: true,
@@ -1011,6 +1113,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             loads.push(snow(sii, 0.5));
             loads_r.push(snow(si, 1.0));
             loads_r.push(snow(sii, 1.0));
+            // zăpada atârnată, din s-ul fiecărei ape (0,5·μ1 pe stânga la cazul (ii))
+            if let (Some(full), Some(half)) = (eave_snow_load(inp, 1.0), eave_snow_load(inp, 0.5)) {
+                loads.push(eave_point(si, full));
+                loads.push(eave_point(sii, half));
+                loads_r.push(eave_point(si, full));
+                loads_r.push(eave_point(sii, full));
+            }
         }
         let input = |el| BeamAnalysisInput {
             element: el,
@@ -1065,6 +1174,19 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         } else {
             (vec![], None)
         };
+        let manual_snow = loads
+            .iter()
+            .any(|l| matches!(l.load, LoadSpec::Snow { .. }));
+        if let Some(p) = eave_snow_load(inp, 1.0).filter(|_| !manual_snow) {
+            let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
+                Some(i) => i,
+                None => {
+                    actions.push(Action::new("S", ActionKind::Snow));
+                    actions.len() - 1
+                }
+            };
+            loads.push(eave_point(si, p));
+        }
         let r = analyze_beam(&BeamAnalysisInput {
             element: rafter_el("căprior", loads, true),
             actions: actions.clone(),
@@ -1202,6 +1324,31 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             snow: None,
             wind: None,
         })?;
+        let mut analysis = analysis;
+        let lateral = if g.rafters_fixed_on_purlins && Some(idx) == purlin_idx {
+            let h: Vec<f64> = analysis
+                .actions
+                .iter()
+                .map(|a| {
+                    src.actions
+                        .iter()
+                        .position(|b| b.name == a.name)
+                        .map(|k| in_kn(src.action_reactions[k][idx].fx) * count)
+                        .unwrap_or(0.0)
+                })
+                .collect();
+            let posts_x: Vec<f64> = layout.posts.iter().map(|p| p.x).collect();
+            apply_lateral(
+                &mut analysis,
+                &inp.members.purlin,
+                layout.purlin_length,
+                &posts_x,
+                &layout.rafters,
+                h,
+            )
+        } else {
+            None
+        };
         let pa = &analysis.actions;
 
         // Popi și contrafișe
@@ -1244,6 +1391,16 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 n,
             );
             am.x = post.x;
+            if g.post_sills {
+                let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
+                am.sill = Some(check_post_on_sill(
+                    &inp.members.sill,
+                    inp.members.post.section,
+                    pa,
+                    &am.n_per_action,
+                    at_end,
+                ));
+            }
             posts.push(am);
         }
         if let Some(bl) = brace_len {
@@ -1280,18 +1437,56 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             rafters: count,
             posts,
             braces,
+            lateral,
         });
     }
+
+    // ---------------- Cosoroabele ----------------
+    let plate = |name: &str, src: &BeamAnalysis| {
+        let (h, v): (Vec<f64>, Vec<f64>) = src
+            .action_reactions
+            .iter()
+            .map(|r| (in_kn(r[0].fx), in_kn(r[0].fz)))
+            .unzip();
+        check_wall_plate(
+            name.into(),
+            &inp.members.wall_plate,
+            in_mm(inp.members.rafter.section.b),
+            g.rafter_spacing,
+            layout.purlin_length,
+            &layout.rafters,
+            g.anchor_spacing,
+            &src.actions,
+            h,
+            v,
+        )
+    };
+    let wall_plates: Vec<WallPlateResult> = match &rafter_right {
+        Some(rr) => vec![
+            plate("Cosoroabă stânga", &rafter),
+            plate("Cosoroabă dreapta", rr),
+        ],
+        None => vec![plate("Cosoroabă", &rafter)],
+    }
+    .into_iter()
+    .flatten()
+    .collect();
 
     let max_utilization = purlins
         .iter()
         .flat_map(|p| {
             std::iter::once(p.analysis.max_utilization)
                 .chain(p.posts.iter().map(|a| a.max_utilization))
+                .chain(
+                    p.posts
+                        .iter()
+                        .filter_map(|a| a.sill.as_ref().map(|s| s.max_utilization)),
+                )
                 .chain(p.braces.iter().map(|a| a.max_utilization))
         })
         .chain(rafter_right.iter().map(|r| r.max_utilization))
         .chain(collar.iter().map(|c| c.max_utilization))
+        .chain(wall_plates.iter().map(|c| c.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
@@ -1304,6 +1499,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         rafter_right,
         collar,
         thrust,
+        wall_plates,
     })
 }
 
@@ -1334,6 +1530,8 @@ mod tests {
                 post: member(150.0, 150.0),
                 brace: member(100.0, 100.0),
                 collar: member(80.0, 160.0),
+                wall_plate: member(150.0, 150.0),
+                sill: member(150.0, 150.0),
             },
             dead_load: 0.5,
             rafter_loads: vec![],
@@ -1367,6 +1565,11 @@ mod tests {
             ridge_hinge: false,
             collar: false,
             collar_height: None,
+            anchor_spacing: 1.0,
+            eave_snow: false,
+            batten_spacing: None,
+            post_sills: true,
+            rafters_fixed_on_purlins: false,
         }
     }
 
@@ -1393,6 +1596,10 @@ mod tests {
         let sw_post = in_kn_per_m(self_weight_of(&inp.members.post)) * 3.0;
         assert_eq!(p.posts.len(), 2);
         assert!((p.posts[0].n_per_action[0] + r_pop + sw_post).abs() < 1e-9);
+        // talpa de sub pop: forța de calcul = 1,35 · N_G (singura acțiune)
+        let sill = p.posts[0].sill.as_ref().unwrap();
+        assert!((sill.force_d - 1.35 * (r_pop + sw_post)).abs() < 1e-9);
+        assert!(sill.max_utilization > 0.0);
         assert!(r.ok);
     }
 
@@ -1708,6 +1915,16 @@ mod tests {
         // căpriorul e comprimat (efort axial din împingere)
         assert!(in_kn(gc.governing_n) < 0.0);
         assert!(r.purlins.is_empty());
+        // cosoroabele primesc împingerea și apăsarea de la fiecare căprior
+        assert_eq!(r.wall_plates.len(), 2);
+        for p in &r.wall_plates {
+            assert!((p.h_per_action[0] - h).abs() < 1e-6);
+            assert!((p.v_per_action[0] - w * a).abs() < 1e-6);
+            assert!((p.horizontal_d - 1.35 * h).abs() < 1e-6);
+            assert!((p.press_d - 1.35 * w * a).abs() < 1e-6);
+            assert!(p.uplift_d == 0.0 && p.anchor_tension_d == 0.0);
+            assert!(p.anchor_shear_d > 0.0 && p.max_utilization > 0.0);
+        }
     }
 
     #[test]
@@ -1887,5 +2104,106 @@ mod tests {
         let mut inp = arch(true, true);
         inp.geometry.ridge_purlin = true;
         assert!(analyze_purlin_roof(&inp).is_err());
+    }
+
+    fn total_snow_reaction(inp: &PurlinRoofInput, ra: &BeamAnalysis, name: &str) -> f64 {
+        let _ = inp;
+        let a = ra.actions.iter().position(|a| a.name == name).unwrap();
+        ra.action_reactions[a].iter().map(|r| in_kn(r.fz)).sum()
+    }
+
+    #[test]
+    fn eave_snow_adds_point_load() {
+        use wc_loads::snow::ExposureCondition;
+        use wc_loads::ImportanceClass;
+        for pair in [false, true] {
+            let mut inp = if pair {
+                arch(false, false)
+            } else {
+                input(geom())
+            };
+            inp.geometry.overhang = 0.6;
+            inp.snow = Some(SnowSite {
+                s_k: 2.0,
+                importance: ImportanceClass::III,
+                exposure: ExposureCondition::Normal,
+                c_t: 1.0,
+                snow_guards: false,
+            });
+            inp.auto_snow = true;
+            let off = analyze_purlin_roof(&inp).unwrap();
+            inp.geometry.eave_snow = true;
+            let on = analyze_purlin_roof(&inp).unwrap();
+            let p = eave_snow_load(&inp, 1.0).unwrap();
+            let d = total_snow_reaction(&inp, &on.rafter, "S")
+                - total_snow_reaction(&inp, &off.rafter, "S");
+            assert!((d - p).abs() < 1e-9, "pair {pair}: {d} vs {p}");
+            if pair {
+                // cazul (ii): se(0,5·s) pe apa din stânga și se pe cea din dreapta; articulația de la
+                // coamă mută o parte între ape, deci se verifică suma reacțiunilor de pe ambele ape
+                let rr = on.rafter_right.as_ref().unwrap();
+                let rro = off.rafter_right.as_ref().unwrap();
+                let d2 = total_snow_reaction(&inp, &on.rafter, "S (ii)")
+                    - total_snow_reaction(&inp, &off.rafter, "S (ii)")
+                    + total_snow_reaction(&inp, rr, "S (ii)")
+                    - total_snow_reaction(&inp, rro, "S (ii)");
+                let half = eave_snow_load(&inp, 0.5).unwrap();
+                assert!((d2 - p - half).abs() < 1e-9, "{d2} p={p}");
+            }
+        }
+    }
+
+    #[test]
+    fn rafter_buckling_lengths() {
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.purlin_x = Some(2.4);
+        g.batten_spacing = Some(0.35);
+        let (b, _, _) = rafter_model(&g).unwrap();
+        let st = rafter_stability(&g, &b, Stability::default());
+        let l = 2.4 / 35f64.to_radians().cos();
+        assert!((in_m(st.l_ef_y.unwrap()) - l).abs() < 1e-9);
+        assert!((in_m(st.l_ef_ltb.unwrap()) - l).abs() < 1e-9);
+        assert!((in_m(st.l_ef_z.unwrap()) - 0.35).abs() < 1e-9);
+        // valorile date de utilizator au prioritate; fără șipci (astereală) z-z e blocat
+        g.batten_spacing = None;
+        let st = rafter_stability(
+            &g,
+            &b,
+            Stability {
+                l_ef_y: Some(m(1.0)),
+                ..Default::default()
+            },
+        );
+        assert!((in_m(st.l_ef_y.unwrap()) - 1.0).abs() < 1e-9);
+        assert!(st.l_ef_z.is_none());
+    }
+
+    #[test]
+    fn rafters_fixed_on_purlin_take_horizontal() {
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.purlin_x = Some(2.0);
+        g.post_height_purlin = Some(2.0);
+        let free = analyze_purlin_roof(&input(g.clone())).unwrap();
+        g.rafters_fixed_on_purlins = true;
+        let fixed = analyze_purlin_roof(&input(g)).unwrap();
+        assert!(free.purlins[0].lateral.is_none());
+        let p = &fixed.purlins[0];
+        let lat = p.lateral.as_ref().unwrap();
+        // forța orizontală de pe pană = reacțiunea orizontală a căpriorului la pană
+        let rx = |i: usize| in_kn(fixed.rafter.action_reactions[0][i].fx);
+        assert!((lat.h_per_action[0] - rx(1)).abs() < 1e-9);
+        // echilibru pe orizontală sub G (fără încărcări orizontale): cosoroabă + pană = 0
+        assert!((rx(0) + rx(1)).abs() < 1e-9, "{} {}", rx(0), rx(1));
+        assert!(rx(1).abs() > 1e-6);
+        assert!((lat.h_d - 1.35 * rx(1).abs()).abs() < 1e-9);
+        // capul popilor primește forța orizontală; pana se verifică la încovoiere oblică
+        assert!(lat.post_top_d.iter().any(|f| *f > 0.0));
+        let gc = &p.analysis.combos[p.analysis.governing.unwrap()];
+        assert!(gc.report.checks.iter().any(|c| c
+            .values
+            .iter()
+            .any(|v| v.symbol == "σm,z,d" && v.value > 0.0)));
     }
 }

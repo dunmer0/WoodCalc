@@ -9,7 +9,9 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
   aplicația calculează doar coeficienții. Fără zonare CR 1-1-3 / CR 1-1-4.
 - Combinațiile după CR 0-2012. kmod se ia după acțiunea de durata cea mai scurtă din combinație.
 - Calcul static simplificat: formule de bară și metoda deplasărilor pe bare 2D.
-- Ordinea: elemente individuale în nucleu, apoi compunerea lor în modele parametrice (șarpantă, pereți, ferme).
+- Ordinea: elemente individuale în nucleu, apoi compunerea lor în modele parametrice.
+- Ordinea etapelor (Catalin, 2026-12-17): întâi închidem șarpanta, apoi fermele (de acoperiș și grinzi
+  cu zăbrele cu tălpi paralele), apoi îmbinările și abia după aceea pereții timberframe.
 
 ## Etapa 1 – nucleu și verificări element ✅ (acest PR)
 
@@ -33,10 +35,10 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Interfață după macheta A: arbore de elemente, schemă, diagrame M/V/N/săgeată, verificări colorate
 - [x] Salvare automată și export / import proiect (JSON)
 - [x] Zăpadă CR 1-1-3/2012: γIs, Ce, Ct, μ1/μ2, cazurile (i)–(iii) pentru acoperiș în două ape, parazăpezi (crate `wc-loads`, încărcare „Zăpadă CR 1-1-3” pe element)
-- [ ] Aglomerări de zăpadă la acoperișuri cu mai multe deschideri / lângă obstacole (μ2, μ3 …), folosite la șarpanta parametrică
+- [ ] Aglomerări de zăpadă la acoperișuri cu mai multe deschideri / lângă obstacole sau clădiri mai înalte (μ2, μ3 …); nu apar la acoperișul simplu în două ape
 - [x] Vânt CR 1-1-4/2012: qp(z) din qb și categoria de teren, γIw, cpe pe zone F–J (acoperiș cu una/două pante, cpe,1/cpe,10 după arie), cpi +0,2/−0,3, aplicat automat ca W+ / W−
 - [ ] Vânt: direcția θ = 90°, pereți verticali (zonele A–E, pentru stâlpii de timberframe), orografie, presiune interioară cu deschidere dominantă
-- [ ] Încărcări trapezoidale și pe porțiuni din interfață (solverul le suportă deja)
+- [x] Încărcări pe porțiuni și trapezoidale / triunghiulare din interfață
 - [ ] Salvare prin dialogul nativ Tauri
 
 ## Etapa 3 – șarpantă parametrică
@@ -49,28 +51,41 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Căpriori articulați între ei la coamă (fără pană de coamă): cele două ape calculate împreună, împingerea la cosoroabe, vânt pe apa expusă / neexpusă (inclusiv presiune + suctiune), zăpada (ii) cu 0,5·μ pe o apă
 - [x] Clești la nivelul penei intermediare (întindere / compresiune, EC5)
 - [x] Clești la cota aleasă (față de cosoroabă), clești fără pană intermediară (șarpantă cu căpriori și clești)
-- [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
+- [x] Cosoroabe: strivire sub căprior (EC5 6.1.5), grindă continuă pe ancore la împingere / vânt și la ridicare (încovoiere oblică), forțele de calcul pe ancoră
+- [x] Zăpada atârnată la streașină (CR 1-1-3 6.3), opțională
+- [x] Tălpi sub popi (strivire ⊥ fibre)
+- [x] Căpriori fixați pe pana intermediară (opțional): pana preia componenta orizontală, încovoiere oblică, forțele la capul popilor
+- [x] Flambajul căpriorului: lungimi automate (între reazeme pe pantă, distanța dintre șipci), cu suprascriere
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
 - [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
-- [ ] Vânt pe pereți (zonele A–E, h/d) și pe pane / popi din componenta orizontală
-- [ ] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape
+- [x] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape, la căpriorii articulați la coamă (la căpriorii pe pane apele sunt independente și cazul (i) e determinant)
 - [ ] Alte tipuri: mansardă, acoperiș în patru ape
 
-## Etapa 4 – pereți timberframe și ferme
+## Etapa 4 – ferme
 
-- [ ] Montanți (compresiune + vânt, flambaj), buiandrugi, tălpi (compresiune ⊥ fibre)
-- [ ] Ferme cu noduri articulate (solver 2D), verificarea barelor
+- [ ] Solver 2D cu noduri articulate / semirigide (crate `wc-statics` are deja metoda deplasărilor)
+- [ ] Ferme de acoperiș parametrice (triunghiulare: tip W / Fink, Howe, Pratt, cu sau fără streașină), încărcate din căpriori / astereală
+- [ ] Grinzi cu zăbrele cu tălpi paralele (Pratt, Howe, Warren), încărcări în noduri sau pe talpă
+- [ ] Verificarea barelor: întindere, compresiune cu flambaj, tălpi cu încovoiere (încărcare între noduri)
+- [ ] Săgeata fermei (SLS)
 - [ ] Structuri custom din bare
 
-## Etapa 5 – îmbinări (EC5 cap. 8) – amânate, de nu uitat
+## Etapa 5 – îmbinări (EC5 cap. 8)
 
 - [ ] Cuie, șuruburi, buloane, tije: capacitatea pe tijă (Johansen), nef, distanțe minime
 - [ ] Înnădirile căpriorilor: petrecere/eclise peste pană (moment + forfecare), îmbinarea Gerber (forfecare)
-- [ ] Îmbinări lemn-lemn și lemn-oțel, plăci metalice
+- [ ] Ancorele cosoroabei (forfecare și smulgere, cu forțele din calculul șarpantei)
+- [ ] Nodurile fermelor: plăci metalice, eclise de lemn / placaj, buloane
+- [ ] Îmbinări lemn-lemn și lemn-oțel
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
 - [ ] Cerințele NP 005-2022 pentru zone seismice
 
-## Etapa 6 – raport
+## Etapa 6 – pereți timberframe
+
+- [ ] Montanți (compresiune + vânt, flambaj), buiandrugi, tălpi (compresiune ⊥ fibre)
+- [ ] Vânt pe pereți (zonele A–E, h/d)
+
+## Etapa 7 – raport
 
 - [ ] Raport de calcul PDF cu formule, referințe și scheme
 - [ ] Export / import proiect

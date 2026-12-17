@@ -30,9 +30,15 @@
     }
     const value = old.type === "snow" ? 1 : old.value;
     const direction = old.type === "snow" ? "gravity_projected" : old.direction;
-    element.loads[i].load = t === "point" ? { type: "point", value, x: 1, direction } : { type: t, value, direction };
+    const len = element.beam.spans.reduce((a, b) => a + b, 0) + (element.beam.cantilever_left ?? 0) + (element.beam.cantilever_right ?? 0);
+    element.loads[i].load =
+      t === "point"
+        ? { type: "point", value, x: 1, direction }
+        : t === "line_range"
+          ? { type: "line_range", value, value_end: null, x1: 0, x2: Math.round(len * 50) / 100, direction }
+          : { type: t, value, direction };
   }
-  const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" ? "kN/m" : t === "snow" ? "× μ1" : "kN");
+  const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" || t === "line_range" ? "kN/m" : t === "snow" ? "× μ1" : "kN");
   const snowOf = (i: number) => snow.find((s) => s.load === i);
   function toggleWind(on: boolean) {
     element.auto_wind = on ? { roof: "duopitch", zone: "H", area: null } : null;
@@ -124,19 +130,21 @@
     <legend>Încărcări caracteristice</legend>
     <p class="hint">
       Pe suprafață se înmulțesc cu lățimea aferentă. Pe proiecție = zăpadă; pe lungime = greutăți;
-      perpendicular = vânt (pozitiv = presiune, negativ = suctiune). Zăpada vine de regulă din
+      perpendicular = vânt (pozitiv = presiune, negativ = suctiune). „Pe porțiune / trapez” se aplică
+      între x1 și x2 (pe proiecție, de la capătul din stânga); dacă dai și a doua valoare, variază liniar
+      între ele (gol = constantă). Zăpada vine de regulă din
       „Zăpadă din proiect”; tipul „Zăpadă CR 1-1-3” de aici e doar pentru cazuri speciale (alt unghi
       sau factor, de ex. 0,5·μ1 la acoperișul în două ape) și înlocuiește zăpada automată.
     </p>
     <table class="input">
-      <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare / factor</th><th>x [m] / α [°]</th><th>Direcție</th><th></th></tr></thead>
+      <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare / factor</th><th>x [m] (x1 – x2) / α [°]</th><th>Direcție</th><th></th></tr></thead>
       <tbody>
         {#each element.loads as l, i}
           <tr>
             <td><select bind:value={l.action}>{#each actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></td>
             <td>
               <select value={l.load.type} onchange={(e) => setType(i, (e.currentTarget as HTMLSelectElement).value as LoadSpec["type"])}>
-                <option value="area">Pe suprafață</option><option value="line">Liniară</option><option value="point">Concentrată</option>
+                <option value="area">Pe suprafață</option><option value="line">Liniară</option><option value="line_range">Pe porțiune / trapez</option><option value="point">Concentrată</option>
                 <option value="snow">Zăpadă CR 1-1-3</option>
               </select>
             </td>
@@ -149,8 +157,15 @@
                 {:else}<span class="muted">vertical, pe proiecție</span>{/if}
               </td>
             {:else}
-              <td><input type="number" step="0.05" bind:value={l.load.value} /> <span class="muted small">{unit(l.load.type)}</span></td>
-              <td>{#if l.load.type === "point"}<input type="number" step="0.1" bind:value={l.load.x} />{/if}</td>
+              <td>
+                <input type="number" step="0.05" aria-label={l.load.type === "line_range" ? "Valoare la x1" : "Valoare"} bind:value={l.load.value} />
+                {#if l.load.type === "line_range"}→ <input type="number" step="0.05" aria-label="Valoare la x2" placeholder={String(l.load.value)} bind:value={l.load.value_end} />{/if}
+                <span class="muted small">{unit(l.load.type)}</span>
+              </td>
+              <td>
+                {#if l.load.type === "point"}<input type="number" step="0.1" bind:value={l.load.x} />
+                {:else if l.load.type === "line_range"}<input type="number" step="0.1" aria-label="x1" bind:value={l.load.x1} /> – <input type="number" step="0.1" aria-label="x2" bind:value={l.load.x2} />{/if}
+              </td>
               <td><select bind:value={l.load.direction}>{#each DIRECTIONS as d}<option value={d.id}>{d.label}</option>{/each}</select></td>
             {/if}
             <td><button class="small" aria-label="Șterge încărcarea" onclick={() => element.loads.splice(i, 1)}>✕</button></td>
