@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use wc_actions::Action;
+use wc_common::units::{in_mm, serde_m, serde_mm, Length, LineLoad, Pressure};
 use wc_common::{v, CheckResult, ServiceClass};
 use wc_materials::coefficients as coef;
 use wc_materials::{RectSection, StrengthClass};
@@ -81,23 +82,23 @@ pub enum BeamScheme {
 }
 
 /// Săgeata instantanee sub încărcare uniform distribuită, cu deformația din forfecare.
-/// `q` [kN/m], `span` [m] → [mm]. Folosește E0,mean și Gmean (EC5 2.2.3(2)).
+/// Folosește E0,mean și Gmean (EC5 2.2.3(2)).
 pub fn udl_deflection(
     scheme: BeamScheme,
-    q: f64,
-    span: f64,
-    e: f64,
-    g: f64,
+    q: LineLoad,
+    span: Length,
+    e: Pressure,
+    g: Pressure,
     s: &RectSection,
-) -> f64 {
-    let l = span * 1000.0;
+) -> Length {
+    let l = span;
     let ei = e * s.i_y();
     let ga = g * s.area();
     match scheme {
         BeamScheme::SimplySupported => {
-            5.0 * q * l.powi(4) / (384.0 * ei) + 1.2 * q * l * l / (8.0 * ga)
+            q * l * l * l * l / ei * (5.0 / 384.0) + q * l * l / ga * (1.2 / 8.0)
         }
-        BeamScheme::Cantilever => q * l.powi(4) / (8.0 * ei) + 1.2 * q * l * l / (2.0 * ga),
+        BeamScheme::Cantilever => q * l * l * l * l / ei / 8.0 + q * l * l / ga * (1.2 / 2.0),
     }
 }
 
@@ -108,28 +109,34 @@ pub struct DeflectionInput {
     pub service_class: ServiceClass,
     pub section: RectSection,
     pub scheme: BeamScheme,
-    /// Deschiderea de calcul [m]
-    pub span: f64,
+    /// Deschiderea de calcul [m în JSON]
+    #[serde(with = "serde_m")]
+    pub span: Length,
     pub category: DeflectionCategory,
     #[serde(default)]
     pub provisional: bool,
-    /// Contrasăgeata w_c [mm]
-    #[serde(default)]
-    pub precamber: f64,
+    /// Contrasăgeata w_c [mm în JSON]
+    #[serde(with = "serde_mm", default = "zero_mm")]
+    pub precamber: Length,
     /// Limita l / w_inst pentru combinația caracteristică (NB Tabel 7.2 RO, implicit 300 / 150 consolă)
     #[serde(default)]
     pub inst_limit: Option<f64>,
 }
 
-/// Verifică săgețile pentru acțiunile date și săgețile instantanee [mm] produse de fiecare
+fn zero_mm() -> Length {
+    wc_common::units::mm(0.0)
+}
+
+/// Verifică săgețile pentru acțiunile date și săgețile instantanee produse de fiecare
 /// (aceeași ordine ca `actions`). Se ia pe rând fiecare acțiune variabilă ca predominantă.
 pub fn check_deflection(
     inp: &DeflectionInput,
     actions: &[Action],
-    w_inst: &[f64],
+    w_inst: &[Length],
 ) -> Vec<CheckResult> {
+    let w_inst: Vec<f64> = w_inst.iter().map(|w| in_mm(*w)).collect();
     let kdef = coef::k_def(inp.material.kind(), inp.service_class);
-    let l = inp.span * 1000.0;
+    let l = in_mm(inp.span);
     let vars: Vec<usize> = (0..actions.len())
         .filter(|&i| !actions[i].kind.is_permanent())
         .collect();
@@ -154,7 +161,7 @@ pub fn check_deflection(
             } else if Some(i) == lead {
                 inst += w;
                 fin += w * (1.0 + psi.psi2 * kdef);
-            } else if a.exclusive_group.is_none() || !excluded(actions, w_inst, i, lead) {
+            } else if a.exclusive_group.is_none() || !excluded(actions, &w_inst, i, lead) {
                 inst += psi.psi0 * w;
                 fin += w * (psi.psi0 + psi.psi2 * kdef);
             }
@@ -168,7 +175,7 @@ pub fn check_deflection(
     }
     let (inst, lead_i) = best_inst.unwrap_or((0.0, None));
     let (fin, lead_f) = best_fin.unwrap_or((0.0, None));
-    let net = fin - inp.precamber;
+    let net = fin - in_mm(inp.precamber);
 
     let inst_ratio = inp.inst_limit.unwrap_or(match inp.scheme {
         BeamScheme::SimplySupported => 300.0,
@@ -206,7 +213,7 @@ pub fn check_deflection(
             utilization: net.max(0.0) / (l_ref / fin_ratio),
             values: vec![
                 v("w_fin", fin, "mm"),
-                v("w_c", inp.precamber, "mm"),
+                v("w_c", in_mm(inp.precamber), "mm"),
                 v("w_net,fin", net, "mm"),
                 v("w_lim", l_ref / fin_ratio, "mm"),
             ],
@@ -232,20 +239,21 @@ fn excluded(actions: &[Action], w: &[f64], i: usize, lead: Option<usize>) -> boo
 mod tests {
     use super::*;
     use wc_actions::ActionKind;
+    use wc_common::units::{kn_per_m, m, mm, n_mm2};
 
     #[test]
     fn ss_udl_bending_part() {
-        let s = RectSection::new(100.0, 200.0);
+        let s = RectSection::mm(100.0, 200.0);
         let w = udl_deflection(
             BeamScheme::SimplySupported,
-            2.0,
-            4.0,
-            11000.0,
-            f64::INFINITY,
+            kn_per_m(2.0),
+            m(4.0),
+            n_mm2(11000.0),
+            n_mm2(f64::INFINITY),
             &s,
         );
         // 5·2·4000⁴/(384·11000·6.667e7) = 9.091 mm
-        assert!((w - 9.0909).abs() < 1e-3, "{w}");
+        assert!((in_mm(w) - 9.0909).abs() < 1e-3, "{w:?}");
     }
 
     #[test]
@@ -253,19 +261,19 @@ mod tests {
         let inp = DeflectionInput {
             material: StrengthClass::C24,
             service_class: ServiceClass::SC1,
-            section: RectSection::new(100.0, 200.0),
+            section: RectSection::mm(100.0, 200.0),
             scheme: BeamScheme::SimplySupported,
-            span: 4.0,
+            span: m(4.0),
             category: DeflectionCategory::RaftersAndPurlins,
             provisional: false,
-            precamber: 0.0,
+            precamber: mm(0.0),
             inst_limit: None,
         };
         let actions = vec![
             Action::new("G", ActionKind::Permanent),
             Action::new("S", ActionKind::Snow),
         ];
-        let r = check_deflection(&inp, &actions, &[4.0, 6.0]);
+        let r = check_deflection(&inp, &actions, &[mm(4.0), mm(6.0)]);
         // w_fin = 4·1.6 + 6·(1 + 0.4·0.6) = 6.4 + 7.44 = 13.84; limita 4000/200 = 20
         assert!((r[1].utilization - 13.84 / 20.0).abs() < 1e-9);
         assert!((r[0].utilization - 10.0 / (4000.0 / 300.0)).abs() < 1e-9);

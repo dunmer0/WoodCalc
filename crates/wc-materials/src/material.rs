@@ -1,9 +1,10 @@
 //! Materiale: lemn masiv de rășinoase (SR EN 338:2016, clase C) și
 //! lemn lamelat încleiat (SR EN 14080:2013, clase GL..h / GL..c).
 //!
-//! Unități: rezistențe și module în N/mm² (MPa), densități în kg/m³.
+//! Mărimile sunt tipizate (`uom`); în JSON apar în N/mm² și kg/m³.
 
 use serde::{Deserialize, Serialize};
+use wc_common::units::{kg_m3, n_mm2, serde_kg_m3, serde_n_mm2, MassDensity, Pressure};
 
 /// Tipul de material, determină γM, kh, βc, kdef etc.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,19 +19,31 @@ pub enum MaterialKind {
 /// Valori caracteristice ale unei clase de rezistență.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MaterialProps {
-    pub f_m_k: f64,
-    pub f_t0_k: f64,
-    pub f_t90_k: f64,
-    pub f_c0_k: f64,
-    pub f_c90_k: f64,
-    pub f_v_k: f64,
-    pub e0_mean: f64,
-    pub e0_05: f64,
-    pub g_mean: f64,
+    #[serde(with = "serde_n_mm2")]
+    pub f_m_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub f_t0_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub f_t90_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub f_c0_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub f_c90_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub f_v_k: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub e0_mean: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub e0_05: Pressure,
+    #[serde(with = "serde_n_mm2")]
+    pub g_mean: Pressure,
     /// Modulul de forfecare 5% (pentru deversare)
-    pub g_05: f64,
-    pub rho_k: f64,
-    pub rho_mean: f64,
+    #[serde(with = "serde_n_mm2")]
+    pub g_05: Pressure,
+    #[serde(with = "serde_kg_m3")]
+    pub rho_k: MassDensity,
+    #[serde(with = "serde_kg_m3")]
+    pub rho_mean: MassDensity,
 }
 
 macro_rules! classes {
@@ -55,10 +68,12 @@ macro_rules! classes {
             pub fn props(self) -> MaterialProps {
                 match self {
                     $(StrengthClass::$id => MaterialProps {
-                        f_m_k: $fm as f64, f_t0_k: $ft0 as f64, f_t90_k: $ft90 as f64,
-                        f_c0_k: $fc0 as f64, f_c90_k: $fc90 as f64, f_v_k: $fv as f64,
-                        e0_mean: $e0 as f64, e0_05: $e05 as f64, g_mean: $g as f64,
-                        g_05: $g05 as f64, rho_k: $rk as f64, rho_mean: $rm as f64,
+                        f_m_k: n_mm2($fm as f64), f_t0_k: n_mm2($ft0 as f64),
+                        f_t90_k: n_mm2($ft90 as f64), f_c0_k: n_mm2($fc0 as f64),
+                        f_c90_k: n_mm2($fc90 as f64), f_v_k: n_mm2($fv as f64),
+                        e0_mean: n_mm2($e0 as f64), e0_05: n_mm2($e05 as f64),
+                        g_mean: n_mm2($g as f64), g_05: n_mm2($g05 as f64),
+                        rho_k: kg_m3($rk as f64), rho_mean: kg_m3($rm as f64),
                     },)*
                 }
             }
@@ -104,8 +119,8 @@ mod tests {
     #[test]
     fn c24_values() {
         let p = StrengthClass::C24.props();
-        assert_eq!(p.f_m_k, 24.0);
-        assert_eq!(p.e0_05, 7400.0);
+        assert_eq!(p.f_m_k, n_mm2(24.0));
+        assert_eq!(p.e0_05, n_mm2(7400.0));
         assert_eq!(StrengthClass::C24.kind(), MaterialKind::Solid);
         assert_eq!(StrengthClass::GL24h.kind(), MaterialKind::Glulam);
     }

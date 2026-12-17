@@ -10,7 +10,7 @@ Vezi [docs/ROADMAP.md](docs/ROADMAP.md) pentru plan.
 
 ```
 crates/
-  wc-common      tipuri comune: clase de exploatare, durată, rezultate verificări
+  wc-common      tipuri comune: unități (uom), clase de exploatare, durată, rezultate verificări
   wc-materials   clase de rezistență (EN 338, EN 14080), secțiuni, kmod/kdef/γM/kh
   wc-actions     acțiuni, factori ψ, combinații CR 0-2012
   wc-ec5         verificări SLU și SLS (EC5)
@@ -23,7 +23,10 @@ Toate calculele stau în crate-urile Rust; frontend-ul doar afișează și apele
 
 ## Unități și convenții
 
-- Forțe kN, momente kNm, lungimi de calcul m, secțiuni mm, tensiuni N/mm²
+- În Rust, toate mărimile sunt tipizate cu [`uom`](https://crates.io/crates/uom) (`Force`, `Moment`,
+  `Length`, `Pressure`, `LineLoad` etc., în `wc_common::units`), deci o greșeală de dimensiune nu compilează.
+- La granița JSON / Tauri valorile sunt numere simple în unitățile proiectului: forțe kN, momente kNm,
+  încărcări kN/m, lungimi de calcul m, secțiuni și săgeți mm, tensiuni N/mm², densități kg/m³.
 - N pozitiv = întindere; `h` este înălțimea secțiunii (axa tare y-y)
 
 ## Dezvoltare

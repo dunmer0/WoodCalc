@@ -1,5 +1,7 @@
 //! Tipuri comune folosite de toate crate-urile WoodCalc.
 
+pub mod units;
+
 use serde::{Deserialize, Serialize};
 
 /// Clasa de exploatare (EC5 2.3.1.3, NB: SC1 φ ≤ 65%, SC2 65..80%, SC3 > 80%).

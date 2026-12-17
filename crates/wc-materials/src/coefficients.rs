@@ -1,5 +1,6 @@
 //! Coeficienți SR EN 1995-1-1:2004 + A1:2008 + NB:2008.
 
+use wc_common::units::{in_kg_m3, in_mm, Length, MassDensity};
 pub use wc_common::{LoadDuration, ServiceClass};
 
 use crate::material::MaterialKind;
@@ -46,18 +47,20 @@ pub fn gamma_m(kind: MaterialKind) -> f64 {
 pub const GAMMA_M_CONNECTIONS: f64 = 1.30;
 
 /// kh – efectul de scară, EC5 3.2(3) și 3.3(3).
-/// `dim_mm`: înălțimea la încovoiere sau dimensiunea maximă a secțiunii la întindere.
-pub fn k_h(kind: MaterialKind, dim_mm: f64, rho_k: f64) -> f64 {
+/// `dim`: înălțimea la încovoiere sau dimensiunea maximă a secțiunii la întindere.
+pub fn k_h(kind: MaterialKind, dim: Length, rho_k: MassDensity) -> f64 {
+    let dim_mm = in_mm(dim);
+    let rho_k = in_kg_m3(rho_k);
     match kind {
         MaterialKind::Solid => {
-            if dim_mm < 150.0 && rho_k <= 700.0 {
+            if dim_mm < 150.0 - 1e-9 && rho_k <= 700.0 + 1e-9 {
                 (150.0 / dim_mm).powf(0.2).min(1.3)
             } else {
                 1.0
             }
         }
         MaterialKind::Glulam => {
-            if dim_mm < 600.0 {
+            if dim_mm < 600.0 - 1e-9 {
                 (600.0 / dim_mm).powf(0.1).min(1.1)
             } else {
                 1.0
@@ -85,19 +88,22 @@ pub fn beta_c(kind: MaterialKind) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wc_common::units::{kg_m3, mm};
 
     #[test]
     fn kh_solid() {
-        assert_eq!(k_h(MaterialKind::Solid, 200.0, 350.0), 1.0);
-        let k = k_h(MaterialKind::Solid, 100.0, 350.0);
+        assert_eq!(k_h(MaterialKind::Solid, mm(200.0), kg_m3(350.0)), 1.0);
+        let k = k_h(MaterialKind::Solid, mm(100.0), kg_m3(350.0));
         assert!((k - 1.5f64.powf(0.2)).abs() < 1e-12);
-        assert_eq!(k_h(MaterialKind::Solid, 40.0, 350.0), 1.3);
+        assert_eq!(k_h(MaterialKind::Solid, mm(40.0), kg_m3(350.0)), 1.3);
     }
 
     #[test]
     fn kh_glulam() {
-        assert!((k_h(MaterialKind::Glulam, 300.0, 385.0) - 2f64.powf(0.1)).abs() < 1e-12);
-        assert_eq!(k_h(MaterialKind::Glulam, 100.0, 385.0), 1.1);
+        assert!(
+            (k_h(MaterialKind::Glulam, mm(300.0), kg_m3(385.0)) - 2f64.powf(0.1)).abs() < 1e-12
+        );
+        assert_eq!(k_h(MaterialKind::Glulam, mm(100.0), kg_m3(385.0)), 1.1);
     }
 
     #[test]
