@@ -44,6 +44,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Șarpantă pe scaune: căpriori (cu streașină), pană intermediară și/sau de coamă, popi, contrafișe
 - [x] Transmiterea încărcărilor în lanț pe acțiuni: căprior → pană → pop / contrafișă, apoi combinații CR 0 pentru fiecare element
 - [x] Desen schematic al secțiunii transversale, cu utilizarea pe elemente
+- [x] Căpriori din bucăți: înnădire pe pană (articulație pe reazem), articulație Gerber în deschidere, petrecere peste pană (continuu; îmbinarea în etapa 5)
 - [ ] Clești și sprijinirea reciprocă a căpriorilor la coamă (acum: capăt liber, acoperitor)
 - [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
 - [ ] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape
@@ -58,6 +59,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 ## Etapa 5 – îmbinări (EC5 cap. 8) – amânate, de nu uitat
 
 - [ ] Cuie, șuruburi, buloane, tije: capacitatea pe tijă (Johansen), nef, distanțe minime
+- [ ] Înnădirile căpriorilor: petrecere/eclise peste pană (moment + forfecare), îmbinarea Gerber (forfecare)
 - [ ] Îmbinări lemn-lemn și lemn-oțel, plăci metalice
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
 - [ ] Cerințele NP 005-2022 pentru zone seismice

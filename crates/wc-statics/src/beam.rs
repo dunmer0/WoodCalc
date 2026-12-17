@@ -37,6 +37,10 @@ pub struct BeamModel {
     /// Panta [grade], 0 = orizontală
     #[serde(default)]
     pub slope_deg: f64,
+    /// Articulații (înnădiri): abscisele pe proiecție, de la capătul din stânga [m].
+    /// Pe un reazem = înnădire pe reazem; în câmp = articulație de tip Gerber.
+    #[serde(with = "lengths_m", default)]
+    pub hinges: Vec<Length>,
 }
 
 mod lengths_m {
@@ -111,6 +115,7 @@ pub enum BeamError {
     NoSpan,
     PointOutside,
     BadPart,
+    HingeOutside,
 }
 
 impl std::fmt::Display for BeamError {
@@ -122,6 +127,10 @@ impl std::fmt::Display for BeamError {
             BeamError::NoSpan => write!(f, "grinda trebuie să aibă cel puțin o deschidere"),
             BeamError::PointOutside => write!(f, "forța concentrată este în afara grinzii"),
             BeamError::BadPart => write!(f, "încărcarea se referă la o porțiune inexistentă"),
+            BeamError::HingeOutside => write!(
+                f,
+                "articulația trebuie să fie în interiorul grinzii, nu la capete"
+            ),
         }
     }
 }
@@ -145,6 +154,7 @@ impl BeamModel {
             cantilever_left: None,
             cantilever_right: None,
             slope_deg: 0.0,
+            hinges: vec![],
         }
     }
 
@@ -201,7 +211,8 @@ impl BeamModel {
             let x = p.x_start + p.projected;
             nodes.push(Node::new(x, x * tan));
         }
-        let members = parts
+        let c = self.cos();
+        let mut members: Vec<Member> = parts
             .iter()
             .map(|p| Member {
                 i: p.member,
@@ -213,8 +224,31 @@ impl BeamModel {
                 shear_factor: 5.0 / 6.0,
                 hinge_i: false,
                 hinge_j: false,
+                hinges: vec![],
             })
             .collect();
+        for &h in &self.hinges {
+            let x = h.value;
+            let pi = parts
+                .iter()
+                .position(|p| x <= (p.x_start + p.projected).value + 1e-9)
+                .ok_or(BeamError::HingeOutside)?;
+            let p = &parts[pi];
+            let (x0, x1) = (p.x_start.value, (p.x_start + p.projected).value);
+            if (x - x1).abs() < 1e-6 {
+                if pi + 1 == parts.len() {
+                    return Err(BeamError::HingeOutside);
+                }
+                members[pi].hinge_j = true;
+            } else if (x - x0).abs() < 1e-6 {
+                if pi == 0 {
+                    return Err(BeamError::HingeOutside);
+                }
+                members[pi - 1].hinge_j = true;
+            } else {
+                members[pi].hinges.push((x - x0) / c);
+            }
+        }
         let first_support_node = usize::from(self.cantilever_left.is_some_and(|l| l.value > 0.0));
         let supports = self
             .supports
@@ -338,6 +372,7 @@ mod tests {
             cantilever_left: None,
             cantilever_right: None,
             slope_deg: 0.0,
+            hinges: vec![],
         };
         let lc = b
             .load_case(&[BeamLoad::Point {
@@ -363,6 +398,63 @@ mod tests {
             "{}",
             in_kn(r.reactions[1].fz)
         );
+    }
+
+    fn two_spans(hinges: Vec<f64>) -> BeamModel {
+        BeamModel {
+            spans: vec![m(4.0), m(4.0)],
+            supports: vec![
+                SupportKind::Pinned,
+                SupportKind::Roller,
+                SupportKind::Roller,
+            ],
+            cantilever_left: None,
+            cantilever_right: None,
+            slope_deg: 0.0,
+            hinges: hinges.into_iter().map(m).collect(),
+        }
+    }
+
+    fn solve_uniform(b: &BeamModel) -> crate::FrameResult {
+        let lc = b
+            .load_case(&[BeamLoad::Uniform {
+                q: kn_per_m(1.0),
+                direction: LoadDirection::GravityLength,
+            }])
+            .unwrap();
+        solve(&b.to_frame(stiff()).unwrap(), &lc).unwrap()
+    }
+
+    #[test]
+    fn hinge_over_support_gives_simple_spans() {
+        // Înnădire pe reazemul din mijloc: două grinzi simplu rezemate, R = 2 / 4 / 2, M reazem = 0
+        let r = solve_uniform(&two_spans(vec![4.0]));
+        let rz: Vec<f64> = r.reactions.iter().map(|x| in_kn(x.fz)).collect();
+        for (a, b) in rz.iter().zip([2.0, 4.0, 2.0]) {
+            assert!((a - b).abs() < 1e-9, "{rz:?}");
+        }
+        assert!(in_knm(r.members[1].stations[0].m).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gerber_hinge_in_span() {
+        // Articulație la 1 m în deschiderea 2: grinda suspendată de 3 m dă 1,5 kN în articulație,
+        // M reazem = −(1,5·1 + 1·1²/2) = −2,0 kNm, iar M în articulație = 0
+        let r = solve_uniform(&two_spans(vec![5.0]));
+        let st = &r.members[1].stations;
+        assert!((in_knm(st[0].m) + 2.0).abs() < 1e-9, "{}", in_knm(st[0].m));
+        let at_hinge = st.iter().find(|s| (s.x.value - 1.0).abs() < 1e-9).unwrap();
+        assert!(in_knm(at_hinge.m).abs() < 1e-9);
+        // capătul de la reazemul din dreapta primește R = 1,5
+        assert!((in_kn(r.reactions[2].fz) - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hinge_at_end_rejected() {
+        assert!(matches!(
+            two_spans(vec![8.0]).to_frame(stiff()),
+            Err(BeamError::HingeOutside)
+        ));
     }
 
     #[test]

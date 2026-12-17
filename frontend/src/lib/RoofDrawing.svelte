@@ -22,6 +22,14 @@
   const X = (x: number) => W / 2 + (x - half) * scale;
   const Y = (y: number) => H - PAD - (y - minY) * scale;
 
+  // articulațiile căpriorului (înnădire pe pană sau Gerber), pe ambele versante
+  const hinges = $derived.by<number[]>(() => {
+    const j = g.rafter_joint;
+    if (!j || g.purlin_x === null || !g.ridge_purlin) return [];
+    const x = j.kind === "over_purlin" ? g.purlin_x : j.kind === "gerber" ? g.purlin_x + j.offset : null;
+    return x === null ? [] : [x, g.span - x];
+  });
+
   const util = (key: string) => {
     if (!analysis) return null;
     if (key === "rafter") return analysis.rafter.max_utilization;
@@ -74,6 +82,10 @@
     {/if}
   {/each}
 
+  {#each hinges as hx}
+    <circle cx={X(hx)} cy={Y(yOf(hx)) - 6} r="4.5" class="hinge"><title>Înnădire articulată a căpriorului</title></circle>
+  {/each}
+
   <text x={X(half / 2) - 30} y={Y(yOf(half / 2)) - 14} class="lbl">căprior {label("rafter")}</text>
 
   <!-- cote -->
@@ -82,6 +94,7 @@
 </svg>
 
 <style>
+  .hinge { fill: #fff; stroke: #333; stroke-width: 1.5; }
   svg { width: 100%; height: auto; background: #fff; }
   .wall { fill: #eee6da; stroke: #b9a88f; }
   .plate { fill: #c9a36b; stroke: #8a5a2b; }
