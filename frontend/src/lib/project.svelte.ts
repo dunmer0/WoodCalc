@@ -353,6 +353,34 @@ export const defaultSeismic = (): SeismicSettings => ({
   site: { a_g: 0.2, importance: "III", q: 1.5, ductility: "dcl", beta0: 2.5, lambda: 1, coefficient: null },
 });
 /** Datele seismice trimise la calcul (null dacă seismul nu e activ) */
+/**
+ * Intrarea `source` pentru calculul unui perete: șarpanta / ferma de pe el sau peretele de la etaj
+ * care reazemă pe el (cu sursa lui, recursiv; cel mult 3 niveluri, fără bucle).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0): any {
+  if (!src || depth > 2) return null;
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+  if (src.kind === "roof") {
+    const r = p.roofs.find((x) => x.id === src.id);
+    return r ? { kind: "roof", roof: { ...$state.snapshot(r.roof), ...site }, side: src.side } : null;
+  }
+  if (src.kind === "wall") {
+    const up = p.walls.find((x) => x.id === src.id);
+    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), ...site } } : null;
+  }
+  const t = p.trusses.find((x) => x.id === src.id);
+  return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
+}
+
+/** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
+export function upperWallOptions(p: Project, id: string): WallState[] {
+  const restsOn = (w: WallState, target: string, depth = 0): boolean =>
+    depth < 4 && w.source?.kind === "wall" && (w.source.id === target || restsOn(p.walls.find((x) => x.id === w.source!.id) ?? w, target, depth + 1));
+  return p.walls.filter((w) => w.id !== id && !restsOn(w, id));
+}
+
 export const seismicSite = (p: Project): SeismicSite | null => (p.seismic?.enabled ? $state.snapshot(p.seismic.site) : null);
 
 export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });

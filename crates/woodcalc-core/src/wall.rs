@@ -135,6 +135,9 @@ pub enum WallSource {
         #[serde(default)]
         side: WallSide,
     },
+    /// Peretele de la etaj care reazemă pe acest perete (prin planșeu): reacțiunea de la baza
+    /// lui (încărcările de pe el + greutatea proprie) și forța orizontală din planul lui
+    Wall { wall: Box<WallInput> },
 }
 
 /// Placarea colaborantă.
@@ -355,6 +358,10 @@ pub struct WallActionLoad {
     pub w: f64,
     /// Forța orizontală în planul peretelui [kN]
     pub h: f64,
+    /// Forță orizontală suplimentară, doar pentru răsturnare: forța din peretele de sus are
+    /// brațul mai mare (h_sus / h din ea) [kN]
+    #[serde(default)]
+    pub h_ot: f64,
 }
 
 /// Rezumatul încărcărilor venite din șarpantă / fermă.
@@ -371,6 +378,9 @@ pub struct WallSourceSummary {
     /// Împingerea maximă caracteristică pe perete (căpriori articulați la coamă) [kN/m];
     /// se preia de planșeu / centură, nu de montanți
     pub thrust: f64,
+    /// Forța maximă din vânt în planul peretelui de sus, adăugată la „W ∥ perete” [kN]
+    #[serde(default)]
+    pub wind_h: f64,
 }
 
 /// Vântul pe o zonă și acțiunea creată pentru ea.
@@ -528,6 +538,19 @@ struct SourceLoads {
     q: Vec<f64>,
     h: Vec<f64>,
     spacing: f64,
+    /// Forța orizontală în planul peretelui de sus, pe acțiuni [kN] (doar la `WallSource::Wall`)
+    racking: Vec<f64>,
+    /// Înălțimea peretelui de sus [m]: brațul suplimentar al forței `racking`
+    lever: f64,
+}
+
+/// Greutatea proprie a unei bare [kN/m].
+fn weight_per_m(m: &MemberDesign) -> f64 {
+    in_m(m.section.b)
+        * in_m(m.section.h)
+        * wc_common::units::in_kg_m3(m.material.props().rho_mean)
+        * GRAVITY
+        / 1000.0
 }
 
 fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
@@ -554,6 +577,8 @@ fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
                 q: plate.v_per_action.iter().map(|v| v / s).collect(),
                 h: plate.h_per_action.iter().map(|h| h / s).collect(),
                 spacing: s,
+                racking: Vec::new(),
+                lever: 0.0,
             })
         }
         WallSource::Truss { truss, side } => {
@@ -578,6 +603,41 @@ fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
                     .map(|x| x[k][0].abs() / s)
                     .collect(),
                 spacing: s,
+                racking: Vec::new(),
+                lever: 0.0,
+            })
+        }
+        WallSource::Wall { wall } => {
+            let r = analyze_wall(wall).map_err(|e| WallError::Source(e.to_string()))?;
+            // greutatea proprie a peretelui de sus, uniformizată pe lungime: umplutura + montanții
+            // (toate fețele) + tălpile
+            let (per_pos, faces) = match wall.frame {
+                WallFrame::Single => (1.0, 1.0),
+                WallFrame::Double { studs_per_face, .. } => {
+                    (2.0 * studs_per_face.max(1) as f64, 2.0)
+                }
+            };
+            let layers = wall.top_plate_layers.clamp(1, 3) as f64;
+            let g_self = wall.dead_load * wall.height
+                + weight_per_m(&wall.members.stud) * wall.height * per_pos / wall.stud_spacing
+                + faces
+                    * (weight_per_m(&wall.members.top_plate) * layers
+                        + weight_per_m(&wall.members.bottom_plate));
+            let g = r.actions.iter().position(|a| a.kind.is_permanent());
+            Ok(SourceLoads {
+                label: format!("peretele de sus „{}”", wall.name),
+                actions: r.actions.clone(),
+                q: r.loads
+                    .iter()
+                    .enumerate()
+                    .map(|(k, l)| l.q_top + if Some(k) == g { g_self } else { 0.0 })
+                    .collect(),
+                h: Vec::new(),
+                // modulele etajului cad peste cele de jos: încărcare continuă pe talpă (distanța
+                // dintre încărcări se poate da manual dacă montanții nu se suprapun)
+                spacing: 0.0,
+                racking: r.loads.iter().map(|l| l.h).collect(),
+                lever: wall.height,
             })
         }
     }
@@ -981,19 +1041,24 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     let mut src_wind_down = 0.0_f64;
     let mut src_wind_up = 0.0_f64;
     let mut src_spacing = None;
+    let mut src_wind_h = 0.0_f64;
+    let mut src_lever = 0.0_f64;
     if let Some(src) = &inp.source {
         let sl = source_loads(src)?;
+        src_lever = sl.lever / h;
         let mut mapped = Vec::new();
         let mut thrust = 0.0_f64;
         for (k, a) in sl.actions.iter().enumerate() {
             let q = sl.q.get(k).copied().unwrap_or(0.0);
+            let hr = sl.racking.get(k).copied().unwrap_or(0.0);
             thrust = thrust.max(sl.h.get(k).copied().unwrap_or(0.0));
             if a.kind == ActionKind::Wind {
                 src_wind_down = src_wind_down.max(q);
                 src_wind_up = src_wind_up.min(q);
+                src_wind_h = src_wind_h.max(hr.abs());
                 continue;
             }
-            if q.abs() < 1e-12 {
+            if q.abs() < 1e-12 && hr.abs() < 1e-12 {
                 continue;
             }
             let idx = match actions
@@ -1009,9 +1074,13 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             };
             loads[idx].q_top += q;
             loads[idx].q_top_uplift += q;
+            if inp.racking.enabled {
+                loads[idx].h += hr;
+                loads[idx].h_ot += hr * sl.lever / h;
+            }
             mapped.push((idx, q));
         }
-        src_spacing = Some(sl.spacing);
+        src_spacing = (sl.spacing > 0.0).then_some(sl.spacing);
         source = Some(WallSourceSummary {
             label: sl.label,
             spacing: sl.spacing,
@@ -1019,7 +1088,26 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             wind_down: src_wind_down,
             wind_up: src_wind_up,
             thrust,
+            wind_h: if inp.racking.enabled { src_wind_h } else { 0.0 },
         });
+        if matches!(src, WallSource::Wall { .. }) {
+            notes.push(
+                "Peretele de sus se descarcă uniform pe lungime (încărcările lui + greutatea \
+                 proprie), ca încărcare continuă pe talpa superioară (montanții etajului cad \
+                 peste cei de jos); altfel dați distanța dintre încărcări. Forța orizontală din planul lui se adaugă \
+                 la partea superioară a acestui perete; la răsturnare ea lucrează cu brațul \
+                 h_jos + h_sus (ancorajul peretelui de sus se verifică la peretele de sus). \
+                 Planșeul intermediar se introduce ca încărcare pe talpa superioară."
+                    .into(),
+            );
+            if !inp.racking.enabled && src_wind_h > 0.0 {
+                notes.push(
+                    "Peretele de sus are forță orizontală în plan, dar acest perete nu e marcat \
+                     ca preluând forțe orizontale."
+                        .into(),
+                );
+            }
+        }
         if thrust > 1e-6 {
             notes.push(format!(
                 "Împingerea acoperișului ({thrust:.2} kN/m caracteristic, pe acțiunea maximă) se \
@@ -1055,6 +1143,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     q_top_uplift: src_wind_up,
                     w: w.w,
                     h: 0.0,
+                    h_ot: 0.0,
                 });
                 wind_cases.push(WallWindCase {
                     wind: w,
@@ -1076,19 +1165,19 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                 x.h += f.value;
             }
         }
-        if inp.racking.facade_area > 0.0 {
-            if let Some(site) = &inp.wind {
-                let p = facade_pressure(site);
-                let force = p * inp.racking.facade_area;
-                actions.push(Action::new("W ∥ perete", ActionKind::Wind).in_group(&wind_group));
-                loads.push(WallActionLoad {
-                    q_top: src_wind_down,
-                    q_top_uplift: src_wind_up,
-                    w: 0.0,
-                    h: force,
-                });
-                facade = (p, force, Some(actions.len() - 1));
-            }
+        let p = inp.wind.as_ref().map(facade_pressure).unwrap_or(0.0);
+        // vântul pe fațada acestui nivel + forța din planul peretelui de sus
+        let force = p * inp.racking.facade_area + src_wind_h;
+        if force > 0.0 {
+            actions.push(Action::new("W ∥ perete", ActionKind::Wind).in_group(&wind_group));
+            loads.push(WallActionLoad {
+                q_top: src_wind_down,
+                q_top_uplift: src_wind_up,
+                w: 0.0,
+                h: force,
+                h_ot: src_wind_h * src_lever,
+            });
+            facade = (p, force, Some(actions.len() - 1));
         }
     }
 
@@ -1670,11 +1759,13 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let relief = if double { (1.0 - share).max(0.0) } else { 1.0 };
         let end_trib = s / 2.0;
         let n_end: Vec<f64> = (0..na)
-            .map(|a| k_t * loads[a].h.abs() + loads[a].q_top * end_trib * share)
+            .map(|a| {
+                k_t * (loads[a].h.abs() + loads[a].h_ot.abs()) + loads[a].q_top * end_trib * share
+            })
             .collect();
         let t_end: Vec<f64> = (0..na)
             .map(|a| {
-                k_t * loads[a].h.abs()
+                k_t * (loads[a].h.abs() + loads[a].h_ot.abs())
                     - loads[a].q_top_uplift * end_trib * relief
                     - if a == g_idx { wall_g / 2.0 * h } else { 0.0 }
             })
@@ -1933,11 +2024,11 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let kt = k_t(&segments[worst]);
         let end_trib = s / 2.0;
         let n_end: Vec<f64> = (0..na)
-            .map(|a| kt * loads[a].h.abs() + loads[a].q_top * end_trib)
+            .map(|a| kt * (loads[a].h.abs() + loads[a].h_ot.abs()) + loads[a].q_top * end_trib)
             .collect();
         let t_end: Vec<f64> = (0..na)
             .map(|a| {
-                kt * loads[a].h.abs()
+                kt * (loads[a].h.abs() + loads[a].h_ot.abs())
                     - loads[a].q_top_uplift * end_trib
                     - if a == g_idx { wall_g / 2.0 * h } else { 0.0 }
             })
@@ -2678,6 +2769,55 @@ mod tests {
         assert!((b.f_d_ed - 9.0 / (2.0 * 0.4 / l)).abs() < 1e-9);
         // montanții: momentul de răsturnare pe toată înălțimea, Fh·h/b
         assert!((b.f_vert_ed - 9.0 * 2.5 / (0.4 * 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn upper_wall_loads_lower_wall() {
+        let mut up = braced(
+            BracingMember::Timber {
+                member: md(50.0, 100.0),
+            },
+            Fastener::new(FastenerKind::Screw, 6.0, 120.0, 800.0),
+            4,
+        );
+        up.name = "Etaj".into();
+        up.top_loads.push(WallActionValue {
+            action: 1,
+            value: 4.0,
+        });
+        let mut low = braced(
+            BracingMember::Timber {
+                member: md(50.0, 100.0),
+            },
+            Fastener::new(FastenerKind::Screw, 6.0, 120.0, 800.0),
+            4,
+        );
+        low.top_loads = vec![WallActionValue {
+            action: 0,
+            value: 5.0,
+        }];
+        low.racking.forces.clear();
+        low.source = Some(WallSource::Wall {
+            wall: Box::new(up.clone()),
+        });
+        let r = analyze_wall(&low).unwrap();
+        let g_self = weight_per_m(&up.members.stud) * 2.5 * 4.0 / 1.0
+            + 2.0 * (weight_per_m(&up.members.top_plate) + weight_per_m(&up.members.bottom_plate));
+        let gi = r.actions.iter().position(|a| a.name == "G").unwrap();
+        let si = r.actions.iter().position(|a| a.name == "S").unwrap();
+        assert!((r.loads[gi].q_top - (5.0 + 20.0 + g_self)).abs() < 1e-9);
+        assert!((r.loads[si].q_top - 4.0).abs() < 1e-9);
+        // forța din planul peretelui de sus ajunge la partea superioară, cu brațul h_jos + h_sus
+        let wi = r
+            .actions
+            .iter()
+            .position(|a| a.name == "W ∥ perete")
+            .unwrap();
+        assert!((r.loads[wi].h - 6.0).abs() < 1e-9);
+        assert!((r.loads[wi].h_ot - 6.0).abs() < 1e-9);
+        assert!((r.source.as_ref().unwrap().wind_h - 6.0).abs() < 1e-9);
+        let b = r.bracing.unwrap();
+        assert!((b.f_h_ed - 1.5 * 6.0).abs() < 1e-9);
     }
 
     #[test]

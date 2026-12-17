@@ -511,7 +511,7 @@ export interface BracingResult {
 }
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
-export interface WallSourceRef { kind: "roof" | "truss"; id: string; side: "left" | "right" }
+export interface WallSourceRef { kind: "roof" | "truss" | "wall"; id: string; side: "left" | "right" }
 export interface WallSpec {
   name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;
   sheathing: WallSheathing; nogging_spacing: number | null; dead_load: number; top_loads: WallActionValue[];
@@ -520,8 +520,8 @@ export interface WallSpec {
   top_plate_layers?: number; loads_over_studs?: boolean;
   frame?: WallFrame;
 }
-export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number }
-export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number }
+export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number }
+export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number; wind_h?: number }
 export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
 export interface WallMemberResult { name: string; description: string; combination: string; x: number; forces: DesignForces; report: MemberReport; max_utilization: number }
 export interface LintelResult { name: string; span: number; q_per_action: number[]; uls: WallMemberResult; bearing: WallMemberResult; sls: CheckResult[]; max_utilization: number }

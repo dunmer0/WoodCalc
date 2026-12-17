@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultVierendeel, store } from "./project.svelte";
+  import { defaultVierendeel, store, upperWallOptions, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -42,18 +42,7 @@
   let sel = $state<string | null>(null);
 
   const p = $derived(store.project);
-  function sourceInput() {
-    const src = ws.source;
-    if (!src) return null;
-    const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-    const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
-    if (src.kind === "roof") {
-      const r = p.roofs.find((x) => x.id === src.id);
-      return r ? { kind: "roof", roof: { ...$state.snapshot(r.roof), ...site }, side: src.side } : null;
-    }
-    const t = p.trusses.find((x) => x.id === src.id);
-    return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
-  }
+  const sourceInput = () => wallSourceInput(p, ws.source);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
@@ -136,13 +125,14 @@
   const roofOptions = $derived([
     ...p.roofs.map((r) => ({ kind: "roof" as const, id: r.id, label: `Șarpantă: ${r.roof.name}` })),
     ...p.trusses.map((t) => ({ kind: "truss" as const, id: t.id, label: `Fermă: ${t.truss.name}` })),
+    ...upperWallOptions(p, ws.id).map((x) => ({ kind: "wall" as const, id: x.id, label: `Perete de la etaj: ${x.wall.name}` })),
   ]);
   function setSource(v: string) {
     if (!v) {
       ws.source = null;
       return;
     }
-    const [kind, id] = v.split("|") as ["roof" | "truss", string];
+    const [kind, id] = v.split("|") as ["roof" | "truss" | "wall", string];
     ws.source = { kind, id, side: ws.source?.side ?? "left" };
   }
   const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
@@ -234,7 +224,7 @@
           </tbody>
         </table>
         {#if analysis.source}
-          <p class="hint">Din {analysis.source.label}: {#each analysis.source.loads as [a, q], k}{k ? " · " : ""}{analysis.actions[a]?.name} {fmtNum(q)} kN/m{/each}{analysis.source.wind_down > 0 ? ` · vânt pe acoperiș: apăsare max ${fmtNum(analysis.source.wind_down)} kN/m (adăugată la fiecare ipoteză de vânt pe perete)` : ""}{analysis.source.wind_up < 0 ? `, ridicare max ${fmtNum(-analysis.source.wind_up)} kN/m (pentru ancorarea la răsturnare)` : ""}; căpriori / ferme la {fmtNum(analysis.source.spacing)} m.</p>
+          <p class="hint">Din {analysis.source.label}: {#each analysis.source.loads as [a, q], k}{k ? " · " : ""}{analysis.actions[a]?.name} {fmtNum(q)} kN/m{/each}{analysis.source.wind_down > 0 ? ` · vânt pe acoperiș: apăsare max ${fmtNum(analysis.source.wind_down)} kN/m (adăugată la fiecare ipoteză de vânt pe perete)` : ""}{analysis.source.wind_up < 0 ? `, ridicare max ${fmtNum(-analysis.source.wind_up)} kN/m (pentru ancorarea la răsturnare)` : ""}{analysis.source.wind_h ? ` · forța în plan din peretele de sus ${fmtNum(analysis.source.wind_h)} kN (adăugată la W ∥ perete)` : ""}{analysis.source.spacing > 0 ? `; căpriori / ferme la ${fmtNum(analysis.source.spacing)} m` : ""}.</p>
         {/if}
         {#if analysis.wind.length}
           <p class="hint">Vânt pe perete (CR 1-1-4 Tabel 4.1, aria {fmtNum(w.height * w.stud_spacing)} m², q<sub>p</sub> = {fmtNum(analysis.wind[0].wind.profile.qp, 3)} kN/m²):
@@ -319,13 +309,13 @@
         <fieldset>
           <legend>Încărcări pe talpa superioară</legend>
           <div class="grid">
-            <label><span>Din acoperiș</span>
+            <label><span>Ce reazemă pe perete</span>
               <select value={ws.source ? `${ws.source.kind}|${ws.source.id}` : ""} onchange={(e) => setSource(e.currentTarget.value)}>
                 <option value="">— nimic (doar ce introduc mai jos) —</option>
                 {#each roofOptions as o}<option value="{o.kind}|{o.id}">{o.label}</option>{/each}
               </select>
             </label>
-            {#if ws.source}
+            {#if ws.source && ws.source.kind !== "wall"}
               <label><span>Reazemul</span>
                 <select bind:value={ws.source.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
               </label>

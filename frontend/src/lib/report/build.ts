@@ -1,7 +1,7 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
-import type { ElementState, JointState, Project, RoofState, TrussState, WallState } from "../project.svelte";
+import { wallSourceInput, type ElementState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
@@ -309,12 +309,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const s = empty(ws.id, "wall", "Perete", w.name);
   const actions = actionsOf(p);
   const site = { actions, snow: snap(p.snow), wind: snap(p.wind) };
-  let source = null;
-  if (ws.source) {
-    const src = ws.source;
-    if (src.kind === "roof") { const r = p.roofs.find((x) => x.id === src.id); source = r ? { kind: "roof", roof: { ...snap(r.roof), ...site }, side: src.side } : null; }
-    else { const t = p.trusses.find((x) => x.id === src.id); source = t ? { kind: "truss", truss: { ...snap(t.truss), ...site }, side: src.side } : null; }
-  }
+  const source = wallSourceInput(p, ws.source);
   const a = await analyzeWall({ ...w, source, ...site });
   const dbl = w.frame?.kind === "double";
   s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
@@ -326,7 +321,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
     ["Rigidizări", w.nogging_spacing ? `la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
     ["Încărcări", `greutate proprie ${f2(w.dead_load)} kN/m² · excentricitate ${w.eccentricity} mm · ${w.auto_wind ? "vânt din proiect" : "fără vânt"}`],
   );
-  if (a.source) s.data.push(["Reazemă", `${a.source.label} (interax ${f2(a.source.spacing)} m)`]);
+  if (a.source) s.data.push(["Reazemă", `${a.source.label}${a.source.spacing > 0 ? ` (interax ${f2(a.source.spacing)} m)` : ""}`]);
   if (w.openings.length) s.data.push(["Goluri", w.openings.map((o) => `${f2(o.width)} × ${f2(o.height)} m la x = ${f2(o.x)} m`).join(" · ")]);
   const mem = w.members;
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu"], rows: ([["Montant", mem.stud], ["Talpă superioară", mem.top_plate], ["Talpă inferioară", mem.bottom_plate], ["Buiandrug", mem.lintel]] as const).map(([n, m]) => [n, m.material, `${m.section.b} × ${m.section.h}`, m.service_class.slice(2)]) });
