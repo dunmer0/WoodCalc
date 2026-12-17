@@ -88,6 +88,7 @@ export interface BeamModel {
   cantilever_left: number | null;
   cantilever_right: number | null;
   slope_deg: number;
+  hinges?: number[];
 }
 
 export type LoadSpec =
@@ -204,7 +205,13 @@ export interface RoofGeometry {
   purlin_x: number | null; ridge_purlin: boolean; frame_spacing: number; frame_bays: number;
   brace_offset: number | null; brace_angle_deg: number;
   post_height_purlin: number | null; post_height_ridge: number | null;
+  rafter_joint?: RafterJoint;
 }
+export type RafterJoint =
+  | { kind: "continuous" }
+  | { kind: "over_purlin" }
+  | { kind: "gerber"; offset: number }
+  | { kind: "overlap" };
 export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post: MemberDesign; brace: MemberDesign }
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;

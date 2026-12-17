@@ -64,7 +64,7 @@ impl Support {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Member {
     pub i: usize,
     pub j: usize,
@@ -83,6 +83,9 @@ pub struct Member {
     pub hinge_i: bool,
     #[serde(default)]
     pub hinge_j: bool,
+    /// Articulații interioare (de tip Gerber): distanțele de la nodul i, în lungul barei [m]
+    #[serde(default)]
+    pub hinges: Vec<f64>,
 }
 
 fn kappa_rect() -> f64 {
@@ -231,6 +234,7 @@ pub enum StaticsError {
     ZeroLength { member: usize },
     BadMember { load: usize },
     LoadOutsideMember { member: usize },
+    HingeOutsideMember { member: usize },
     Unstable,
 }
 
@@ -243,6 +247,12 @@ impl std::fmt::Display for StaticsError {
             StaticsError::ZeroLength { member } => write!(f, "bara {member} are lungime nulă"),
             StaticsError::BadMember { load } => {
                 write!(f, "încărcarea {load} se referă la o bară inexistentă")
+            }
+            StaticsError::HingeOutsideMember { member } => {
+                write!(
+                    f,
+                    "articulația de pe bara {member} trebuie să fie în interiorul barei"
+                )
             }
             StaticsError::LoadOutsideMember { member } => {
                 write!(f, "o încărcare de pe bara {member} iese în afara barei")
@@ -445,6 +455,14 @@ pub fn solve(frame: &Frame, lc: &LoadCase) -> Result<FrameResult, StaticsError> 
         .iter()
         .map(|g| (0..=nseg).map(|k| g.len * k as f64 / nseg as f64).collect())
         .collect();
+    for (mi, mb) in frame.members.iter().enumerate() {
+        for &h in &mb.hinges {
+            if h <= 1e-9 || h >= geo[mi].len - 1e-9 {
+                return Err(StaticsError::HingeOutsideMember { member: mi });
+            }
+            cuts[mi].push(h);
+        }
+    }
     for (li, (mi, ld)) in lc.member_loads.iter().enumerate() {
         let g = geo.get(*mi).ok_or(StaticsError::BadMember { load: li })?;
         let mut add = |x: f64| -> Result<(), StaticsError> {
@@ -487,7 +505,8 @@ pub fn solve(frame: &Frame, lc: &LoadCase) -> Result<FrameResult, StaticsError> 
                 n0: prev,
                 n1: next,
                 hinge0: k == 1 && mb.hinge_i,
-                hinge1: k == c.len() - 1 && mb.hinge_j,
+                hinge1: (k == c.len() - 1 && mb.hinge_j)
+                    || mb.hinges.iter().any(|&h| (h - c[k]).abs() < 1e-9),
                 load: [0.0; 4],
             });
             prev = next;
@@ -703,6 +722,7 @@ mod tests {
             shear_factor: if shear { 5.0 / 6.0 } else { 0.0 },
             hinge_i: false,
             hinge_j: false,
+            hinges: vec![],
         }
     }
 
