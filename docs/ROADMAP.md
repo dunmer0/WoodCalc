@@ -22,14 +22,19 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Mod „eforturi directe” și mod „eforturi caracteristice pe acțiuni” cu combinații automate
 - [x] Aplicația Tauri + frontend Svelte separat
 
-## Etapa 2 – încărcări și calcul static
+## Etapa 2 – încărcări și calcul static ✅
 
-- [ ] Încărcări pe bară: uniform distribuite, concentrate, trapezoidale; pe proiecție sau pe lungimea înclinată
-- [ ] Solver 2D (metoda deplasărilor): grinzi simple, continue, console, cadre simple
-- [ ] Diagrame N, V, M și săgeți din solver (inclusiv deformația din forfecare)
-- [ ] Coeficienți de formă zăpadă (acoperiș cu una/două pante) și coeficienți de presiune vânt pentru cazurile uzuale
-- [ ] Interfață SLS (săgeți) și combinații în aplicație
-- [ ] Salvare / deschidere proiect (JSON)
+- [x] Crate `wc-statics`: metoda deplasărilor pe bare 2D, bare Timoshenko (cu deformația din forfecare), articulații
+- [x] Grinzi simple, continue, cu console, înclinate (căpriori); lungimi pe proiecție
+- [x] Încărcări pe suprafață (× interax), liniare și concentrate; pe proiecție, pe lungime sau perpendiculare
+- [x] Greutate proprie automată (ρmean)
+- [x] Combinații CR 0 pe acțiunile care încarcă elementul; verificări EC5 în fiecare stație
+- [x] Săgeți din solver (instantanee și finală netă, kdef, ψ2), reacțiuni și verificarea reazemului
+- [x] Interfață după macheta A: arbore de elemente, schemă, diagrame M/V/N/săgeată, verificări colorate
+- [x] Salvare automată și export / import proiect (JSON)
+- [ ] Coeficienți de formă zăpadă (μ1 pentru acoperiș cu una/două pante) și presiuni de vânt pentru cazurile uzuale
+- [ ] Încărcări trapezoidale și pe porțiuni din interfață (solverul le suportă deja)
+- [ ] Salvare prin dialogul nativ Tauri
 
 ## Etapa 3 – șarpantă parametrică
 

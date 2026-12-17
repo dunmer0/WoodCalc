@@ -1,0 +1,52 @@
+//! Execută o comandă ca stratul Tauri, din JSON pe stdin: `{"cmd": "...", "args": {...}}`.
+//! Folosit pentru testarea interfeței în browser, fără fereastra Tauri.
+use std::io::Read;
+
+use serde_json::{json, Value};
+use woodcalc_core::beam_analysis::{analyze_beam, BeamAnalysisInput};
+use woodcalc_core::catalog;
+use woodcalc_core::common::LoadDuration;
+use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign};
+use woodcalc_core::workflows::{check_element_with_actions, ElementWithActions};
+
+fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args[name].clone()).map_err(|e| format!("{name}: {e}"))
+}
+
+fn run(cmd: &str, args: &Value) -> Result<Value, String> {
+    let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    match cmd {
+        "list_materials" => to(serde_json::to_value(catalog::materials())),
+        "list_deflection_categories" => to(serde_json::to_value(catalog::deflection_categories())),
+        "check_member_forces" => {
+            let m: MemberDesign = arg(args, "member")?;
+            let f: DesignForces = arg(args, "forces")?;
+            let d: LoadDuration = arg(args, "duration")?;
+            to(serde_json::to_value(check_member(&m, &f, d)))
+        }
+        "check_element_with_actions" => {
+            let i: ElementWithActions = arg(args, "input")?;
+            to(serde_json::to_value(
+                check_element_with_actions(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_beam" => {
+            let i: BeamAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                analyze_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        _ => Err(format!("comandă necunoscută: {cmd}")),
+    }
+}
+
+fn main() {
+    let mut s = String::new();
+    std::io::stdin().read_to_string(&mut s).expect("stdin");
+    let v: Value = serde_json::from_str(&s).unwrap_or(Value::Null);
+    let out = match run(v["cmd"].as_str().unwrap_or(""), &v["args"]) {
+        Ok(r) => r,
+        Err(e) => json!({ "error": e }),
+    };
+    println!("{out}");
+}

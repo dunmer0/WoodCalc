@@ -1,0 +1,734 @@
+//! Analiza completă a unui element de tip grindă (grindă simplă, continuă, consolă, căprior):
+//! încărcări pe acțiuni → calcul static → combinații CR 0 → verificări EC5 în fiecare
+//! stație, săgeți SLS și verificarea reazemelor.
+
+use serde::{Deserialize, Serialize};
+use wc_actions::{combinations, Action, ActionKind, Combination};
+use wc_common::units::{
+    clean, in_m, in_mm, kn, kn_per_m, m, mm, serde_kn, serde_knm, serde_m, serde_mm, serde_opt_m,
+    Force, Length, LineLoad, Moment,
+};
+use wc_common::CheckResult;
+use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
+use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
+use wc_statics::{
+    solve, BeamError, BeamLoad, BeamModel, BeamPart, FrameResult, LoadDirection, PartKind,
+    StaticsError, Stiffness,
+};
+
+/// Accelerația gravitațională folosită pentru greutatea proprie.
+const GRAVITY: f64 = 9.81;
+
+/// Valoarea unei încărcări, așa cum o introduce utilizatorul.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LoadSpec {
+    /// Încărcare pe suprafață [kN/m²] × lățimea aferentă a elementului
+    Area {
+        value: f64,
+        direction: LoadDirection,
+    },
+    /// Încărcare liniară [kN/m]
+    Line {
+        value: f64,
+        direction: LoadDirection,
+    },
+    /// Forță concentrată [kN] la abscisa x [m, pe proiecție, de la capătul din stânga]
+    Point {
+        value: f64,
+        x: f64,
+        direction: LoadDirection,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ElementLoad {
+    /// Indexul acțiunii (caz de încărcare) în lista de acțiuni
+    pub action: usize,
+    pub load: LoadSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlsOptions {
+    pub category: DeflectionCategory,
+    #[serde(default)]
+    pub provisional: bool,
+    #[serde(with = "serde_mm", default = "zero_mm")]
+    pub precamber: Length,
+}
+
+fn zero_mm() -> Length {
+    mm(0.0)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamElement {
+    pub name: String,
+    pub member: MemberDesign,
+    pub beam: BeamModel,
+    /// Lățimea aferentă (interax) pentru încărcările pe suprafață [m]
+    #[serde(with = "serde_opt_m", default)]
+    pub tributary_width: Option<Length>,
+    /// Adaugă greutatea proprie a barei la prima acțiune permanentă
+    #[serde(default)]
+    pub self_weight: bool,
+    #[serde(default)]
+    pub loads: Vec<ElementLoad>,
+    pub sls: SlsOptions,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamAnalysisInput {
+    pub element: BeamElement,
+    pub actions: Vec<Action>,
+}
+
+/// O stație de pe diagramă, cu abscisa pe proiecție orizontală de la capătul din stânga.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DiagramPoint {
+    #[serde(with = "serde_m")]
+    pub x: Length,
+    #[serde(with = "serde_kn")]
+    pub n: Force,
+    #[serde(with = "serde_kn")]
+    pub v: Force,
+    #[serde(with = "serde_knm")]
+    pub m: Moment,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SupportReaction {
+    #[serde(with = "serde_m")]
+    pub x: Length,
+    /// Reacțiunea verticală (pozitiv în sus)
+    #[serde(with = "serde_kn")]
+    pub fz: Force,
+    #[serde(with = "serde_kn")]
+    pub fx: Force,
+    #[serde(with = "serde_knm")]
+    pub my: Moment,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComboAnalysis {
+    pub combination: Combination,
+    /// Diagramele, pe porțiuni (în ordinea `parts`)
+    pub diagrams: Vec<Vec<DiagramPoint>>,
+    pub reactions: Vec<SupportReaction>,
+    /// Verificările în stația cea mai solicitată
+    pub report: MemberReport,
+    /// Abscisa stației cea mai solicitate [m, proiecție]
+    #[serde(with = "serde_m")]
+    pub governing_x: Length,
+    #[serde(with = "serde_kn")]
+    pub governing_n: Force,
+    #[serde(with = "serde_knm")]
+    pub governing_m: Moment,
+    #[serde(with = "serde_kn")]
+    pub governing_v: Force,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeflectionPoint {
+    #[serde(with = "serde_m")]
+    pub x: Length,
+    /// Săgeata finală netă (pozitiv în jos), pentru acțiunea predominantă cea mai defavorabilă
+    #[serde(with = "serde_mm")]
+    pub w_fin: Length,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartSls {
+    pub part: usize,
+    pub checks: Vec<CheckResult>,
+    #[serde(with = "serde_m")]
+    pub governing_x: Length,
+    pub curve: Vec<DeflectionPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamAnalysis {
+    pub parts: Vec<BeamPart>,
+    /// Abscisele reazemelor [m, proiecție]
+    pub support_x: Vec<f64>,
+    /// Acțiunile care încarcă elementul (inclusiv greutatea proprie adăugată automat);
+    /// combinațiile se referă la această listă
+    pub actions: Vec<Action>,
+    /// Greutatea proprie a barei [kN/m pe lungime]
+    #[serde(with = "wc_common::units::serde_kn_per_m")]
+    pub self_weight: LineLoad,
+    pub combos: Vec<ComboAnalysis>,
+    pub governing: Option<usize>,
+    pub sls: Vec<PartSls>,
+    pub max_utilization: f64,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum AnalysisError {
+    Beam(BeamError),
+    Statics(StaticsError),
+    BadAction { load: usize },
+    MissingTributaryWidth,
+}
+
+impl std::fmt::Display for AnalysisError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnalysisError::Beam(e) => write!(f, "{e}"),
+            AnalysisError::Statics(e) => write!(f, "{e}"),
+            AnalysisError::BadAction { load } => {
+                write!(f, "încărcarea {} nu are o acțiune validă", load + 1)
+            }
+            AnalysisError::MissingTributaryWidth => {
+                write!(
+                    f,
+                    "pentru încărcări pe suprafață trebuie dată lățimea aferentă (interax)"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for AnalysisError {}
+
+impl From<BeamError> for AnalysisError {
+    fn from(e: BeamError) -> Self {
+        AnalysisError::Beam(e)
+    }
+}
+impl From<StaticsError> for AnalysisError {
+    fn from(e: StaticsError) -> Self {
+        AnalysisError::Statics(e)
+    }
+}
+
+/// Greutatea proprie a barei pe unitatea de lungime (din ρmean).
+pub fn self_weight_of(member: &MemberDesign) -> LineLoad {
+    let p = member.material.props();
+    // ρ [kg/m³] · g [m/s²] · A [m²] = N/m
+    let n_per_m = wc_common::units::in_kg_m3(p.rho_mean)
+        * GRAVITY
+        * (member.section.area() / (m(1.0) * m(1.0))).value;
+    kn_per_m(n_per_m / 1000.0)
+}
+
+pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisError> {
+    let el = &inp.element;
+    for (i, l) in el.loads.iter().enumerate() {
+        if l.action >= inp.actions.len() {
+            return Err(AnalysisError::BadAction { load: i });
+        }
+    }
+    // Doar acțiunile care încarcă efectiv elementul intră în combinații
+    let used: Vec<usize> = (0..inp.actions.len())
+        .filter(|&a| el.loads.iter().any(|l| l.action == a))
+        .collect();
+    let mut actions: Vec<Action> = used.iter().map(|&a| inp.actions[a].clone()).collect();
+    let mut loads: Vec<ElementLoad> = el
+        .loads
+        .iter()
+        .map(|l| ElementLoad {
+            action: used
+                .iter()
+                .position(|&a| a == l.action)
+                .expect("acțiune folosită"),
+            load: l.load,
+        })
+        .collect();
+
+    let sw = if el.self_weight {
+        self_weight_of(&el.member)
+    } else {
+        kn_per_m(0.0)
+    };
+    if el.self_weight {
+        let idx = match actions.iter().position(|a| a.kind == ActionKind::Permanent) {
+            Some(i) => i,
+            None => {
+                actions.push(Action::new("Greutate proprie", ActionKind::Permanent));
+                actions.len() - 1
+            }
+        };
+        loads.push(ElementLoad {
+            action: idx,
+            load: LoadSpec::Line {
+                value: wc_common::units::in_kn_per_m(sw),
+                direction: LoadDirection::GravityLength,
+            },
+        });
+    }
+
+    // Încărcările pe grindă, grupate pe acțiuni
+    let mut per_action: Vec<Vec<BeamLoad>> = vec![Vec::new(); actions.len()];
+    let point_xs: Vec<f64> = loads
+        .iter()
+        .filter_map(|l| {
+            if let LoadSpec::Point { x, .. } = l.load {
+                Some(x)
+            } else {
+                None
+            }
+        })
+        .collect();
+    for l in &loads {
+        let bl = match l.load {
+            LoadSpec::Area { value, direction } => {
+                let w = el
+                    .tributary_width
+                    .ok_or(AnalysisError::MissingTributaryWidth)?;
+                BeamLoad::Uniform {
+                    q: kn_per_m(value * in_m(w)),
+                    direction,
+                }
+            }
+            LoadSpec::Line { value, direction } => BeamLoad::Uniform {
+                q: kn_per_m(value),
+                direction,
+            },
+            LoadSpec::Point {
+                value,
+                x,
+                direction,
+            } => BeamLoad::Point {
+                p: kn(value),
+                x: m(x),
+                direction,
+            },
+        };
+        per_action[l.action].push(bl);
+    }
+    // Aceleași puncte de divizare pentru toate acțiunile (forțe nule la toate abscisele forțelor concentrate)
+    for list in per_action.iter_mut() {
+        for &x in &point_xs {
+            list.push(BeamLoad::Point {
+                p: kn(0.0),
+                x: m(x),
+                direction: LoadDirection::GravityLength,
+            });
+        }
+    }
+
+    let p = el.member.material.props();
+    let stiffness = Stiffness {
+        e: p.e0_mean,
+        g: p.g_mean,
+        area: el.member.section.area(),
+        inertia: el.member.section.i_y(),
+    };
+    let frame = el.beam.to_frame(stiffness)?;
+    let parts = el.beam.parts();
+    let cos = el.beam.slope_deg.to_radians().cos();
+    let support_nodes = el.beam.support_nodes();
+    let node_x: Vec<f64> = std::iter::once(0.0)
+        .chain(parts.iter().map(|p| in_m(p.x_start + p.projected)))
+        .collect();
+    let support_x: Vec<f64> = support_nodes.iter().map(|&n| clean(node_x[n])).collect();
+
+    let results: Vec<FrameResult> = per_action
+        .iter()
+        .map(|loads| {
+            el.beam
+                .load_case(loads)
+                .map_err(AnalysisError::from)
+                .and_then(|lc| Ok(solve(&frame, &lc)?))
+        })
+        .collect::<Result<_, _>>()?;
+
+    // ---------------- SLU ----------------
+    let combos = combinations::uls_fundamental(&actions);
+    let mut out = Vec::with_capacity(combos.len());
+    for c in combos {
+        let mut diagrams = Vec::with_capacity(parts.len());
+        for part in &parts {
+            let st0 = &results[0].members[part.member].stations;
+            let pts: Vec<DiagramPoint> = (0..st0.len())
+                .map(|k| {
+                    let mut n = kn(0.0);
+                    let mut v = kn(0.0);
+                    let mut mo = wc_common::units::knm(0.0);
+                    for (a, f) in c.factors.iter().enumerate() {
+                        if *f != 0.0 {
+                            let s = &results[a].members[part.member].stations[k];
+                            n += s.n * *f;
+                            v += s.v * *f;
+                            mo += s.m * *f;
+                        }
+                    }
+                    DiagramPoint {
+                        x: part.x_start + st0[k].x * cos,
+                        n,
+                        v,
+                        m: mo,
+                    }
+                })
+                .collect();
+            diagrams.push(pts);
+        }
+        let reactions: Vec<SupportReaction> = (0..support_nodes.len())
+            .map(|si| {
+                let mut r = SupportReaction {
+                    x: m(support_x[si]),
+                    fz: kn(0.0),
+                    fx: kn(0.0),
+                    my: wc_common::units::knm(0.0),
+                };
+                for (a, f) in c.factors.iter().enumerate() {
+                    let rr = &results[a].reactions[si];
+                    r.fz += rr.fz * *f;
+                    r.fx += rr.fx * *f;
+                    r.my += rr.my * *f;
+                }
+                r
+            })
+            .collect();
+
+        // Verificarea reazemului cu reacțiunea maximă din combinație
+        let mut member = el.member.clone();
+        if let Some(b) = member.bearing.as_mut() {
+            b.force = reactions
+                .iter()
+                .map(|r| r.fz.abs())
+                .fold(kn(0.0), |a, b| if b > a { b } else { a });
+        }
+
+        let mut best: Option<(MemberReport, DiagramPoint)> = None;
+        for pts in &diagrams {
+            for pt in pts {
+                let f = DesignForces {
+                    n: pt.n,
+                    m_y: pt.m,
+                    v_z: pt.v,
+                    ..Default::default()
+                };
+                let rep = check_member(&member, &f, c.duration);
+                if best
+                    .as_ref()
+                    .is_none_or(|(b, _)| rep.max_utilization > b.max_utilization)
+                {
+                    best = Some((rep, *pt));
+                }
+            }
+        }
+        let (report, gp) = best.expect("cel puțin o stație");
+        out.push(ComboAnalysis {
+            combination: c,
+            diagrams,
+            reactions,
+            report,
+            governing_x: gp.x,
+            governing_n: gp.n,
+            governing_m: gp.m,
+            governing_v: gp.v,
+        });
+    }
+    let governing = out
+        .iter()
+        .enumerate()
+        .max_by(|a, b| {
+            a.1.report
+                .max_utilization
+                .total_cmp(&b.1.report.max_utilization)
+        })
+        .map(|(i, _)| i);
+
+    // ---------------- SLS ----------------
+    let mut sls = Vec::new();
+    for part in &parts {
+        let st0 = &results[0].members[part.member].stations;
+        let n = st0.len();
+        // săgeata relativă (pozitiv în jos) pe fiecare acțiune, în fiecare stație
+        let rel = |a: usize, k: usize| -> f64 {
+            let s = &results[a].members[part.member].stations;
+            let w = in_mm(s[k].w);
+            let (w0, w1) = (in_mm(s[0].w), in_mm(s[n - 1].w));
+            let base = match part.kind {
+                PartKind::Span => {
+                    let t = (s[k].x / part.length).value;
+                    w0 + (w1 - w0) * t
+                }
+                PartKind::CantileverLeft => w1,
+                PartKind::CantileverRight => w0,
+            };
+            -(w - base)
+        };
+        let input = DeflectionInput {
+            material: el.member.material,
+            service_class: el.member.service_class,
+            section: el.member.section,
+            scheme: if part.kind == PartKind::Span {
+                BeamScheme::SimplySupported
+            } else {
+                BeamScheme::Cantilever
+            },
+            span: part.length,
+            category: el.sls.category,
+            provisional: el.sls.provisional,
+            precamber: if part.kind == PartKind::Span {
+                el.sls.precamber
+            } else {
+                mm(0.0)
+            },
+            inst_limit: None,
+        };
+        let mut worst: Option<(Vec<CheckResult>, f64, f64)> = None;
+        let mut curve = Vec::with_capacity(n);
+        for (k, stk) in st0.iter().enumerate() {
+            // acțiunile favorabile (săgeată în sus) nu se iau în calcul
+            let w_inst: Vec<Length> = (0..actions.len()).map(|a| mm(rel(a, k).max(0.0))).collect();
+            let checks = check_deflection(&input, &actions, &w_inst);
+            let util = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
+            let x = part.x_start + stk.x * cos;
+            let w_fin = checks[1]
+                .values
+                .iter()
+                .find(|v| v.symbol == "w_net,fin")
+                .map(|v| v.value)
+                .unwrap_or(0.0);
+            curve.push(DeflectionPoint {
+                x,
+                w_fin: mm(w_fin),
+            });
+            if worst.as_ref().is_none_or(|(_, u, _)| util > *u) {
+                worst = Some((checks, util, in_m(x)));
+            }
+        }
+        let (checks, _, gx) = worst.expect("stații");
+        sls.push(PartSls {
+            part: part.member,
+            checks,
+            governing_x: m(gx),
+            curve,
+        });
+    }
+
+    let uls_max = out
+        .iter()
+        .map(|c| c.report.max_utilization)
+        .fold(0.0, f64::max);
+    let sls_max = sls
+        .iter()
+        .flat_map(|s| s.checks.iter())
+        .map(|c| c.utilization)
+        .fold(0.0, f64::max);
+    let max_utilization = uls_max.max(sls_max);
+    Ok(BeamAnalysis {
+        parts,
+        support_x,
+        actions,
+        self_weight: sw,
+        combos: out,
+        governing,
+        sls,
+        max_utilization,
+        ok: max_utilization <= 1.0 + 1e-9,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wc_common::units::{in_kn, in_knm};
+    use wc_common::{LoadDuration, ServiceClass};
+    use wc_ec5::Stability;
+    use wc_materials::{RectSection, StrengthClass};
+    use wc_statics::SupportKind;
+
+    fn element(beam: BeamModel, loads: Vec<ElementLoad>) -> BeamElement {
+        BeamElement {
+            name: "G1".into(),
+            member: MemberDesign {
+                material: StrengthClass::C24,
+                section: RectSection::mm(100.0, 200.0),
+                service_class: ServiceClass::SC1,
+                k_sys: 1.0,
+                stability: Stability::default(),
+                bearing: None,
+            },
+            beam,
+            tributary_width: Some(m(0.9)),
+            self_weight: false,
+            loads,
+            sls: SlsOptions {
+                category: DeflectionCategory::RaftersAndPurlins,
+                provisional: false,
+                precamber: mm(0.0),
+            },
+        }
+    }
+
+    fn line(action: usize, value: f64) -> ElementLoad {
+        ElementLoad {
+            action,
+            load: LoadSpec::Line {
+                value,
+                direction: LoadDirection::GravityLength,
+            },
+        }
+    }
+
+    #[test]
+    fn simple_beam_matches_hand_calc() {
+        // G = 1 kN/m, S = 2 kN/m, L = 4 m. Combinația 1,35G + 1,5S: q = 4,35, M = 8,7 kNm, V = 8,7 kN
+        let inp = BeamAnalysisInput {
+            element: element(BeamModel::simple(m(4.0)), vec![line(0, 1.0), line(1, 2.0)]),
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+        };
+        let r = analyze_beam(&inp).unwrap();
+        let c = r
+            .combos
+            .iter()
+            .find(|c| c.combination.factors == vec![1.35, 1.5])
+            .unwrap();
+        let mmax = c.diagrams[0]
+            .iter()
+            .map(|p| in_knm(p.m))
+            .fold(f64::MIN, f64::max);
+        assert!((mmax - 8.7).abs() < 1e-9);
+        assert!((in_kn(c.reactions[0].fz) - 8.7).abs() < 1e-9);
+        assert_eq!(c.report.duration, LoadDuration::ShortTerm);
+        // Verificarea la încovoiere în stația de la mijloc: σ = 8,7e6/666667 = 13,05; fm,d = 0,9·24/1,3
+        let bend = c
+            .report
+            .checks
+            .iter()
+            .find(|x| x.reference.contains("6.1.6"))
+            .unwrap();
+        assert!((bend.utilization - 13.05 / (0.9 * 24.0 / 1.3)).abs() < 1e-6);
+        assert!((in_m(c.governing_x) - 2.0).abs() < 1e-9);
+        // SLS: w_inst,G = 5·1·4000⁴/(384·11000·I) + forfecare; verificăm doar că există două verificări
+        assert_eq!(r.sls[0].checks.len(), 2);
+    }
+
+    #[test]
+    fn area_load_uses_tributary_width() {
+        let inp = BeamAnalysisInput {
+            element: element(
+                BeamModel::simple(m(4.0)),
+                vec![ElementLoad {
+                    action: 0,
+                    load: LoadSpec::Area {
+                        value: 2.0,
+                        direction: LoadDirection::GravityLength,
+                    },
+                }],
+            ),
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+        };
+        let r = analyze_beam(&inp).unwrap();
+        // S nu încarcă elementul, deci rămâne doar 1,35·G
+        assert_eq!(r.combos.len(), 1);
+        // q = 2·0,9 = 1,8 kN/m; 1,35·1,8·4/2 = 4,86 kN
+        let c = &r.combos[0];
+        assert!((in_kn(c.reactions[0].fz) - 4.86).abs() < 1e-9);
+    }
+
+    #[test]
+    fn self_weight_added() {
+        let mut e = element(BeamModel::simple(m(4.0)), vec![]);
+        e.self_weight = true;
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![],
+        })
+        .unwrap();
+        // 420 kg/m³ · 9,81 · 0,02 m² = 82,4 N/m
+        assert!((wc_common::units::in_kn_per_m(r.self_weight) - 0.082404).abs() < 1e-6);
+        assert_eq!(r.actions.len(), 1);
+    }
+
+    #[test]
+    fn point_loads_from_different_actions_superpose() {
+        // G: forță de 5 kN la 1 m; S: forță de 3 kN la 3 m; L = 4 m
+        let inp = BeamAnalysisInput {
+            element: element(
+                BeamModel::simple(m(4.0)),
+                vec![
+                    ElementLoad {
+                        action: 0,
+                        load: LoadSpec::Point {
+                            value: 5.0,
+                            x: 1.0,
+                            direction: LoadDirection::GravityLength,
+                        },
+                    },
+                    ElementLoad {
+                        action: 1,
+                        load: LoadSpec::Point {
+                            value: 3.0,
+                            x: 3.0,
+                            direction: LoadDirection::GravityLength,
+                        },
+                    },
+                ],
+            ),
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+        };
+        let r = analyze_beam(&inp).unwrap();
+        let c = r
+            .combos
+            .iter()
+            .find(|c| c.combination.factors == vec![1.0, 1.5])
+            .unwrap();
+        // R_A = 5·3/4 + 4,5·1/4 = 3,75 + 1,125
+        assert!((in_kn(c.reactions[0].fz) - 4.875).abs() < 1e-9);
+        // M(1 m) = R_A · 1
+        let m1 = c.diagrams[0]
+            .iter()
+            .filter(|p| (in_m(p.x) - 1.0).abs() < 1e-9)
+            .map(|p| in_knm(p.m))
+            .next()
+            .unwrap();
+        assert!((m1 - 4.875).abs() < 1e-9);
+    }
+
+    #[test]
+    fn continuous_with_cantilever_and_bearing() {
+        let mut e = element(
+            BeamModel {
+                spans: vec![m(3.0), m(3.0)],
+                supports: vec![
+                    SupportKind::Pinned,
+                    SupportKind::Roller,
+                    SupportKind::Roller,
+                ],
+                cantilever_left: None,
+                cantilever_right: Some(m(0.8)),
+                slope_deg: 0.0,
+            },
+            vec![line(0, 1.5), line(1, 2.0)],
+        );
+        e.member.bearing = Some(wc_ec5::Bearing {
+            force: kn(0.0),
+            length: mm(100.0),
+            extension: mm(30.0),
+            k_c90: 1.0,
+        });
+        let r = analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+        })
+        .unwrap();
+        assert_eq!(r.parts.len(), 3);
+        assert_eq!(r.support_x, vec![0.0, 3.0, 6.0]);
+        let g = &r.combos[r.governing.unwrap()];
+        assert!(g
+            .report
+            .checks
+            .iter()
+            .any(|c| c.reference.contains("6.1.5")));
+        assert_eq!(r.sls.len(), 3);
+    }
+}

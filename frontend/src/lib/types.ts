@@ -71,3 +71,89 @@ export const ACTION_KINDS: { id: ActionKind; label: string }[] = [
 ];
 
 export const durationLabel = (d: LoadDuration) => DURATIONS.find((x) => x.id === d)?.label ?? d;
+
+// ---- Etapa 2: analiza grinzilor ----
+
+export type LoadDirection = "gravity_projected" | "gravity_length" | "perpendicular";
+export type SupportKind = "pinned" | "roller" | "fixed";
+export type PartKind = "span" | "cantilever_left" | "cantilever_right";
+export type DeflectionCategory =
+  | "floor_timber_finish" | "floor_plaster_finish" | "roof_battens" | "rafters_and_purlins"
+  | "valley_purlins" | "wall_rails_timber_finish" | "wall_rails_plaster_finish" | "window_mullions"
+  | "truss_dowel_joints" | "truss_other_joints" | "glued_beam";
+
+export interface BeamModel {
+  spans: number[];
+  supports: SupportKind[];
+  cantilever_left: number | null;
+  cantilever_right: number | null;
+  slope_deg: number;
+}
+
+export type LoadSpec =
+  | { type: "area"; value: number; direction: LoadDirection }
+  | { type: "line"; value: number; direction: LoadDirection }
+  | { type: "point"; value: number; x: number; direction: LoadDirection };
+
+export interface ElementLoad { action: number; load: LoadSpec }
+
+export interface BeamElement {
+  name: string;
+  member: MemberDesign;
+  beam: BeamModel;
+  tributary_width: number | null;
+  self_weight: boolean;
+  loads: ElementLoad[];
+  sls: { category: DeflectionCategory; provisional: boolean; precamber: number };
+}
+
+export interface BeamPart { member: number; kind: PartKind; x_start: number; projected: number; length: number }
+export interface DiagramPoint { x: number; n: number; v: number; m: number }
+export interface SupportReaction { x: number; fz: number; fx: number; my: number }
+export interface ComboAnalysis {
+  combination: Combination;
+  diagrams: DiagramPoint[][];
+  reactions: SupportReaction[];
+  report: MemberReport;
+  governing_x: number; governing_n: number; governing_m: number; governing_v: number;
+}
+export interface PartSls { part: number; checks: CheckResult[]; governing_x: number; curve: { x: number; w_fin: number }[] }
+export interface BeamAnalysis {
+  parts: BeamPart[];
+  support_x: number[];
+  actions: Action[];
+  self_weight: number;
+  combos: ComboAnalysis[];
+  governing: number | null;
+  sls: PartSls[];
+  max_utilization: number;
+  ok: boolean;
+}
+
+export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
+  { id: "gravity_projected", label: "Vertical, pe proiecție" },
+  { id: "gravity_length", label: "Vertical, pe lungime" },
+  { id: "perpendicular", label: "Perpendicular pe bară" },
+];
+
+export const DEFLECTION_CATEGORIES: { id: DeflectionCategory; label: string }[] = [
+  { id: "floor_timber_finish", label: "Planșeu, finisaj din lemn (l/250)" },
+  { id: "floor_plaster_finish", label: "Planșeu, finisaj din tencuială (l/300)" },
+  { id: "roof_battens", label: "Astereală și șipci (l/150)" },
+  { id: "rafters_and_purlins", label: "Pane și căpriori (l/200)" },
+  { id: "valley_purlins", label: "Pane la dolii (l/400)" },
+  { id: "wall_rails_timber_finish", label: "Rigle/stâlpi pereți, finisaj lemn (l/250)" },
+  { id: "wall_rails_plaster_finish", label: "Rigle/stâlpi pereți, tencuială (l/300)" },
+  { id: "window_mullions", label: "Șprosuri ferestre (l/200)" },
+  { id: "truss_dowel_joints", label: "Ferme, îmbinări cu tije (l/400)" },
+  { id: "truss_other_joints", label: "Ferme, alte îmbinări (l/500)" },
+  { id: "glued_beam", label: "Grinzi încleiate (l/500)" },
+];
+
+/** Verde sub 90%, galben 90–100%, roșu peste 100% */
+export function utilClass(u: number): "ok" | "warn" | "bad" {
+  return u > 1 + 1e-9 ? "bad" : u >= 0.9 ? "warn" : "ok";
+}
+
+export const fmtNum = (x: number, d = 2) => x.toLocaleString("ro-RO", { minimumFractionDigits: d, maximumFractionDigits: d });
+export const pct = (u: number) => `${Math.round(u * 100)}%`;

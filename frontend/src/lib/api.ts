@@ -11,3 +11,8 @@ export const checkMemberForces = (member: MemberDesign, forces: DesignForces, du
 
 export const checkElementWithActions = (member: MemberDesign, actions: Action[], forces: DesignForces[]) =>
   invoke<ElementReport>("check_element_with_actions", { input: { member, actions, forces } });
+
+import type { BeamAnalysis, BeamElement } from "./types";
+
+export const analyzeBeam = (element: BeamElement, actions: Action[]) =>
+  invoke<BeamAnalysis>("analyze_beam", { input: { element, actions } });

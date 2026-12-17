@@ -1,0 +1,132 @@
+// Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
+// și se poate exporta / importa ca fișier JSON.
+import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign } from "./types";
+
+export type ElementMode = "loads" | "direct";
+
+export interface ElementState {
+  id: string;
+  mode: ElementMode;
+  beam: BeamElement;
+  /** Pentru modul „eforturi directe” */
+  direct: { forces: DesignForces; duration: LoadDuration };
+  /** Ultima utilizare calculată, pentru arbore */
+  lastUtil: number | null;
+}
+
+export interface Project {
+  version: 1;
+  name: string;
+  actions: Action[];
+  elements: ElementState[];
+}
+
+const KEY = "woodcalc.project.v1";
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+export function defaultMember(): MemberDesign {
+  return {
+    material: "C24",
+    section: { b: 100, h: 200 },
+    service_class: "SC1",
+    k_sys: 1,
+    stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null },
+    bearing: null,
+  };
+}
+
+export function newRafter(name = "Căprior C1"): ElementState {
+  return {
+    id: uid(),
+    mode: "loads",
+    beam: {
+      name,
+      member: { ...defaultMember(), stability: { l_ef_y: 4.2, l_ef_z: 1.0, l_ef_ltb: 1.0 } },
+      beam: { spans: [4.2], supports: ["pinned", "roller"], cantilever_left: null, cantilever_right: 0.6, slope_deg: 35 },
+      tributary_width: 0.9,
+      self_weight: true,
+      loads: [
+        { action: 0, load: { type: "area", value: 0.65, direction: "gravity_length" } },
+        { action: 1, load: { type: "area", value: 1.6, direction: "gravity_projected" } },
+        { action: 2, load: { type: "area", value: 0.3, direction: "perpendicular" } },
+        { action: 3, load: { type: "area", value: -0.4, direction: "perpendicular" } },
+      ],
+      sls: { category: "rafters_and_purlins", provisional: false, precamber: 0 },
+    },
+    direct: { forces: { n: 0, m_y: 0, m_z: 0, v_z: 0, v_y: 0 }, duration: "short_term" },
+    lastUtil: null,
+  };
+}
+
+export function newBeam(name: string): ElementState {
+  const e = newRafter(name);
+  e.beam.member.stability = { l_ef_y: null, l_ef_z: null, l_ef_ltb: null };
+  e.beam.beam = { spans: [4.0], supports: ["pinned", "roller"], cantilever_left: null, cantilever_right: null, slope_deg: 0 };
+  e.beam.loads = [{ action: 0, load: { type: "area", value: 0.5, direction: "gravity_length" } }];
+  e.beam.sls.category = "floor_timber_finish";
+  return e;
+}
+
+export function defaultProject(): Project {
+  return {
+    version: 1,
+    name: "Proiect nou",
+    actions: [
+      { name: "G", kind: "permanent", duration: null, exclusive_group: null },
+      { name: "S", kind: "snow", duration: null, exclusive_group: null },
+      { name: "W+", kind: "wind", duration: null, exclusive_group: "vânt" },
+      { name: "W−", kind: "wind", duration: null, exclusive_group: "vânt" },
+    ],
+    elements: [newRafter()],
+  };
+}
+
+function load(): Project {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Project;
+      if (p.version === 1 && Array.isArray(p.elements) && p.elements.length) return p;
+    }
+  } catch {
+    /* proiect corupt: pornim de la zero */
+  }
+  return defaultProject();
+}
+
+export const store = $state({ project: load(), selected: 0 });
+
+export function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify($state.snapshot(store.project)));
+  } catch {
+    /* fără spațiu */
+  }
+}
+
+export function exportProject() {
+  const blob = new Blob([JSON.stringify($state.snapshot(store.project), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${store.project.name || "proiect"}.woodcalc.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export async function importProject(file: File) {
+  const p = JSON.parse(await file.text()) as Project;
+  if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
+  store.project = p;
+  store.selected = 0;
+  persist();
+}
+
+/** Șterge o acțiune și renumerotează încărcările care o foloseau. */
+export function removeAction(i: number) {
+  const p = store.project;
+  p.actions.splice(i, 1);
+  for (const el of p.elements) {
+    el.beam.loads = el.beam.loads.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
+  }
+}

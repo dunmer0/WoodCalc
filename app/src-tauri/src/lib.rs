@@ -1,5 +1,6 @@
 //! Stratul Tauri: doar comenzi subțiri peste `woodcalc-core`, fără logică de calcul.
 
+use woodcalc_core::beam_analysis::{self, BeamAnalysis, BeamAnalysisInput};
 use woodcalc_core::catalog::{self, DeflectionCategoryEntry, MaterialEntry};
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
@@ -29,6 +30,11 @@ fn check_element_with_actions(input: ElementWithActions) -> Result<ElementReport
     workflows::check_element_with_actions(&input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_beam(input: BeamAnalysisInput) -> Result<BeamAnalysis, String> {
+    beam_analysis::analyze_beam(&input).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -36,7 +42,8 @@ pub fn run() {
             list_materials,
             list_deflection_categories,
             check_member_forces,
-            check_element_with_actions
+            check_element_with_actions,
+            analyze_beam
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

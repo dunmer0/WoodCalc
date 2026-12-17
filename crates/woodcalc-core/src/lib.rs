@@ -7,6 +7,8 @@ pub use wc_actions as actions;
 pub use wc_common as common;
 pub use wc_ec5 as ec5;
 pub use wc_materials as materials;
+pub use wc_statics as statics;
 
+pub mod beam_analysis;
 pub mod catalog;
 pub mod workflows;
