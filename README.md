@@ -16,6 +16,7 @@ crates/
   wc-ec5         verificări SLU și SLS (EC5)
   wc-statics     calcul static 2D pe bare (metoda deplasărilor), modele de grinzi
   wc-loads       încărcări din norme: zăpadă CR 1-1-3/2012, vânt CR 1-1-4/2012
+  wc-truss       geometria parametrică a fermelor (de acoperiș și cu tălpi paralele)
   woodcalc-core  fațadă: re-exportă crate-urile și adaugă fluxurile compuse
 app/src-tauri    aplicația Tauri: doar comenzi subțiri peste woodcalc-core
 frontend/        interfața Svelte 5 + Vite + TypeScript (separată de Rust)

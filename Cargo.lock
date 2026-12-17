@@ -3935,6 +3935,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-truss"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4467,6 +4475,7 @@ dependencies = [
  "wc-loads",
  "wc-materials",
  "wc-statics",
+ "wc-truss",
 ]
 
 [[package]]

@@ -9,6 +9,7 @@ pub use wc_ec5 as ec5;
 pub use wc_loads as loads;
 pub use wc_materials as materials;
 pub use wc_statics as statics;
+pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
 pub mod catalog;
@@ -16,5 +17,6 @@ pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;
 pub mod sill;
+pub mod truss;
 pub mod wall_plate;
 pub mod workflows;

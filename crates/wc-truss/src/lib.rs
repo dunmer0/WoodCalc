@@ -1,0 +1,571 @@
+//! Geometria parametrică a fermelor de lemn (fără încărcări și fără calcul).
+//!
+//! - ferme de acoperiș triunghiulare, în două ape, cu streașină opțională: cu pop central,
+//!   Fink (W), Howe și Pratt
+//! - grinzi cu zăbrele cu tălpi paralele: Pratt, Howe, Warren (cu sau fără montanți)
+//!
+//! Coordonatele sunt în m, cu x spre dreapta și z în sus; originea este nodul de reazem din
+//! stânga (pe talpa inferioară). Reazemele sunt la capetele tălpii inferioare.
+
+// Indexarea explicită a nodurilor e mai lizibilă decât iteratorii.
+#![allow(clippy::needless_range_loop)]
+
+use serde::{Deserialize, Serialize};
+
+/// Zăbrelele fermelor de acoperiș (triunghiulare).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofWeb {
+    /// Pop central (2 panouri pe talpa inferioară)
+    KingPost,
+    /// Fink / W: talpa inferioară în 3 panouri, câte un nod la mijlocul fiecărei tălpi superioare
+    Fink,
+    /// Montanți întinși, diagonale comprimate (spre coamă diagonalele coboară spre centru)
+    Howe,
+    /// Montanți comprimați, diagonale întinse
+    Pratt,
+}
+
+/// Zăbrelele grinzilor cu zăbrele cu tălpi paralele.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParallelWeb {
+    /// Montanți comprimați, diagonale întinse
+    Pratt,
+    /// Montanți întinși, diagonale comprimate
+    Howe,
+    /// Diagonale alternante (noduri pe talpa inferioară la mijlocul panourilor), montanți la capete
+    Warren,
+    /// Warren cu montanți în toate nodurile tălpii superioare
+    WarrenVerticals,
+}
+
+fn default_panels() -> usize {
+    4
+}
+
+/// Tipul și dimensiunile fermei.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrussType {
+    /// Fermă de acoperiș în două ape, simetrică
+    Roof {
+        web: RoofWeb,
+        /// Deschiderea între reazeme [m]
+        span: f64,
+        /// Panta apelor [°]
+        slope_deg: f64,
+        /// Streașina: prelungirea tălpii superioare dincolo de reazem [m, pe orizontală]
+        #[serde(default)]
+        overhang: f64,
+        /// Numărul de panouri pe talpa inferioară (Howe / Pratt; număr par, minim 4)
+        #[serde(default = "default_panels")]
+        panels: usize,
+    },
+    /// Grindă cu zăbrele cu tălpi paralele, rezemată la capetele tălpii inferioare
+    Parallel {
+        web: ParallelWeb,
+        span: f64,
+        /// Înălțimea între axele tălpilor [m]
+        height: f64,
+        /// Numărul de panouri pe talpa superioară (Pratt / Howe: număr par; minim 2)
+        #[serde(default = "default_panels")]
+        panels: usize,
+    },
+}
+
+/// Rolul unei bare în fermă (fiecare rol are propria secțiune).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    TopChord,
+    BottomChord,
+    Diagonal,
+    Vertical,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::TopChord => "talpă superioară",
+            Role::BottomChord => "talpă inferioară",
+            Role::Diagonal => "diagonală",
+            Role::Vertical => "montant",
+        }
+    }
+    fn prefix(self) -> &'static str {
+        match self {
+            Role::TopChord => "TS",
+            Role::BottomChord => "TI",
+            Role::Diagonal => "D",
+            Role::Vertical => "M",
+        }
+    }
+}
+
+/// O bară: de la nodul `i` la nodul `j`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bar {
+    pub i: usize,
+    pub j: usize,
+    pub role: Role,
+    pub name: String,
+}
+
+/// Geometria fermei.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrussLayout {
+    /// Nodurile [x, z] în m
+    pub nodes: Vec<[f64; 2]>,
+    pub bars: Vec<Bar>,
+    /// Barele tălpii superioare din stânga, de la streașină spre coamă (orientate tot așa);
+    /// la tălpile paralele: toată talpa superioară, de la stânga la dreapta
+    pub top_left: Vec<usize>,
+    /// Barele tălpii superioare din dreapta, de la streașină spre coamă (doar fermele de acoperiș)
+    pub top_right: Vec<usize>,
+    /// Barele tălpii inferioare, de la stânga la dreapta
+    pub bottom: Vec<usize>,
+    /// Nodurile de reazem: stânga (articulație), dreapta (reazem simplu)
+    pub supports: [usize; 2],
+    pub span: f64,
+    /// Înălțimea maximă a fermei (la coamă sau între tălpi) [m]
+    pub height: f64,
+    /// Panta tălpii superioare [°] (0 la tălpi paralele)
+    pub slope_deg: f64,
+    /// Streașina [m, pe orizontală]
+    pub overhang: f64,
+}
+
+impl TrussLayout {
+    pub fn bar_length(&self, b: usize) -> f64 {
+        let (a, c) = (self.nodes[self.bars[b].i], self.nodes[self.bars[b].j]);
+        ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt()
+    }
+
+    /// Lungimile pe orizontală ale barelor dintr-o talpă (în ordinea dată).
+    pub fn projections(&self, chord: &[usize]) -> Vec<f64> {
+        chord
+            .iter()
+            .map(|&b| (self.nodes[self.bars[b].j][0] - self.nodes[self.bars[b].i][0]).abs())
+            .collect()
+    }
+
+    pub fn is_roof(&self) -> bool {
+        !self.top_right.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum TrussError {
+    Span,
+    Slope,
+    Height,
+    Overhang,
+    Panels(String),
+}
+
+impl std::fmt::Display for TrussError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrussError::Span => write!(f, "Deschiderea fermei trebuie să fie pozitivă"),
+            TrussError::Slope => write!(f, "Panta fermei trebuie să fie între 5° și 75°"),
+            TrussError::Height => write!(f, "Înălțimea fermei trebuie să fie pozitivă"),
+            TrussError::Overhang => {
+                write!(
+                    f,
+                    "Streașina trebuie să fie pozitivă și mai mică decât jumătate din deschidere"
+                )
+            }
+            TrussError::Panels(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl std::error::Error for TrussError {}
+
+#[derive(Default)]
+struct Builder {
+    nodes: Vec<[f64; 2]>,
+    bars: Vec<Bar>,
+}
+
+impl Builder {
+    fn node(&mut self, x: f64, z: f64) -> usize {
+        self.nodes.push([x, z]);
+        self.nodes.len() - 1
+    }
+    fn bar(&mut self, i: usize, j: usize, role: Role) -> usize {
+        self.bars.push(Bar {
+            i,
+            j,
+            role,
+            name: String::new(),
+        });
+        self.bars.len() - 1
+    }
+    /// Numele barelor: pe roluri, de la stânga la dreapta (după mijlocul barei).
+    fn name_bars(&mut self) {
+        for role in [
+            Role::TopChord,
+            Role::BottomChord,
+            Role::Diagonal,
+            Role::Vertical,
+        ] {
+            let mut idx: Vec<usize> = (0..self.bars.len())
+                .filter(|&b| self.bars[b].role == role)
+                .collect();
+            let mid = |b: &Bar| {
+                let (a, c) = (self.nodes[b.i], self.nodes[b.j]);
+                ((a[0] + c[0]) / 2.0, (a[1] + c[1]) / 2.0)
+            };
+            idx.sort_by(|&a, &b| {
+                let (ma, mb) = (mid(&self.bars[a]), mid(&self.bars[b]));
+                ma.0.total_cmp(&mb.0).then(ma.1.total_cmp(&mb.1))
+            });
+            for (k, b) in idx.into_iter().enumerate() {
+                self.bars[b].name = format!("{}{}", role.prefix(), k + 1);
+            }
+        }
+    }
+}
+
+fn even_panels(n: usize, min: usize) -> Result<(), TrussError> {
+    if n < min || !n.is_multiple_of(2) || n > 40 {
+        return Err(TrussError::Panels(format!(
+            "Numărul de panouri trebuie să fie par, între {min} și 40"
+        )));
+    }
+    Ok(())
+}
+
+/// Construiește geometria fermei.
+pub fn layout(t: &TrussType) -> Result<TrussLayout, TrussError> {
+    match *t {
+        TrussType::Roof {
+            web,
+            span,
+            slope_deg,
+            overhang,
+            panels,
+        } => roof(web, span, slope_deg, overhang, panels),
+        TrussType::Parallel {
+            web,
+            span,
+            height,
+            panels,
+        } => parallel(web, span, height, panels),
+    }
+}
+
+fn roof(
+    web: RoofWeb,
+    l: f64,
+    slope_deg: f64,
+    overhang: f64,
+    panels: usize,
+) -> Result<TrussLayout, TrussError> {
+    if l.is_nan() || l <= 0.0 {
+        return Err(TrussError::Span);
+    }
+    if !(5.0..=75.0).contains(&slope_deg) {
+        return Err(TrussError::Slope);
+    }
+    if !(overhang >= 0.0 && overhang < l / 2.0) {
+        return Err(TrussError::Overhang);
+    }
+    let tan = slope_deg.to_radians().tan();
+    let rise = |x: f64| if x <= l / 2.0 { x * tan } else { (l - x) * tan };
+    // abscisele nodurilor de pe talpa inferioară și de pe talpa superioară (fără reazeme)
+    let (xb, xt): (Vec<f64>, Vec<f64>) = match web {
+        RoofWeb::KingPost => (vec![0.0, l / 2.0, l], vec![l / 2.0]),
+        RoofWeb::Fink => (
+            vec![0.0, l / 3.0, 2.0 * l / 3.0, l],
+            vec![l / 4.0, l / 2.0, 3.0 * l / 4.0],
+        ),
+        RoofWeb::Howe | RoofWeb::Pratt => {
+            even_panels(panels, 4)?;
+            let d = l / panels as f64;
+            (
+                (0..=panels).map(|i| i as f64 * d).collect(),
+                (1..panels).map(|i| i as f64 * d).collect(),
+            )
+        }
+    };
+    let mut b = Builder::default();
+    let bn: Vec<usize> = xb.iter().map(|&x| b.node(x, 0.0)).collect();
+    let tn: Vec<usize> = xt.iter().map(|&x| b.node(x, rise(x))).collect();
+    let ridge = tn[xt
+        .iter()
+        .position(|&x| (x - l / 2.0).abs() < 1e-9)
+        .expect("coama")];
+    let last = bn.len() - 1;
+
+    // talpa superioară: streașină (opțional), apoi de la reazem spre coamă
+    let mut top_left = Vec::new();
+    let mut top_right = Vec::new();
+    if overhang > 0.0 {
+        let ol = b.node(-overhang, -overhang * tan);
+        let or = b.node(l + overhang, -overhang * tan);
+        top_left.push(b.bar(ol, bn[0], Role::TopChord));
+        top_right.push(b.bar(or, bn[last], Role::TopChord));
+    }
+    let left_chain: Vec<usize> = std::iter::once(bn[0])
+        .chain(
+            xt.iter()
+                .zip(&tn)
+                .filter(|(&x, _)| x <= l / 2.0 + 1e-9)
+                .map(|(_, &n)| n),
+        )
+        .collect();
+    let right_chain: Vec<usize> = std::iter::once(bn[last])
+        .chain(
+            xt.iter()
+                .zip(&tn)
+                .rev()
+                .filter(|(&x, _)| x >= l / 2.0 - 1e-9)
+                .map(|(_, &n)| n),
+        )
+        .collect();
+    for w in left_chain.windows(2) {
+        top_left.push(b.bar(w[0], w[1], Role::TopChord));
+    }
+    for w in right_chain.windows(2) {
+        top_right.push(b.bar(w[0], w[1], Role::TopChord));
+    }
+    let bottom: Vec<usize> = bn
+        .windows(2)
+        .map(|w| b.bar(w[0], w[1], Role::BottomChord))
+        .collect();
+
+    match web {
+        RoofWeb::KingPost => {
+            b.bar(bn[1], ridge, Role::Vertical);
+        }
+        RoofWeb::Fink => {
+            b.bar(bn[1], tn[0], Role::Diagonal);
+            b.bar(bn[1], ridge, Role::Diagonal);
+            b.bar(bn[2], ridge, Role::Diagonal);
+            b.bar(bn[2], tn[2], Role::Diagonal);
+        }
+        RoofWeb::Howe | RoofWeb::Pratt => {
+            let n = panels;
+            // tn[k] este deasupra lui bn[k + 1]
+            let top = |i: usize| tn[i - 1];
+            for i in 1..n {
+                b.bar(bn[i], top(i), Role::Vertical);
+            }
+            for i in 1..n / 2 {
+                let j = n - i;
+                if web == RoofWeb::Howe {
+                    // diagonalele coboară spre centru: de la nodul de sus spre talpa de lângă centru
+                    b.bar(top(i), bn[i + 1], Role::Diagonal);
+                    b.bar(top(j), bn[j - 1], Role::Diagonal);
+                } else {
+                    b.bar(bn[i], top(i + 1), Role::Diagonal);
+                    b.bar(bn[j], top(j - 1), Role::Diagonal);
+                }
+            }
+        }
+    }
+    b.name_bars();
+    Ok(TrussLayout {
+        nodes: b.nodes,
+        bars: b.bars,
+        top_left,
+        top_right,
+        bottom,
+        supports: [bn[0], bn[last]],
+        span: l,
+        height: l / 2.0 * tan,
+        slope_deg,
+        overhang,
+    })
+}
+
+fn parallel(web: ParallelWeb, l: f64, h: f64, n: usize) -> Result<TrussLayout, TrussError> {
+    if l.is_nan() || l <= 0.0 {
+        return Err(TrussError::Span);
+    }
+    if h.is_nan() || h <= 0.0 {
+        return Err(TrussError::Height);
+    }
+    let warren = matches!(web, ParallelWeb::Warren | ParallelWeb::WarrenVerticals);
+    if warren {
+        if !(2..=40).contains(&n) {
+            return Err(TrussError::Panels(
+                "Numărul de panouri trebuie să fie între 2 și 40".into(),
+            ));
+        }
+    } else {
+        even_panels(n, 2)?;
+    }
+    let d = l / n as f64;
+    let mut b = Builder::default();
+    let tn: Vec<usize> = (0..=n).map(|i| b.node(i as f64 * d, h)).collect();
+    let top: Vec<usize> = tn
+        .windows(2)
+        .map(|w| b.bar(w[0], w[1], Role::TopChord))
+        .collect();
+    let (bn, bottom) = if warren {
+        // talpa inferioară: reazemele, nodurile de sub mijlocul panourilor și, cu montanți,
+        // nodurile de sub talpa superioară
+        let mut xs: Vec<f64> = vec![0.0, l];
+        xs.extend((0..n).map(|k| (k as f64 + 0.5) * d));
+        if web == ParallelWeb::WarrenVerticals {
+            xs.extend((1..n).map(|k| k as f64 * d));
+        }
+        xs.sort_by(f64::total_cmp);
+        let bn: Vec<usize> = xs.iter().map(|&x| b.node(x, 0.0)).collect();
+        let bottom: Vec<usize> = bn
+            .windows(2)
+            .map(|w| b.bar(w[0], w[1], Role::BottomChord))
+            .collect();
+        let at = |b: &Builder, x: f64| {
+            *bn.iter()
+                .find(|&&k| (b.nodes[k][0] - x).abs() < 1e-9)
+                .expect("nod pe talpa inferioară")
+        };
+        let (first, last) = (bn[0], bn[bn.len() - 1]);
+        b.bar(first, tn[0], Role::Vertical);
+        b.bar(last, tn[n], Role::Vertical);
+        for k in 0..n {
+            let mid = at(&b, (k as f64 + 0.5) * d);
+            b.bar(tn[k], mid, Role::Diagonal);
+            b.bar(mid, tn[k + 1], Role::Diagonal);
+        }
+        if web == ParallelWeb::WarrenVerticals {
+            for k in 1..n {
+                let nb = at(&b, k as f64 * d);
+                b.bar(nb, tn[k], Role::Vertical);
+            }
+        }
+        (bn, bottom)
+    } else {
+        let bn: Vec<usize> = (0..=n).map(|i| b.node(i as f64 * d, 0.0)).collect();
+        let bottom: Vec<usize> = bn
+            .windows(2)
+            .map(|w| b.bar(w[0], w[1], Role::BottomChord))
+            .collect();
+        for i in 0..=n {
+            b.bar(bn[i], tn[i], Role::Vertical);
+        }
+        for i in 0..n {
+            let left = i < n / 2;
+            // Pratt: „\” în jumătatea din stânga (de sus spre centru), oglindit în dreapta
+            let from_top = if web == ParallelWeb::Pratt {
+                left
+            } else {
+                !left
+            };
+            if from_top {
+                b.bar(tn[i], bn[i + 1], Role::Diagonal);
+            } else {
+                b.bar(bn[i], tn[i + 1], Role::Diagonal);
+            }
+        }
+        (bn, bottom)
+    };
+    b.name_bars();
+    Ok(TrussLayout {
+        nodes: b.nodes,
+        bars: b.bars,
+        top_left: top,
+        top_right: vec![],
+        bottom,
+        supports: [bn[0], bn[bn.len() - 1]],
+        span: l,
+        height: h,
+        slope_deg: 0.0,
+        overhang: 0.0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(t: &TrussLayout, r: Role) -> usize {
+        t.bars.iter().filter(|b| b.role == r).count()
+    }
+
+    /// Ferma static determinată: b + r = 2n (cu noduri articulate, r = 3).
+    fn determinate(t: &TrussLayout) -> bool {
+        t.bars.len() + 3 == 2 * t.nodes.len()
+    }
+
+    #[test]
+    fn roof_trusses_are_determinate() {
+        for web in [
+            RoofWeb::KingPost,
+            RoofWeb::Fink,
+            RoofWeb::Howe,
+            RoofWeb::Pratt,
+        ] {
+            for panels in [4, 6, 8] {
+                let t = layout(&TrussType::Roof {
+                    web,
+                    span: 10.0,
+                    slope_deg: 30.0,
+                    overhang: 0.0,
+                    panels,
+                })
+                .unwrap();
+                assert!(determinate(&t), "{web:?} {panels}");
+                assert_eq!(t.top_left.len(), t.top_right.len());
+                let h = t.nodes.iter().map(|n| n[1]).fold(0.0, f64::max);
+                assert!((h - 5.0 * 30f64.to_radians().tan()).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn fink_has_w_web() {
+        let t = layout(&TrussType::Roof {
+            web: RoofWeb::Fink,
+            span: 9.0,
+            slope_deg: 25.0,
+            overhang: 0.5,
+            panels: 4,
+        })
+        .unwrap();
+        assert_eq!(count(&t, Role::Diagonal), 4);
+        assert_eq!(count(&t, Role::BottomChord), 3);
+        // 2 panouri pe fiecare apă + streașina
+        assert_eq!(t.top_left.len(), 3);
+        assert_eq!(t.bars[t.top_left[0]].name, "TS1");
+        // streașina e orientată spre coamă, ca restul tălpii
+        let ov = &t.bars[t.top_right[0]];
+        assert!(t.nodes[ov.i][0] > t.nodes[ov.j][0]);
+    }
+
+    #[test]
+    fn parallel_trusses_are_determinate() {
+        for web in [
+            ParallelWeb::Pratt,
+            ParallelWeb::Howe,
+            ParallelWeb::Warren,
+            ParallelWeb::WarrenVerticals,
+        ] {
+            let t = layout(&TrussType::Parallel {
+                web,
+                span: 12.0,
+                height: 1.2,
+                panels: 6,
+            })
+            .unwrap();
+            assert!(determinate(&t), "{web:?}");
+            assert_eq!(t.bars[t.bottom[0]].i, t.supports[0]);
+        }
+    }
+
+    #[test]
+    fn rejects_odd_panels() {
+        assert!(layout(&TrussType::Parallel {
+            web: ParallelWeb::Pratt,
+            span: 12.0,
+            height: 1.0,
+            panels: 5,
+        })
+        .is_err());
+    }
+}

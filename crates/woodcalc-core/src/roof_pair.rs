@@ -58,7 +58,7 @@ fn pad_actions(a: &mut BeamAnalysisInput, b: &BeamAnalysisInput) {
     }
 }
 
-fn mirror_load(l: MemberLoad) -> MemberLoad {
+pub(crate) fn mirror_load(l: MemberLoad) -> MemberLoad {
     // în oglindă, încărcările perpendiculare pe bară și cele orizontale își schimbă semnul
     // față de axele locale ale barei oglindite; cele gravitaționale rămân la fel
     let flip =

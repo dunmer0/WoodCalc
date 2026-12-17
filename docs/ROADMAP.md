@@ -63,12 +63,25 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 
 ## Etapa 4 – ferme
 
-- [ ] Solver 2D cu noduri articulate / semirigide (crate `wc-statics` are deja metoda deplasărilor)
-- [ ] Ferme de acoperiș parametrice (triunghiulare: tip W / Fink, Howe, Pratt, cu sau fără streașină), încărcate din căpriori / astereală
-- [ ] Grinzi cu zăbrele cu tălpi paralele (Pratt, Howe, Warren), încărcări în noduri sau pe talpă
-- [ ] Verificarea barelor: întindere, compresiune cu flambaj, tălpi cu încovoiere (încărcare între noduri)
-- [ ] Săgeata fermei (SLS)
-- [ ] Structuri custom din bare
+- [x] Geometrie parametrică (crate `wc-truss`): ferme de acoperiș în două ape cu pop central, Fink / W,
+      Howe și Pratt (număr de panouri ales), cu streașină; grinzi cu zăbrele cu tălpi paralele Pratt, Howe,
+      Warren și Warren cu montanți
+- [x] Model static pe `wc-statics`: tălpi continue în noduri și zăbrele articulate (sau toate nodurile
+      articulate), talpa inferioară articulată la reazeme, articulație la coamă
+- [x] Încărcări pe tălpi ca la căpriori: învelitoare (pe pantă), tavan pe talpa inferioară, greutate proprie,
+      zăpadă CR 1-1-3 cazurile (i) și (ii), vânt CR 1-1-4 pe toate zonele și fâșiile (θ = 0° / 90°),
+      încărcări suplimentare pe talpa superioară / inferioară (suprafață, liniare, porțiuni, concentrate)
+- [x] Verificarea barelor în fiecare stație, pe toate combinațiile CR 0: întindere / compresiune cu
+      încovoiere, flambaj (în plan = lungimea barei, din plan = distanța dintre legăturile laterale),
+      deversarea tălpilor, forfecare
+- [x] Săgeata fermei (talpa inferioară, kdef, ψ2; NB Tabel 7.3 „ferme”), reacțiunile de calcul (apăsare,
+      ridicare, orizontal)
+- [x] Interfață: arbore „Ferme”, desen cu utilizare / N / M pe combinație, tabel bare, verificări pe bară
+- [ ] Lunecarea în îmbinări la săgeată (cu rigiditățile Kser din etapa 5)
+- [ ] Vânt automat pe acoperiș plan (zonele F–I) pentru grinzile cu zăbrele
+- [ ] Ferme cu o apă (mono), ferme cu talpă inferioară ridicată (foarfecă), ferme mansardă
+- [ ] Ferma încărcată din pane (forțe concentrate în noduri din calculul penei)
+- [ ] Structuri custom din bare (noduri și bare introduse de utilizator)
 
 ## Etapa 5 – îmbinări (EC5 cap. 8)
 
