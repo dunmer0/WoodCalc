@@ -8,6 +8,7 @@ use woodcalc_core::catalog;
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign};
 use woodcalc_core::loads::{roof_snow, roof_wind_zones, RoofShape, SnowSite, WindRoof, WindSite};
+use woodcalc_core::roof::{analyze_purlin_roof, PurlinRoofInput};
 use woodcalc_core::workflows::{check_element_with_actions, ElementWithActions};
 
 fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
@@ -50,6 +51,12 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(roof_wind_zones(
                 &site, roof, alpha, area,
             )))
+        }
+        "analyze_roof" => {
+            let i: PurlinRoofInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                analyze_purlin_roof(&i).map_err(|e| e.to_string())?,
+            ))
         }
         _ => Err(format!("comandă necunoscută: {cmd}")),
     }

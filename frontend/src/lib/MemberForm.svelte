@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { MaterialEntry, MemberDesign } from "./types";
 
-  let { member = $bindable(), materials }: { member: MemberDesign; materials: MaterialEntry[] } = $props();
+  let { member = $bindable(), materials, legend = "Material, secțiune, stabilitate", stability = true, bearing = true }: {
+    member: MemberDesign; materials: MaterialEntry[]; legend?: string; stability?: boolean; bearing?: boolean;
+  } = $props();
   let useBearing = $state(member.bearing !== null);
 
   $effect(() => {
@@ -13,7 +15,7 @@
 </script>
 
 <fieldset>
-  <legend>Material, secțiune, stabilitate</legend>
+  <legend>{legend}</legend>
   <div class="grid">
     <label><span>Material</span>
       <select bind:value={member.material}>
@@ -44,13 +46,18 @@
     </p>
   {/if}
 
+  {#if stability}
   <h4>Stabilitate (gol = blocat)</h4>
   <div class="grid">
     <label><span>L<sub>f,y</sub> flambaj în planul h [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_y} /></label>
     <label><span>L<sub>f,z</sub> flambaj în planul b [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_z} /></label>
     <label><span>L<sub>ef</sub> deversare [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_ltb} /></label>
   </div>
+  {:else}
+  <p class="hint">Lungimea de flambaj = lungimea barei (calculată din geometrie).</p>
+  {/if}
 
+  {#if bearing}
   <label class="inline"><input type="checkbox" bind:checked={useBearing} /> Verificare reazem (compresiune ⊥ fibre)</label>
   {#if member.bearing}
     <div class="grid">
@@ -59,5 +66,6 @@
       <label><span>majorare l [mm, max 60]</span><input type="number" min="0" max="60" bind:value={member.bearing.extension} /></label>
       <label><span>k<sub>c,90</sub></span><input type="number" step="0.25" min="1" max="1.75" bind:value={member.bearing.k_c90} /></label>
     </div>
+  {/if}
   {/if}
 </fieldset>
