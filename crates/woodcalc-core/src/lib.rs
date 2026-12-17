@@ -13,4 +13,5 @@ pub use wc_statics as statics;
 pub mod beam_analysis;
 pub mod catalog;
 pub mod roof;
+pub mod roof_pair;
 pub mod workflows;

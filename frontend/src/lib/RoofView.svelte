@@ -58,7 +58,13 @@
   type Item = { key: string; label: string; util: number; kind: "beam" | "axial"; beam?: BeamAnalysis; axial?: AxialMember };
   const items = $derived.by<Item[]>(() => {
     if (!analysis) return [];
-    const out: Item[] = [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
+    const out: Item[] = analysis.rafter_right
+      ? [
+          { key: "rafter", label: "Căprior stânga (apa expusă la vânt)", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter },
+          { key: "rafter_right", label: "Căprior dreapta", util: analysis.rafter_right.max_utilization, kind: "beam", beam: analysis.rafter_right },
+        ]
+      : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
+    if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
     analysis.purlins.forEach((p, i) => {
       out.push({ key: `purlin:${i}`, label: p.name, util: p.analysis.max_utilization, kind: "beam", beam: p.analysis });
       // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
@@ -84,7 +90,9 @@
   const failing = $derived.by<{ key: string; name: string; util: number }[]>(() => {
     if (!analysis) return [];
     const out: { key: string; name: string; util: number }[] = [];
-    if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: "Căprior", util: analysis.rafter.max_utilization });
+    if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: analysis.rafter_right ? "Căprior stânga" : "Căprior", util: analysis.rafter.max_utilization });
+    if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
+    if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
       p.posts.forEach((a, k) => a.max_utilization > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: a.max_utilization }));
@@ -118,6 +126,11 @@
     else sel = items.find((i) => i.key.startsWith(key.split(":").slice(0, 2).join(":")))?.key ?? "rafter";
   }
   const g = $derived(rs?.roof.geometry);
+  // proiectele vechi nu au secțiunea cleștilor
+  $effect(() => {
+    if (rs && !rs.roof.members.collar) rs.roof.members.collar = { ...$state.snapshot(rs.roof.members.brace), section: { b: 80, h: 160 } };
+  });
+
   // popii în poziții alese
   const customPosts = $derived(!!g?.posts);
   function setPostMode(custom: boolean) {
@@ -187,6 +200,13 @@
             <RoofElevation layout={analysis.layout} purlin={p} index={i} height={p.posts[0]?.length ?? 2} selected={sel} onselect={select} />
           </figure>
         {/each}
+        {#if analysis.thrust}
+          <p class="small">
+            Împingerea la cosoroabe (SLU): <strong class="mono">H<sub>d</sub> = {fmtNum(Math.abs(analysis.thrust.design_max))} kN pe căprior = {fmtNum(Math.abs(analysis.thrust.design_per_m))} kN/m</strong>
+            <span class="muted">({analysis.thrust.combination}{analysis.thrust.design_max < 0 ? ", spre interior" : ""}).</span>
+            {#if !g.collar}<span class="muted">Fără clești, ea trebuie preluată de cosoroabă, de ancoraje și de pereți; verificarea lor vine odată cu cosoroabele.</span>{/if}
+          </p>
+        {/if}
         {#if failing.length}
           <p class="bad">Nu trec: {#each failing as f, i}{i ? ", " : ""}<button class="link" onclick={() => (sel = f.key)}>{f.name} ({pct(f.util)})</button>{/each}</p>
         {:else}
@@ -222,17 +242,17 @@
             <Diagram title="V" unit="kN" color="#b85c1a" fill="#fde7d6" {total} supports={current.beam.support_x}
               series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.v })))} />
           </div>
-        {#if current?.key === "rafter" && analysis.rafter_wind.length}
+        {#if (current?.key === "rafter" || current?.key === "rafter_right") && analysis.rafter_wind.length}
           {@const f = beamCombo?.combination.factors ?? []}
           <h3 class="sub">Vânt pe căprior, toate pozițiile (CR 1-1-4{analysis.wind_e ? `, e = ${fmtNum(analysis.wind_e.e0)} m la 0°, ${fmtNum(analysis.wind_e.e90)} m la 90°` : ""})</h3>
           <table class="input wind-cases mono small">
             <thead><tr><th>Poziția căpriorului</th><th>Zone pe căprior (x pe orizontală de la streașină)</th><th>w suctiune [kN/m]</th><th>w presiune [kN/m]</th></tr></thead>
             <tbody>
               {#each analysis.rafter_wind as c}
-                {@const gov = [c.action_pressure, c.action_suction].some((a) => a !== null && (f[a] ?? 0) !== 0)}
+                {@const gov = [c.action_pressure, c.action_suction, ...(c.actions_mixed ?? [])].some((a) => a !== null && (f[a] ?? 0) !== 0)}
                 <tr class:active={gov}>
                   <td>{c.label}{gov ? " · determinantă" : ""}</td>
-                  <td>{#each c.strips as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}</td>
+                  <td>{#each c.strips as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{#if c.strips_right?.length}<br />dreapta: {#each c.strips_right as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{/if}</td>
                   <td>{c.strips.map((s) => fmtNum(s.q_suction)).join(" / ")}</td>
                   <td>{c.action_pressure === null ? "–" : c.strips.map((s) => fmtNum(s.q_pressure)).join(" / ")}</td>
                 </tr>
@@ -244,7 +264,7 @@
         {:else if current?.axial && axialRes}
           <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
           <p class="hint">Forțe caracteristice pe acțiuni:
-            {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{analysis.purlins[Number(current.key.split(":")[1])]?.analysis.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
+            {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{(analysis.purlins[Number(current.key.split(":")[1])]?.analysis ?? analysis.rafter).actions[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
           </p>
         {/if}
       {/if}
@@ -281,7 +301,24 @@
             {#if joint.kind === "gerber"}<p class="hint">Uzual la 0,15…0,2 din deschidere față de pană; acolo momentul din căprior e mic, iar înnădirea preia în principal forfecare.</p>{/if}
             {#if joint.kind === "overlap"}<p class="hint">Petrecerea transmite moment, deci căpriorul se calculează continuu. Verificarea îmbinării (tije, eclise) vine în etapa 5.</p>{/if}
           {/if}
-          {#if !g.ridge_purlin}<p class="hint">Fără pană de coamă, capătul de sus al căpriorului se consideră liber (consolă) – acoperitor pentru moment; sprijinirea reciprocă la coamă și cleștii nu sunt încă modelați.</p>{/if}
+          {#if !g.ridge_purlin}
+            <div class="grid">
+              <label><span>Căpriorii la coamă</span>
+                <select value={g.ridge_hinge ? "hinge" : "free"} onchange={(e) => { g.ridge_hinge = e.currentTarget.value === "hinge"; if (!g.ridge_hinge) g.collar = false; }}>
+                  <option value="hinge">articulați între ei (se sprijină unul pe altul)</option>
+                  <option value="free">liberi (consolă, acoperitor)</option>
+                </select>
+              </label>
+              {#if g.ridge_hinge && g.purlin_x !== null}
+                <label class="inline"><input type="checkbox" bind:checked={g.collar} /> Clești la pana intermediară</label>
+              {/if}
+            </div>
+            {#if g.ridge_hinge}
+              <p class="hint">Cele două ape se calculează împreună: căpriorii se împing la coamă, iar la bază apare o împingere orizontală. {g.collar ? "Cleștii o preiau ca întindere (sau compresiune la vânt) și se verifică la EC5." : "Fără clești, împingerea merge în cosoroabe și pereți; valoarea ei apare la rezultate."} Vântul bate din stânga; zăpada are și cazul (ii), cu 0,5·μ pe apa din stânga.</p>
+            {:else}
+              <p class="hint">Capătul de sus al căpriorului e liber (consolă), ceea ce e acoperitor pentru moment.</p>
+            {/if}
+          {/if}
           <h4>Scaune (popi) și contrafișe</h4>
           <div class="grid">
             <label><span>Popii</span>
@@ -345,6 +382,7 @@
         <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false} />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
+        {#if g.collar && !g.ridge_purlin && g.ridge_hinge && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clești (b = lățimea totală a scândurilor)" stability={false} bearing={false} />{/if}
         {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}
       </div>
     {/if}
