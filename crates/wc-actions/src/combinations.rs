@@ -1,6 +1,7 @@
 //! Acțiuni și combinații conform CR 0-2012.
 //!
 //! - SLU, gruparea fundamentală (Tabel 7.2): 1,35·Gk,sup / 1,0·Gk,inf + 1,5·Qk,1 + Σ 1,5·ψ0,i·Qk,i
+//! - SLU, gruparea seismică (6.4.3.4): Σ Gk,j + AEd + Σ ψ2,i·Qk,i (AEd conține deja γI,e)
 //! - SLS: caracteristică, frecventă, cvasipermanentă (cap. 7.3)
 //! - ψ0, ψ1, ψ2 din Tabelul 7.1
 //!
@@ -30,6 +31,8 @@ pub enum ActionKind {
     Snow,
     Wind,
     Temperature,
+    /// Acțiunea seismică de calcul AEd (P100-1), intră doar în gruparea seismică
+    Seismic,
 }
 
 /// Factorii de grupare ψ0, ψ1, ψ2.
@@ -45,6 +48,10 @@ impl ActionKind {
         matches!(self, ActionKind::Permanent)
     }
 
+    pub fn is_seismic(self) -> bool {
+        matches!(self, ActionKind::Seismic)
+    }
+
     /// CR 0-2012 Tabel 7.1
     pub fn psi(self) -> Psi {
         let (psi0, psi1, psi2) = match self {
@@ -58,6 +65,7 @@ impl ActionKind {
             ActionKind::Snow => (0.7, 0.5, 0.4),
             ActionKind::Wind => (0.7, 0.2, 0.0),
             ActionKind::Temperature => (0.6, 0.5, 0.0),
+            ActionKind::Seismic => (0.0, 0.0, 0.0),
         };
         Psi { psi0, psi1, psi2 }
     }
@@ -74,7 +82,7 @@ impl ActionKind {
             ActionKind::Roof | ActionKind::Snow | ActionKind::Temperature => {
                 LoadDuration::ShortTerm
             }
-            ActionKind::Wind => LoadDuration::Instantaneous,
+            ActionKind::Wind | ActionKind::Seismic => LoadDuration::Instantaneous,
         }
     }
 }
@@ -116,6 +124,7 @@ impl Action {
 #[serde(rename_all = "snake_case")]
 pub enum CombinationKind {
     UlsFundamental,
+    UlsSeismic,
     SlsCharacteristic,
     SlsFrequent,
     SlsQuasiPermanent,
@@ -137,10 +146,11 @@ pub const GAMMA_G_SUP: f64 = 1.35;
 pub const GAMMA_G_INF: f64 = 1.0;
 pub const GAMMA_Q: f64 = 1.5;
 
-/// Toate submulțimile de acțiuni variabile compatibile cu grupurile exclusive.
+/// Toate submulțimile de acțiuni variabile compatibile cu grupurile exclusive
+/// (fără acțiunea seismică, care intră doar în gruparea seismică).
 fn variable_subsets(actions: &[Action]) -> Vec<Vec<usize>> {
     let vars: Vec<usize> = (0..actions.len())
-        .filter(|&i| !actions[i].kind.is_permanent())
+        .filter(|&i| !actions[i].kind.is_permanent() && !actions[i].kind.is_seismic())
         .collect();
     let mut out = Vec::new();
     for mask in 0u64..(1u64 << vars.len()) {
@@ -252,6 +262,50 @@ pub fn uls_fundamental(actions: &[Action]) -> Vec<Combination> {
     out
 }
 
+/// SLU, gruparea seismică (CR 0-2012 6.4.3.4): Σ Gk,j + AEd + Σ ψ2,i·Qk,i.
+/// Fiecare acțiune seismică (ex. AE+ / AE−) se ia pe rând; AEd conține deja γI,e.
+pub fn uls_seismic(actions: &[Action]) -> Vec<Combination> {
+    let mut out = Vec::new();
+    let seismic: Vec<usize> = (0..actions.len())
+        .filter(|&i| actions[i].kind.is_seismic())
+        .collect();
+    for &e in &seismic {
+        for set in variable_subsets(actions) {
+            let factors: Vec<f64> = actions
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    if a.kind.is_permanent() || i == e {
+                        1.0
+                    } else if set.contains(&i) {
+                        a.kind.psi().psi2
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            push_unique(
+                &mut out,
+                Combination {
+                    name: format!("Seism: {}", label(actions, &factors)),
+                    kind: CombinationKind::UlsSeismic,
+                    duration: duration_of(actions, &factors),
+                    leading: Some(e),
+                    factors,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// Toate combinațiile SLU: gruparea fundamentală și, dacă există acțiuni seismice, cea seismică.
+pub fn uls(actions: &[Action]) -> Vec<Combination> {
+    let mut out = uls_fundamental(actions);
+    out.extend(uls_seismic(actions));
+    out
+}
+
 /// Combinații SLS de tipul dat (CR 0-2012 cap. 7.3).
 pub fn sls(actions: &[Action], kind: CombinationKind) -> Vec<Combination> {
     let mut out = Vec::new();
@@ -289,7 +343,9 @@ pub fn sls(actions: &[Action], kind: CombinationKind) -> Vec<Combination> {
                                 }
                             }
                             CombinationKind::SlsQuasiPermanent => psi.psi2,
-                            CombinationKind::UlsFundamental => unreachable!(),
+                            CombinationKind::UlsFundamental | CombinationKind::UlsSeismic => {
+                                unreachable!()
+                            }
                         }
                     }
                 })
@@ -362,6 +418,32 @@ mod tests {
         let a = roof_actions();
         let c = sls(&a, CombinationKind::SlsQuasiPermanent);
         assert!(c.iter().any(|x| x.factors == vec![1.0, 0.4, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn seismic_combination() {
+        let mut a = roof_actions();
+        a.push(Action::new("AE+", ActionKind::Seismic).in_group("seism"));
+        a.push(Action::new("AE−", ActionKind::Seismic).in_group("seism"));
+        // seismul nu intră în gruparea fundamentală și nici în SLS
+        assert!(uls_fundamental(&a)
+            .iter()
+            .all(|c| c.factors[4] == 0.0 && c.factors[5] == 0.0));
+        assert!(sls(&a, CombinationKind::SlsCharacteristic)
+            .iter()
+            .all(|c| c.factors[4] == 0.0));
+        let s = uls_seismic(&a);
+        // G + AE+ + 0,4·S (vântul are ψ2 = 0)
+        assert!(s
+            .iter()
+            .any(|c| c.factors == vec![1.0, 0.4, 0.0, 0.0, 1.0, 0.0]));
+        assert!(s
+            .iter()
+            .any(|c| c.factors == vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0]));
+        assert!(s.iter().all(|c| c.kind == CombinationKind::UlsSeismic
+            && c.duration == LoadDuration::Instantaneous
+            && c.factors[4] + c.factors[5] == 1.0));
+        assert_eq!(uls(&a).len(), uls_fundamental(&a).len() + s.len());
     }
 
     #[test]

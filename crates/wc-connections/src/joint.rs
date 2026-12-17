@@ -145,6 +145,9 @@ pub struct JointCase {
     /// Forța axială totală în tije (întindere ≥ 0)
     #[serde(default)]
     pub f_ax: f64,
+    /// Ipoteza vine din gruparea seismică (la îmbinările disipative se aplică βsd)
+    #[serde(default)]
+    pub seismic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -470,7 +473,9 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             let a2 = grain_angle(dir, theta);
             let (cap, fh1, fh2) = ctx.shear(a1, a2);
             let kef = k_ef(f, per_row, s.a1, a1);
-            let rd = kmod * planes as f64 * cap.f_v_rk * kef / gm;
+            // NP 005 (4.2): în gruparea seismică, zonele disipative cu βsd
+            let beta = if s.seismic && c.seismic { BETA_SD } else { 1.0 };
+            let rd = beta * kmod * planes as f64 * cap.f_v_rk * kef / gm;
             let u = if rd > 0.0 {
                 fr / rd
             } else if fr > 0.0 {
@@ -499,8 +504,11 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             v("nef/n", kef, ""),
             v("kmod", kmod, ""),
             v("γM", gm, ""),
-            v("Fv,Rd", rd / 1000.0, "kN"),
         ]);
+        if s.seismic && c.seismic {
+            vals.push(v("βsd", BETA_SD, ""));
+        }
+        vals.push(v("Fv,Rd", rd / 1000.0, "kN"));
         checks.push(check(
             &format!(
                 "EC5 8.2 ({})",
@@ -803,6 +811,7 @@ mod tests {
             v: 0.0,
             m: 0.0,
             f_ax: 0.0,
+            seismic: false,
         }
     }
 
@@ -905,6 +914,21 @@ mod tests {
         s.seismic = true;
         let r = check_joint(&s, &[case(1.0)]);
         assert!(r.geometry.iter().any(|c| c.reference.starts_with("NP 005")));
+        // în gruparea seismică capacitatea zonei disipative scade cu βsd
+        let mut c = case(1.0);
+        c.duration = LoadDuration::Instantaneous;
+        let lateral = |r: &JointReport| {
+            r.cases[0]
+                .checks
+                .iter()
+                .find(|k| k.title.starts_with("Capacitatea laterală"))
+                .expect("verificarea tijei")
+                .utilization
+        };
+        let base = lateral(&check_joint(&s, std::slice::from_ref(&c)));
+        c.seismic = true;
+        let seis = lateral(&check_joint(&s, &[c]));
+        assert!((seis * BETA_SD - base).abs() < 1e-9, "{base} {seis}");
     }
 
     #[test]

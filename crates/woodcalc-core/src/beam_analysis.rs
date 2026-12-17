@@ -11,6 +11,7 @@ use wc_common::units::{
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
+use wc_loads::seismic::{SeismicSite, SNOW_PSI2_SEISMIC};
 use wc_loads::snow::{mu1, SnowSite};
 use wc_loads::wind::{roof_wind, RoofWind, RoofZone, WindError, WindRoof, WindSite};
 use wc_statics::{
@@ -105,6 +106,10 @@ pub struct BeamElement {
     /// deja încărcări date manual pe o acțiune de tip vânt.
     #[serde(default)]
     pub auto_wind: Option<ElementWind>,
+    /// Forța seismică orizontală din datele proiectului (P100-1 simplificat): c · (G + 0,4·S),
+    /// pe două acțiuni AE+ / AE−. Se ignoră dacă elementul are deja încărcări seismice date manual.
+    #[serde(default)]
+    pub auto_seismic: bool,
     #[serde(default)]
     pub loads: Vec<ElementLoad>,
     pub sls: SlsOptions,
@@ -146,6 +151,22 @@ pub struct BeamAnalysisInput {
     /// Datele de amplasament pentru vânt (necesare pentru `auto_wind`)
     #[serde(default)]
     pub wind: Option<WindSite>,
+    /// Datele pentru acțiunea seismică (necesare pentru `auto_seismic`)
+    #[serde(default)]
+    pub seismic: Option<SeismicSite>,
+}
+
+/// Cum s-a obținut forța seismică pe element (pentru afișare).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SeismicDetail {
+    /// Coeficientul seismic c
+    pub coefficient: f64,
+    /// Greutatea seismică G + ψ2·S [kN/m pe lungimea barei]
+    pub weight: f64,
+    /// Forța orizontală q = c · greutate [kN/m pe lungimea barei]
+    pub q: f64,
+    pub action_plus: usize,
+    pub action_minus: usize,
 }
 
 /// Cum s-a obținut o încărcare din zăpadă (pentru afișare).
@@ -250,6 +271,8 @@ pub struct BeamAnalysis {
     pub sls: Vec<PartSls>,
     pub snow: Vec<SnowDetail>,
     pub wind: Option<WindDetail>,
+    #[serde(default)]
+    pub seismic: Option<SeismicDetail>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -333,6 +356,7 @@ pub struct PreparedBeam {
     pub self_weight: LineLoad,
     pub snow: Vec<SnowDetail>,
     pub wind: Option<WindDetail>,
+    pub seismic: Option<SeismicDetail>,
 }
 
 pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisError> {
@@ -468,6 +492,95 @@ pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisErr
         });
     }
 
+    let has_manual_seismic = loads
+        .iter()
+        .any(|l| actions[l.action].kind == ActionKind::Seismic);
+    let mut seismic = None;
+    if let (true, false, Some(site)) = (el.auto_seismic, has_manual_seismic, inp.seismic) {
+        let cos = el.beam.slope_deg.to_radians().cos();
+        let w = el.tributary_width.map(in_m);
+        // încărcarea uniformă pe lungimea barei a unei încărcări (fără forțe concentrate)
+        let per_length = |l: &ElementLoad| -> Option<f64> {
+            let proj = |d: LoadDirection| {
+                if d == LoadDirection::GravityProjected {
+                    cos
+                } else {
+                    1.0
+                }
+            };
+            match l.load {
+                LoadSpec::Area { value, direction }
+                    if matches!(
+                        direction,
+                        LoadDirection::GravityLength | LoadDirection::GravityProjected
+                    ) =>
+                {
+                    w.map(|w| value * w * proj(direction))
+                }
+                LoadSpec::Line { value, direction }
+                    if matches!(
+                        direction,
+                        LoadDirection::GravityLength | LoadDirection::GravityProjected
+                    ) =>
+                {
+                    Some(value * proj(direction))
+                }
+                LoadSpec::Snow { alpha_deg, factor } => {
+                    let site = inp.snow?;
+                    let alpha = alpha_deg.unwrap_or(el.beam.slope_deg);
+                    w.map(|w| site.roof_load(mu1(alpha, site.snow_guards) * factor) * w * cos)
+                }
+                _ => None,
+            }
+        };
+        let permanent: f64 = loads
+            .iter()
+            .filter(|l| actions[l.action].kind.is_permanent())
+            .filter_map(per_length)
+            .sum();
+        // zăpada: varianta cea mai grea (acțiunile de zăpadă se exclud de obicei între ele)
+        let snow_w = (0..actions.len())
+            .filter(|&a| actions[a].kind == ActionKind::Snow)
+            .map(|a| {
+                loads
+                    .iter()
+                    .filter(|l| l.action == a)
+                    .filter_map(per_length)
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max);
+        let weight = permanent + SNOW_PSI2_SEISMIC * snow_w;
+        let c = site.coefficient();
+        let q = c * weight;
+        let mut project = inp.actions.iter().filter(|a| a.kind == ActionKind::Seismic);
+        let mut take = |fallback: &str| {
+            let a = project
+                .next()
+                .cloned()
+                .unwrap_or_else(|| Action::new(fallback, ActionKind::Seismic).in_group("seism"));
+            actions.push(a);
+            actions.len() - 1
+        };
+        let ap = take("AE+");
+        let am = take("AE−");
+        for (a, v) in [(ap, q), (am, -q)] {
+            loads.push(ElementLoad {
+                action: a,
+                load: LoadSpec::Line {
+                    value: v,
+                    direction: LoadDirection::Horizontal,
+                },
+            });
+        }
+        seismic = Some(SeismicDetail {
+            coefficient: c,
+            weight,
+            q,
+            action_plus: ap,
+            action_minus: am,
+        });
+    }
+
     // Încărcările pe grindă, grupate pe acțiuni
     let mut per_action: Vec<Vec<BeamLoad>> = vec![Vec::new(); actions.len()];
     // abscisele forțelor concentrate și capetele încărcărilor pe porțiuni
@@ -566,6 +679,7 @@ pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisErr
         self_weight: sw,
         snow,
         wind,
+        seismic,
     })
 }
 
@@ -581,6 +695,7 @@ pub fn analyze_prepared(
         self_weight: sw,
         snow,
         wind,
+        seismic,
     } = prep;
     // Aceleași puncte de divizare pentru toate acțiunile (și pentru forțele adăugate ulterior)
     let mut xs: Vec<f64> = per_action
@@ -654,7 +769,7 @@ pub fn analyze_prepared(
         .collect();
 
     // ---------------- SLU ----------------
-    let combos = combinations::uls_fundamental(&actions);
+    let combos = combinations::uls(&actions);
     let mut out = Vec::with_capacity(combos.len());
     for c in combos {
         let mut diagrams = Vec::with_capacity(parts.len());
@@ -841,6 +956,7 @@ pub fn analyze_prepared(
         sls,
         snow,
         wind,
+        seismic,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,
     })
@@ -871,6 +987,7 @@ mod tests {
             self_weight: false,
             auto_snow: false,
             auto_wind: None,
+            auto_seismic: false,
             loads,
             sls: SlsOptions {
                 category: DeflectionCategory::RaftersAndPurlins,
@@ -901,6 +1018,7 @@ mod tests {
             ],
             snow: None,
             wind: None,
+            seismic: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -947,6 +1065,7 @@ mod tests {
             ],
             snow: None,
             wind: None,
+            seismic: None,
         };
         let r = analyze_beam(&inp).unwrap();
         // S nu încarcă elementul, deci rămâne doar 1,35·G
@@ -965,6 +1084,7 @@ mod tests {
             actions: vec![],
             snow: None,
             wind: None,
+            seismic: None,
         })
         .unwrap();
         // 420 kg/m³ · 9,81 · 0,02 m² = 82,4 N/m
@@ -993,6 +1113,7 @@ mod tests {
             actions: vec![Action::new("G", ActionKind::Permanent)],
             snow: None,
             wind: None,
+            seismic: None,
         })
         .unwrap();
         assert!((in_kn(r.action_reactions[0][0].fz) - 1.125).abs() < 1e-9);
@@ -1030,6 +1151,7 @@ mod tests {
             ],
             snow: None,
             wind: None,
+            seismic: None,
         };
         let r = analyze_beam(&inp).unwrap();
         let c = r
@@ -1080,6 +1202,7 @@ mod tests {
             ],
             snow: None,
             wind: None,
+            seismic: None,
         })
         .unwrap();
         assert_eq!(r.parts.len(), 3);
@@ -1111,6 +1234,7 @@ mod tests {
             element: e,
             actions: vec![Action::new("S", ActionKind::Snow)],
             wind: None,
+            seismic: None,
             snow: Some(SnowSite {
                 s_k: 2.0,
                 importance: wc_loads::ImportanceClass::III,
@@ -1151,6 +1275,7 @@ mod tests {
             actions: vec![Action::new("S", ActionKind::Snow)],
             snow: None,
             wind: None,
+            seismic: None,
         });
         assert!(matches!(r, Err(AnalysisError::MissingSnowSite)));
     }
@@ -1180,6 +1305,7 @@ mod tests {
             ],
             snow: Some(site()),
             wind: None,
+            seismic: None,
         })
         .unwrap();
         assert_eq!(r.actions.len(), 2);
@@ -1207,6 +1333,7 @@ mod tests {
             actions: vec![Action::new("S", ActionKind::Snow)],
             snow: Some(site()),
             wind: None,
+            seismic: None,
         })
         .unwrap();
         assert_eq!(r.snow.len(), 1);
@@ -1239,6 +1366,7 @@ mod tests {
             actions: vec![Action::new("G", ActionKind::Permanent)],
             snow: None,
             wind: Some(site),
+            seismic: None,
         })
         .unwrap();
         let w = r.wind.unwrap();
@@ -1270,6 +1398,7 @@ mod tests {
             actions: vec![],
             snow: None,
             wind: None,
+            seismic: None,
         });
         assert!(matches!(r, Err(AnalysisError::MissingWindSite)));
     }

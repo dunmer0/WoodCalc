@@ -13,7 +13,8 @@ export type ActionKind =
   | "roof"
   | "snow"
   | "wind"
-  | "temperature";
+  | "temperature"
+  | "seismic";
 
 export interface MaterialProps {
   f_m_k: number; f_t0_k: number; f_t90_k: number; f_c0_k: number; f_c90_k: number; f_v_k: number;
@@ -68,6 +69,7 @@ export const ACTION_KINDS: { id: ActionKind; label: string }[] = [
   { id: "snow", label: "Zăpadă" },
   { id: "wind", label: "Vânt" },
   { id: "temperature", label: "Temperatură" },
+  { id: "seismic", label: "Seism (AEd, grupare seismică)" },
 ];
 
 export const durationLabel = (d: LoadDuration) => DURATIONS.find((x) => x.id === d)?.label ?? d;
@@ -110,6 +112,7 @@ export interface BeamElement {
   self_weight: boolean;
   /** Zăpada din datele proiectului, α = panta elementului */
   auto_snow: boolean;
+  auto_seismic?: boolean;
   /** Vântul din datele proiectului, pe zona aleasă */
   auto_wind: ElementWind | null;
   loads: ElementLoad[];
@@ -138,9 +141,27 @@ export interface BeamAnalysis {
   sls: PartSls[];
   snow: SnowDetail[];
   wind: WindDetail | null;
+  seismic?: SeismicDetail | null;
   max_utilization: number;
   ok: boolean;
 }
+
+// ---- Seism P100-1/2013 (simplificat) ----
+export type DuctilityClass = "dcl" | "dcm" | "dch";
+export interface SeismicSite {
+  a_g: number; importance: ImportanceClass; q: number; ductility: DuctilityClass;
+  beta0: number; lambda: number; coefficient: number | null;
+}
+export interface SeismicDetail { coefficient: number; weight: number; q: number; action_plus: number; action_minus: number }
+export const DUCTILITY_CLASSES: { id: DuctilityClass; label: string }[] = [
+  { id: "dcl", label: "DCL – slab disipativă" },
+  { id: "dcm", label: "DCM – ductilitate medie" },
+  { id: "dch", label: "DCH – ductilitate înaltă" },
+];
+/** γI,e, P100-1/2013 Tabel 4.2 */
+export const gammaIe = (c: ImportanceClass) => ({ I: 1.4, II: 1.2, III: 1.0, IV: 0.8 })[c];
+export const seismicCoefficient = (s: SeismicSite) =>
+  s.coefficient ?? (gammaIe(s.importance) * s.a_g * s.beta0 * s.lambda) / Math.max(s.q, 1);
 
 // ---- Zăpadă CR 1-1-3/2012 ----
 
@@ -332,7 +353,7 @@ export interface TrussAnalysis {
   layout: TrussLayout; actions: Action[]; bars: TrussBarResult[]; combos: TrussCombo[]; governing: number | null;
   sls: { checks: CheckResult[]; x: number; curve: [number, number][]; max_utilization: number };
   supports: SupportSummary[]; action_reactions: [number, number][][];
-  snow: SnowDetail[]; wind_cases: RafterWindCase[]; self_weight: number; joints?: TrussNodeGroup[]; max_utilization: number; ok: boolean;
+  snow: SnowDetail[]; seismic?: SeismicDetail | null; wind_cases: RafterWindCase[]; self_weight: number; joints?: TrussNodeGroup[]; max_utilization: number; ok: boolean;
 }
 export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [
   { id: "king_post", label: "Cu pop central (2 panouri)" },
@@ -380,7 +401,7 @@ export interface RafterTie {
   enabled: boolean; model: string; fastener: Fastener; nails_rafter: number; nails_support: number;
   plate_t: number; width: number; hole_d: number; f_u: number; per_rafter: number; at_purlins: boolean;
 }
-export interface JointCase { name: string; duration: LoadDuration; n: number; v: number; m: number; f_ax: number }
+export interface JointCase { name: string; duration: LoadDuration; n: number; v: number; m: number; f_ax: number; seismic?: boolean }
 export interface JointActionForces { n: number; v: number; m: number; f_ax: number }
 export interface Mode { name: string; value: number; ductile: boolean }
 export interface JointCaseResult { name: string; duration: LoadDuration; f_max: number; alpha1: number; alpha2: number; checks: CheckResult[]; utilization: number }

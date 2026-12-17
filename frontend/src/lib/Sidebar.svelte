@@ -1,6 +1,6 @@
 <script lang="ts">
   import { newBeam, newJoint, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
-  import { ACTION_KINDS, EXPOSURES, fmtNum, pct, utilClass } from "./types";
+  import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
   const p = $derived(store.project);
@@ -169,5 +169,9 @@
   <div class="action-row">
     <span>Vânt</span>
     <span class="muted small">q<sub>b</sub> {fmtNum(p.wind.q_b)} · teren {p.wind.terrain} · z<sub>e</sub> {fmtNum(p.wind.z_e, 1)} m</span>
+  </div>
+  <div class="action-row">
+    <span>Seism</span>
+    <span class="muted small">{#if p.seismic?.enabled}a<sub>g</sub> {fmtNum(p.seismic.site.a_g)}g · q {fmtNum(p.seismic.site.q, 1)} · c {fmtNum(seismicCoefficient(p.seismic.site), 3)}{:else}nu se verifică{/if}</span>
   </div>
 </nav>

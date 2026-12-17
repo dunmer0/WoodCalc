@@ -64,7 +64,7 @@ pub fn check_element_with_actions(
             forces: inp.forces.len(),
         });
     }
-    let results: Vec<CombinationResult> = combinations::uls_fundamental(&inp.actions)
+    let results: Vec<CombinationResult> = combinations::uls(&inp.actions)
         .into_iter()
         .map(|c| {
             let forces = combine_forces(&c, &inp.forces);

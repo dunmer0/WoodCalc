@@ -124,7 +124,7 @@ pub fn check_wall_plate(
     let mut press_d = 0.0f64;
     let mut uplift_d = 0.0f64;
     let mut horizontal_d = 0.0f64;
-    let results: Vec<CombinationResult> = combinations::uls_fundamental(actions)
+    let results: Vec<CombinationResult> = combinations::uls(actions)
         .into_iter()
         .map(|c| {
             let sum = |v: &[f64]| -> f64 { c.factors.iter().zip(v).map(|(f, x)| f * x).sum() };

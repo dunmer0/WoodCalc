@@ -17,6 +17,7 @@ use wc_common::units::{in_kn, in_knm, in_m, in_mm, kn, m, mm};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_with_slip, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
+use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
 use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
 use wc_statics::{
@@ -120,6 +121,9 @@ pub struct TrussInput {
     pub snow: Option<SnowSite>,
     #[serde(default)]
     pub wind: Option<WindSite>,
+    /// Acțiunea seismică simplificată (P100-1): forța orizontală c·(G + 0,4·S) pe căpriori / bare
+    #[serde(default)]
+    pub seismic: Option<SeismicSite>,
     /// Nodurile (plăci și tije) și lunecarea lor în săgeată
     #[serde(default)]
     pub joints: TrussJoints,
@@ -207,6 +211,9 @@ pub struct TrussAnalysis {
     /// Reacțiunile pe acțiuni: reazem × [fx, fz] [kN]
     pub action_reactions: Vec<Vec<[f64; 2]>>,
     pub snow: Vec<SnowDetail>,
+    /// Forța seismică pe prima bară a tălpii superioare (pentru afișare)
+    #[serde(default)]
+    pub seismic: Option<crate::beam_analysis::SeismicDetail>,
     pub wind_cases: Vec<RafterWindCase>,
     /// Greutatea proprie a fermei [kN]
     pub self_weight: f64,
@@ -785,11 +792,26 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         }
     }
 
+    // seismul: două acțiuni AE+ / AE− în lista fermei (barele le preiau prin nume)
+    if inp.seismic.is_some() {
+        for name in ["AE+", "AE−"] {
+            if actions
+                .iter()
+                .filter(|a| a.kind == ActionKind::Seismic)
+                .count()
+                < 2
+            {
+                actions.push(Action::new(name, ActionKind::Seismic).in_group("seism"));
+            }
+        }
+    }
+
     // fiecare bară încărcată: grindă pe două reazeme, orientată spre +x (oglindită dacă bara
     // e desenată de la dreapta la stânga), apoi încărcările pe bara din fermă
     let n_act = actions.len();
     let mut lcs: Vec<LoadCase> = vec![LoadCase::default(); n_act];
     let mut snow = Vec::new();
+    let mut seismic = None;
     for (b, loads) in per_bar.into_iter().enumerate() {
         if loads.is_empty() {
             continue;
@@ -820,6 +842,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                 self_weight: false,
                 auto_snow: false,
                 auto_wind: None,
+                auto_seismic: inp.seismic.is_some(),
                 loads,
                 sls: SlsOptions {
                     category: inp.sls_category,
@@ -830,9 +853,13 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
             actions: actions.clone(),
             snow: inp.snow,
             wind: inp.wind,
+            seismic: inp.seismic,
         })?;
         if snow.is_empty() && bar.role == Role::TopChord {
             snow = prep.snow.clone();
+        }
+        if seismic.is_none() && bar.role == Role::TopChord {
+            seismic = prep.seismic;
         }
         for (la, a) in prep.actions.iter().enumerate() {
             let ga = actions
@@ -943,7 +970,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
             d
         })
         .collect();
-    let combos = combinations::uls_fundamental(&actions);
+    let combos = combinations::uls(&actions);
     let mut out_combos = Vec::with_capacity(combos.len());
     // cel mai defavorabil rezultat pe bară: (utilizare, combinație, stație, n, m, v, raport)
     type Worst = (f64, usize, f64, f64, f64, f64, MemberReport);
@@ -1189,6 +1216,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         supports,
         action_reactions,
         snow,
+        seismic,
         wind_cases,
         self_weight,
         joints,
@@ -1250,6 +1278,7 @@ fn truss_joints(
                 JointCase {
                     name: c.name.clone(),
                     duration: c.duration,
+                    seismic: c.kind == wc_actions::CombinationKind::UlsSeismic,
                     n: f[0],
                     v: f[1],
                     m: 0.0,
@@ -1425,6 +1454,7 @@ mod tests {
                 snow_guards: false,
             }),
             wind: None,
+            seismic: None,
             joints: Default::default(),
         }
     }
@@ -1449,6 +1479,43 @@ mod tests {
                 direction: LoadDirection::GravityLength,
             },
         }
+    }
+
+    fn site(c: f64) -> SeismicSite {
+        SeismicSite {
+            a_g: 0.0,
+            importance: ImportanceClass::III,
+            q: 1.5,
+            ductility: Default::default(),
+            beta0: 2.5,
+            lambda: 1.0,
+            coefficient: Some(c),
+        }
+    }
+
+    #[test]
+    fn seismic_horizontal_force_on_truss() {
+        // G = 10 kN/m pe talpa superioară (8 m), c = 0,5: forța orizontală totală 40 kN
+        let mut inp = input(TrussType::Parallel {
+            web: ParallelWeb::Pratt,
+            span: 8.0,
+            height: 1.0,
+            panels: 4,
+        });
+        inp.top_loads = vec![ElementLoad {
+            action: 0,
+            ..q_line(10.0)
+        }];
+        inp.seismic = Some(site(0.5));
+        let r = analyze_truss(&inp).unwrap();
+        let ae = action(&r, "AE+");
+        let h: f64 = r.action_reactions[ae].iter().map(|x| x[0]).sum();
+        close(h.abs(), 40.0, 1e-6);
+        close(r.seismic.unwrap().q, 5.0, 1e-9);
+        assert!(r
+            .combos
+            .iter()
+            .any(|c| c.combination.kind == wc_actions::CombinationKind::UlsSeismic));
     }
 
     #[test]
