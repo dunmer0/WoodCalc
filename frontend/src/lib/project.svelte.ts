@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import type { Action, BeamElement, DesignForces, LoadDuration, MemberDesign, RoofSpec, SnowSite, TrussSpec, TrussType, WindSite } from "./types";
+import { defaultFastener, type Action, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -27,6 +27,19 @@ export interface Project {
   roofs: RoofState[];
   /** Ferme (etapa 4) */
   trusses: TrussState[];
+  /** Îmbinări independente (etapa 5) */
+  joints: JointState[];
+}
+
+export interface JointState {
+  id: string;
+  name: string;
+  spec: JointSpec;
+  /** „actions”: eforturi caracteristice pe acțiuni, combinate CR 0; „direct”: ipoteze de calcul */
+  mode: "actions" | "direct";
+  forces: JointActionForces[];
+  direct: JointCase[];
+  lastUtil: number | null;
 }
 
 export interface TrussState {
@@ -104,6 +117,7 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
       auto_snow: true,
       wind_zone: "H",
       wind_all_zones: true,
+      joints: defaultRoofJoints(),
     },
   };
 }
@@ -134,6 +148,7 @@ export function newTruss(kind: TrussType["kind"], name: string): TrussState {
       top_lateral: null,
       bottom_lateral: null,
       sls_category: "truss_other_joints",
+      joints: defaultTrussJoints(),
     },
   };
 }
@@ -147,6 +162,50 @@ export function newBeam(name: string): ElementState {
   e.beam.loads = [{ action: 0, load: { type: "area", value: 0.5, direction: "gravity_length" } }];
   e.beam.sls.category = "floor_timber_finish";
   return e;
+}
+
+export function newJoint(name: string): JointState {
+  return {
+    id: uid(),
+    name,
+    spec: {
+      joint: { kind: "timber_double" },
+      fastener: defaultFastener("bolt"),
+      member1: { material: "C24", t: 40, h: 160 },
+      member2: { material: "C24", t: 100, h: 180 },
+      angle_deg: 35,
+      both_faces: false,
+      rows: 1,
+      per_row: 2,
+      a1: 84,
+      a2: 48,
+      a3: 100,
+      service_class: "SC2",
+      seismic: false,
+      member2_end: false,
+    },
+    mode: "actions",
+    forces: [{ n: 2, v: 0, m: 0, f_ax: 0 }, { n: 4, v: 0, m: 0, f_ax: 0 }],
+    direct: [{ name: "Ipoteza 1", duration: "short_term", n: 8, v: 0, m: 0, f_ax: 0 }],
+    lastUtil: null,
+  };
+}
+
+export function defaultRoofJoints(): RoofJoints {
+  const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
+  return {
+    anchor: { fastener: { ...bolt(12), washer_d: 50 } },
+    collar: { fastener: bolt(12), rows: 1, per_row: 2, a1: 84, a2: 48, a3: 100 },
+    collar_double: true,
+    splice: { fastener: bolt(12), rows: 2, per_row: 2, a1: 84, a2: 60, a3: 100 },
+    splice_side_t: 40,
+    overlap: { fastener: bolt(16), rows: 1, per_row: 3, a1: 250, a2: 64, a3: 120 },
+    seismic: false,
+  };
+}
+
+export function defaultTrussJoints(): TrussJoints {
+  return { enabled: true, node: { kind: "nailed_plates", plate_t: 2 }, fastener: { ...defaultFastener("nail_ring"), length: 50 }, slip: true, max_per_row: 15, seismic: false };
 }
 
 export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });
@@ -171,6 +230,7 @@ export function defaultProject(): Project {
     elements: [newRafter()],
     roofs: [],
     trusses: [],
+    joints: [],
   };
 }
 
@@ -180,6 +240,9 @@ function upgrade(p: Project): Project {
   p.wind ??= defaultWind(p.snow.importance);
   p.roofs ??= [];
   p.trusses ??= [];
+  p.joints ??= [];
+  for (const r of p.roofs) r.roof.joints ??= defaultRoofJoints();
+  for (const t of p.trusses) t.truss.joints ??= defaultTrussJoints();
   for (const el of p.elements) {
     el.beam.auto_snow ??= false;
     el.beam.auto_wind ??= null;
@@ -200,7 +263,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null });
 
 export function persist() {
   try {
@@ -226,6 +289,7 @@ export async function importProject(file: File) {
   store.selected = 0;
   store.selectedRoof = null;
   store.selectedTruss = null;
+  store.selectedJoint = null;
   persist();
 }
 
@@ -238,6 +302,7 @@ export function removeAction(i: number) {
   }
   const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
   for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
+  for (const j of p.joints) j.forces.splice(i, 1);
   for (const t of p.trusses) {
     t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
     t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;

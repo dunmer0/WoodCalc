@@ -238,6 +238,7 @@ export interface RoofMembers { rafter: MemberDesign; purlin: MemberDesign; post:
 export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
+  joints?: RoofJoints;
 }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
@@ -253,7 +254,7 @@ export interface WallPlateResult {
   anchor_shear_d: number; anchor_tension_d: number;
   report: ElementReport; max_utilization: number;
 }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[] }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[] }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },
@@ -306,6 +307,7 @@ export interface TrussSpec {
   top_lateral: number | null;
   bottom_lateral: number | null;
   sls_category: DeflectionCategory;
+  joints?: TrussJoints;
 }
 export interface TrussBar { i: number; j: number; role: TrussRole; name: string }
 export interface TrussLayout {
@@ -324,7 +326,7 @@ export interface TrussAnalysis {
   layout: TrussLayout; actions: Action[]; bars: TrussBarResult[]; combos: TrussCombo[]; governing: number | null;
   sls: { checks: CheckResult[]; x: number; curve: [number, number][]; max_utilization: number };
   supports: [SupportSummary, SupportSummary]; action_reactions: [[number, number], [number, number]][];
-  snow: SnowDetail[]; wind_cases: RafterWindCase[]; self_weight: number; max_utilization: number; ok: boolean;
+  snow: SnowDetail[]; wind_cases: RafterWindCase[]; self_weight: number; joints?: TrussNodeGroup[]; max_utilization: number; ok: boolean;
 }
 export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [
   { id: "king_post", label: "Cu pop central (2 panouri)" },
@@ -344,3 +346,78 @@ export const TRUSS_ROLES: { id: TrussRole; label: string }[] = [
   { id: "diagonal", label: "Diagonale" },
   { id: "vertical", label: "Montanți" },
 ];
+
+// ---------------- Îmbinări (etapa 5, EC5 cap. 8) ----------------
+export type FastenerKind = "nail_smooth" | "nail_ring" | "screw" | "bolt" | "dowel";
+export interface Fastener {
+  kind: FastenerKind; d: number; length: number; f_u: number; predrilled: boolean;
+  d_core?: number | null; thread_length?: number | null; head_d?: number | null;
+  f_ax_k?: number | null; f_head_k?: number | null; washer_d?: number | null;
+}
+export type JointType =
+  | { kind: "timber_single" }
+  | { kind: "timber_double" }
+  | { kind: "steel_single"; plate_t: number }
+  | { kind: "steel_outer"; plate_t: number }
+  | { kind: "steel_center"; plate_t: number };
+export interface JointMember { material: string; t: number; h: number }
+export interface JointSpec {
+  joint: JointType; fastener: Fastener; member1: JointMember; member2: JointMember | null;
+  angle_deg: number; both_faces: boolean; rows: number; per_row: number; a1: number; a2: number; a3: number;
+  service_class: ServiceClass; seismic: boolean; member2_end: boolean;
+}
+export interface JointCase { name: string; duration: LoadDuration; n: number; v: number; m: number; f_ax: number }
+export interface JointActionForces { n: number; v: number; m: number; f_ax: number }
+export interface Mode { name: string; value: number; ductile: boolean }
+export interface JointCaseResult { name: string; duration: LoadDuration; f_max: number; alpha1: number; alpha2: number; checks: CheckResult[]; utilization: number }
+export interface JointReport {
+  title: string; fasteners: number; shear_planes: number; a4: number; values: Value[]; modes: Mode[];
+  f_v_rk: number; k_ser: number; k_ser_joint: number; geometry: CheckResult[]; cases: JointCaseResult[];
+  governing: number | null; max_utilization: number; notes: string[];
+}
+export interface BoltGroup { fastener: Fastener; rows: number; per_row: number; a1: number; a2: number; a3: number }
+export interface RoofJoints {
+  anchor: { fastener: Fastener }; collar: BoltGroup; collar_double: boolean; splice: BoltGroup; splice_side_t: number;
+  overlap: BoltGroup; seismic: boolean;
+}
+export interface RoofJointResult { name: string; description: string; spec: JointSpec; report: JointReport }
+export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number };
+export interface TrussJoints { enabled: boolean; node: TrussNodeKind; fastener: Fastener; slip: boolean; max_per_row: number; seismic: boolean }
+export interface TrussNodeGroup {
+  node: number; bar: number | null; label: string; force: number; angle: number; rows: number; per_row: number;
+  fasteners: number; a1: number; a2: number; a3: number; k_ser: number; utilization: number; ok: boolean; report: JointReport;
+}
+
+export const FASTENER_KINDS: { id: FastenerKind; label: string }[] = [
+  { id: "nail_smooth", label: "Cui neted" },
+  { id: "nail_ring", label: "Cui cu profil (inelar / ancoră)" },
+  { id: "screw", label: "Șurub pentru lemn" },
+  { id: "bolt", label: "Bulon / tijă filetată" },
+  { id: "dowel", label: "Dorn" },
+];
+/** Clase de rezistență ale tijelor (NP 005 Tabel E.1) și oțeluri uzuale pentru dorni */
+export const STEEL_GRADES: { label: string; f_u: number }[] = [
+  { label: "4.6 / 4.8 (fu 400)", f_u: 400 },
+  { label: "5.6 / 5.8 (fu 500)", f_u: 500 },
+  { label: "6.8 (fu 600)", f_u: 600 },
+  { label: "8.8 (fu 800)", f_u: 800 },
+  { label: "10.9 (fu 1000)", f_u: 1000 },
+  { label: "S235 (fu 360)", f_u: 360 },
+  { label: "S355 (fu 510)", f_u: 510 },
+];
+export const JOINT_TYPES: { id: JointType["kind"]; label: string }[] = [
+  { id: "timber_single", label: "Lemn-lemn, o tăietură" },
+  { id: "timber_double", label: "Lemn-lemn, două tăieri (piesa 1 pe ambele fețe)" },
+  { id: "steel_single", label: "Oțel-lemn, placă pe o față" },
+  { id: "steel_outer", label: "Oțel-lemn, plăci pe ambele fețe (tija trece)" },
+  { id: "steel_center", label: "Oțel-lemn, placă în fantă" },
+];
+export const defaultFastener = (kind: FastenerKind): Fastener => {
+  switch (kind) {
+    case "nail_smooth": return { kind, d: 4, length: 100, f_u: 600, predrilled: false };
+    case "nail_ring": return { kind, d: 4, length: 60, f_u: 600, predrilled: false };
+    case "screw": return { kind, d: 8, length: 160, f_u: 800, predrilled: false, thread_length: 100 };
+    case "bolt": return { kind, d: 12, length: 0, f_u: 400, predrilled: true };
+    case "dowel": return { kind, d: 12, length: 0, f_u: 360, predrilled: true };
+  }
+};

@@ -27,3 +27,8 @@ export const roofSnow = (site: SnowSite, roof: RoofShape) => invoke<SnowCaseLoad
 
 export const analyzeTruss = (truss: TrussSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
   invoke<TrussAnalysis>("analyze_truss", { input: { ...truss, actions, snow, wind } });
+
+import type { JointActionForces, JointCase, JointReport, JointSpec } from "./types";
+
+export const analyzeJoint = (spec: JointSpec, actions: Action[], forces: JointActionForces[], direct: JointCase[]) =>
+  invoke<JointReport>("analyze_joint", { input: { spec, actions, forces, direct } });

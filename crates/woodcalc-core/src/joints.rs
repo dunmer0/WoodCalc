@@ -570,7 +570,7 @@ pub fn size_truss_group(
     let rho = wc_common::units::in_kg_m3(design.material.props().rho_k);
     let ms = min_spacing(&f, rho, angle, true);
     let h = in_mm(design.section.h);
-    let (a1, a2, a3) = (ceil5(ms.a1), ceil5(ms.a2), ceil5(ms.a3_t));
+    let (a1, a2, a3) = (ceil5(ms.a1 + 0.5), ceil5(ms.a2 + 0.5), ceil5(ms.a3_t + 0.5));
     // marjă de 1 mm, ca grupul centrat să nu cadă exact pe minim
     let a4 = ms.a4_t + 1.0;
     let rows = (((h - 2.0 * a4) / a2).floor() as i64 + 1).clamp(1, 12) as usize;
