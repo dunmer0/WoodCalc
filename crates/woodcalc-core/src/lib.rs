@@ -20,5 +20,6 @@ pub mod roof;
 pub mod roof_pair;
 pub mod sill;
 pub mod truss;
+pub mod wall;
 pub mod wall_plate;
 pub mod workflows;

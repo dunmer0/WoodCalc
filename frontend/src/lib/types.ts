@@ -427,3 +427,51 @@ export const defaultFastener = (kind: FastenerKind): Fastener => {
     case "dowel": return { kind, d: 12, length: 0, f_u: 360, predrilled: true };
   }
 };
+
+// ---------------- Pereți timberframe (etapa 6) ----------------
+export type PanelKind = "osb3" | "plywood";
+export type WallZone = "A" | "B" | "C" | "D" | "E";
+export interface WallActionValue { action: number; value: number }
+export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number }
+export interface WallSheathing { sides: number; panel: { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }; spacing: number; panel_width: number }
+export interface WallRacking {
+  enabled: boolean; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
+  hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
+}
+export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
+/** Legătura cu o șarpantă / fermă din proiect (după id) */
+export interface WallSourceRef { kind: "roof" | "truss"; id: string; side: "left" | "right" }
+export interface WallSpec {
+  name: string; height: number; length: number; stud_spacing: number; members: WallMembers; end_studs: number;
+  sheathing: WallSheathing; nogging_spacing: number | null; dead_load: number; top_loads: WallActionValue[];
+  eccentricity: number; load_spacing: number | null; auto_wind: boolean; wind_zone: WallZone | null;
+  openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
+}
+export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number }
+export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number }
+export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
+export interface WallMemberResult { name: string; description: string; combination: string; x: number; forces: DesignForces; report: MemberReport; max_utilization: number }
+export interface LintelResult { name: string; span: number; q_per_action: number[]; uls: WallMemberResult; bearing: WallMemberResult; sls: CheckResult[]; max_utilization: number }
+export interface RackingSegment { x1: number; x2: number; panels: { b: number; c: number; counts: boolean }[]; sum_bc: number; share: number; f_v_ed: number; f_t_ed: number }
+export interface RackingResult {
+  facade_pressure: number; facade_force: number; wind_action: number | null;
+  fastener: { f_h1: number; f_h2: number; t2: number; f_v_rk: number; shear: { modes: Mode[] } };
+  segments: RackingSegment[]; combination: string; f_f_rd: number; f_v_ed: number; f_v_rd: number; checks: CheckResult[]; max_utilization: number;
+}
+export interface WallAnalysis {
+  actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
+  wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
+  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; racking: RackingResult | null;
+  joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
+}
+export const PANEL_KINDS: { id: PanelKind; label: string }[] = [
+  { id: "osb3", label: "OSB/3 (EN 300)" },
+  { id: "plywood", label: "Placaj (EN 636)" },
+];
+export const WALL_ZONES: { id: WallZone; label: string }[] = [
+  { id: "A", label: "A – perete paralel cu vântul, lângă muchie" },
+  { id: "B", label: "B – perete paralel cu vântul" },
+  { id: "C", label: "C – perete paralel cu vântul, departe de muchie" },
+  { id: "D", label: "D – peretele expus (presiune)" },
+  { id: "E", label: "E – peretele din spate (suctiune)" },
+];
