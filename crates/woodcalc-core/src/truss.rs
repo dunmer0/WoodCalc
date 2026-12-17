@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::units::{in_kn, in_knm, in_m, in_mm, kn, m, mm};
 use wc_common::CheckResult;
-use wc_ec5::sls::{check_deflection, BeamScheme, DeflectionCategory, DeflectionInput};
+use wc_ec5::sls::{check_deflection_with_slip, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_loads::snow::SnowSite;
 use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
@@ -29,8 +29,10 @@ use crate::beam_analysis::{
     prepare_beam, self_weight_of, AnalysisError, BeamAnalysisInput, BeamElement, ElementLoad,
     LoadSpec, SlsOptions, SnowDetail,
 };
+use crate::joints::{envelope_cases, size_truss_group, TrussJoints, TrussNodeGroup};
 use crate::roof::{RafterWindCase, RoofError};
 use crate::roof_pair::mirror_load;
+use wc_connections::JointCase;
 
 fn yes() -> bool {
     true
@@ -118,6 +120,9 @@ pub struct TrussInput {
     pub snow: Option<SnowSite>,
     #[serde(default)]
     pub wind: Option<WindSite>,
+    /// Nodurile (plăci și tije) și lunecarea lor în săgeată
+    #[serde(default)]
+    pub joints: TrussJoints,
 }
 
 /// Rezultatul unei bare (înfășurătoarea combinațiilor SLU).
@@ -204,6 +209,9 @@ pub struct TrussAnalysis {
     pub wind_cases: Vec<RafterWindCase>,
     /// Greutatea proprie a fermei [kN]
     pub self_weight: f64,
+    /// Grupurile de tije din noduri (gol dacă îmbinările nu se calculează)
+    #[serde(default)]
+    pub joints: Vec<TrussNodeGroup>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -1055,6 +1063,31 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
     };
     let supports = [summary(0), summary(1)];
 
+    // ---------------- Îmbinările din noduri ----------------
+    let (joints, compliance) = if inp.joints.enabled {
+        truss_joints(&t, &frame, &results, &combos, inp)
+    } else {
+        (vec![], vec![0.0; t.bars.len()])
+    };
+    // lunecarea: aceleași bare cu rigiditatea axială redusă (L/EA + Σ 1/Kser la capete)
+    let slip_results: Option<Vec<FrameResult>> =
+        if inp.joints.enabled && inp.joints.slip && compliance.iter().any(|c| *c > 0.0) {
+            let mut fs = frame.clone();
+            for (bi, mb) in fs.members.iter_mut().enumerate() {
+                let l = t.bar_length(bi) * 1000.0;
+                let ea = wc_common::units::in_n_mm2(mb.e) * wc_common::units::in_mm2(mb.area);
+                let base = l / ea;
+                mb.area *= base / (base + compliance[bi]);
+            }
+            Some(
+                lcs.iter()
+                    .map(|lc| solve(&fs, lc))
+                    .collect::<Result<_, _>>()?,
+            )
+        } else {
+            None
+        };
+
     // ---------------- SLS: săgeata tălpii inferioare ----------------
     let bd = &inp.members.bottom_chord;
     let dinp = DeflectionInput {
@@ -1089,7 +1122,18 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                     mm((-(in_mm(q.u) * s + in_mm(q.w) * c)).max(0.0))
                 })
                 .collect();
-            let checks = check_deflection(&dinp, &actions, &w_inst);
+            let w_slip: Vec<_> = match &slip_results {
+                Some(sr) => sr
+                    .iter()
+                    .zip(&w_inst)
+                    .map(|(r, w0)| {
+                        mm(((-in_mm(r.members[bi].stations[k].w)).max(0.0) - in_mm(*w0)).max(0.0))
+                    })
+                    .collect(),
+                None => vec![],
+            };
+            // plăci de oțel: kdef al lemnului (fără dublare, EC5 2.3.2.2(3) e pentru lemn-lemn)
+            let checks = check_deflection_with_slip(&dinp, &actions, &w_inst, &w_slip, 1.0);
             let util = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
             let x = pi[0] + in_m(st.x) * c;
             let w_fin = checks
@@ -1111,7 +1155,11 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         max_utilization: sls_util,
     };
 
-    let uls_max = bars.iter().map(|b| b.max_utilization).fold(0.0, f64::max);
+    let uls_max = bars
+        .iter()
+        .map(|b| b.max_utilization)
+        .chain(joints.iter().map(|j| j.utilization))
+        .fold(0.0, f64::max);
     let max_utilization = uls_max.max(sls.max_utilization);
     Ok(TrussAnalysis {
         layout: t,
@@ -1125,9 +1173,183 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
         snow,
         wind_cases,
         self_weight,
+        joints,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,
     })
+}
+
+/// Grupurile de tije din noduri și complianța de lunecare a fiecărei bare [mm/N].
+///
+/// - fiecare bară care se termină în nod (zăbrelele, tălpile articulate, capetele tălpilor) are
+///   grupul ei, încărcat cu forța axială de la capăt (în lungul fibrelor);
+/// - o talpă continuă prin nod are un singur grup, care preia rezultanta forțelor barelor care se
+///   termină acolo (înclinată față de fibre);
+/// - la lunecare, o bară primește 1/Kser al grupurilor de la capete, plus al grupului tălpii
+///   continue din nod (placa lunecă și față de talpă).
+fn truss_joints(
+    t: &TrussLayout,
+    frame: &Frame,
+    results: &[FrameResult],
+    combos: &[Combination],
+    inp: &TrussInput,
+) -> (Vec<TrussNodeGroup>, Vec<f64>) {
+    let tj = &inp.joints;
+    let nb = t.bars.len();
+    let mut compliance = vec![0.0; nb];
+    let mut out = Vec::new();
+    // forța axială la capătul barei `bi` din nodul `k`, pe acțiuni
+    let end_n = |bi: usize, k: usize| -> Vec<f64> {
+        results
+            .iter()
+            .map(|r| {
+                let st = &r.members[bi].stations;
+                let s = if t.bars[bi].i == k {
+                    &st[0]
+                } else {
+                    &st[st.len() - 1]
+                };
+                in_kn(s.n)
+            })
+            .collect()
+    };
+    let unit = |bi: usize, k: usize| -> [f64; 2] {
+        let b = &t.bars[bi];
+        let other = if b.i == k { b.j } else { b.i };
+        let (p, q) = (t.nodes[k], t.nodes[other]);
+        let l = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt();
+        [(q[0] - p[0]) / l, (q[1] - p[1]) / l]
+    };
+    let to_cases = |per_action: &[[f64; 2]]| -> Vec<JointCase> {
+        combos
+            .iter()
+            .map(|c| {
+                let mut f = [0.0; 2];
+                for (a, x) in c.factors.iter().zip(per_action) {
+                    f[0] += a * x[0];
+                    f[1] += a * x[1];
+                }
+                JointCase {
+                    name: c.name.clone(),
+                    duration: c.duration,
+                    n: f[0],
+                    v: f[1],
+                    m: 0.0,
+                    f_ax: 0.0,
+                }
+            })
+            .collect()
+    };
+    let hinged_at = |bi: usize, k: usize| {
+        let m = &frame.members[bi];
+        if t.bars[bi].i == k {
+            m.hinge_i
+        } else {
+            m.hinge_j
+        }
+    };
+    for (k, _) in t.nodes.iter().enumerate() {
+        let at: Vec<usize> = (0..nb)
+            .filter(|&b| t.bars[b].i == k || t.bars[b].j == k)
+            .collect();
+        if at.len() < 2 {
+            // capăt liber (vârful streașinii): nu e îmbinare
+            continue;
+        }
+        let chords: Vec<usize> = at
+            .iter()
+            .copied()
+            .filter(|&b| {
+                matches!(t.bars[b].role, Role::TopChord | Role::BottomChord) && !hinged_at(b, k)
+            })
+            .collect();
+        let through = (chords.len() == 2 && t.bars[chords[0]].role == t.bars[chords[1]].role)
+            .then(|| chords[0]);
+        let ending: Vec<usize> = at
+            .iter()
+            .copied()
+            .filter(|b| through.is_none() || !chords.contains(b))
+            .collect();
+        let mut through_k = None;
+        if let Some(tb) = through {
+            if !ending.is_empty() {
+                let axis = unit(tb, k);
+                let n_act = results.len();
+                let mut per_action = vec![[0.0; 2]; n_act];
+                for &b in &ending {
+                    let u = unit(b, k);
+                    for (a, n) in end_n(b, k).into_iter().enumerate() {
+                        let f = [n * u[0], n * u[1]];
+                        per_action[a][0] += f[0] * axis[0] + f[1] * axis[1];
+                        per_action[a][1] += -f[0] * axis[1] + f[1] * axis[0];
+                    }
+                }
+                let cases = to_cases(&per_action);
+                let worst = cases
+                    .iter()
+                    .max_by(|a, b| a.n.hypot(a.v).total_cmp(&b.n.hypot(b.v)));
+                let angle = worst
+                    .map(|c| c.v.abs().atan2(c.n.abs()).to_degrees())
+                    .unwrap_or(0.0);
+                let force = worst.map(|c| c.n.hypot(c.v)).unwrap_or(0.0);
+                let cases = envelope_cases(cases, 3);
+                let design = inp.members.of(t.bars[tb].role);
+                let (spec, report, ok) = size_truss_group(tj, design, &cases, angle);
+                let ks = report.k_ser_joint;
+                through_k = (ks > 0.0).then_some(ks);
+                out.push(TrussNodeGroup {
+                    node: k,
+                    bar: None,
+                    label: format!("nod {} · {} continuă", k + 1, t.bars[tb].role.label()),
+                    force,
+                    angle,
+                    rows: spec.rows,
+                    per_row: spec.per_row,
+                    fasteners: report.fasteners,
+                    a1: spec.a1,
+                    a2: spec.a2,
+                    a3: spec.a3,
+                    k_ser: ks,
+                    utilization: crate::joints::capacity_utilization(&report),
+                    ok,
+                    report,
+                });
+            }
+        }
+        for &b in &ending {
+            let per_action: Vec<[f64; 2]> = end_n(b, k).into_iter().map(|n| [n, 0.0]).collect();
+            let cases = to_cases(&per_action);
+            let force = cases.iter().map(|c| c.n.abs()).fold(0.0, f64::max);
+            let cases = envelope_cases(cases, 1);
+            let design = inp.members.of(t.bars[b].role);
+            let (spec, report, ok) = size_truss_group(tj, design, &cases, 0.0);
+            let ks = report.k_ser_joint;
+            if ks > 0.0 {
+                compliance[b] += 1.0 / (ks * 1000.0);
+                if let Some(kt) = through_k {
+                    compliance[b] += 1.0 / (kt * 1000.0);
+                }
+            }
+            out.push(TrussNodeGroup {
+                node: k,
+                bar: Some(b),
+                label: format!("nod {} · {}", k + 1, t.bars[b].name),
+                force,
+                angle: 0.0,
+                rows: spec.rows,
+                per_row: spec.per_row,
+                fasteners: report.fasteners,
+                a1: spec.a1,
+                a2: spec.a2,
+                a3: spec.a3,
+                k_ser: ks,
+                utilization: crate::joints::capacity_utilization(&report),
+                ok,
+                report,
+            });
+        }
+    }
+    (out, compliance)
 }
 
 #[cfg(test)]
@@ -1183,6 +1405,7 @@ mod tests {
                 snow_guards: false,
             }),
             wind: None,
+            joints: Default::default(),
         }
     }
 

@@ -4,7 +4,8 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import LoadsTable from "./LoadsTable.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultTrussType, store } from "./project.svelte";
+  import { defaultTrussJoints, defaultTrussType, store } from "./project.svelte";
+  import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
   import TrussEditor from "./TrussEditor.svelte";
   import {
@@ -17,7 +18,8 @@
   const ts = $derived(store.project.trusses[store.selectedTruss ?? 0]);
   let analysis = $state<TrussAnalysis | null>(null);
   let error = $state("");
-  let tab: "scheme" | "data" = $state("scheme");
+  let tab: "scheme" | "data" | "joints" = $state("scheme");
+  let selGroup = $state<number | null>(null);
   let view: "util" | "n" | "m" = $state("util");
   let combo = $state<number | null>(null);
   let sel = $state<number | null>(null);
@@ -90,6 +92,7 @@
 
   const bar = $derived(analysis && sel !== null ? analysis.bars[sel] : null);
   const failing = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).filter(({ b }) => b.max_utilization > 1 + 1e-9) : []);
+  const failingNodes = $derived(analysis?.joints?.filter((g) => !g.ok || g.utilization > 1 + 1e-9) ?? []);
   const worst = $derived(analysis ? analysis.bars.reduce((w, b, i) => (b.max_utilization > analysis!.bars[w].max_utilization ? i : w), 0) : 0);
   // Pe fiecare rol, bara cea mai solicitată
   const byRole = $derived(
@@ -101,8 +104,22 @@
       : [],
   );
 
+  $effect(() => {
+    if (ts && !ts.truss.joints) ts.truss.joints = defaultTrussJoints();
+  });
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
     if (!analysis) return [];
+    if (tab === "joints") {
+      const jg = analysis.joints ?? [];
+      const g = selGroup !== null ? jg[selGroup] : jg.reduce<(typeof jg)[number] | null>((w, x) => (!w || x.utilization > w.utilization ? x : w), null);
+      if (!g) return [];
+      const gc = g.report.governing !== null ? g.report.cases[g.report.governing] : null;
+      return [
+        { title: `${g.label} · alcătuire`, checks: g.report.geometry },
+        { title: gc ? `${g.label} · SLU · ${gc.name}` : g.label, checks: gc?.checks ?? [] },
+        { title: "SLS · săgeata fermei (cu lunecarea în noduri)", checks: analysis.sls.checks.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: .*\)/, "") })) },
+      ];
+    }
     const b = bar ?? analysis.bars[worst];
     const out = [
       {
@@ -140,10 +157,15 @@
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
       <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date fermă</button>
+      <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Noduri ({analysis?.joints?.length ?? 0})</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    {#if tab === "scheme"}
+    {#if tab === "joints"}
+      {#if ts.truss.joints}
+        <TrussJointsPanel bind:joints={ts.truss.joints} groups={analysis?.joints ?? []} bind:selected={selGroup} />
+      {/if}
+    {:else if tab === "scheme"}
       {#if !analysis}
         <p class="muted">Se calculează…</p>
       {:else}
@@ -173,6 +195,8 @@
         </div>
         {#if failing.length}
           <p class="bad">Nu trec: {#each failing as f, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = f.i)}>{f.b.name} ({pct(f.b.max_utilization)})</button>{/each}</p>
+        {:else if failingNodes.length}
+          <p class="bad">Barele trec, dar {failingNodes.length} {failingNodes.length === 1 ? "grup de tije din noduri nu trece" : "grupuri de tije din noduri nu trec"}: <button class="link" onclick={() => (tab = "joints")}>vezi „Noduri”</button>.</p>
         {:else if analysis.sls.max_utilization > 1}
           <p class="bad">Barele trec, dar săgeata depășește limita ({pct(analysis.sls.max_utilization)}).</p>
         {:else}
@@ -209,7 +233,7 @@
         {#if analysis.wind_cases.length}
           <p class="hint">Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga. Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</p>
         {/if}
-        <p class="hint">Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. Săgeata nu include lunecarea în îmbinări (se adaugă la etapa de îmbinări).</p>
+        <p class="hint">Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. {ts.truss.joints?.enabled && ts.truss.joints.slip ? "Săgeata include lunecarea în noduri (Kser, vezi „Noduri”)." : "Săgeata nu include lunecarea în noduri."}</p>
       {/if}
     {:else}
       <div class="form-stack">

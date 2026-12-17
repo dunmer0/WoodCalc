@@ -7,6 +7,7 @@ use woodcalc_core::beam_analysis::{analyze_beam, BeamAnalysisInput};
 use woodcalc_core::catalog;
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign};
+use woodcalc_core::joints::{analyze_joint, JointAnalysisInput};
 use woodcalc_core::loads::{roof_snow, roof_wind_zones, RoofShape, SnowSite, WindRoof, WindSite};
 use woodcalc_core::roof::{analyze_purlin_roof, PurlinRoofInput};
 use woodcalc_core::truss::{analyze_truss, TrussInput};
@@ -52,6 +53,10 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(roof_wind_zones(
                 &site, roof, alpha, area,
             )))
+        }
+        "analyze_joint" => {
+            let i: JointAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(analyze_joint(&i)))
         }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;

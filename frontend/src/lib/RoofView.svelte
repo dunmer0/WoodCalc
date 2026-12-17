@@ -7,6 +7,8 @@
   import { store } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
+  import RoofJointsPanel from "./RoofJointsPanel.svelte";
+  import { defaultRoofJoints } from "./project.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
     type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult,
@@ -17,7 +19,8 @@
   const rs = $derived(store.project.roofs[store.selectedRoof ?? 0]);
   let analysis = $state<RoofAnalysis | null>(null);
   let error = $state("");
-  let tab: "scheme" | "data" = $state("scheme");
+  let tab: "scheme" | "data" | "joints" = $state("scheme");
+  let selJoint = $state(0);
   let sel = $state("rafter");
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -97,6 +100,7 @@
     if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
     if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
+    (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
       p.posts.forEach((a, k) => axUtil(a) > 1 && out.push({ key: `post:${i}:${k}`, name: a.name, util: axUtil(a) }));
@@ -111,6 +115,15 @@
   const plateRes = $derived(current?.plate && current.plate.report.governing !== null ? current.plate.report.results[current.plate.report.governing] : null);
 
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (tab === "joints") {
+      const j = analysis?.joints?.[selJoint] ?? analysis?.joints?.[0];
+      if (!j) return [];
+      const gc = j.report.governing !== null ? j.report.cases[j.report.governing] : null;
+      return [
+        { title: `${j.name} · alcătuire`, checks: j.report.geometry },
+        { title: gc ? `${j.name} · SLU · ${gc.name}` : j.name, checks: gc?.checks ?? [] },
+      ];
+    }
     if (!current) return [];
     if (current.kind === "plate" && plateRes) {
       const f = plateRes.forces;
@@ -145,6 +158,7 @@
     if (rs && rs.roof.geometry.anchor_spacing === undefined) rs.roof.geometry.anchor_spacing = 1;
     if (rs && rs.roof.geometry.batten_spacing === undefined) rs.roof.geometry.batten_spacing = 0.35;
     if (rs && rs.roof.geometry.post_sills === undefined) rs.roof.geometry.post_sills = true;
+    if (rs && !rs.roof.joints) rs.roof.joints = defaultRoofJoints();
     if (rs && !rs.roof.members.sill) rs.roof.members.sill = { ...$state.snapshot(rs.roof.members.post), section: { b: 150, h: 150 } };
   });
 
@@ -202,10 +216,15 @@
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
       <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date șarpantă</button>
+      <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Îmbinări ({analysis?.joints?.length ?? 0})</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    {#if tab === "scheme"}
+    {#if tab === "joints"}
+      {#if rs.roof.joints}
+        <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)} />
+      {/if}
+    {:else if tab === "scheme"}
       <figure class="panel">
         <figcaption class="muted small">Secțiune transversală (contrafișele sunt în lungul penei, nu apar în secțiune). Click pe un element pentru detalii.</figcaption>
         <RoofDrawing g={g} {analysis} selected={sel} onselect={select} />
@@ -225,7 +244,7 @@
           </p>
         {/if}
         {#if failing.length}
-          <p class="bad">Nu trec: {#each failing as f, i}{i ? ", " : ""}<button class="link" onclick={() => (sel = f.key)}>{f.name} ({pct(f.util)})</button>{/each}</p>
+          <p class="bad">Nu trec: {#each failing as f, i}{i ? ", " : ""}<button class="link" onclick={() => { if (f.key.startsWith("joint:")) { selJoint = Number(f.key.slice(6)); tab = "joints"; } else sel = f.key; }}>{f.name} ({pct(f.util)})</button>{/each}</p>
         {:else}
           <p class="ok small">Toate elementele șarpantei trec.</p>
         {/if}

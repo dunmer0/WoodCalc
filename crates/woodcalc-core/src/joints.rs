@@ -1,0 +1,728 @@
+//! Îmbinări: verificarea unei îmbinări independente și legarea îmbinărilor de șarpantă
+//! (ancorele cosoroabei, cleștii, înnădirea căpriorului).
+
+use serde::{Deserialize, Serialize};
+use wc_actions::{combinations, Action};
+use wc_common::units::{in_kn, in_knm, in_m, in_mm};
+use wc_connections::joint::required_per_row;
+use wc_connections::spacing::min_spacing;
+use wc_connections::{
+    check_joint, Fastener, FastenerKind, JointCase, JointMember, JointReport, JointSpec, JointType,
+};
+use wc_ec5::MemberDesign;
+
+use crate::beam_analysis::BeamAnalysis;
+use crate::roof::{RafterJoint, RoofGeometry};
+
+/// Eforturile caracteristice produse de o acțiune în îmbinare (kN, kNm).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct JointActionForces {
+    #[serde(default)]
+    pub n: f64,
+    #[serde(default)]
+    pub v: f64,
+    #[serde(default)]
+    pub m: f64,
+    #[serde(default)]
+    pub f_ax: f64,
+}
+
+/// Îmbinare independentă: eforturi caracteristice pe acțiuni (combinate după CR 0) sau ipoteze
+/// de calcul date direct.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointAnalysisInput {
+    pub spec: JointSpec,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// Pe acțiuni (aceeași ordine ca `actions`)
+    #[serde(default)]
+    pub forces: Vec<JointActionForces>,
+    /// Ipoteze de calcul date direct (se adaugă la cele din combinații)
+    #[serde(default)]
+    pub direct: Vec<JointCase>,
+}
+
+/// Ipotezele de calcul din combinațiile SLU CR 0 ale eforturilor pe acțiuni.
+pub fn cases_from_actions(actions: &[Action], forces: &[JointActionForces]) -> Vec<JointCase> {
+    combinations::uls_fundamental(actions)
+        .into_iter()
+        .map(|c| {
+            let mut s = JointActionForces::default();
+            for (f, e) in c.factors.iter().zip(forces) {
+                s.n += f * e.n;
+                s.v += f * e.v;
+                s.m += f * e.m;
+                s.f_ax += f * e.f_ax;
+            }
+            JointCase {
+                name: c.name,
+                duration: c.duration,
+                n: s.n,
+                v: s.v,
+                m: s.m,
+                f_ax: s.f_ax.max(0.0),
+            }
+        })
+        .collect()
+}
+
+pub fn analyze_joint(inp: &JointAnalysisInput) -> JointReport {
+    let n = inp.actions.len().min(inp.forces.len());
+    let mut cases = if n > 0 {
+        cases_from_actions(&inp.actions[..n], &inp.forces[..n])
+    } else {
+        vec![]
+    };
+    cases.extend(inp.direct.iter().cloned());
+    check_joint(&inp.spec, &cases)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Șarpanta
+// ---------------------------------------------------------------------------------------------
+
+/// Prinderea cu tije a unei piese (clești, eclise, petrecere).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoltGroup {
+    pub fastener: Fastener,
+    pub rows: usize,
+    pub per_row: usize,
+    /// a1, a2, a3 [mm]
+    pub a1: f64,
+    pub a2: f64,
+    pub a3: f64,
+}
+
+/// Ancora cosoroabei: tijă (bulon / tijă filetată) prin cosoroabă, prinsă în centura de beton.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnchorSpec {
+    pub fastener: Fastener,
+}
+
+/// Îmbinările șarpantei (cu valori implicite, ca proiectele vechi să le aibă calculate).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoofJoints {
+    #[serde(default = "default_anchor")]
+    pub anchor: AnchorSpec,
+    /// Cleștii prinși de căpriori la fiecare capăt
+    #[serde(default = "default_collar")]
+    pub collar: BoltGroup,
+    /// Clești dubli (câte o scândură pe fiecare față a căpriorului, fiecare de b/2)
+    #[serde(default = "yes")]
+    pub collar_double: bool,
+    /// Eclisele înnădirii (pe pană sau Gerber): două scânduri laterale de grosime `splice_side_t`;
+    /// la petrecere: grupul de buloane care leagă cele două bucăți
+    #[serde(default = "default_splice")]
+    pub splice: BoltGroup,
+    #[serde(default = "default_side_t")]
+    pub splice_side_t: f64,
+    #[serde(default = "default_overlap")]
+    pub overlap: BoltGroup,
+    /// Verificările NP 005 pentru îmbinări disipative
+    #[serde(default)]
+    pub seismic: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn default_side_t() -> f64 {
+    40.0
+}
+fn default_anchor() -> AnchorSpec {
+    let mut f = Fastener::bolt(12.0, 400.0);
+    f.washer_d = Some(50.0);
+    AnchorSpec { fastener: f }
+}
+fn default_collar() -> BoltGroup {
+    BoltGroup {
+        fastener: Fastener::bolt(12.0, 400.0),
+        rows: 1,
+        per_row: 2,
+        a1: 84.0,
+        a2: 48.0,
+        a3: 100.0,
+    }
+}
+fn default_splice() -> BoltGroup {
+    BoltGroup {
+        fastener: Fastener::bolt(12.0, 400.0),
+        rows: 2,
+        per_row: 2,
+        a1: 84.0,
+        a2: 60.0,
+        a3: 100.0,
+    }
+}
+fn default_overlap() -> BoltGroup {
+    BoltGroup {
+        fastener: Fastener::bolt(16.0, 400.0),
+        rows: 1,
+        per_row: 3,
+        a1: 250.0,
+        a2: 64.0,
+        a3: 120.0,
+    }
+}
+
+impl Default for RoofJoints {
+    fn default() -> Self {
+        Self {
+            anchor: default_anchor(),
+            collar: default_collar(),
+            collar_double: true,
+            splice: default_splice(),
+            splice_side_t: default_side_t(),
+            overlap: default_overlap(),
+            seismic: false,
+        }
+    }
+}
+
+/// O îmbinare a șarpantei, verificată.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoofJointResult {
+    pub name: String,
+    /// Ce transmite și cum e modelată
+    pub description: String,
+    pub spec: JointSpec,
+    pub report: JointReport,
+}
+
+fn member_of(d: &MemberDesign, t: f64) -> JointMember {
+    JointMember {
+        material: d.material,
+        t,
+        h: in_mm(d.section.h),
+    }
+}
+
+fn spec_of(
+    g: &BoltGroup,
+    joint: JointType,
+    m1: JointMember,
+    m2: Option<JointMember>,
+    angle: f64,
+    sc: wc_common::ServiceClass,
+    seismic: bool,
+) -> JointSpec {
+    JointSpec {
+        joint,
+        fastener: g.fastener,
+        member1: m1,
+        member2: m2,
+        angle_deg: angle,
+        both_faces: false,
+        rows: g.rows,
+        per_row: g.per_row,
+        a1: g.a1,
+        a2: g.a2,
+        a3: g.a3,
+        service_class: sc,
+        seismic,
+        member2_end: false,
+    }
+}
+
+/// Eforturile din diagrame la abscisa `x` (pe proiecție), pentru fiecare combinație:
+/// (N, V la stânga, V la dreapta, M) – valorile celor două stații care cad în x.
+fn forces_at(a: &BeamAnalysis, x: f64) -> Vec<(usize, f64, f64, f64, f64)> {
+    a.combos
+        .iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            let pts: Vec<_> = c
+                .diagrams
+                .iter()
+                .flatten()
+                .filter(|p| (in_m(p.x) - x).abs() < 1e-6)
+                .collect();
+            if pts.is_empty() {
+                // cea mai apropiată stație
+                let p = c
+                    .diagrams
+                    .iter()
+                    .flatten()
+                    .min_by(|a, b| (in_m(a.x) - x).abs().total_cmp(&(in_m(b.x) - x).abs()));
+                return p
+                    .map(|p| (ci, in_kn(p.n), in_kn(p.v), in_kn(p.v), in_knm(p.m)))
+                    .unwrap_or((ci, 0.0, 0.0, 0.0, 0.0));
+            }
+            let first = pts[0];
+            let last = pts[pts.len() - 1];
+            let n = if in_kn(first.n).abs() < in_kn(last.n).abs() {
+                in_kn(first.n)
+            } else {
+                in_kn(last.n)
+            };
+            let m =
+                pts.iter()
+                    .map(|p| in_knm(p.m))
+                    .fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+            (ci, n, in_kn(first.v), in_kn(last.v), m)
+        })
+        .collect()
+}
+
+/// Îmbinările șarpantei pe scaune.
+pub struct RoofJointSources<'a> {
+    pub geometry: &'a RoofGeometry,
+    pub rafter_design: &'a MemberDesign,
+    pub collar_design: &'a MemberDesign,
+    pub wall_plate_design: &'a MemberDesign,
+    pub rafter: &'a BeamAnalysis,
+    /// Pentru clești: N pe acțiuni (acțiunile căpriorului)
+    pub collar_n: Option<&'a [f64]>,
+    /// Pentru fiecare cosoroabă: nume, forța orizontală și verticală pe căprior pe acțiuni,
+    /// raportul reacțiune ancoră / forță pe căprior
+    pub plates: Vec<(String, &'a [f64], &'a [f64], f64)>,
+}
+
+pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult> {
+    let g = s.geometry;
+    let actions = &s.rafter.actions;
+    let sc = s.rafter_design.service_class;
+    let mut out = Vec::new();
+
+    // ancorele: tijă prin cosoroabă în beton (beton ≈ placă groasă, o tăietură, EC5 8.10)
+    for (name, h, v, ratio) in &s.plates {
+        let wp = s.wall_plate_design;
+        let forces: Vec<JointActionForces> = h
+            .iter()
+            .zip(v.iter())
+            .map(|(h, v)| JointActionForces {
+                n: 0.0,
+                v: h * ratio,
+                m: 0.0,
+                f_ax: -v * ratio,
+            })
+            .collect();
+        let spec = JointSpec {
+            joint: JointType::SteelSingle {
+                plate_t: j.anchor.fastener.d,
+            },
+            fastener: j.anchor.fastener,
+            // tija străbate cosoroaba pe înălțime; forța orizontală e ⊥ fibre, pe lățimea b
+            member1: JointMember {
+                material: wp.material,
+                t: in_mm(wp.section.h),
+                h: in_mm(wp.section.b),
+            },
+            member2: None,
+            angle_deg: 0.0,
+            both_faces: false,
+            rows: 1,
+            per_row: 1,
+            a1: 0.0,
+            a2: 0.0,
+            a3: 1000.0,
+            service_class: wp.service_class,
+            seismic: j.seismic,
+            member2_end: false,
+        };
+        let mut cases = cases_from_actions(actions, &forces);
+        for c in &mut cases {
+            c.v = c.v.abs();
+        }
+        let mut report = check_joint(&spec, &cases);
+        report.notes.push(
+            "Ancorarea tijei în beton (SR EN 1992-4) nu se verifică aici; betonul e tratat ca placă groasă."
+                .into(),
+        );
+        out.push(RoofJointResult {
+            name: format!("Ancoră · {name}"),
+            description: format!(
+                "forfecare din împingere / vânt ⊥ fibre și smulgere la ridicare, câte o ancoră la {:.2} m",
+                g.anchor_spacing
+            ),
+            spec,
+            report,
+        });
+    }
+
+    // cleștii: la fiecare capăt, prinși de căprior
+    if let Some(n) = s.collar_n {
+        let cd = s.collar_design;
+        let (joint, t) = if j.collar_double {
+            (JointType::TimberDouble, in_mm(cd.section.b) / 2.0)
+        } else {
+            (JointType::TimberSingle, in_mm(cd.section.b))
+        };
+        let spec = spec_of(
+            &j.collar,
+            joint,
+            member_of(cd, t),
+            Some(member_of(s.rafter_design, in_mm(s.rafter_design.section.b))),
+            g.slope_deg,
+            sc,
+            j.seismic,
+        );
+        let forces: Vec<JointActionForces> = n
+            .iter()
+            .map(|n| JointActionForces {
+                n: *n,
+                ..Default::default()
+            })
+            .collect();
+        let report = check_joint(&spec, &cases_from_actions(actions, &forces));
+        out.push(RoofJointResult {
+            name: "Clește – căprior".into(),
+            description: format!(
+                "forța din clește, la fiecare capăt; {}",
+                if j.collar_double {
+                    "clești dubli (două tăieri)"
+                } else {
+                    "clește simplu (o tăietură)"
+                }
+            ),
+            spec,
+            report,
+        });
+    }
+
+    // înnădirea căpriorului
+    let rd = s.rafter_design;
+    let rafter_m = member_of(rd, in_mm(rd.section.b));
+    let x0 = g.overhang.max(0.0);
+    let joint = match (g.rafter_joint, g.purlin_x) {
+        (RafterJoint::Gerber { offset }, Some(px)) => Some((x0 + px + offset, false, false)),
+        (RafterJoint::OverPurlin, Some(px)) => Some((x0 + px, true, false)),
+        (RafterJoint::Overlap, Some(px)) => Some((x0 + px, false, true)),
+        _ => None,
+    };
+    if let Some((x, over_purlin, overlap)) = joint {
+        let at = forces_at(s.rafter, x);
+        let cases: Vec<JointCase>;
+        let spec;
+        let (name, description);
+        if overlap {
+            spec = spec_of(
+                &j.overlap,
+                JointType::TimberSingle,
+                rafter_m,
+                Some(rafter_m),
+                0.0,
+                sc,
+                j.seismic,
+            );
+            cases = at
+                .iter()
+                .map(|&(ci, n, vl, vr, m)| JointCase {
+                    name: s.rafter.combos[ci].combination.name.clone(),
+                    duration: s.rafter.combos[ci].combination.duration,
+                    n,
+                    v: if vl.abs() > vr.abs() { vl } else { vr },
+                    m,
+                    f_ax: 0.0,
+                })
+                .collect();
+            name = "Petrecerea căpriorilor peste pană";
+            let len = (j.overlap.per_row.max(1) as f64 - 1.0) * j.overlap.a1 + 2.0 * j.overlap.a3;
+            description = format!(
+                "grup de buloane centrat pe pană, preia momentul de pe reazem, V și N; suprapunere ≈ {:.0} mm",
+                len
+            );
+        } else {
+            let side = JointMember {
+                material: rd.material,
+                t: j.splice_side_t,
+                h: in_mm(rd.section.h),
+            };
+            spec = spec_of(
+                &j.splice,
+                JointType::TimberDouble,
+                side,
+                Some(rafter_m),
+                0.0,
+                sc,
+                j.seismic,
+            );
+            let e =
+                (j.splice.a3 + (j.splice.per_row.max(1) as f64 - 1.0) * j.splice.a1 / 2.0) / 1000.0;
+            cases = at
+                .iter()
+                .map(|&(ci, n, vl, vr, _)| {
+                    // pe pană: reacțiunile intră direct în pană, eclisele preiau doar N
+                    let v = if over_purlin { 0.0 } else { (vl + vr) / 2.0 };
+                    JointCase {
+                        name: s.rafter.combos[ci].combination.name.clone(),
+                        duration: s.rafter.combos[ci].combination.duration,
+                        n,
+                        v,
+                        m: v * e,
+                        f_ax: 0.0,
+                    }
+                })
+                .collect();
+            if over_purlin {
+                name = "Înnădirea căpriorului pe pană (eclise)";
+                description =
+                    "eclise laterale pe fiecare bucată; reacțiunile intră direct în pană, eclisele transmit forța axială"
+                        .into();
+            } else {
+                name = "Articulația Gerber (eclise)";
+                description = format!(
+                    "eclise laterale de {:.0} mm; grupul de pe fiecare bucată preia V, N și M = V·e, e = {:.0} mm",
+                    j.splice_side_t,
+                    e * 1000.0
+                );
+            }
+        }
+        let report = check_joint(&spec, &cases);
+        out.push(RoofJointResult {
+            name: name.into(),
+            description,
+            spec,
+            report,
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fermele
+// ---------------------------------------------------------------------------------------------
+
+/// Alcătuirea nodurilor de fermă.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrussNodeKind {
+    /// Plăci de oțel pe ambele fețe, prinse cu cuie / șuruburi (o tăietură pe fiecare față)
+    NailedPlates { plate_t: f64 },
+    /// Plăci de oțel pe ambele fețe, buloane / dorni prin bară (două tăieri)
+    BoltedPlates { plate_t: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrussJoints {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    pub node: TrussNodeKind,
+    pub fastener: Fastener,
+    /// Lunecarea în îmbinări (Kser) inclusă în săgeată
+    #[serde(default = "yes")]
+    pub slip: bool,
+    /// Cel mult atâtea tije pe un rând
+    #[serde(default = "default_max_row")]
+    pub max_per_row: usize,
+    #[serde(default)]
+    pub seismic: bool,
+}
+
+fn default_max_row() -> usize {
+    15
+}
+
+impl Default for TrussJoints {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            node: TrussNodeKind::NailedPlates { plate_t: 2.0 },
+            fastener: Fastener::new(FastenerKind::NailRing, 4.0, 50.0, 600.0),
+            slip: true,
+            max_per_row: default_max_row(),
+            seismic: false,
+        }
+    }
+}
+
+/// Grupul de tije dintr-o bară, la un nod.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrussNodeGroup {
+    pub node: usize,
+    /// Bara (`None` = talpa continuă prin nod, care preia rezultanta zăbrelelor)
+    pub bar: Option<usize>,
+    pub label: String,
+    /// Forța de calcul maximă pe grup [kN] și unghiul ei față de fibre [°]
+    pub force: f64,
+    pub angle: f64,
+    pub rows: usize,
+    /// Tije pe rând necesare (sau maximul permis, dacă nu ajung)
+    pub per_row: usize,
+    pub fasteners: usize,
+    pub a1: f64,
+    pub a2: f64,
+    pub a3: f64,
+    /// Rigiditatea grupului [kN/mm]
+    pub k_ser: f64,
+    pub utilization: f64,
+    pub ok: bool,
+    pub report: JointReport,
+}
+
+fn ceil5(x: f64) -> f64 {
+    (x / 5.0 - 1e-9).ceil() * 5.0
+}
+
+/// Dimensionează grupul de tije al unei bare la un nod: rânduri cât încap pe înălțime, la
+/// distanțele minime, și cel mai mic număr de tije pe rând care trece.
+pub fn size_truss_group(
+    tj: &TrussJoints,
+    design: &MemberDesign,
+    cases: &[JointCase],
+    angle: f64,
+) -> (JointSpec, JointReport, bool) {
+    let f = tj.fastener;
+    let (joint, both) = match tj.node {
+        TrussNodeKind::NailedPlates { plate_t } => (JointType::SteelSingle { plate_t }, true),
+        TrussNodeKind::BoltedPlates { plate_t } => (JointType::SteelOuter { plate_t }, false),
+    };
+    let rho = wc_common::units::in_kg_m3(design.material.props().rho_k);
+    let ms = min_spacing(&f, rho, angle, true);
+    let h = in_mm(design.section.h);
+    let (a1, a2, a3) = (ceil5(ms.a1 + 0.5), ceil5(ms.a2 + 0.5), ceil5(ms.a3_t + 0.5));
+    // marjă de 1 mm, ca grupul centrat să nu cadă exact pe minim
+    let a4 = ms.a4_t + 1.0;
+    let rows = (((h - 2.0 * a4) / a2).floor() as i64 + 1).clamp(1, 12) as usize;
+    let spec = JointSpec {
+        joint,
+        fastener: f,
+        member1: JointMember {
+            material: design.material,
+            t: in_mm(design.section.b),
+            h,
+        },
+        member2: None,
+        angle_deg: 0.0,
+        both_faces: both,
+        rows,
+        per_row: 1,
+        a1,
+        a2,
+        a3,
+        service_class: design.service_class,
+        seismic: tj.seismic,
+        member2_end: false,
+    };
+    match required_per_row(&spec, cases, tj.max_per_row.max(1)) {
+        Some((n, r)) => {
+            let mut s = spec;
+            s.per_row = n;
+            (s, r, true)
+        }
+        None => {
+            let mut s = spec;
+            s.per_row = tj.max_per_row.max(1);
+            let r = check_joint(&s, cases);
+            (s, r, false)
+        }
+    }
+}
+
+/// Utilizarea fără verificarea distanțelor (alese automat la minim): ce rămâne e capacitatea.
+pub fn capacity_utilization(r: &JointReport) -> f64 {
+    let geo = r.geometry.iter().map(|c| c.utilization);
+    let cases = r
+        .cases
+        .iter()
+        .flat_map(|c| c.checks.iter())
+        .filter(|c| !c.title.starts_with("Distanțe"))
+        .map(|c| c.utilization);
+    geo.chain(cases).fold(0.0, f64::max)
+}
+
+/// Păstrează, pentru fiecare clasă de durată, cele mai defavorabile ipoteze (după mărimea
+/// forței), ca dimensionarea să fie rapidă; unghiul forței se păstrează din ipotezele alese.
+pub fn envelope_cases(cases: Vec<JointCase>, keep: usize) -> Vec<JointCase> {
+    let mut by: std::collections::BTreeMap<wc_common::LoadDuration, Vec<JointCase>> =
+        Default::default();
+    for c in cases {
+        by.entry(c.duration).or_default().push(c);
+    }
+    let mut out = Vec::new();
+    for (_, mut v) in by {
+        v.sort_by(|a, b| b.n.hypot(b.v).total_cmp(&a.n.hypot(a.v)));
+        out.extend(v.into_iter().take(keep));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wc_actions::ActionKind;
+    use wc_common::ServiceClass;
+    use wc_materials::StrengthClass;
+
+    #[test]
+    fn standalone_with_actions() {
+        let spec = JointSpec {
+            joint: JointType::TimberDouble,
+            fastener: Fastener::bolt(12.0, 400.0),
+            member1: JointMember {
+                material: StrengthClass::C24,
+                t: 40.0,
+                h: 160.0,
+            },
+            member2: Some(JointMember {
+                material: StrengthClass::C24,
+                t: 100.0,
+                h: 180.0,
+            }),
+            angle_deg: 30.0,
+            both_faces: false,
+            rows: 1,
+            per_row: 2,
+            a1: 84.0,
+            a2: 48.0,
+            a3: 100.0,
+            service_class: ServiceClass::SC2,
+            seismic: false,
+            member2_end: false,
+        };
+        let inp = JointAnalysisInput {
+            spec,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+            forces: vec![
+                JointActionForces {
+                    n: 2.0,
+                    ..Default::default()
+                },
+                JointActionForces {
+                    n: 4.0,
+                    ..Default::default()
+                },
+            ],
+            direct: vec![],
+        };
+        let r = analyze_joint(&inp);
+        let g = &r.cases[r.governing.unwrap()];
+        // 1,35·2 + 1,5·4 = 8,7 kN pe 2 buloane
+        assert!(r.cases.iter().any(|c| (c.f_max - 4.35).abs() < 1e-9));
+        assert!(
+            g.utilization > 0.0 && r.max_utilization < 1.0,
+            "{}",
+            r.max_utilization
+        );
+    }
+
+    #[test]
+    fn truss_group_sizing() {
+        let d = MemberDesign {
+            material: StrengthClass::C24,
+            section: wc_materials::RectSection::mm(80.0, 120.0),
+            service_class: ServiceClass::SC2,
+            k_sys: 1.0,
+            stability: Default::default(),
+            bearing: None,
+        };
+        let case = |n: f64| JointCase {
+            name: "c".into(),
+            duration: wc_common::LoadDuration::ShortTerm,
+            n,
+            v: 0.0,
+            m: 0.0,
+            f_ax: 0.0,
+        };
+        let tj = TrussJoints::default();
+        let (s1, r1, ok1) = size_truss_group(&tj, &d, &[case(10.0)], 0.0);
+        let (s2, _, ok2) = size_truss_group(&tj, &d, &[case(30.0)], 0.0);
+        assert!(ok1 && ok2);
+        assert!(s2.per_row > s1.per_row);
+        assert!(r1.max_utilization <= 1.0);
+        assert!(s1.rows >= 2);
+    }
+}

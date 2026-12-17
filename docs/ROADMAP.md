@@ -77,7 +77,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Săgeata fermei (talpa inferioară, kdef, ψ2; NB Tabel 7.3 „ferme”), reacțiunile de calcul (apăsare,
       ridicare, orizontal)
 - [x] Interfață: arbore „Ferme”, desen cu utilizare / N / M pe combinație, tabel bare, verificări pe bară
-- [ ] Lunecarea în îmbinări la săgeată (cu rigiditățile Kser din etapa 5)
+- [x] Lunecarea în îmbinări la săgeată (Kser al grupurilor de tije din noduri, etapa 5)
 - [ ] Vânt automat pe acoperiș plan (zonele F–I) pentru grinzile cu zăbrele
 - [x] Fermă de mansardă (cameră între montanți, clește / grindă de tavan, talpa inferioară încovoiată de planșeu)
 - [x] Ferme desenate în interfață: noduri și bare (cu mouse-ul sau în tabel), roluri, prinderi automate / articulate / rigide pe fiecare capăt; orice tip parametric poate fi folosit ca șablon
@@ -86,13 +86,23 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 
 ## Etapa 5 – îmbinări (EC5 cap. 8)
 
-- [ ] Cuie, șuruburi, buloane, tije: capacitatea pe tijă (Johansen), nef, distanțe minime
-- [ ] Înnădirile căpriorilor: petrecere/eclise peste pană (moment + forfecare), îmbinarea Gerber (forfecare)
-- [ ] Ancorele cosoroabei (forfecare și smulgere, cu forțele din calculul șarpantei)
-- [ ] Nodurile fermelor: plăci metalice, eclise de lemn / placaj, buloane
-- [ ] Îmbinări lemn-lemn și lemn-oțel
+- [x] Crate `wc-connections`: cuie netede / cu profil, șuruburi, buloane, dorni; My,Rk, fh,k (cu unghiul față de fibre, k90),
+      modurile Johansen lemn-lemn (8.6, 8.7) și oțel-lemn (8.9–8.13, interpolare placă subțire / groasă), efectul de frânghie cu limitele 8.2.2(2)
+- [x] nef (8.17 cuie, 8.34 buloane, interpolat după unghi), distanțele minime (Tabelele 8.2, 8.4, 8.5; 0,7 la cuie oțel-lemn)
+- [x] Smulgere: cuie (8.23/8.24), șuruburi (8.38–8.40, forma 2004 fără A2), buloane (strivire sub șaibă 8.5.2 + ruperea tijei EN 1993-1-8),
+      interacțiune axial + lateral (8.28/8.29)
+- [x] Grup de tije cu N, V și M (moment polar), despicarea la forțe înclinate (8.1.4), Kser (Tabel 7.1), grosimi / pătrunderi minime
+- [x] NP 005-2022 4.5.1: ierarhizarea cedării ductile față de cea fragilă (γRd = 1,2), opțională
+- [x] Îmbinare independentă în interfață (eforturi pe acțiuni cu combinații CR 0 sau valori de calcul directe)
+- [x] Ancorele cosoroabei (forfecare din împingere / vânt, smulgere la ridicare; betonul ca placă groasă)
+- [x] Cleștii prinși de căpriori (simpli sau dubli)
+- [x] Înnădirile căpriorilor: eclise pe pană, articulația Gerber (V, N, M = V·e), petrecere peste pană (grup cu momentul de pe reazem)
+- [x] Nodurile fermelor: plăci de oțel pe ambele fețe cu cuie / șuruburi sau buloane; numărul de tije necesar pe fiecare bară,
+      talpa continuă preia rezultanta zăbrelelor; lunecarea în săgeată
+- [ ] Plăci multi-cui (ambutisate, după agrementul producătorului), eclise din lemn / placaj la noduri
+- [ ] Ruperea în bloc / forfecarea în rând (Anexa A), ancorarea în beton (SR EN 1992-4)
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
-- [ ] Cerințele NP 005-2022 pentru zone seismice
+- [ ] Combinația seismică (NP 005 / P100-1) cu βsd și kmod instantaneu
 
 ## Etapa 6 – pereți timberframe
 
