@@ -47,7 +47,7 @@ Pe Linux, Tauri cere `libwebkit2gtk-4.1-dev`.
 ## Installer Windows
 
 Workflow-ul `.github/workflows/build-windows.yml` construiește installerele (`.msi` și `.exe`) pe `windows-latest`:
-- la fiecare PR, installerele se descarcă din pagina rulării (Actions → Build Windows → artefactul `WoodCalc-windows`);
+- la cerere (Actions → Build Windows → Run workflow), installerele se descarcă din pagina rulării (artefactul `WoodCalc-windows`);
 - la fiecare push pe `main` se publică Release-ul `v0.2.N` semnat; aplicația instalată se actualizează singură (secretul `TAURI_SIGNING_PRIVATE_KEY` trebuie setat).
 
 Local: `cd app/src-tauri && node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build`.

@@ -1,14 +1,13 @@
 name: Build Windows
 
 # Installerele Windows (.msi și .exe NSIS) ale aplicației Tauri.
-# - PR / rulare manuală: installerele apar ca artefact „WoodCalc-windows” al rulării
+# - rulare manuală (Actions → Build Windows → Run workflow): installerele apar ca artefact „WoodCalc-windows”
 # - push pe main: versiunea devine 0.2.<nr. rulare>, se publică Release-ul v0.2.<nr> semnat,
 #   cu latest.json; aplicația instalată îl găsește la pornire și se actualizează singură.
 #   Necesită secretul TAURI_SIGNING_PRIVATE_KEY (cheia privată a updater-ului).
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -16,7 +15,8 @@ permissions:
 
 concurrency:
   group: build-windows-${{ github.ref }}
-  cancel-in-progress: true
+  # fiecare push pe main își publică Release-ul; build-urile se pun la coadă, nu se anulează
+  cancel-in-progress: false
 
 jobs:
   windows:
