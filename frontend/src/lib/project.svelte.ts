@@ -110,6 +110,7 @@ export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", expos
 
 export const defaultWind = (importance: SnowSite["importance"] = "III"): WindSite => ({
   q_b: 0.5, terrain: "III", z_e: 8, importance, internal_pressure: true,
+  building: { length: 12, width: 10 },
 });
 
 export function defaultProject(): Project {

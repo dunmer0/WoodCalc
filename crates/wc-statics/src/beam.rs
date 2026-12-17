@@ -99,6 +99,16 @@ pub enum BeamLoad {
         q: LineLoad,
         direction: LoadDirection,
     },
+    /// Uniform distribuită între abscisele `x1` și `x2` (pe proiecție, de la capătul din stânga)
+    UniformRange {
+        #[serde(with = "serde_m")]
+        x1: Length,
+        #[serde(with = "serde_m")]
+        x2: Length,
+        #[serde(with = "serde_kn_per_m")]
+        q: LineLoad,
+        direction: LoadDirection,
+    },
     /// Forță concentrată la abscisa `x` (pe proiecție, de la capătul din stânga)
     Point {
         #[serde(with = "serde_kn")]
@@ -295,6 +305,30 @@ impl BeamModel {
                     lc.member_loads
                         .push((p.member, MemberLoad::uniform(q, direction)));
                 }
+                BeamLoad::UniformRange {
+                    x1,
+                    x2,
+                    q,
+                    direction,
+                } => {
+                    let (lo, hi) = (x1.value.min(x2.value), x1.value.max(x2.value));
+                    for p in &parts {
+                        let (x0, xe) = (p.x_start.value, (p.x_start + p.projected).value);
+                        let (a, b) = (lo.max(x0), hi.min(xe));
+                        if b - a > 1e-9 {
+                            lc.member_loads.push((
+                                p.member,
+                                MemberLoad::Distributed {
+                                    q_start: q,
+                                    q_end: q,
+                                    a: m((a - x0) / c),
+                                    b: Some(m((b - x0) / c)),
+                                    direction,
+                                },
+                            ));
+                        }
+                    }
+                }
                 BeamLoad::Point { p, x, direction } => {
                     let part = parts
                         .iter()
@@ -447,6 +481,26 @@ mod tests {
         assert!(in_knm(at_hinge.m).abs() < 1e-9);
         // capătul de la reazemul din dreapta primește R = 1,5
         assert!((in_kn(r.reactions[2].fz) - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn uniform_range_across_support() {
+        // q = 1 pe x ∈ [3, 5] peste reazemul din mijloc, cu articulație pe reazem:
+        // fiecare grindă de 4 m are 1 m încărcat lângă reazem → R capăt = 1·0,5/4, R mijloc = 2 − 2·0,125
+        let b = two_spans(vec![4.0]);
+        let lc = b
+            .load_case(&[BeamLoad::UniformRange {
+                x1: m(3.0),
+                x2: m(5.0),
+                q: kn_per_m(1.0),
+                direction: LoadDirection::GravityLength,
+            }])
+            .unwrap();
+        let r = solve(&b.to_frame(stiff()).unwrap(), &lc).unwrap();
+        let rz: Vec<f64> = r.reactions.iter().map(|x| in_kn(x.fz)).collect();
+        for (a, e) in rz.iter().zip([0.125, 1.75, 0.125]) {
+            assert!((a - e).abs() < 1e-9, "{rz:?}");
+        }
     }
 
     #[test]

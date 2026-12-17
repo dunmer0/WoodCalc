@@ -35,6 +35,13 @@ pub enum LoadSpec {
         value: f64,
         direction: LoadDirection,
     },
+    /// Încărcare liniară [kN/m] doar între abscisele x1 și x2 [m, pe proiecție, de la capătul din stânga]
+    LineRange {
+        value: f64,
+        x1: f64,
+        x2: f64,
+        direction: LoadDirection,
+    },
     /// Forță concentrată [kN] la abscisa x [m, pe proiecție, de la capătul din stânga]
     Point {
         value: f64,
@@ -435,14 +442,16 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
 
     // Încărcările pe grindă, grupate pe acțiuni
     let mut per_action: Vec<Vec<BeamLoad>> = vec![Vec::new(); actions.len()];
+    // abscisele forțelor concentrate și capetele încărcărilor pe porțiuni
+    let total_x: f64 = el.beam.parts().iter().map(|p| in_m(p.projected)).sum();
     let point_xs: Vec<f64> = loads
         .iter()
-        .filter_map(|l| {
-            if let LoadSpec::Point { x, .. } = l.load {
-                Some(x)
-            } else {
-                None
+        .flat_map(|l| match l.load {
+            LoadSpec::Point { x, .. } => vec![x],
+            LoadSpec::LineRange { x1, x2, .. } => {
+                vec![x1.clamp(0.0, total_x), x2.clamp(0.0, total_x)]
             }
+            _ => vec![],
         })
         .collect();
     let mut snow = Vec::new();
@@ -484,6 +493,17 @@ pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisErr
                 }
             }
             LoadSpec::Line { value, direction } => BeamLoad::Uniform {
+                q: kn_per_m(value),
+                direction,
+            },
+            LoadSpec::LineRange {
+                value,
+                x1,
+                x2,
+                direction,
+            } => BeamLoad::UniformRange {
+                x1: m(x1),
+                x2: m(x2),
                 q: kn_per_m(value),
                 direction,
             },
@@ -1102,6 +1122,7 @@ mod tests {
             z_e: 8.0,
             importance: ImportanceClass::III,
             internal_pressure: true,
+            building: None,
         };
         let r = analyze_beam(&BeamAnalysisInput {
             element: e,

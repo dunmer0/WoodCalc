@@ -97,9 +97,24 @@
       <label><span>Categoria de teren</span>
         <select bind:value={p.wind.terrain}>{#each TERRAINS as t}<option value={t.id}>{t.label}</option>{/each}</select>
       </label>
-      <label><span>z<sub>e</sub> înălțimea construcției [m]</span><input type="number" step="0.5" min="1" bind:value={p.wind.z_e} /></label>
+      <label><span>z<sub>e</sub> = h, înălțimea construcției (la coamă) [m]</span><input type="number" step="0.5" min="1" bind:value={p.wind.z_e} /></label>
       <label class="inline"><input type="checkbox" bind:checked={p.wind.internal_pressure} /> <span>Presiune interioară c<sub>pi</sub> = +0,2 / −0,3</span></label>
     </div>
+    <div class="grid">
+      <label class="inline"><input type="checkbox" checked={!!p.wind.building} onchange={(e) => (p.wind.building = e.currentTarget.checked ? { length: 12, width: 10 } : null)} /> <span>Dimensiunile clădirii în plan</span></label>
+      {#if p.wind.building}
+        <label><span>Lungime, în lungul coamei [m]</span><input type="number" step="0.5" min="1" bind:value={p.wind.building.length} /></label>
+        <label><span>Lățime, perpendicular pe coamă [m]</span><input type="number" step="0.5" min="1" bind:value={p.wind.building.width} /></label>
+      {/if}
+    </div>
+    <p class="hint">
+      {#if p.wind.building}
+        e = min(b, 2h): θ = 0° → e = {fmtNum(Math.min(p.wind.building.length, 2 * p.wind.z_e))} m, θ = 90° → e = {fmtNum(Math.min(p.wind.building.width, 2 * p.wind.z_e))} m.
+        Pe căpriori, F/G se pun doar pe fâșia e/10 de la streașină și J pe e/10 lângă coamă, plus pozițiile pentru vânt în lungul coamei (θ = 90°).
+      {:else}
+        Fără dimensiuni, fiecare zonă se pune pe tot căpriorul (acoperitor).
+      {/if}
+    </p>
     {#if zones.length}{@const pr = zones[0].wind.profile}
       <p class="mono small">
         c<sub>r</sub>² = {fmtNum(pr.cr2, 3)} · I<sub>v</sub> = {fmtNum(pr.iv, 3)} · c<sub>pq</sub> = {fmtNum(pr.cpq, 3)} · c<sub>e</sub> = {fmtNum(pr.ce, 3)}

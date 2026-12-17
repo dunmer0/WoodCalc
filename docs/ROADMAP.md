@@ -48,7 +48,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Clești și sprijinirea reciprocă a căpriorilor la coamă (acum: capăt liber, acoperitor)
 - [ ] Cosoroabe (rezemare pe zid, ancoraje), tălpi sub popi, componenta orizontală a reacțiunilor (vânt) pe pane
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
-- [ ] Vânt pe căprior cu zonele pe porțiuni (fâșia e/10 la streașină / coamă) și direcția θ = 90°
+- [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
+- [ ] Vânt pe pereți (zonele A–E, h/d) și pe pane / popi din componenta orizontală
 - [ ] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape
 - [ ] Alte tipuri: șarpantă cu căpriori și clești (fără pane), mansardă, acoperiș în patru ape
 
