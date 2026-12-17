@@ -106,7 +106,10 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Plăci multi-cui (ambutisate, după agrementul producătorului), eclise din lemn / placaj la noduri
 - [ ] Ruperea în bloc / forfecarea în rând (Anexa A), ancorarea în beton (SR EN 1992-4)
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
-- [ ] Combinația seismică (NP 005 / P100-1) cu βsd și kmod instantaneu
+- [x] Gruparea seismică CR 0 (G + AEd + ψ2·Q), kmod instantaneu; seism simplificat P100-1 pe căpriori / bare de fermă
+      (c = γI,e·ag·β0·λ/q, F = c·(G + 0,4·S), AE+ / AE−); βsd = 0,8 la îmbinările disipative (DCM/DCH)
+- [ ] Seism: γM pentru gruparea seismică la DCM/DCH (acum γM fundamental, acoperitor), spectrul complet cu T1,
+      forțe seismice pe pereți (diafragme, NP 005 cap. 5) și pe cosoroabe din masa planșeului
 - [ ] Colțare, papuci de grindă și alți conectori gata făcuți: capacitățile declarate în ETA (bibliotecă de produse)
 - [ ] Plăci metalice custom (calcul de oțel, SR EN 1993-1-1 / 1-8): secțiune netă, strivirea găurilor, ruperea în bloc,
       voalarea / flambajul plăcii comprimate, sudurile

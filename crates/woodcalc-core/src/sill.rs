@@ -54,7 +54,7 @@ pub fn check_post_on_sill(
     );
     let k_c90 = k_c90_continuous(sill, f64::INFINITY);
     let mut best: Option<(f64, String, MemberReport)> = None;
-    for c in combinations::uls_fundamental(actions) {
+    for c in combinations::uls(actions) {
         let nd: f64 = c.factors.iter().zip(n_per_action).map(|(f, n)| f * n).sum();
         let f = (-nd).max(0.0);
         mem.bearing = Some(Bearing {

@@ -4,7 +4,7 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { store } from "./project.svelte";
+  import { store, seismicSite } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
   import RoofJointsPanel from "./RoofJointsPanel.svelte";
@@ -27,7 +27,7 @@
   let lastKey = "";
   $effect(() => {
     if (!rs) return;
-    const key = JSON.stringify([rs.roof, store.project.actions, store.project.snow, store.project.wind]);
+    const key = JSON.stringify([rs.roof, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -47,7 +47,7 @@
       const roof = $state.snapshot(current.roof);
       // înnădirea are sens doar cu pană intermediară și pană de coamă
       if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
-      const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
@@ -440,6 +440,7 @@
             </label>
           </div>
           {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
+          {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 

@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { defaultFastener, type Action, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
+import { defaultFastener, type Action, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -22,6 +22,8 @@ export interface Project {
   snow: SnowSite;
   /** Date de amplasament pentru vânt (CR 1-1-4/2012); clasa de importanță e comună cu zăpada */
   wind: WindSite;
+  /** Acțiunea seismică simplificată (P100-1/2013), comună pentru proiect */
+  seismic: SeismicSettings;
   elements: ElementState[];
   /** Șarpante pe scaune (etapa 3) */
   roofs: RoofState[];
@@ -311,6 +313,14 @@ export function defaultTrussJoints(): TrussJoints {
   return { enabled: true, node: { kind: "nailed_plates", plate_t: 2 }, fastener: { ...defaultFastener("nail_ring"), length: 50 }, slip: true, max_per_row: 15, seismic: false };
 }
 
+export interface SeismicSettings { enabled: boolean; site: SeismicSite }
+export const defaultSeismic = (): SeismicSettings => ({
+  enabled: false,
+  site: { a_g: 0.2, importance: "III", q: 1.5, ductility: "dcl", beta0: 2.5, lambda: 1, coefficient: null },
+});
+/** Datele seismice trimise la calcul (null dacă seismul nu e activ) */
+export const seismicSite = (p: Project): SeismicSite | null => (p.seismic?.enabled ? $state.snapshot(p.seismic.site) : null);
+
 export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });
 
 export const defaultWind = (importance: SnowSite["importance"] = "III"): WindSite => ({
@@ -330,6 +340,7 @@ export function defaultProject(): Project {
     ],
     snow: defaultSnow(),
     wind: defaultWind(),
+    seismic: defaultSeismic(),
     elements: [newRafter()],
     roofs: [],
     trusses: [],
@@ -344,6 +355,7 @@ export function defaultProject(): Project {
 function upgrade(p: Project): Project {
   p.snow ??= defaultSnow();
   p.wind ??= defaultWind(p.snow.importance);
+  p.seismic ??= defaultSeismic();
   p.roofs ??= [];
   p.trusses ??= [];
   p.joints ??= [];

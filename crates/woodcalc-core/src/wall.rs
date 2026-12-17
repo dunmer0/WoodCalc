@@ -841,7 +841,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             .collect();
     }
     let na = actions.len();
-    let combos = combinations::uls_fundamental(&actions);
+    let combos = combinations::uls(&actions);
 
     // greutatea peretelui și a montantului
     let st = &inp.members.stud;

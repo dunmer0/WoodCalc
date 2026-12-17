@@ -1,8 +1,8 @@
 <script lang="ts">
   import MemberForm from "./MemberForm.svelte";
-  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
+  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
 
-  let { element = $bindable(), actions, materials, snow = [], wind = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null } = $props();
+  let { element = $bindable(), actions, materials, snow = [], wind = null, seismic = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null; seismic?: SeismicDetail | null } = $props();
 
   const SUPPORTS: { id: SupportKind; label: string }[] = [
     { id: "pinned", label: "Articulație" },
@@ -122,6 +122,13 @@
           presiune: w = {fmtNum(wind.wind.w_pressure, 3)} kN/m² → {fmtNum(wind.q_pressure, 3)} kN/m ·
           suctiune: w = {fmtNum(wind.wind.w_suction, 3)} kN/m² → {fmtNum(wind.q_suction, 3)} kN/m (perpendicular pe bară)
         {/if}
+      </p>
+    {/if}
+    <label class="inline"><input type="checkbox" bind:checked={element.auto_seismic} /> Seism din proiect (P100-1 simplificat, forță orizontală)</label>
+    {#if element.auto_seismic}
+      <p class="hint mono">
+        {#if seismic}c = {fmtNum(seismic.coefficient, 3)} · G + 0,4·S = {fmtNum(seismic.weight, 3)} kN/m → q<sub>h</sub> = ±{fmtNum(seismic.q, 3)} kN/m (orizontal, AE+ / AE−)
+        {:else}Activează seismul în „Încărcări proiect”.{/if}
       </p>
     {/if}
   </fieldset>

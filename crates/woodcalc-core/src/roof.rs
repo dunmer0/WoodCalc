@@ -19,6 +19,7 @@ use wc_actions::{Action, ActionKind};
 use wc_common::units::{in_kn, in_kn_per_m, in_m, in_mm, kn, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
+use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
 use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
@@ -309,6 +310,9 @@ pub struct PurlinRoofInput {
     pub snow: Option<SnowSite>,
     #[serde(default)]
     pub wind: Option<WindSite>,
+    /// Acțiunea seismică simplificată (P100-1): forța orizontală c·(G + 0,4·S) pe căpriori / bare
+    #[serde(default)]
+    pub seismic: Option<SeismicSite>,
     /// Îmbinările (ancore, clești, înnădirea căpriorului)
     #[serde(default)]
     pub joints: crate::joints::RoofJoints,
@@ -1110,6 +1114,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 zone,
                 area: None,
             }),
+        auto_seismic: inp.seismic.is_some(),
         loads,
         sls: sls.clone(),
     };
@@ -1150,6 +1155,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             actions: actions.clone(),
             snow: inp.snow,
             wind: inp.wind,
+            seismic: inp.seismic,
         };
         let out = crate::roof_pair::analyze_pair(
             input(rafter_el("căprior stânga", loads.clone(), false)),
@@ -1171,7 +1177,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         }
         // împingerea: valoarea de calcul maximă din combinațiile SLU
         let mut best = (0.0f64, String::new());
-        for c in wc_actions::combinations::uls_fundamental(&ra) {
+        for c in wc_actions::combinations::uls(&ra) {
             for side in 0..2 {
                 let h: f64 = c
                     .factors
@@ -1216,6 +1222,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             actions: actions.clone(),
             snow: inp.snow,
             wind: inp.wind,
+            seismic: inp.seismic,
         })?;
         (r, cases, e)
     };
@@ -1335,6 +1342,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             self_weight: true,
             auto_snow: false,
             auto_wind: None,
+            auto_seismic: false,
             loads,
             sls: SlsOptions {
                 category: DeflectionCategory::RaftersAndPurlins,
@@ -1347,6 +1355,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             actions: ra.clone(),
             snow: None,
             wind: None,
+            seismic: None,
         })?;
         let mut analysis = analysis;
         let lateral = if g.rafters_fixed_on_purlins && Some(idx) == purlin_idx {
@@ -1592,6 +1601,7 @@ mod tests {
             actions: vec![Action::new("G", ActionKind::Permanent)],
             snow: None,
             wind: None,
+            seismic: None,
             joints: Default::default(),
         }
     }
@@ -2257,6 +2267,36 @@ mod tests {
             .values
             .iter()
             .any(|v| v.symbol == "σm,z,d" && v.value > 0.0)));
+    }
+
+    #[test]
+    fn seismic_on_rafters() {
+        let mut g = geom();
+        g.slope_deg = 30.0;
+        let mut inp = input(g);
+        inp.seismic = Some(SeismicSite {
+            a_g: 0.30,
+            importance: wc_loads::ImportanceClass::III,
+            q: 1.5,
+            ductility: Default::default(),
+            beta0: 2.5,
+            lambda: 1.0,
+            coefficient: None,
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let s = r.rafter.seismic.expect("seism pe căprior");
+        // c = 1,0 · 0,30 · 2,5 / 1,5 = 0,5; G = 0,5 kN/m² · 1 m + greutatea proprie
+        let sw = in_kn_per_m(self_weight_of(&inp.members.rafter));
+        assert!((s.coefficient - 0.5).abs() < 1e-12);
+        assert!((s.weight - (0.5 + sw)).abs() < 1e-9);
+        assert!((s.q - 0.5 * s.weight).abs() < 1e-12);
+        let seismic = |a: &[Action]| a.iter().filter(|x| x.kind == ActionKind::Seismic).count();
+        assert_eq!(seismic(&r.rafter.actions), 2);
+        assert!(r.rafter.combos.iter().any(|c| c.combination.kind
+            == wc_actions::CombinationKind::UlsSeismic
+            && c.combination.duration == wc_common::LoadDuration::Instantaneous));
+        // pana preia componenta verticală a reacțiunii seismice
+        assert_eq!(seismic(&r.purlins[0].analysis.actions), 2);
     }
 
     #[test]

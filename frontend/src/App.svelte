@@ -7,7 +7,7 @@
   import Diagram from "./lib/Diagram.svelte";
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
-  import { exportProject, importProject, persist, store } from "./lib/project.svelte";
+  import { exportProject, importProject, persist, store, seismicSite } from "./lib/project.svelte";
   import ProjectLoads from "./lib/ProjectLoads.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import ReportDialog from "./lib/report/ReportDialog.svelte";
@@ -52,18 +52,18 @@
   let lastKey = "";
   $effect(() => {
     if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null || store.selectedWall !== null) return;
-    const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind]);
+    const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
   });
 
-  async function recalc(key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind])) {
+  async function recalc(key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic])) {
     lastKey = key;
     const current = el;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
       analysis = r;
       analysisError = "";
       selectedCombo = r.governing;
@@ -193,7 +193,7 @@
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 
           {#if tab === "data"}
-            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} />
+            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} />
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}

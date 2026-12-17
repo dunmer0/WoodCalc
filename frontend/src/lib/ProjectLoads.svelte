@@ -2,7 +2,7 @@
   // Încărcările definite o singură dată pe proiect (zăpadă CR 1-1-3; vântul urmează).
   import { roofSnow, roofWindZones } from "./api";
   import { store } from "./project.svelte";
-  import { EXPOSURES, IMPORTANCE_CLASSES, TERRAINS, WIND_ROOFS, fmtNum, type ImportanceClass, type SnowCaseLoad, type WindRoof, type ZoneWind } from "./types";
+  import { DUCTILITY_CLASSES, EXPOSURES, IMPORTANCE_CLASSES, gammaIe, seismicCoefficient, TERRAINS, WIND_ROOFS, fmtNum, type ImportanceClass, type SnowCaseLoad, type WindRoof, type ZoneWind } from "./types";
 
   let dlg: HTMLDialogElement | undefined = $state();
   const p = $derived(store.project);
@@ -17,6 +17,7 @@
   function setImportance(c: ImportanceClass) {
     p.snow.importance = c;
     p.wind.importance = c;
+    p.seismic.site.importance = c;
   }
 
   $effect(() => {
@@ -137,6 +138,41 @@
       </tbody>
     </table>
     <p class="muted small">La o pantă: înfășurătoarea direcțiilor θ = 0° și 180° (Tabel 4.3a). La două pante: θ = 0° (Tabel 4.4a). Direcția θ = 90° urmează.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Seism · P100-1/2013 simplificat, NP 005-2022</legend>
+    <label class="inline"><input type="checkbox" bind:checked={p.seismic.enabled} /> <span>Verifică și gruparea seismică (CR 0 6.4.3.4: G + A<sub>Ed</sub> + ψ<sub>2</sub>·Q)</span></label>
+    {#if p.seismic.enabled}{@const s = p.seismic.site}
+      <p class="hint">
+        Forța orizontală pe căpriori și pe barele fermelor: F = c·(G + 0,4·S), cu c = γ<sub>I,e</sub>·a<sub>g</sub>·β<sub>0</sub>·λ/q
+        (palierul spectrului, acoperitor). Se aplică pe două acțiuni, AE+ și AE−, cu k<sub>mod</sub> pentru acțiuni instantanee.
+      </p>
+      <div class="grid">
+        <label><span>a<sub>g</sub> [g] (harta de zonare P100-1)</span><input type="number" step="0.05" min="0" max="0.6" bind:value={s.a_g} /></label>
+        <label><span>Factorul de comportare q</span><input type="number" step="0.1" min="1" bind:value={s.q} /></label>
+        <label><span>Clasa de ductilitate</span>
+          <select bind:value={s.ductility}>{#each DUCTILITY_CLASSES as d}<option value={d.id}>{d.label}</option>{/each}</select>
+        </label>
+        <label><span>β<sub>0</sub></span><input type="number" step="0.1" min="1" bind:value={s.beta0} /></label>
+        <label><span>λ (0,85 peste 2 niveluri, T<sub>1</sub> ≤ T<sub>C</sub>)</span><input type="number" step="0.05" min="0.5" max="1" bind:value={s.lambda} /></label>
+        <label class="inline"><input type="checkbox" checked={s.coefficient !== null} onchange={(e) => (s.coefficient = e.currentTarget.checked ? Math.round(seismicCoefficient({ ...s, coefficient: null }) * 1000) / 1000 : null)} /> <span>Coeficient seismic dat direct</span></label>
+        {#if s.coefficient !== null}
+          <label><span>c (F / greutate)</span><input type="number" step="0.01" min="0" bind:value={s.coefficient} /></label>
+        {/if}
+      </div>
+      <p class="mono small">
+        γ<sub>I,e</sub> = {fmtNum(gammaIe(s.importance))} (clasa {s.importance}) · <strong>c = {fmtNum(seismicCoefficient(s), 3)}</strong>
+      </p>
+      <p class="muted small">
+        {#if s.ductility === "dcl"}
+          DCL (NP 005 4.5.2): verificări EC5 obișnuite, γ<sub>M</sub> din gruparea fundamentală.
+        {:else}
+          DCM/DCH (NP 005 4.5.1): bifează „Îmbinări disipative” la îmbinări; acolo capacitatea tijelor scade cu β<sub>sd</sub> = 0,8 în gruparea seismică
+          și se verifică ierarhizarea γ<sub>Rd</sub> = 1,2. γ<sub>M</sub> rămâne cel din gruparea fundamentală (acoperitor).
+        {/if}
+      </p>
+    {/if}
   </fieldset>
 </dialog>
 

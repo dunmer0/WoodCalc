@@ -44,7 +44,7 @@ pub struct JointAnalysisInput {
 
 /// Ipotezele de calcul din combinațiile SLU CR 0 ale eforturilor pe acțiuni.
 pub fn cases_from_actions(actions: &[Action], forces: &[JointActionForces]) -> Vec<JointCase> {
-    combinations::uls_fundamental(actions)
+    combinations::uls(actions)
         .into_iter()
         .map(|c| {
             let mut s = JointActionForces::default();
@@ -57,6 +57,7 @@ pub fn cases_from_actions(actions: &[Action], forces: &[JointActionForces]) -> V
             JointCase {
                 name: c.name,
                 duration: c.duration,
+                seismic: c.kind == wc_actions::CombinationKind::UlsSeismic,
                 n: s.n,
                 v: s.v,
                 m: s.m,
@@ -461,6 +462,8 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
                 .map(|&(ci, n, vl, vr, m)| JointCase {
                     name: s.rafter.combos[ci].combination.name.clone(),
                     duration: s.rafter.combos[ci].combination.duration,
+                    seismic: s.rafter.combos[ci].combination.kind
+                        == wc_actions::CombinationKind::UlsSeismic,
                     n,
                     v: if vl.abs() > vr.abs() { vl } else { vr },
                     m,
@@ -498,6 +501,8 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
                     JointCase {
                         name: s.rafter.combos[ci].combination.name.clone(),
                         duration: s.rafter.combos[ci].combination.duration,
+                        seismic: s.rafter.combos[ci].combination.kind
+                            == wc_actions::CombinationKind::UlsSeismic,
                         n,
                         v,
                         m: v * e,
@@ -893,6 +898,7 @@ mod tests {
             v: 0.0,
             m: 0.0,
             f_ax: 0.0,
+            seismic: false,
         };
         let tj = TrussJoints::default();
         let (s1, r1, ok1) = size_truss_group(&tj, &d, &[case(10.0)], 0.0);

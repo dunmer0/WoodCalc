@@ -4,7 +4,7 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import LoadsTable from "./LoadsTable.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultTrussJoints, defaultTrussType, store } from "./project.svelte";
+  import { defaultTrussJoints, defaultTrussType, store, seismicSite } from "./project.svelte";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
   import TrussEditor from "./TrussEditor.svelte";
@@ -28,7 +28,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ts) return;
-    const key = JSON.stringify([ts.truss, store.project.actions, store.project.snow, store.project.wind]);
+    const key = JSON.stringify([ts.truss, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -46,7 +46,7 @@
     const current = ts;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind));
+      const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
       const keep = analysis && combo !== null && combo < r.combos.length && analysis.combos[combo]?.combination.name === r.combos[combo].combination.name;
       analysis = r;
       error = "";
@@ -191,6 +191,7 @@
           <figcaption class="muted small">
             {#if view === "n"}Albastru = întindere, roșu = compresiune (grosimea ∝ |N|).{:else if view === "m"}Momentul pe tălpi, pe fibra întinsă.{:else}Culoarea = utilizarea maximă (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).{/if}
             Click pe o bară pentru verificări. Greutate proprie fermă {fmtNum(analysis.self_weight)} kN.
+            {#if analysis.seismic}Seism: c = {fmtNum(analysis.seismic.coefficient, 3)}, forță orizontală pe talpa superioară ±{fmtNum(analysis.seismic.q, 3)} kN/m (AE+ / AE−).{/if}
           </figcaption>
           <TrussDrawing layout={analysis.layout} {analysis} combo={view === "util" ? combo : (combo ?? analysis.governing)} {view} selected={sel} onselect={(b) => (sel = b)} />
         </figure>
