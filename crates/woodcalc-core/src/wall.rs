@@ -39,6 +39,11 @@ use wc_ec5::sls::{
 use wc_ec5::{check_member, Bearing, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_loads::wall_wind::{facade_pressure, wall_wind, wall_wind_zones, WallZone, WallZoneWind};
 use wc_loads::{SnowSite, WindSite};
+
+/// Per-segment capacities, (kd, ki,q) pairs and Fv,Rd of the wall.
+type SegCapacity = (Vec<f64>, Vec<(f64, f64)>, f64);
+/// Governing racking combination: (util, name, Fv,Ed, Fv,Rd, Ff,Rd, segment caps, k factors).
+type RackingBest = (f64, String, f64, f64, f64, Vec<f64>, Vec<(f64, f64)>);
 use wc_materials::RectSection;
 
 use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
@@ -1207,75 +1212,74 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let wall_per_m = wall_g / s * h;
         // capacitatea fiecărui panou pentru o durată și o încărcare verticală q_i [kN]
         // → (pe panouri [kN] cu toate fețele, kd, ki,q, Ff,Rd pe prima față)
-        let seg_capacity =
-            |dur: wc_common::LoadDuration, q_i: f64| -> Option<(Vec<f64>, Vec<(f64, f64)>, f64)> {
-                let mut per_face: Vec<Vec<f64>> = Vec::new();
-                let mut ks_ff = (Vec::new(), 0.0);
-                for (k, (panel, sp, c)) in faces.iter().enumerate() {
-                    let ff = panel_fastener_design(c, panel.kind, st.service_class, dur)? / 1000.0;
-                    let mut row = Vec::new();
-                    let mut kk = Vec::new();
-                    for g in &segments {
-                        let b: f64 = g.panels.iter().filter(|p| p.counts).map(|p| p.b).sum();
-                        match method {
-                            RackingMethod::A => {
-                                row.push(1.2 * ff * g.sum_bc / sp);
-                                kk.push((1.0, 1.0));
-                            }
-                            RackingMethod::B => {
-                                if b <= 0.0 {
-                                    row.push(0.0);
-                                    kk.push((0.0, 1.0));
-                                    continue;
-                                }
-                                let s0 = 9.7 * panel.fastener.d / rho_frame;
-                                let ks = 1.0 / (0.86 * sp / s0 + 0.57);
-                                let kd = if b / h <= 1.0 {
-                                    b / h
-                                } else if b <= 4.8 {
-                                    (b / h).powf(0.4)
-                                } else {
-                                    (4.8 / h).powf(0.4)
-                                };
-                                let q = q_i.max(0.0);
-                                let kiq = 1.0 + (0.083 * q - 0.0008 * q * q) * (2.4 / b).powf(0.4);
-                                row.push(ff * b / s0 * kd * kiq * ks);
-                                kk.push((kd, kiq));
-                            }
+        let seg_capacity = |dur: wc_common::LoadDuration, q_i: f64| -> Option<SegCapacity> {
+            let mut per_face: Vec<Vec<f64>> = Vec::new();
+            let mut ks_ff = (Vec::new(), 0.0);
+            for (k, (panel, sp, c)) in faces.iter().enumerate() {
+                let ff = panel_fastener_design(c, panel.kind, st.service_class, dur)? / 1000.0;
+                let mut row = Vec::new();
+                let mut kk = Vec::new();
+                for g in &segments {
+                    let b: f64 = g.panels.iter().filter(|p| p.counts).map(|p| p.b).sum();
+                    match method {
+                        RackingMethod::A => {
+                            row.push(1.2 * ff * g.sum_bc / sp);
+                            kk.push((1.0, 1.0));
                         }
-                    }
-                    if k == 0 {
-                        ks_ff = (
-                            kk,
-                            if method == RackingMethod::A {
-                                1.2 * ff
+                        RackingMethod::B => {
+                            if b <= 0.0 {
+                                row.push(0.0);
+                                kk.push((0.0, 1.0));
+                                continue;
+                            }
+                            let s0 = 9.7 * panel.fastener.d / rho_frame;
+                            let ks = 1.0 / (0.86 * sp / s0 + 0.57);
+                            let kd = if b / h <= 1.0 {
+                                b / h
+                            } else if b <= 4.8 {
+                                (b / h).powf(0.4)
                             } else {
-                                ff
-                            },
-                        );
+                                (4.8 / h).powf(0.4)
+                            };
+                            let q = q_i.max(0.0);
+                            let kiq = 1.0 + (0.083 * q - 0.0008 * q * q) * (2.4 / b).powf(0.4);
+                            row.push(ff * b / s0 * kd * kiq * ks);
+                            kk.push((kd, kiq));
+                        }
                     }
-                    per_face.push(row);
                 }
-                let total: Vec<f64> = (0..segments.len())
-                    .map(|i| {
-                        if per_face.len() == 1 {
-                            return per_face[0][i];
-                        }
-                        let (a, b) = (per_face[0][i], per_face[1][i]);
-                        let (hi, lo) = (a.max(b), a.min(b));
-                        match method {
-                            // 9.2.4.2(7): aceeași placă → suma; plăci diferite → 75% / 50% din cea slabă
-                            RackingMethod::A if same_faces => a + b,
-                            RackingMethod::A => hi + if sh.similar_slip { 0.75 } else { 0.5 } * lo,
-                            // 9.2.4.3.2 (9.30b): kn = (Fmax + 0,5·Fmin) / Fmax
-                            RackingMethod::B => hi + 0.5 * lo,
-                        }
-                    })
-                    .collect();
-                Some((total, ks_ff.0, ks_ff.1))
-            };
+                if k == 0 {
+                    ks_ff = (
+                        kk,
+                        if method == RackingMethod::A {
+                            1.2 * ff
+                        } else {
+                            ff
+                        },
+                    );
+                }
+                per_face.push(row);
+            }
+            let total: Vec<f64> = (0..segments.len())
+                .map(|i| {
+                    if per_face.len() == 1 {
+                        return per_face[0][i];
+                    }
+                    let (a, b) = (per_face[0][i], per_face[1][i]);
+                    let (hi, lo) = (a.max(b), a.min(b));
+                    match method {
+                        // 9.2.4.2(7): aceeași placă → suma; plăci diferite → 75% / 50% din cea slabă
+                        RackingMethod::A if same_faces => a + b,
+                        RackingMethod::A => hi + if sh.similar_slip { 0.75 } else { 0.5 } * lo,
+                        // 9.2.4.3.2 (9.30b): kn = (Fmax + 0,5·Fmin) / Fmax
+                        RackingMethod::B => hi + 0.5 * lo,
+                    }
+                })
+                .collect();
+            Some((total, ks_ff.0, ks_ff.1))
+        };
         // capacitatea / forța pentru fiecare combinație
-        let mut best: Option<(f64, String, f64, f64, f64, Vec<f64>, Vec<(f64, f64)>)> = None;
+        let mut best: Option<RackingBest> = None;
         let mut no_kmod = false;
         for c in &combos {
             let fv: f64 = c.factors.iter().zip(&loads).map(|(f, l)| f * l.h).sum();
