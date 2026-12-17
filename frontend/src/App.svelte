@@ -10,6 +10,7 @@
   import { exportProject, importProject, persist, store } from "./lib/project.svelte";
   import ProjectLoads from "./lib/ProjectLoads.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
+  import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
@@ -28,6 +29,7 @@
   onMount(async () => {
     try {
       materials = await listMaterials();
+      checkForUpdate();
     } catch {
       backendError = "Backend-ul Rust nu este disponibil. Pornește aplicația cu `npm run tauri dev`.";
     }
@@ -127,6 +129,19 @@
   </header>
 
   <ProjectLoads />
+
+  {#if updateState.available}
+    <div class="banner update" role="status">
+      {#if updateState.progress !== null}
+        Se descarcă versiunea {updateState.available.version}… {Math.round((updateState.progress ?? 0) * 100)}%
+      {:else}
+        Versiune nouă disponibilă: <strong>{updateState.available.version}</strong> (ai {updateState.available.currentVersion}).
+        <button class="dark small" onclick={installUpdate}>Actualizează și repornește</button>
+        <button class="ghost small" onclick={() => (updateState.available = null)}>Mai târziu</button>
+      {/if}
+      {#if updateState.error}<span class="bad"> {updateState.error}</span>{/if}
+    </div>
+  {/if}
 
   {#if backendError}<div class="banner">{backendError}</div>{/if}
 

@@ -11,13 +11,42 @@
   },
   "app": {
     "windows": [
-      { "title": "WoodCalc – calcul elemente din lemn", "width": 1280, "height": 860 }
+      {
+        "title": "WoodCalc – calcul elemente din lemn",
+        "width": 1280,
+        "height": 860
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVFNDlFOTczQTBGNzg1NzQKUldSMGhmZWdjK2xKWGpCeWg0M0JGQmlMR2graE5SY0pCMmJZNFFWemNIS3VOTGc4TGgrZ3M0MUMK",
+      "endpoints": [
+        "https://github.com/dunmer0/WoodCalc/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
