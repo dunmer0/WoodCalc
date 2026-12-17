@@ -1,5 +1,6 @@
 //! Generează JSON de exemplu (folosit pentru testarea interfeței fără Tauri).
 use woodcalc_core::actions::{Action, ActionKind};
+use woodcalc_core::common::units::{kn, knm, m};
 use woodcalc_core::common::{LoadDuration, ServiceClass};
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, Stability};
 use woodcalc_core::materials::{RectSection, StrengthClass};
@@ -8,20 +9,20 @@ use woodcalc_core::{catalog, workflows};
 fn main() {
     let member = MemberDesign {
         material: StrengthClass::C24,
-        section: RectSection::new(100.0, 200.0),
+        section: RectSection::mm(100.0, 200.0),
         service_class: ServiceClass::SC1,
         k_sys: 1.0,
         stability: Stability {
-            l_ef_y: Some(4.0),
-            l_ef_z: Some(2.0),
-            l_ef_ltb: Some(2.0),
+            l_ef_y: Some(m(4.0)),
+            l_ef_z: Some(m(2.0)),
+            l_ef_ltb: Some(m(2.0)),
         },
         bearing: None,
     };
-    let f = |n: f64, m: f64, v: f64| DesignForces {
-        n,
-        m_y: m,
-        v_z: v,
+    let f = |n: f64, my: f64, v: f64| DesignForces {
+        n: kn(n),
+        m_y: knm(my),
+        v_z: kn(v),
         ..Default::default()
     };
     let el = workflows::ElementWithActions {

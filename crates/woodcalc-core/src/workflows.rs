@@ -92,6 +92,7 @@ pub fn check_element_with_actions(
 mod tests {
     use super::*;
     use wc_actions::ActionKind;
+    use wc_common::units::{in_knm, knm};
     use wc_common::{LoadDuration, ServiceClass};
     use wc_ec5::Stability;
     use wc_materials::{RectSection, StrengthClass};
@@ -102,7 +103,7 @@ mod tests {
         let inp = ElementWithActions {
             member: MemberDesign {
                 material: StrengthClass::C24,
-                section: RectSection::new(100.0, 200.0),
+                section: RectSection::mm(100.0, 200.0),
                 service_class: ServiceClass::SC1,
                 k_sys: 1.0,
                 stability: Stability::default(),
@@ -114,11 +115,11 @@ mod tests {
             ],
             forces: vec![
                 DesignForces {
-                    m_y: 4.0,
+                    m_y: knm(4.0),
                     ..Default::default()
                 },
                 DesignForces {
-                    m_y: 0.5,
+                    m_y: knm(0.5),
                     ..Default::default()
                 },
             ],
@@ -126,7 +127,7 @@ mod tests {
         let r = check_element_with_actions(&inp).unwrap();
         let g = &r.results[r.governing.unwrap()];
         assert_eq!(g.combination.duration, LoadDuration::Permanent);
-        assert!((g.forces.m_y - 5.4).abs() < 1e-9);
+        assert!((in_knm(g.forces.m_y) - 5.4).abs() < 1e-9);
     }
 
     #[test]
@@ -134,7 +135,7 @@ mod tests {
         let inp = ElementWithActions {
             member: MemberDesign {
                 material: StrengthClass::C24,
-                section: RectSection::new(100.0, 200.0),
+                section: RectSection::mm(100.0, 200.0),
                 service_class: ServiceClass::SC1,
                 k_sys: 1.0,
                 stability: Stability::default(),
