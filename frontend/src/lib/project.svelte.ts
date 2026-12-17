@@ -295,6 +295,30 @@ export function newWall(name: string): WallState {
   };
 }
 
+/** Perete din module PAECO (cadru dublu, miez de paie, tencuit): doar cadrul de lemn intră în calcul. */
+export function newPaecoWall(name: string): WallState {
+  const ws = newWall(name);
+  const w = ws.wall;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  w.height = 2.5;
+  w.stud_spacing = 1.0;
+  w.frame = { kind: "double", thickness: 400, studs_per_face: 2 };
+  w.members = { stud: m(50, 100), top_plate: m(100, 50), bottom_plate: m(100, 50), lintel: m(100, 100) };
+  w.end_studs = 1;
+  w.sheathing.sides = 0;
+  w.nogging_spacing = 0.71;
+  w.dead_load = 1.3;
+  w.openings = [];
+  w.racking.enabled = true;
+  w.racking.bracing = {
+    member: { kind: "timber", member: m(50, 100) },
+    panels: 2, panel_width: 0.4, faces: 2, bays: 4,
+    fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false },
+    fastener_count: 4,
+  };
+  return ws;
+}
+
 export function defaultRoofJoints(): RoofJoints {
   const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
   return {
@@ -374,6 +398,9 @@ function upgrade(p: Project): Project {
     w.wall.sheathing.second ??= null;
     w.wall.sheathing.similar_slip ??= true;
     w.wall.racking.method ??= "A";
+    w.wall.racking.bracing ??= null;
+    if (w.wall.racking.bracing) w.wall.racking.bracing.bays ??= 1;
+    w.wall.frame ??= { kind: "single" };
   }
   for (const t of p.trusses) {
     // fermele desenate salvate cu reazemele vechi [stânga, dreapta]

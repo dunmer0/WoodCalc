@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { newBeam, newJoint, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
+  import { newBeam, newJoint, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -46,8 +46,10 @@
     p.joints.splice(i, 1);
     store.selectedJoint = null; store.selectedWall = null;
   }
-  function addWall() {
-    p.walls.push(newWall(`Perete P${p.walls.length + 1}`));
+  const isPaeco = (w: (typeof p.walls)[number]) => w.wall.frame?.kind === "double";
+  function addWall(paeco = false) {
+    const n = p.walls.filter((w) => isPaeco(w) === paeco).length + 1;
+    p.walls.push(paeco ? newPaecoWall(`Panou PAECO PP${n}`) : newWall(`Perete P${n}`));
     store.selectedWall = p.walls.length - 1;
     store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null;
   }
@@ -123,6 +125,7 @@
 
   <div class="side-title spaced">Pereți timberframe</div>
   {#each p.walls as w, i}
+    {#if !isPaeco(w)}
     <div class="tree-row">
       <button class="tree-item" class:active={store.selectedWall === i} onclick={() => { store.selectedWall = i; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; }}>
         <span>{w.wall.name}</span>
@@ -130,9 +133,26 @@
       </button>
       <button class="small ghost" aria-label="Șterge {w.wall.name}" onclick={() => removeWall(i)}>✕</button>
     </div>
+    {/if}
   {/each}
   <div class="side-actions">
-    <button class="dashed" onclick={addWall}>+ Perete</button>
+    <button class="dashed" onclick={() => addWall(false)}>+ Perete</button>
+  </div>
+
+  <div class="side-title spaced">Panouri PAECO</div>
+  {#each p.walls as w, i}
+    {#if isPaeco(w)}
+    <div class="tree-row">
+      <button class="tree-item" class:active={store.selectedWall === i} onclick={() => { store.selectedWall = i; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; }}>
+        <span>{w.wall.name}</span>
+        {#if w.lastUtil !== null}<span class="mono {utilClass(w.lastUtil)}">{pct(w.lastUtil)}</span>{/if}
+      </button>
+      <button class="small ghost" aria-label="Șterge {w.wall.name}" onclick={() => removeWall(i)}>✕</button>
+    </div>
+    {/if}
+  {/each}
+  <div class="side-actions">
+    <button class="dashed" onclick={() => addWall(true)}>+ Perete din panouri PAECO</button>
   </div>
 
   <div class="side-title spaced">

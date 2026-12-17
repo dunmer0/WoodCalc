@@ -487,6 +487,17 @@ export type RackingMethod = "A" | "B";
 export interface WallRacking {
   enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
   hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
+  /** contravântuire cu diagonale în locul plăcilor */
+  bracing?: WallBracing | null;
+}
+export interface Strap { width: number; t: number; hole_d: number; holes_across: number; f_u: number }
+export type BracingMember = { kind: "timber"; member: MemberDesign } | { kind: "strap"; strap: Strap };
+export interface WallBracing { member: BracingMember; panels: number; panel_width: number; faces: number; bays?: number; fastener: Fastener; fastener_count: number }
+/** Sistemul constructiv: timberframe sau module cu cadru dublu (PAECO) */
+export type WallFrame = { kind: "single" } | { kind: "double"; thickness: number; studs_per_face: number };
+export interface BracingResult {
+  facade_pressure: number; facade_force: number; wind_action: number | null; length: number; angle_deg: number; active: number;
+  combination: string; f_h_ed: number; f_d_ed: number; f_vert_ed: number; diagonal: WallMemberResult | null; max_utilization: number;
 }
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
@@ -497,6 +508,7 @@ export interface WallSpec {
   eccentricity: number; load_spacing: number | null; auto_wind: boolean; wind_zone: WallZone | null;
   openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
   top_plate_layers?: number; loads_over_studs?: boolean;
+  frame?: WallFrame;
 }
 export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number }
 export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number }
@@ -513,7 +525,7 @@ export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_
 export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
   wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
-  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; racking: RackingResult | null;
+  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; racking: RackingResult | null; bracing?: BracingResult | null;
   joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
 }
 export const PANEL_KINDS: { id: PanelKind; label: string }[] = [

@@ -316,10 +316,13 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
     else { const t = p.trusses.find((x) => x.id === src.id); source = t ? { kind: "truss", truss: { ...snap(t.truss), ...site }, side: src.side } : null; }
   }
   const a = await analyzeWall({ ...w, source, ...site });
-  s.subtitle = `perete timberframe · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
+  const dbl = w.frame?.kind === "double";
+  s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
   s.data.push(
     ["Geometrie", `L = ${f2(w.length)} m · h = ${f2(w.height)} m · montanți la ${f2(w.stud_spacing, 3)} m · ${w.end_studs} montanți la capete`],
-    ["Placare", `${w.sheathing.panel.kind === "osb3" ? "OSB/3" : "placaj"} ${w.sheathing.panel.t} mm pe ${w.sheathing.sides} ${w.sheathing.sides === 1 ? "față" : "fețe"} · ${FASTENER_KINDS.find((k) => k.id === w.sheathing.panel.fastener.kind)?.label} Ø${w.sheathing.panel.fastener.d} la ${w.sheathing.spacing} mm`],
+    dbl && w.frame?.kind === "double"
+      ? ["Alcătuire", `module cu cadru dublu, grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări; miezul de paie și tencuiala nu se iau în calcul`]
+      : ["Placare", `${w.sheathing.panel.kind === "osb3" ? "OSB/3" : "placaj"} ${w.sheathing.panel.t} mm pe ${w.sheathing.sides} ${w.sheathing.sides === 1 ? "față" : "fețe"} · ${FASTENER_KINDS.find((k) => k.id === w.sheathing.panel.fastener.kind)?.label} Ø${w.sheathing.panel.fastener.d} la ${w.sheathing.spacing} mm`],
     ["Rigidizări", w.nogging_spacing ? `la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
     ["Încărcări", `greutate proprie ${f2(w.dead_load)} kN/m² · excentricitate ${w.eccentricity} mm · ${w.auto_wind ? "vânt din proiect" : "fără vânt"}`],
   );
@@ -351,6 +354,18 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
         ...r.segments.map((g, i) => `Panoul plin ${i + 1}: x = ${f2(g.x1)}–${f2(g.x2)} m · Σ b·c = ${f2(g.sum_bc)} m · F_{v,Ed} = ${f2(g.f_v_ed)} kN · F_{t,Ed} = ${f2(g.f_t_ed)} kN`),
       ],
       groups: [{ title: "Verificări", checks: r.checks }], figs: [],
+    });
+  }
+  if (a.bracing) {
+    const b = a.bracing;
+    const groups = b.diagonal ? [{ title: `Diagonala · SLU · ${b.diagonal.combination}`, checks: b.diagonal.report.checks, report: b.diagonal.report }] : [];
+    s.blocks.push({
+      title: "Contravântuirea cu diagonale", util: b.max_utilization,
+      lines: [
+        `${b.facade_force > 0 ? `Presiunea pe fațadă ${f2(b.facade_pressure)} kN/m² → F = ${f2(b.facade_force)} kN · ` : ""}${b.combination}: F_{h,Ed} = ${f2(b.f_h_ed)} kN`,
+        `${b.active} diagonale active pe o direcție, L = ${f2(b.length)} m la ${f2(b.angle_deg, 0)}°: F_{d,Ed} = F_h / (n·cos α) = ${f2(b.f_d_ed)} kN · la montanții panoului ±F_h·h/(n·b) = ${f2(b.f_vert_ed)} kN`,
+      ],
+      groups, figs: [],
     });
   }
   for (const j of a.joints) s.joints.push({ title: j.name, description: j.description, spec: j.spec, report: j.report });

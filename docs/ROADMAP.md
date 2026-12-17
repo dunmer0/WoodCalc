@@ -142,6 +142,20 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Talpă superioară dublă (două rânduri suprapuse, cu înnădirile decalate) și opțiunea „căpriori / ferme peste montanți”
       (încărcarea trece direct în montant, fără încovoierea tălpii)
 
+## Etapa 6b – panouri PAECO (cadru de lemn cu miez de paie, tencuit)
+
+Agrementul PAECO dă doar geometria și încercări „fără cedare”; în calcul intră numai cadrul de lemn
+(paiele și tencuiala nu se iau în considerare, la cererea lui Catalin).
+
+- [x] Pereți din module cu cadru dublu (față + spate), montanți dublați la îmbinările dintre module; încărcarea de sus
+      pe fețe după excentricitate (½ + e/d), vântul ⊥ egal pe fețe, flambaj în plan între rigle
+- [x] Regula NP 005 5.3.1.2(3) (s ≤ 65 cm) aplicată doar pereților placați
+- [x] Forțele orizontale în plan, la alegere pe perete: fără diafragmă (le preiau alți pereți), diagonale de lemn în
+      zig-zag în panourile de capăt (grindă cu zăbrele în consolă, prinderi cu șuruburi) sau benzi metalice în X;
+      montanții panoului contravântuit, ancorele și ancorajul la răsturnare
+- [ ] Buiandrugi din module (tălpi + montanți) împreună cu panoul de deasupra, ca grindă cu zăbrele / Vierendeel (după DWG)
+- [ ] Panouri de planșeu și de acoperiș PAECO
+
 ## Etapa 7 – breviar de calcul ✅
 
 - [x] Setări generale: firma, adresa, CUI, contact, logo, proiectantul și verificatorul (pentru toate proiectele)
