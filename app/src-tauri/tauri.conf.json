@@ -40,7 +40,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVFNDlFOTczQTBGNzg1NzQKUldSMGhmZWdjK2xKWGpCeWg0M0JGQmlMR2graE5SY0pCMmJZNFFWemNIS3VOTGc4TGgrZ3M0MUMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDMThENUU0RDJEQTMxNjAKUldSZ01kclM1TlVZL0czbWdvbERGUklyOThzWmRjUy9IV0JXNzJ0aE5mRHlFL1ZVOWNCWlZUWUcK",
       "endpoints": [
         "https://github.com/dunmer0/WoodCalc/releases/latest/download/latest.json"
       ],
