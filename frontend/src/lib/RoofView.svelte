@@ -395,6 +395,7 @@
           <div class="grid">
             <label><span>Învelitoare + astereală + șipci [kN/m², pe pantă]</span><input type="number" step="0.05" min="0" bind:value={rs.roof.dead_load} /></label>
             <label class="inline"><input type="checkbox" bind:checked={rs.roof.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
+            {#if rs.roof.auto_snow && g.overhang > 0}<label class="inline" title="CR 1-1-3 6.3: se = k·s²/γ la capătul streașinii; se ia în calcul de regulă peste 800 m altitudine"><input type="checkbox" bind:checked={g.eave_snow} /> Zăpadă atârnată la streașină (peste ~800 m)</label>{/if}
             <label><span>Vânt din proiect (CR 1-1-4), zona pentru căprior</span>
               <select value={rs.roof.wind_all_zones ? "all" : (rs.roof.wind_zone ?? "")} onchange={(e) => setWind(e.currentTarget.value)}>
                 <option value="all">toate pozițiile pe acoperiș, cea mai defavorabilă</option>

@@ -98,6 +98,32 @@ pub struct RoofGeometry {
     /// Distanța maximă dintre ancorele cosoroabei [m]
     #[serde(default = "default_anchor_spacing")]
     pub anchor_spacing: f64,
+    /// Zăpada atârnată la streașină (CR 1-1-3 6.3, recomandată peste 800 m altitudine):
+    /// forță concentrată la capătul căpriorului, pe acțiunea zăpezii
+    #[serde(default)]
+    pub eave_snow: bool,
+}
+
+/// Forța din zăpada atârnată la capătul streașinii [kN pe căprior], pentru factorul de formă dat.
+fn eave_snow_load(inp: &PurlinRoofInput, factor: f64) -> Option<f64> {
+    let g = &inp.geometry;
+    if !g.eave_snow || g.overhang <= 0.0 || !inp.auto_snow {
+        return None;
+    }
+    let site = inp.snow?;
+    let s = site.roof_load(wc_loads::snow::mu1(g.slope_deg, site.snow_guards) * factor);
+    Some(wc_loads::snow::eave_overhang(s) * g.rafter_spacing)
+}
+
+fn eave_point(action: usize, value: f64) -> ElementLoad {
+    ElementLoad {
+        action,
+        load: LoadSpec::Point {
+            value,
+            x: 0.0,
+            direction: LoadDirection::GravityLength,
+        },
+    }
 }
 
 fn default_anchor_spacing() -> f64 {
@@ -1033,6 +1059,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             loads.push(snow(sii, 0.5));
             loads_r.push(snow(si, 1.0));
             loads_r.push(snow(sii, 1.0));
+            // zăpada atârnată, din s-ul fiecărei ape (0,5·μ1 pe stânga la cazul (ii))
+            if let (Some(full), Some(half)) = (eave_snow_load(inp, 1.0), eave_snow_load(inp, 0.5)) {
+                loads.push(eave_point(si, full));
+                loads.push(eave_point(sii, half));
+                loads_r.push(eave_point(si, full));
+                loads_r.push(eave_point(sii, full));
+            }
         }
         let input = |el| BeamAnalysisInput {
             element: el,
@@ -1087,6 +1120,19 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         } else {
             (vec![], None)
         };
+        let manual_snow = loads
+            .iter()
+            .any(|l| matches!(l.load, LoadSpec::Snow { .. }));
+        if let Some(p) = eave_snow_load(inp, 1.0).filter(|_| !manual_snow) {
+            let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
+                Some(i) => i,
+                None => {
+                    actions.push(Action::new("S", ActionKind::Snow));
+                    actions.len() - 1
+                }
+            };
+            loads.push(eave_point(si, p));
+        }
         let r = analyze_beam(&BeamAnalysisInput {
             element: rafter_el("căprior", loads, true),
             actions: actions.clone(),
@@ -1424,6 +1470,7 @@ mod tests {
             collar: false,
             collar_height: None,
             anchor_spacing: 1.0,
+            eave_snow: false,
         }
     }
 
@@ -1954,5 +2001,52 @@ mod tests {
         let mut inp = arch(true, true);
         inp.geometry.ridge_purlin = true;
         assert!(analyze_purlin_roof(&inp).is_err());
+    }
+
+    fn total_snow_reaction(inp: &PurlinRoofInput, ra: &BeamAnalysis, name: &str) -> f64 {
+        let _ = inp;
+        let a = ra.actions.iter().position(|a| a.name == name).unwrap();
+        ra.action_reactions[a].iter().map(|r| in_kn(r.fz)).sum()
+    }
+
+    #[test]
+    fn eave_snow_adds_point_load() {
+        use wc_loads::snow::ExposureCondition;
+        use wc_loads::ImportanceClass;
+        for pair in [false, true] {
+            let mut inp = if pair {
+                arch(false, false)
+            } else {
+                input(geom())
+            };
+            inp.geometry.overhang = 0.6;
+            inp.snow = Some(SnowSite {
+                s_k: 2.0,
+                importance: ImportanceClass::III,
+                exposure: ExposureCondition::Normal,
+                c_t: 1.0,
+                snow_guards: false,
+            });
+            inp.auto_snow = true;
+            let off = analyze_purlin_roof(&inp).unwrap();
+            inp.geometry.eave_snow = true;
+            let on = analyze_purlin_roof(&inp).unwrap();
+            let p = eave_snow_load(&inp, 1.0).unwrap();
+            let d = total_snow_reaction(&inp, &on.rafter, "S")
+                - total_snow_reaction(&inp, &off.rafter, "S");
+            assert!((d - p).abs() < 1e-9, "pair {pair}: {d} vs {p}");
+            if pair {
+                // cazul (ii): se(0,5·s) pe apa din stânga și se pe cea din dreapta; articulația de la
+                // coamă mută o parte între ape, deci se verifică suma reacțiunilor de pe ambele ape
+                let rr = on.rafter_right.as_ref().unwrap();
+                let rro = off.rafter_right.as_ref().unwrap();
+                let d2 = total_snow_reaction(&inp, &on.rafter, "S (ii)")
+                    - total_snow_reaction(&inp, &off.rafter, "S (ii)")
+                    + total_snow_reaction(&inp, rr, "S (ii)")
+                    - total_snow_reaction(&inp, rro, "S (ii)");
+                let half = eave_snow_load(&inp, 0.5).unwrap();
+                assert!((d2 - p - half).abs() < 1e-9, "{d2} p={p}");
+            }
+        }
     }
 }

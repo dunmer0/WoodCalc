@@ -83,6 +83,23 @@ impl SnowSite {
     }
 }
 
+/// Greutatea specifică a zăpezii folosită la zăpada atârnată [kN/m³] (CR 1-1-3 / EN 1991-1-3, 6.3)
+pub const SNOW_WEIGHT_EAVE: f64 = 3.0;
+
+/// Zăpada atârnată pe marginea acoperișului, CR 1-1-3/2012 6.3 (= SR EN 1991-1-3 6.3):
+/// se = k·s²/γ [kN/m de streașină], cu γ = 3 kN/m³, d = s/γ (grosimea stratului) și
+/// k = 3/d, dar cel mult d·γ. `s` = încărcarea din zăpadă pe acoperiș pentru cazul cel mai
+/// defavorabil fără aglomerare [kN/m²].
+pub fn eave_overhang(s: f64) -> f64 {
+    if s <= 0.0 {
+        return 0.0;
+    }
+    let g = SNOW_WEIGHT_EAVE;
+    let d = s / g;
+    let k = (3.0 / d).min(d * g);
+    k * s * s / g
+}
+
 /// μ1, CR 1-1-3/2012 Tabel 5.1 (acoperiș cu una sau două pante).
 pub fn mu1(alpha_deg: f64, snow_guards: bool) -> f64 {
     let a = alpha_deg.abs();
@@ -199,6 +216,15 @@ pub fn roof_snow(site: &SnowSite, roof: RoofShape) -> Vec<SnowCaseLoad> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eave_overhang_formula() {
+        // s = 1,6: d = 0,533 m, k = min(5,63; 1,6) = 1,6 → se = 1,6·2,56/3
+        assert!((eave_overhang(1.6) - 1.6 * 2.56 / 3.0).abs() < 1e-12);
+        // s = 6 (zăpadă mare): d = 2, k = min(1,5; 6) = 1,5 → se = 1,5·36/3 = 18
+        assert!((eave_overhang(6.0) - 18.0).abs() < 1e-12);
+        assert_eq!(eave_overhang(0.0), 0.0);
+    }
 
     fn site() -> SnowSite {
         SnowSite {

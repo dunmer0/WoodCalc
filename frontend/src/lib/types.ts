@@ -217,6 +217,8 @@ export interface RoofGeometry {
   collar_height?: number | null;
   /** Distanța maximă dintre ancorele cosoroabei [m] */
   anchor_spacing?: number;
+  /** Zăpada atârnată la streașină (CR 1-1-3 6.3) */
+  eave_snow?: boolean;
 }
 export interface Thrust { per_action: [number, number][]; design_max: number; design_per_m: number; combination: string }
 export interface PostSpec { x: number; brace_left: boolean; brace_right: boolean }
