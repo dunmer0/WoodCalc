@@ -82,6 +82,18 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 woodcalc_core::wall::analyze_wall(&i).map_err(|e| e.to_string())?,
             ))
         }
+        "analyze_building_seismic" => {
+            let i: woodcalc_core::building_seismic::BuildingSeismicInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::building_seismic::analyze_building_seismic(&i),
+            ))
+        }
+        "analyze_floor" => {
+            let i: woodcalc_core::floor::FloorInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::floor::analyze_floor(&i).map_err(|e| e.to_string())?,
+            ))
+        }
         _ => Err(format!("comandă necunoscută: {cmd}")),
     }
 }

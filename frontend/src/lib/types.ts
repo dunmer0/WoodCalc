@@ -142,8 +142,25 @@ export interface BeamAnalysis {
   snow: SnowDetail[];
   wind: WindDetail | null;
   seismic?: SeismicDetail | null;
+  /** Panou cu cadru dublu calculat ca grindă Vierendeel pe grosime */
+  panel?: PanelResult | null;
   max_utilization: number;
   ok: boolean;
+}
+
+// ---- Panou PAECO ca grindă Vierendeel pe grosime ----
+export interface PanelGirder {
+  thickness: number; lines?: number; bottom?: MemberDesign | null; post: MemberDesign; post_spacing: number;
+  /** axial = traversa între tălpi, șuruburi în capul ei; lateral = traversa alăturată tălpii */
+  joint_kind?: "axial" | "lateral"; fastener: Fastener; count: number; a1: number; a3: number; skip_spacing?: boolean; k_r?: number | null; straw_density: number;
+}
+export interface PanelModel {
+  depth: number; span: number; panels: number; k_r: number | null; ei_eff: number; ei_separate: number; ei_full: number;
+  eta: number; k_local: [number, number]; timber_weight: number; straw_weight: number;
+}
+export interface PanelResult {
+  model: PanelModel; top_chord: WallMemberResult; bottom_chord: WallMemberResult; post: WallMemberResult;
+  joint: RoofJointResult | null; screws: VierendeelResult["joint"] | null; notes: string[]; max_utilization: number;
 }
 
 // ---- Seism P100-1/2013 (simplificat) ----
@@ -236,6 +253,7 @@ export interface RoofGeometry {
   ridge_hinge?: boolean;
   collar?: boolean;
   collar_height?: number | null;
+  collar2_height?: number | null;
   /** Distanța maximă dintre ancorele cosoroabei [m] */
   anchor_spacing?: number;
   /** Zăpada atârnată la streașină (CR 1-1-3 6.3) */
@@ -260,7 +278,18 @@ export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
   joints?: RoofJoints;
+  /** Panouri de acoperiș PAECO cu cadru dublu: `per_face` piese pe față la îmbinarea modulelor */
+  panel?: { per_face: number; girder?: PanelGirder | null } | null;
+  /** Cleștele prins în montanții pereților, sub talpa de sus */
+  collar_wall?: CollarWall | null;
 }
+export interface CollarWall {
+  stud: MemberDesign; stud_height: number; depth: number; top_plate: MemberDesign;
+  top_fastener: Fastener; top_count: number; collar_fastener: Fastener; collar_count: number; friction: number; second_plate?: SecondPlate | null;
+}
+export interface CollarWallResult { stud: WallMemberResult; collar_factor: number; base_factor: number; joints: RoofJointResult[]; displacement: CollarWallDisplacement; max_utilization: number }
+export interface SecondPlate { thickness: number; fastener: Fastener; count: number }
+export interface CollarWallDisplacement { bending_per_kn: number; top_slip_per_kn: number; collar_slip_per_kn: number; combination: string; w_inst: number; w_fin: number }
 export interface SillResult { force_d: number; combination: string; report: MemberReport; max_utilization: number }
 export interface AxialMember { name: string; length: number; n_per_action: number[]; report: ElementReport; max_utilization: number; x: number; post: number | null; sill?: SillResult | null }
 export interface PurlinLateral { h_per_action: number[]; h_d: number; post_top_d: number[] }
@@ -275,7 +304,7 @@ export interface WallPlateResult {
   anchor_shear_d: number; anchor_tension_d: number;
   report: ElementReport; max_utilization: number;
 }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[] }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },
@@ -413,7 +442,7 @@ export interface JointReport {
 export interface BoltGroup { fastener: Fastener; rows: number; per_row: number; a1: number; a2: number; a3: number }
 export interface RoofJoints {
   anchor: { fastener: Fastener }; collar: BoltGroup; collar_double: boolean; splice: BoltGroup; splice_side_t: number;
-  overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie;
+  overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie; ridge?: BoltGroup | null;
 }
 export interface RoofJointResult { name: string; description: string; spec: JointSpec; report: JointReport }
 export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number };
@@ -475,7 +504,22 @@ export const PERFORATED_PLATES: { model: string; width: number; length: number; 
 export type PanelKind = "osb3" | "plywood";
 export type WallZone = "A" | "B" | "C" | "D" | "E";
 export interface WallActionValue { action: number; value: number }
-export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number }
+export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number; vierendeel?: VierendeelSpec | null }
+export type VierendeelJoint = { kind: "rigid" } | { kind: "pinned" } | { kind: "screwed" } | { kind: "spring"; k_r: number };
+export interface VierendeelSpec {
+  depth: number; panels: number; chord: MemberDesign; chord_layers: number; post: MemberDesign; joint: VierendeelJoint;
+  screws: { fastener: Fastener; per_row: number; lever: number } | null;
+  /** diagonale în câmpuri (null = Vierendeel pur) */
+  diagonals?: VierendeelDiagonals | null;
+}
+export type DiagonalPattern = "pratt" | "howe";
+export interface VierendeelDiagonals { member: MemberDesign; pattern: DiagonalPattern; fastener: Fastener; count: number }
+export interface VierendeelResult {
+  span: number; k_r: number | null; depth: number; panels: number; deflection: number[];
+  top_chord: WallMemberResult; bottom_chord: WallMemberResult; posts: WallMemberResult;
+  joint: { combination: string; m: number; n: number; v: number; checks: CheckResult[]; max_utilization: number };
+  diagonals?: WallMemberResult | null; diagonal_joint?: RoofJointResult | null; max_utilization: number;
+}
 export interface SheathingPanel { kind: PanelKind; t: number; rho_k: number; fastener: Fastener }
 export interface WallSheathing {
   sides: number; panel: SheathingPanel; spacing: number; panel_width: number;
@@ -485,21 +529,39 @@ export interface WallSheathing {
 }
 export type RackingMethod = "A" | "B";
 export interface WallRacking {
-  enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
+  enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[];
+  /** forța seismică de calcul la partea de sus, din seismul global [kN] */
+  seismic_force?: number; anchor: Fastener; anchor_spacing: number;
   hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
+  /** contravântuire cu diagonale în locul plăcilor */
+  bracing?: WallBracing | null;
+}
+export interface Strap { width: number; t: number; hole_d: number; holes_across: number; f_u: number }
+export type BracingMember = { kind: "timber"; member: MemberDesign } | { kind: "strap"; strap: Strap };
+export interface WallBracing { member: BracingMember; panels: number; panel_width: number; faces: number; bays?: number; fastener: Fastener; fastener_count: number; whole_wall?: boolean; module_joint?: ModuleJoint | null }
+export interface ModuleJoint { fastener: Fastener; spacing: number }
+/** Sistemul constructiv: timberframe sau module cu cadru dublu (PAECO) */
+export type WallFrame = { kind: "single" } | { kind: "double"; thickness: number; studs_per_face: number };
+export interface BracingResult {
+  facade_pressure: number; facade_force: number; wind_action: number | null; length: number; angle_deg: number; active: number;
+  combination: string; f_h_ed: number; f_d_ed: number; f_vert_ed: number; diagonal: WallMemberResult | null; max_utilization: number;
 }
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
-export interface WallSourceRef { kind: "roof" | "truss"; id: string; side: "left" | "right" }
+/** Legătura cu un planșeu din proiect: reazemul lui și cum e prins */
+export interface WallFloorRef { id: string; side: "left" | "right"; support?: number | null; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number; panel_fix?: { fastener: Fastener; per_row: number; end_t: number } | null } | null }
+export type PostLine = "ridge" | "intermediate" | "intermediate_right";
+export interface WallSourceRef { kind: "roof" | "truss" | "wall" | "posts"; id: string; side: "left" | "right"; purlin?: PostLine }
 export interface WallSpec {
   name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;
   sheathing: WallSheathing; nogging_spacing: number | null; dead_load: number; top_loads: WallActionValue[];
   eccentricity: number; load_spacing: number | null; auto_wind: boolean; wind_zone: WallZone | null;
   openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
   top_plate_layers?: number; loads_over_studs?: boolean;
+  frame?: WallFrame;
 }
-export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number }
-export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number }
+export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number; q_face?: number }
+export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number; wind_h?: number }
 export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
 export interface WallMemberResult { name: string; description: string; combination: string; x: number; forces: DesignForces; report: MemberReport; max_utilization: number }
 export interface LintelResult { name: string; span: number; q_per_action: number[]; uls: WallMemberResult; bearing: WallMemberResult; sls: CheckResult[]; max_utilization: number }
@@ -513,7 +575,7 @@ export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_
 export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
   wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
-  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; racking: RackingResult | null;
+  bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; vierendeels?: { name: string; result: VierendeelResult }[]; racking: RackingResult | null; bracing?: BracingResult | null;
   joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
 }
 export const PANEL_KINDS: { id: PanelKind; label: string }[] = [
@@ -527,6 +589,19 @@ export const WALL_ZONES: { id: WallZone; label: string }[] = [
   { id: "D", label: "D – peretele expus (presiune)" },
   { id: "E", label: "E – peretele din spate (suctiune)" },
 ];
+
+// ---------------- Planșee (PAECO) ----------------
+/** Dulapi simpli sau panou cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări) */
+export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign; per_face: number; girder?: PanelGirder | null };
+export interface FloorVibration { width: number; deck_ei: number; a: number; damping: number }
+export interface FloorSpec {
+  name: string; joist: MemberDesign; spans: number[]; spacing: number;
+  loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
+}
+export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
+export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }
+export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
+export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; notes: string[]; max_utilization: number; ok: boolean }
 
 // ---- Conectori metalici gata făcuți (capacități ETA) ----
 export type ConnectorKind = "angle_bracket" | "joist_hanger" | "rafter_tie" | "plate" | "other";
@@ -598,3 +673,14 @@ export const CONNECTOR_PRODUCTS: ConnectorProduct[] = [
     directions: [{ direction: "F1 în lungul plăcii", shear_flanges: [0, 1] }],
   })),
 ];
+
+// ---------------- Seism global (metoda forțelor laterale echivalente) ----------------
+export type SeismicDirection = "X" | "Y";
+export interface MassSource { name: string; actions: Action[]; vertical: number[]; count: number }
+export interface SeismicWallIn { name: string; direction: SeismicDirection; weight: number }
+export interface BuildingSeismic {
+  masses: { name: string; weight_one: number; count: number; weight: number }[];
+  weight: number; mass: number; coefficient: number; base_shear: number;
+  walls: { name: string; direction: SeismicDirection; share: number; force: number }[];
+  notes: string[];
+}

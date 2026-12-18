@@ -6,10 +6,10 @@
   import JointSketch from "./JointSketch.svelte";
   import RafterTieSketch from "./RafterTieSketch.svelte";
   import { defaultRafterTie } from "./project.svelte";
-  import { RAFTER_TIES, pct, utilClass, type RafterJoint, type RoofJointResult, type RoofJoints } from "./types";
+  import { RAFTER_TIES, pct, utilClass, type RafterJoint, type RoofJointResult, type RoofJoints, defaultFastener } from "./types";
 
-  let { joints = $bindable(), results, selected = $bindable(), rafterJoint, collar, slope = 30, rafterH = 180, plate = { b: 150, h: 150 }, purlin = { b: 150, h: 200 } }: {
-    joints: RoofJoints; results: RoofJointResult[]; selected: number; rafterJoint: RafterJoint; collar: boolean;
+  let { joints = $bindable(), results, selected = $bindable(), rafterJoint, collar, ridgeHinge = false, slope = 30, rafterH = 180, plate = { b: 150, h: 150 }, purlin = { b: 150, h: 200 } }: {
+    joints: RoofJoints; results: RoofJointResult[]; selected: number; rafterJoint: RafterJoint; collar: boolean; ridgeHinge?: boolean;
     slope?: number; rafterH?: number; plate?: { b: number; h: number }; purlin?: { b: number; h: number };
   } = $props();
   const cur = $derived(results[selected] ?? results[0]);
@@ -61,6 +61,16 @@
       <legend>Clești – căprior (la fiecare capăt)</legend>
       <label class="inline"><input type="checkbox" bind:checked={joints.collar_double} /> Clești dubli: o scândură pe fiecare față a căpriorului (două tăieri), fiecare de b/2</label>
       <BoltGroupForm bind:group={joints.collar} />
+    </fieldset>
+  {/if}
+  {#if ridgeHinge}
+    <fieldset>
+      <legend>Coama: căpriorii (panourile) cap în cap</legend>
+      <label class="inline"><input type="checkbox" checked={!!joints.ridge} onchange={(e) => (joints.ridge = e.currentTarget.checked ? { fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, rows: 1, per_row: 2, a1: 60, a2: 30, a3: 100 } : null)} /> Verifică prinderea de la coamă</label>
+      {#if joints.ridge}
+        <BoltGroupForm bind:group={joints.ridge} />
+        <p class="hint">Tijele de pe o legătură piesă–piesă (la panou: fiecare talpă, 2 fețe × piesele de pe față). Compresiunea în lungul căpriorului trece prin contact; tijele preiau tăietoarea din articulație (încărcări nesimetrice: zăpadă (ii), vânt) și eventuala întindere.</p>
+      {/if}
     </fieldset>
   {/if}
   {#if rafterJoint.kind === "gerber" || rafterJoint.kind === "over_purlin"}

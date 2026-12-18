@@ -1,0 +1,876 @@
+//! Grindă Vierendeel: două tălpi continue legate prin montanți, fără diagonale (buiandrugul
+//! panourilor PAECO: rândul de module scurte de deasupra golului, cu tălpile continue).
+//!
+//! Model: cadru plan pe o față a peretelui, rezolvat cu metoda deplasărilor (`wc-statics`).
+//! Talpa de jos e simplu rezemată la capete (pe montanții de lângă gol), încărcarea uniformă
+//! e pe talpa de sus. Nodurile montant–talpă pot fi:
+//! - **rigide** (limita superioară a conlucrării);
+//! - **articulate** (tălpile lucrează separat, legate doar prin forțe axiale în montanți);
+//! - **semi-rigide**: arc de rotație k_r [kNm/rad] la fiecare capăt de montant, modelat ca o
+//!   bară scurtă cu EI = k_r·ℓ (rotația θ = M·ℓ/EI = M/k_r).
+//!
+//! Prinderea montant–talpă cu șuruburi axiale (prin talpă, în capul montantului): momentul din
+//! nod se preia printr-un cuplu de forțe axiale pe cele două rânduri de șuruburi, la brațul z;
+//! F_ax = (|M|/z + max(N, 0)/2) / n pe rând, verificat la smulgere (EC5 8.7.2) și la ruperea tijei.
+//!
+//! Opțional, câmpurile pot primi diagonale de lemn (articulate la capete, prinse cu șuruburi de
+//! montanți): buiandrugul devine o grindă cu zăbrele cu tălpi continue, iar efectul de cadru din
+//! noduri scade mult. Diagonalele sunt simetrice față de mijloc: Pratt (coboară spre mijloc,
+//! întinse la încărcări gravitaționale) sau Howe (urcă spre mijloc, comprimate).
+
+use serde::{Deserialize, Serialize};
+use wc_actions::Combination;
+use wc_common::units::{in_kn, in_knm, in_m, in_mm, kn, kn_per_m, knm, m, mm2, mm4};
+use wc_common::{v, CheckResult};
+use wc_connections::axial::axial_capacity;
+use wc_connections::Fastener;
+use wc_ec5::{DesignForces, MemberDesign, Stability};
+use wc_materials::coefficients::{k_mod, GAMMA_M_CONNECTIONS};
+use wc_statics::{solve, Frame, LoadCase, LoadDirection, Member, MemberLoad, Node, Support};
+
+use wc_connections::joint::JointCase;
+use wc_connections::{check_joint, JointMember, JointSpec, JointType};
+
+use crate::joints::RoofJointResult;
+use crate::wall::{envelope, WallMemberResult};
+
+/// Lungimea barelor-arc care modelează rigiditatea nodurilor semi-rigide [m].
+const SPRING_LEN: f64 = 0.005;
+
+/// Nodurile dintre montanți și tălpi.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VierendeelJoint {
+    Rigid,
+    Pinned,
+    /// Arc de rotație la fiecare capăt de montant [kNm/rad]
+    Spring {
+        k_r: f64,
+    },
+    /// Arc de rotație calculat din șuruburile axiale ale nodului:
+    /// k_r = 2·n·K_ser,ax·(z/2)², cu K_ser,ax = 25·d·ℓef [N/mm] (valoare uzuală din ETA)
+    Screwed,
+}
+
+/// Rigiditatea axială de serviciu a unui șurub, K_ser,ax = 25·d·ℓef [N/mm] (ordinul de mărime
+/// din agrementele tehnice europene ale șuruburilor; EC5 nu dă o relație).
+pub fn screw_axial_k_ser(f: &Fastener, t_pen: f64) -> f64 {
+    let l_ef = (f.thread_length().min(t_pen) - f.d).max(0.0);
+    25.0 * f.d * l_ef
+}
+
+/// Rigiditatea la rotație a nodului cu șuruburi [kNm/rad] (stare limită ultimă: Ku = 2/3·Kser).
+pub fn screwed_joint_k_r(spec: &VierendeelSpec) -> Option<f64> {
+    let sc = spec.screws.as_ref()?;
+    let t_head = in_mm(spec.chord.section.h) * spec.chord_layers.max(1) as f64;
+    let t_pen = (sc.fastener.length - t_head).max(0.0);
+    let k = screw_axial_k_ser(&sc.fastener, t_pen) * 2.0 / 3.0;
+    let r = sc.lever / 2.0;
+    Some(2.0 * sc.per_row.max(1) as f64 * k * r * r / 1e6)
+}
+
+/// Prinderea montant–talpă cu șuruburi axiale.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelScrews {
+    pub fastener: Fastener,
+    /// Șuruburi pe fiecare din cele două rânduri (de o parte și de alta a axei montantului)
+    pub per_row: usize,
+    /// Distanța dintre rânduri, în planul peretelui [mm]
+    pub lever: f64,
+}
+
+/// Sensul diagonalelor din câmpuri.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagonalPattern {
+    /// Coboară spre mijloc (întinse sub încărcări gravitaționale)
+    #[default]
+    Pratt,
+    /// Urcă spre mijloc (comprimate)
+    Howe,
+}
+
+/// Diagonalele din câmpurile buiandrugului.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelDiagonals {
+    pub member: MemberDesign,
+    #[serde(default)]
+    pub pattern: DiagonalPattern,
+    /// Șuruburi la fiecare capăt al diagonalei, în montant
+    pub fastener: Fastener,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelSpec {
+    /// Distanța dintre axele tălpilor [m]
+    pub depth: f64,
+    /// Câmpuri între montanți (montanți = câmpuri + 1, inclusiv cei de la reazeme)
+    pub panels: usize,
+    /// Un strat al tălpii (b = lățimea pe grosimea peretelui, h = înălțimea în elevație)
+    pub chord: MemberDesign,
+    /// Straturi neîncleiate pe fiecare talpă
+    #[serde(default = "one")]
+    pub chord_layers: usize,
+    /// Montantul (grupul de pe o față): b în planul peretelui, h pe grosimea lui
+    pub post: MemberDesign,
+    pub joint: VierendeelJoint,
+    #[serde(default)]
+    pub screws: Option<VierendeelScrews>,
+    /// Diagonale în câmpuri (`None` = Vierendeel pur, doar cadru)
+    #[serde(default)]
+    pub diagonals: Option<VierendeelDiagonals>,
+    /// Talpa de jos, dacă diferă de cea de sus (`None` = aceeași secțiune)
+    #[serde(default)]
+    pub bottom_chord: Option<MemberDesign>,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// Eforturile maxime într-un nod montant–talpă.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelJointResult {
+    pub combination: String,
+    /// Momentul [kNm], forța axială din montant (+ întindere) [kN], forța tăietoare [kN]
+    pub m: f64,
+    pub n: f64,
+    pub v: f64,
+    pub checks: Vec<CheckResult>,
+    pub max_utilization: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelResult {
+    pub span: f64,
+    /// Rigiditatea la rotație a nodurilor folosită [kNm/rad] (None = rigide / articulate)
+    pub k_r: Option<f64>,
+    pub depth: f64,
+    pub panels: usize,
+    /// Săgeata la mijloc pe acțiuni [mm] (caracteristic, instantaneu)
+    pub deflection: Vec<f64>,
+    pub top_chord: WallMemberResult,
+    pub bottom_chord: WallMemberResult,
+    pub posts: WallMemberResult,
+    pub joint: VierendeelJointResult,
+    /// Diagonalele (cea mai solicitată) și prinderea lor
+    #[serde(default)]
+    pub diagonals: Option<WallMemberResult>,
+    #[serde(default)]
+    pub diagonal_joint: Option<RoofJointResult>,
+    pub max_utilization: f64,
+}
+
+/// Rezultatele cadrului sub q = 1 kN/m: stațiile barelor pe grupuri (talpă sus, jos, montanți)
+/// și săgeata la mijloc [mm].
+pub(crate) struct UnitFrame {
+    pub top: Vec<Vec<(f64, f64, f64, f64)>>,
+    pub bottom: Vec<Vec<(f64, f64, f64, f64)>>,
+    pub posts: Vec<Vec<(f64, f64, f64, f64)>>,
+    /// La capetele montanților: (N, V, M) [kN, kN, kNm]
+    pub post_ends: Vec<(f64, f64, f64)>,
+    pub diagonals: Vec<Vec<(f64, f64, f64, f64)>>,
+    /// Săgeata la mijloc sub q = 1 kN/m [mm]
+    pub deflection: f64,
+}
+
+/// Capetele diagonalelor (nodul de jos, nodul de sus) pe câmpuri, după schemă; la un număr
+/// impar de câmpuri cel din mijloc rămâne fără diagonală (forța tăietoare e nulă la încărcarea
+/// simetrică).
+fn diagonal_ends(n: usize, pattern: DiagonalPattern) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for k in 0..n {
+        let left = 2 * k + 1 < n;
+        let right = 2 * k + 1 > n;
+        // (x-ul nodului de jos, x-ul nodului de sus)
+        let e = match (pattern, left, right) {
+            (DiagonalPattern::Pratt, true, _) => (k + 1, k),
+            (DiagonalPattern::Pratt, _, true) => (k, k + 1),
+            (DiagonalPattern::Howe, true, _) => (k, k + 1),
+            (DiagonalPattern::Howe, _, true) => (k + 1, k),
+            _ => continue,
+        };
+        out.push(e);
+    }
+    out
+}
+
+fn props(md: &MemberDesign, layers: f64) -> (f64, f64, f64, f64) {
+    let p = md.material.props();
+    let b = in_mm(md.section.b);
+    let h = in_mm(md.section.h);
+    (
+        wc_common::units::in_n_mm2(p.e0_mean),
+        wc_common::units::in_n_mm2(p.g_mean),
+        b * h * layers,
+        b * h * h * h / 12.0 * layers,
+    )
+}
+
+pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, String> {
+    let n = spec.panels.max(1);
+    let d = spec.depth;
+    let a = span / n as f64;
+    let layers = spec.chord_layers.max(1) as f64;
+    let (ec, gc, ac, ic) = props(&spec.chord, layers);
+    let (eb, gb, ab, ib) = props(spec.bottom_chord.as_ref().unwrap_or(&spec.chord), layers);
+    // montantul se încovoaie în planul peretelui: înălțimea secțiunii e b
+    let pp = spec.post.material.props();
+    let (bp, hp) = (in_mm(spec.post.section.b), in_mm(spec.post.section.h));
+    let (ep, gp, ap, ip) = (
+        wc_common::units::in_n_mm2(pp.e0_mean),
+        wc_common::units::in_n_mm2(pp.g_mean),
+        bp * hp,
+        hp * bp * bp * bp / 12.0,
+    );
+    let mem = |i: usize,
+               j: usize,
+               e: f64,
+               g: f64,
+               ar: f64,
+               inr: f64,
+               kappa: f64,
+               hinges: (bool, bool)| Member {
+        i,
+        j,
+        e: wc_common::units::n_mm2(e),
+        g: wc_common::units::n_mm2(g),
+        area: mm2(ar),
+        inertia: mm4(inr),
+        shear_factor: kappa,
+        hinge_i: hinges.0,
+        hinge_j: hinges.1,
+        hinges: vec![],
+    };
+    let mut nodes = Vec::new();
+    for k in 0..=n {
+        nodes.push(Node::new(m(k as f64 * a), m(0.0)));
+    }
+    for k in 0..=n {
+        nodes.push(Node::new(m(k as f64 * a), m(d)));
+    }
+    let bot = |k: usize| k;
+    let top = |k: usize| n + 1 + k;
+    let mut members = Vec::new();
+    for k in 0..n {
+        members.push(mem(
+            bot(k),
+            bot(k + 1),
+            eb,
+            gb,
+            ab,
+            ib,
+            5.0 / 6.0,
+            (false, false),
+        ));
+    }
+    for k in 0..n {
+        members.push(mem(
+            top(k),
+            top(k + 1),
+            ec,
+            gc,
+            ac,
+            ic,
+            5.0 / 6.0,
+            (false, false),
+        ));
+    }
+    let mut post_idx = Vec::new();
+    let pinned = spec.joint == VierendeelJoint::Pinned;
+    let k_spring = match spec.joint {
+        VierendeelJoint::Spring { k_r } => Some(k_r),
+        VierendeelJoint::Screwed => Some(
+            screwed_joint_k_r(spec)
+                .ok_or("nodurile cu șuruburi au nevoie de datele șuruburilor")?,
+        ),
+        _ => None,
+    };
+    for k in 0..=n {
+        match k_spring {
+            Some(k_r) => {
+                if k_r <= 0.0 {
+                    return Err("rigiditatea nodurilor k_r trebuie să fie pozitivă".into());
+                }
+                let x = k as f64 * a;
+                let b1 = nodes.len();
+                nodes.push(Node::new(m(x), m(SPRING_LEN)));
+                let t1 = nodes.len();
+                nodes.push(Node::new(m(x), m(d - SPRING_LEN)));
+                // EI = k_r·ℓ [N·mm²] din k_r [kNm/rad]
+                let ei = k_r.min(1e5) * 1e6 * SPRING_LEN * 1000.0;
+                let i_s = ei / ep;
+                members.push(mem(bot(k), b1, ep, gp, ap * 10.0, i_s, 0.0, (false, false)));
+                post_idx.push(members.len());
+                members.push(mem(b1, t1, ep, gp, ap, ip, 5.0 / 6.0, (false, false)));
+                members.push(mem(t1, top(k), ep, gp, ap * 10.0, i_s, 0.0, (false, false)));
+            }
+            None => {
+                post_idx.push(members.len());
+                members.push(mem(
+                    bot(k),
+                    top(k),
+                    ep,
+                    gp,
+                    ap,
+                    ip,
+                    5.0 / 6.0,
+                    (pinned, pinned),
+                ));
+            }
+        }
+    }
+    let mut diag_idx = Vec::new();
+    if let Some(dg) = &spec.diagonals {
+        let (ed, gd, ad, id) = props(&dg.member, 1.0);
+        for (xb, xt) in diagonal_ends(n, dg.pattern) {
+            diag_idx.push(members.len());
+            members.push(mem(
+                bot(xb),
+                top(xt),
+                ed,
+                gd,
+                ad,
+                id,
+                5.0 / 6.0,
+                (true, true),
+            ));
+        }
+    }
+    let mut supports = vec![Support::pinned(bot(0)), Support::roller(bot(n))];
+    if pinned && diag_idx.is_empty() {
+        // fără rigiditate în noduri talpa de sus ar putea luneca: o blocăm orizontal la un capăt
+        supports.push(Support {
+            node: top(0),
+            ux: true,
+            uz: false,
+            ry: false,
+        });
+    }
+    let frame = Frame {
+        nodes,
+        members,
+        supports,
+        segments: 10,
+    };
+    let lc = LoadCase {
+        member_loads: (0..n)
+            .map(|k| {
+                (
+                    n + k,
+                    MemberLoad::uniform(kn_per_m(1.0), LoadDirection::GravityLength),
+                )
+            })
+            .collect(),
+        nodal_loads: vec![],
+    };
+    let r = solve(&frame, &lc).map_err(|e| e.to_string())?;
+    let st = |i: usize| -> Vec<(f64, f64, f64, f64)> {
+        r.members[i]
+            .stations
+            .iter()
+            .map(|s| (in_m(s.x), in_kn(s.n), in_kn(s.v), in_knm(s.m)))
+            .collect()
+    };
+    let mid_k = n / 2;
+    // săgeata la mijloc: din talpa de jos (stația de la mijlocul barei sau capătul ei)
+    let deflection = if n.is_multiple_of(2) {
+        let s = &r.members[mid_k.saturating_sub(1)].stations;
+        s.last().map_or(0.0, |x| -in_mm(x.w))
+    } else {
+        let s = &r.members[mid_k].stations;
+        let mid = s.len() / 2;
+        -in_mm(s[mid].w)
+    };
+    let mut post_ends = Vec::new();
+    for &i in &post_idx {
+        let s = &r.members[i].stations;
+        for e in [s.first(), s.last()].into_iter().flatten() {
+            post_ends.push((in_kn(e.n), in_kn(e.v), in_knm(e.m)));
+        }
+    }
+    Ok(UnitFrame {
+        bottom: (0..n).map(st).collect(),
+        top: (n..2 * n).map(st).collect(),
+        posts: post_idx.iter().map(|&i| st(i)).collect(),
+        post_ends,
+        diagonals: diag_idx.iter().map(|&i| st(i)).collect(),
+        deflection,
+    })
+}
+
+/// Stațiile unui grup de bare, pe acțiuni: forțele unitare × q_a (cu împărțirea pe straturi).
+fn group_stations(
+    group: &[Vec<(f64, f64, f64, f64)>],
+    q: &[f64],
+    layers: f64,
+    in_plane_z: bool,
+) -> Vec<(f64, Vec<DesignForces>)> {
+    let mut out = Vec::new();
+    for bar in group {
+        for &(x, n, vv, mm) in bar {
+            let per: Vec<DesignForces> = q
+                .iter()
+                .map(|qa| {
+                    let (n, vv, mm) = (n * qa / layers, vv * qa / layers, mm * qa / layers);
+                    if in_plane_z {
+                        DesignForces {
+                            n: kn(n),
+                            m_z: knm(mm),
+                            v_y: kn(vv),
+                            ..Default::default()
+                        }
+                    } else {
+                        DesignForces {
+                            n: kn(n),
+                            m_y: knm(mm),
+                            v_z: kn(vv),
+                            ..Default::default()
+                        }
+                    }
+                })
+                .collect();
+            out.push((x, per));
+        }
+    }
+    out
+}
+
+/// Calculul grinzii Vierendeel de deschidere `span` [m] sub încărcarea uniformă de pe talpa de
+/// sus `q` [kN/m, pe acțiuni].
+pub fn analyze_vierendeel(
+    spec: &VierendeelSpec,
+    span: f64,
+    q: &[f64],
+    combos: &[Combination],
+) -> Result<VierendeelResult, String> {
+    if spec.depth <= 0.0 || span <= 0.0 {
+        return Err("buiandrugul Vierendeel are nevoie de deschidere și înălțime pozitive".into());
+    }
+    let n = spec.panels.max(1);
+    let a = span / n as f64;
+    let u = unit_frame(spec, span)?;
+    let layers = spec.chord_layers.max(1) as f64;
+    let chord_member = |l: f64| {
+        let mut c = spec.chord.clone();
+        c.stability = Stability {
+            l_ef_y: Some(m(l)),
+            l_ef_z: Some(m(l)),
+            l_ef_ltb: None,
+        };
+        c.bearing = None;
+        c
+    };
+    let mut post_m = spec.post.clone();
+    post_m.stability = Stability {
+        l_ef_y: Some(m(spec.depth)),
+        l_ef_z: Some(m(spec.depth)),
+        l_ef_ltb: None,
+    };
+    post_m.bearing = None;
+    let joint_desc = match spec.joint {
+        VierendeelJoint::Rigid => "noduri rigide".to_string(),
+        VierendeelJoint::Pinned => "noduri articulate".to_string(),
+        VierendeelJoint::Spring { k_r } => format!("noduri semi-rigide, k_r = {k_r:.0} kNm/rad"),
+        VierendeelJoint::Screwed => format!(
+            "noduri semi-rigide din șuruburi, k_r = {:.0} kNm/rad",
+            screwed_joint_k_r(spec).unwrap_or(0.0)
+        ),
+    };
+    let lay = if layers > 1.0 {
+        format!(", {layers:.0} straturi neîncleiate (1/{layers:.0} din eforturi pe strat)")
+    } else {
+        String::new()
+    };
+    let top_chord = envelope(
+        "Talpa de sus a buiandrugului Vierendeel".into(),
+        format!(
+            "continuă pe {span:.2} m, {n} câmpuri de {a:.2} m, flambaj pe câmp{lay}; {joint_desc}"
+        ),
+        &chord_member(a),
+        combos,
+        &group_stations(&u.top, q, layers, false),
+    );
+    let bottom_chord = envelope(
+        "Talpa de jos a buiandrugului Vierendeel".into(),
+        format!("continuă, simplu rezemată la capete pe {span:.2} m{lay}"),
+        &chord_member(a),
+        combos,
+        &group_stations(&u.bottom, q, layers, false),
+    );
+    let posts = envelope(
+        "Montanții buiandrugului Vierendeel".into(),
+        format!(
+            "{} montanți la {a:.2} m, h = {:.2} m; încovoiere în planul peretelui din cadrul Vierendeel",
+            n + 1,
+            spec.depth
+        ),
+        &post_m,
+        combos,
+        &group_stations(&u.posts, q, 1.0, true),
+    );
+
+    let (diagonals, diagonal_joint) = match &spec.diagonals {
+        Some(dg) if !u.diagonals.is_empty() => {
+            let (dm, dj) = diagonal_checks(spec, dg, a, q, combos, &u.diagonals);
+            (Some(dm), Some(dj))
+        }
+        _ => (None, None),
+    };
+
+    // nodul cel mai solicitat (după moment, apoi după întindere)
+    let mut best: Option<VierendeelJointResult> = None;
+    for c in combos {
+        let qd: f64 = c.factors.iter().zip(q).map(|(f, x)| f * x).sum();
+        for &(nn, vv, mm) in &u.post_ends {
+            let (nd, vd, md) = (nn * qd, vv * qd, mm * qd);
+            let checks = joint_checks(spec, c, nd, md);
+            let ut = checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
+            let key = if spec.screws.is_some() { ut } else { md.abs() };
+            let cur = best.as_ref().map(|b| {
+                if spec.screws.is_some() {
+                    b.max_utilization
+                } else {
+                    b.m.abs()
+                }
+            });
+            if cur.is_none_or(|b| key > b) {
+                best = Some(VierendeelJointResult {
+                    combination: c.name.clone(),
+                    m: md,
+                    n: nd,
+                    v: vd,
+                    checks,
+                    max_utilization: ut,
+                });
+            }
+        }
+    }
+    let joint = best.unwrap_or(VierendeelJointResult {
+        combination: String::new(),
+        m: 0.0,
+        n: 0.0,
+        v: 0.0,
+        checks: vec![],
+        max_utilization: 0.0,
+    });
+    let max_utilization = [
+        top_chord.max_utilization,
+        bottom_chord.max_utilization,
+        posts.max_utilization,
+        joint.max_utilization,
+        diagonals.as_ref().map_or(0.0, |d| d.max_utilization),
+        diagonal_joint
+            .as_ref()
+            .map_or(0.0, |j| j.report.max_utilization),
+    ]
+    .into_iter()
+    .fold(0.0, f64::max);
+    let k_r = match spec.joint {
+        VierendeelJoint::Spring { k_r } => Some(k_r),
+        VierendeelJoint::Screwed => screwed_joint_k_r(spec),
+        _ => None,
+    };
+    Ok(VierendeelResult {
+        span,
+        k_r,
+        depth: spec.depth,
+        panels: n,
+        deflection: q.iter().map(|x| u.deflection * x).collect(),
+        top_chord,
+        bottom_chord,
+        posts,
+        joint,
+        diagonals,
+        diagonal_joint,
+        max_utilization,
+    })
+}
+
+/// Diagonala cea mai solicitată (întindere / compresiune, flambaj pe toată lungimea) și
+/// prinderea ei cu șuruburi în montant.
+fn diagonal_checks(
+    spec: &VierendeelSpec,
+    dg: &VierendeelDiagonals,
+    a: f64,
+    q: &[f64],
+    combos: &[Combination],
+    bars: &[Vec<(f64, f64, f64, f64)>],
+) -> (WallMemberResult, RoofJointResult) {
+    let len = a.hypot(spec.depth);
+    let alpha = spec.depth.atan2(a).to_degrees();
+    let mut dm = dg.member.clone();
+    dm.stability = Stability {
+        l_ef_y: Some(m(len)),
+        l_ef_z: Some(m(len)),
+        l_ef_ltb: None,
+    };
+    dm.bearing = None;
+    let (b, h) = (in_mm(dg.member.section.b), in_mm(dg.member.section.h));
+    let pat = match dg.pattern {
+        DiagonalPattern::Pratt => "Pratt, coboară spre mijloc",
+        DiagonalPattern::Howe => "Howe, urcă spre mijloc",
+    };
+    let member = envelope(
+        "Diagonalele buiandrugului".into(),
+        format!(
+            "{}×{} mm, {} diagonale ({pat}), L = {len:.2} m la {alpha:.0}°; articulate la capete, \
+             flambaj pe toată lungimea",
+            b,
+            h,
+            bars.len()
+        ),
+        &dm,
+        combos,
+        &group_stations(bars, q, 1.0, false),
+    );
+    // forța axială unitară cea mai mare (în valoare absolută), pe diagonala determinantă
+    let n_unit = bars
+        .iter()
+        .filter_map(|b| b.first().map(|x| x.1))
+        .max_by(|x, y| x.abs().total_cmp(&y.abs()))
+        .unwrap_or(0.0);
+    let rho = wc_common::units::in_kg_m3(dg.member.material.props().rho_k);
+    let min = wc_connections::spacing::min_spacing(&dg.fastener, rho, 0.0, false);
+    let a2 = min.a2.max(h / 3.0);
+    let rows = if dg.count >= 2 && h >= a2 + 2.0 * min.a4_t {
+        2
+    } else {
+        1
+    };
+    let js = JointSpec {
+        joint: JointType::TimberSingle,
+        fastener: dg.fastener,
+        member1: JointMember {
+            material: dg.member.material,
+            t: b,
+            h,
+        },
+        member2: Some(JointMember {
+            material: spec.post.material,
+            t: in_mm(spec.post.section.h),
+            h: in_mm(spec.post.section.b),
+        }),
+        angle_deg: 90.0 - alpha,
+        both_faces: false,
+        rows,
+        per_row: dg.count.max(1).div_ceil(rows),
+        a1: min.a1,
+        a2,
+        a3: min.a3_t,
+        service_class: dg.member.service_class,
+        seismic: false,
+        member2_end: true,
+        skip_spacing: false,
+        strap: None,
+    };
+    let cases: Vec<JointCase> = combos
+        .iter()
+        .map(|c| {
+            let qd: f64 = c.factors.iter().zip(q).map(|(f, x)| f * x).sum();
+            JointCase {
+                name: c.name.clone(),
+                duration: c.duration,
+                seismic: c.kind == wc_actions::CombinationKind::UlsSeismic,
+                n: n_unit * qd,
+                v: 0.0,
+                m: 0.0,
+                f_ax: 0.0,
+            }
+        })
+        .filter(|c| c.n.abs() > 1e-9)
+        .collect();
+    let report = check_joint(&js, &cases);
+    (
+        member,
+        RoofJointResult {
+            name: "Prinderea diagonalei de buiandrug".into(),
+            description: format!(
+                "diagonală de lemn prinsă cu {} șuruburi în montant la fiecare capăt, la {:.0}° \
+                 față de fibrele montantului",
+                dg.count,
+                90.0 - alpha
+            ),
+            spec: js,
+            report,
+        },
+    )
+}
+
+pub(crate) fn joint_checks(
+    spec: &VierendeelSpec,
+    c: &Combination,
+    n: f64,
+    mo: f64,
+) -> Vec<CheckResult> {
+    let Some(sc) = &spec.screws else {
+        return vec![];
+    };
+    if spec.joint == VierendeelJoint::Pinned {
+        return vec![];
+    }
+    let per_row = sc.per_row.max(1) as f64;
+    let z = sc.lever.max(1.0) / 1000.0;
+    let f_ax = (mo.abs() / z + n.max(0.0) / 2.0) / per_row;
+    let t_head = in_mm(spec.chord.section.h) * spec.chord_layers.max(1) as f64;
+    let t_pen = (sc.fastener.length - t_head).max(0.0);
+    let rho = |md: &MemberDesign| wc_common::units::in_kg_m3(md.material.props().rho_k);
+    let cap = axial_capacity(
+        &sc.fastener,
+        rho(&spec.post),
+        rho(&spec.chord),
+        t_pen,
+        t_head,
+        0.0,
+        wc_common::units::in_n_mm2(spec.post.material.props().f_c90_k),
+    );
+    let kmod = k_mod(
+        spec.post.material.kind(),
+        spec.post.service_class,
+        c.duration,
+    );
+    let rd = (kmod * cap.f_ax_rk / GAMMA_M_CONNECTIONS).min(cap.steel_rd) / 1000.0;
+    vec![CheckResult {
+        reference: format!(
+            "{} · axial în capul montantului (fibre ∥ axa șurubului)",
+            cap.reference
+        ),
+        title: "Șuruburile nodului montant–talpă: F_ax = (|M|/z + N⁺/2)/n ≤ F_ax,Rd".into(),
+        utilization: if rd > 0.0 { f_ax / rd } else { f64::INFINITY },
+        values: vec![
+            v("M_Ed", mo.abs(), "kNm"),
+            v("N_Ed", n, "kN"),
+            v("z", sc.lever, "mm"),
+            v("n/rând", per_row, ""),
+            v("F_ax,Ed", f_ax, "kN"),
+            v("F_ax,Rd", rd, "kN"),
+            v("pătrundere", t_pen, "mm"),
+        ],
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wc_actions::{combinations, ActionKind};
+    use wc_common::ServiceClass;
+    use wc_connections::FastenerKind;
+    use wc_materials::{RectSection, StrengthClass};
+
+    fn md(b: f64, h: f64) -> MemberDesign {
+        MemberDesign {
+            material: StrengthClass::C24,
+            section: RectSection::mm(b, h),
+            service_class: ServiceClass::SC1,
+            k_sys: 1.0,
+            stability: Stability::default(),
+            bearing: None,
+        }
+    }
+
+    fn spec(joint: VierendeelJoint) -> VierendeelSpec {
+        VierendeelSpec {
+            depth: 0.9,
+            panels: 4,
+            chord: md(100.0, 50.0),
+            chord_layers: 2,
+            post: md(100.0, 100.0),
+            joint,
+            screws: Some(VierendeelScrews {
+                fastener: Fastener::new(FastenerKind::Screw, 8.0, 200.0, 800.0),
+                per_row: 2,
+                lever: 60.0,
+            }),
+            diagonals: None,
+            bottom_chord: None,
+        }
+    }
+
+    fn run(joint: VierendeelJoint) -> VierendeelResult {
+        let actions = vec![wc_actions::Action::new("G", ActionKind::Permanent)];
+        let combos = combinations::uls_fundamental(&actions);
+        analyze_vierendeel(&spec(joint), 2.4, &[5.0], &combos).unwrap()
+    }
+
+    #[test]
+    fn pinned_joints_split_load_between_chords() {
+        // articulat: cele două tălpi (aceeași rigiditate) se încovoaie la fel, câte q·L²/16
+        let r = run(VierendeelJoint::Pinned);
+        let m_tot = 1.35 * 5.0 * 2.4 * 2.4 / 8.0;
+        let m_top = in_knm(r.top_chord.forces.m_y).abs() * 2.0;
+        let m_bot = in_knm(r.bottom_chord.forces.m_y).abs() * 2.0;
+        assert!(
+            (m_top + m_bot - m_tot).abs() / m_tot < 0.05,
+            "{m_top} {m_bot} {m_tot}"
+        );
+        assert!(r.joint.checks.is_empty());
+    }
+
+    #[test]
+    fn rigid_joints_carry_load_by_frame_action() {
+        let p = run(VierendeelJoint::Pinned);
+        let r = run(VierendeelJoint::Rigid);
+        let s = run(VierendeelJoint::Spring { k_r: 50.0 });
+        // nodurile rigide reduc săgeata și momentele din tălpi; arcul e între cele două
+        assert!(r.deflection[0] < s.deflection[0] && s.deflection[0] < p.deflection[0]);
+        assert!(r.deflection[0] > 0.0);
+        assert!(in_knm(r.top_chord.forces.m_y).abs() < in_knm(p.top_chord.forces.m_y).abs());
+        // tălpile iau forțe axiale (cuplul), montanții moment
+        assert!(in_kn(r.top_chord.forces.n) < 0.0 || in_kn(r.bottom_chord.forces.n) > 0.0);
+        assert!(r.joint.m.abs() > 0.0 && !r.joint.checks.is_empty());
+    }
+
+    #[test]
+    fn very_stiff_spring_matches_rigid() {
+        let r = run(VierendeelJoint::Rigid);
+        let s = run(VierendeelJoint::Spring { k_r: 1e4 });
+        assert!((r.deflection[0] - s.deflection[0]).abs() / r.deflection[0] < 0.02);
+    }
+    #[test]
+    fn screwed_joint_stiffness() {
+        let sp = spec(VierendeelJoint::Screwed);
+        // Ø8×200, talpa 2×50: pătrundere 100, ℓef = min(120, 100) − 8 = 92 mm
+        let k = 25.0 * 8.0 * 92.0 * 2.0 / 3.0;
+        let exp = 2.0 * 2.0 * k * 30.0 * 30.0 / 1e6;
+        assert!((screwed_joint_k_r(&sp).unwrap() - exp).abs() < 1e-9);
+        let r = run(VierendeelJoint::Screwed);
+        assert!((r.k_r.unwrap() - exp).abs() < 1e-9);
+    }
+
+    #[test]
+    fn diagonals_turn_it_into_a_truss() {
+        let actions = vec![wc_actions::Action::new("G", ActionKind::Permanent)];
+        let combos = combinations::uls_fundamental(&actions);
+        let mut sp = spec(VierendeelJoint::Screwed);
+        let plain = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        sp.diagonals = Some(VierendeelDiagonals {
+            member: md(50.0, 100.0),
+            pattern: DiagonalPattern::Pratt,
+            fastener: Fastener::new(FastenerKind::Screw, 6.0, 120.0, 800.0),
+            count: 4,
+        });
+        let r = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        assert!(r.deflection[0] < plain.deflection[0] / 2.0);
+        assert!(r.joint.m.abs() < plain.joint.m.abs() / 2.0);
+        // Pratt: diagonalele marginale întinse; forța ≈ V/sin α cu V = q·L/2 − reacțiunea câmpului
+        let d = r.diagonals.as_ref().unwrap();
+        assert!(in_kn(d.forces.n) > 0.0, "{}", in_kn(d.forces.n));
+        let a = 0.6_f64;
+        let sin_a = 0.9 / a.hypot(0.9);
+        let v = 1.35 * 5.0 * (2.4 / 2.0 - a / 2.0);
+        assert!(in_kn(d.forces.n) < v / sin_a * 1.1);
+        assert!(r.diagonal_joint.is_some());
+        // Howe: comprimate
+        if let Some(dg) = &mut sp.diagonals {
+            dg.pattern = DiagonalPattern::Howe;
+        }
+        let h = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        assert!(in_kn(h.diagonals.unwrap().forces.n) < 0.0);
+        // număr impar de câmpuri: cel din mijloc fără diagonală
+        assert_eq!(
+            diagonal_ends(3, DiagonalPattern::Pratt),
+            vec![(1, 0), (2, 3)]
+        );
+    }
+}

@@ -849,6 +849,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                     provisional: false,
                     precamber: m(0.0),
                 },
+                panel: None,
             },
             actions: actions.clone(),
             snow: inp.snow,

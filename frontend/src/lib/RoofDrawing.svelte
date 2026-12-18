@@ -13,9 +13,11 @@
   const pair = $derived(!g.ridge_purlin && !!g.ridge_hinge);
   const collarX = $derived.by<number | null>(() => {
     if (!g.collar) return null;
+    if (g.collar_height === 0) return 0;
     if (g.collar_height) return tan > 1e-9 ? g.collar_height / tan : null;
     return g.purlin_x;
   });
+  const collar2X = $derived<number | null>(g.collar && g.collar2_height && tan > 1e-9 ? g.collar2_height / tan : null);
   const rise = $derived(half * tan);
   // cota cea mai joasă: talpa popilor (sub cosoroabă dacă popii sunt mai înalți decât cota penei)
   const purlins = $derived([
@@ -42,6 +44,7 @@
     if (key === "rafter") return analysis.rafter.max_utilization;
     if (key === "rafter_right") return analysis.rafter_right?.max_utilization ?? analysis.rafter.max_utilization;
     if (key === "collar") return analysis.collar?.max_utilization ?? null;
+    if (key === "collar2") return analysis.collar2?.max_utilization ?? null;
     const [kind, i] = key.split(":");
     if (kind === "plate") return analysis.wall_plates?.[Number(i)]?.max_utilization ?? null;
     const p = analysis.purlins[Number(i)];
@@ -84,6 +87,12 @@
     <line x1={X(collarX)} y1={Y(yOf(collarX))} x2={X(g.span - collarX)} y2={Y(yOf(collarX))} class="member collar {cls('collar')}"
       role="button" tabindex="-1" onclick={() => onselect?.("collar")} />
     <text x={X(half) + 6} y={Y(yOf(collarX)) - 6} class="lbl">clește {label("collar")}</text>
+  {/if}
+  {#if pair && collar2X !== null}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <line x1={X(collar2X)} y1={Y(yOf(collar2X))} x2={X(g.span - collar2X)} y2={Y(yOf(collar2X))} class="member collar {cls('collar2')}"
+      role="button" tabindex="-1" onclick={() => onselect?.("collar2")} />
+    <text x={X(half) + 6} y={Y(yOf(collar2X)) - 6} class="lbl">clește 2 {label("collar2")}</text>
   {/if}
   {#if pair}
     <circle cx={X(half)} cy={Y(rise) - 2} r="5" class="hinge"><title>Căpriori articulați la coamă</title></circle>

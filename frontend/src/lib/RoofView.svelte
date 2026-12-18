@@ -4,14 +4,18 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
+  import PanelGirderForm from "./PanelGirderForm.svelte";
+  import { panelGroups, panelSummary } from "./panel";
   import { store, seismicSite } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
   import RoofJointsPanel from "./RoofJointsPanel.svelte";
-  import { defaultRoofJoints } from "./project.svelte";
+  import { defaultCollarWall, defaultRoofJoints } from "./project.svelte";
+  import FastenerForm from "./FastenerForm.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult,
+    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
+    defaultFastener,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -39,8 +43,11 @@
     sel = "rafter";
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const current = rs;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
@@ -48,17 +55,19 @@
       // înnădirea are sens doar cu pană intermediară și pană de coamă
       if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
       const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+      if (my !== reqSeq) return;
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       analysis = null;
       error = String(e);
     }
   }
 
   // Lista elementelor calculate
-  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult };
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult };
   // utilizarea unui pop include strivirea tălpii de sub el
   const axUtil = (a: AxialMember) => Math.max(a.max_utilization, a.sill?.max_utilization ?? 0);
   const items = $derived.by<Item[]>(() => {
@@ -70,7 +79,9 @@
         ]
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
+    if (analysis.collar2) out.push({ key: "collar2", label: analysis.collar2.name, util: analysis.collar2.max_utilization, kind: "axial", axial: analysis.collar2 });
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
+    if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
       out.push({ key: `purlin:${i}`, label: p.name, util: p.analysis.max_utilization, kind: "beam", beam: p.analysis });
       // din popi și contrafișe se afișează cel mai solicitat element al fiecărei pane
@@ -99,7 +110,9 @@
     if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: analysis.rafter_right ? "Căprior stânga" : "Căprior", util: analysis.rafter.max_utilization });
     if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
     if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
+    if (analysis.collar2 && analysis.collar2.max_utilization > 1) out.push({ key: "collar2", name: analysis.collar2.name, util: analysis.collar2.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
+    if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
@@ -125,6 +138,12 @@
       ];
     }
     if (!current) return [];
+    if (current.kind === "stud" && current.stud) {
+      const st = current.stud;
+      const d = analysis?.collar_wall?.displacement;
+      const dt = d ? ` · deplasarea capului peretelui w_inst = ${fmtNum(d.w_inst)} mm, w_fin = ${fmtNum(d.w_fin)} mm (${d.combination})` : "";
+      return [{ title: `${st.name} · ${st.combination} · M = ${fmtNum(st.forces.m_y)} kNm, V = ${fmtNum(st.forces.v_z)} kN${dt}`, checks: st.report.checks }];
+    }
     if (current.kind === "plate" && plateRes) {
       const f = plateRes.forces;
       return [{ title: `${current.label} · SLU · ${plateRes.combination.name} · M orizontal = ${fmtNum(Math.abs(f.m_z))} kNm, M ridicare = ${fmtNum(Math.abs(f.m_y))} kNm`, checks: plateRes.report.checks }];
@@ -138,6 +157,7 @@
     if (current.beam && beamCombo) {
       const b = current.beam;
       const sls = b.sls.flatMap((s) => s.checks.map((c) => ({ ...c, title: `${c.title.replace(/ \(predominantă: .*\)/, "")} · ${b.parts[s.part].kind === "span" ? "deschidere" : "consolă"}` })));
+      if (b.panel) return [...panelGroups(b.panel), { title: "SLS · săgeți (bara echivalentă, EI_ef)", checks: sls }];
       return [
         { title: `${current.label} · SLU · ${beamCombo.combination.name} · x = ${fmtNum(beamCombo.governing_x)} m`, checks: beamCombo.report.checks },
         { title: "SLS · săgeți", checks: sls },
@@ -211,7 +231,7 @@
   <main class="center">
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
-      <span class="muted">șarpantă pe scaune · L = {fmtNum(g.span)} m · α = {g.slope_deg}° · interax căpriori {fmtNum(g.rafter_spacing)} m</span>
+      <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`}</span>
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
@@ -222,7 +242,7 @@
 
     {#if tab === "joints"}
       {#if rs.roof.joints}
-        <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)}
+        <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)} ridgeHinge={!g.ridge_purlin && g.ridge_hinge}
           slope={g.slope_deg} rafterH={rs.roof.members.rafter.section.h} plate={rs.roof.members.wall_plate?.section} purlin={rs.roof.members.purlin.section} />
       {/if}
     {:else if tab === "scheme"}
@@ -273,6 +293,15 @@
           <div class="reactions mono small">
             {#each beamCombo.reactions as r, i}<span>R{i + 1} = {fmtNum(r.fz)} kN</span>{/each}
           </div>
+          {#if current.beam.panel}
+            <p class="hint">Panou Vierendeel: {panelSummary(current.beam.panel)}. Diagramele sunt ale barei echivalente (tot modulul); tălpile, traversele și nodurile se verifică cu eforturile deduse din ele.</p>
+            <table class="input small">
+              <thead><tr><th>Piesă</th><th>Combinația</th><th>Utilizare</th></tr></thead>
+              <tbody>
+                {#each panelGroups(current.beam.panel) as pg}<tr><td>{pg.title.split(" · ")[0]}</td><td class="muted mono">{pg.title.split(" · ").slice(1).join(" · ")}</td><td class="mono {utilClass(pg.util)}">{pct(pg.util)}</td></tr>{/each}
+              </tbody>
+            </table>
+          {/if}
           <div class="diagrams">
             <Diagram title="M" unit="kNm" invert color="#1d5fa8" fill="#dde9f7" {total} supports={current.beam.support_x}
               series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.m })))} />
@@ -334,7 +363,8 @@
             <label><span>Deschidere între cosoroabe [m]</span><input type="number" step="0.1" min="1" bind:value={g.span} /></label>
             <label><span>Pantă [°]</span><input type="number" step="1" min="0" max="75" bind:value={g.slope_deg} /></label>
             <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={g.overhang} /></label>
-            <label><span>Interax căpriori [m]</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            <label><span>{rs.roof.panel ? "Lățimea modulului [m]" : "Interax căpriori [m]"}</span><input type="number" step="0.05" min="0.3" bind:value={g.rafter_spacing} /></label>
+            {#if rs.roof.panel}<label><span>Piese pe față la îmbinarea modulelor</span><input type="number" step="1" min="1" max="3" bind:value={rs.roof.panel.per_face} /></label>{/if}
             <label><span>Distanța dintre șipci [m] (gol = astereală)</span><input type="number" step="0.05" min="0.1" bind:value={g.batten_spacing} /></label>
             <label><span>Distanța între ancorele cosoroabei [m]</span><input type="number" step="0.1" min="0.3" bind:value={g.anchor_spacing} /></label>
           </div>
@@ -370,12 +400,42 @@
                 </select>
               </label>
               {#if g.ridge_hinge}
-                <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && !g.collar_height) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
+                <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && g.collar_height == null) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
                 {#if g.collar}
-                  <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}</span><input type="number" step="0.1" min="0.1" bind:value={g.collar_height} /></label>
+                  <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}; 0 = din perete în perete</span><input type="number" step="0.1" min="0" bind:value={g.collar_height} /></label>
+                  <label><span>Al doilea rând de clești: cota față de cosoroabă [m] (gol = fără)</span><input type="number" step="0.1" min="0" value={g.collar2_height ?? ""} onchange={(e) => (g.collar2_height = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label>
                 {/if}
               {/if}
             </div>
+            {#if g.ridge_hinge && g.collar && g.collar_height === 0}
+              <fieldset>
+                <legend>Cleștele prins în montanții pereților</legend>
+                <label class="inline"><input type="checkbox" checked={!!rs.roof.collar_wall} onchange={(e) => (rs.roof.collar_wall = e.currentTarget.checked ? defaultCollarWall() : null)} /> Cleștele e sub talpa de sus, prins de montanți (împingerea coboară prin montant)</label>
+                {#if rs.roof.collar_wall}
+                  {@const cw = rs.roof.collar_wall}
+                  <div class="grid">
+                    <label><span>Înălțimea montantului [m]</span><input type="number" step="0.05" min="0.3" bind:value={cw.stud_height} /></label>
+                    <label><span>Cleștele sub talpa de sus [m]</span><input type="number" step="0.05" min="0.05" bind:value={cw.depth} /></label>
+                    <label><span>Tije montant → talpa de sus</span><input type="number" step="1" min="1" bind:value={cw.top_count} /></label>
+                    <label><span>Tije clește → montant (la fiecare clește)</span><input type="number" step="1" min="1" bind:value={cw.collar_count} /></label>
+                    <label><span>Frecare talpă–montant μ (0 = fără)</span><input type="number" step="0.05" min="0" max="0.6" bind:value={cw.friction} /></label>
+                  </div>
+                  <MemberForm bind:member={cw.stud} {materials} legend="Montantul (grupul de la un modul; h = pe grosimea peretelui)" stability={false} bearing={false} />
+                  <MemberForm bind:member={cw.top_plate} {materials} legend="Talpa de sus (h = grosimea străpunsă de tije)" stability={false} bearing={false} />
+                  <FastenerForm bind:fastener={cw.top_fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+                  <label class="inline"><input type="checkbox" checked={!!cw.second_plate} onchange={(e) => (cw.second_plate = e.currentTarget.checked ? { thickness: 50, fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, count: 2 } : null)} /> Talpa a doua, continuă, cu tije lungi prin ambele tălpi până în montant (cale în paralel; H se împarte după n·K<sub>ser</sub>)</label>
+                  {#if cw.second_plate}
+                    <div class="grid">
+                      <label><span>Grosimea tălpii a doua [mm]</span><input type="number" step="5" min="10" bind:value={cw.second_plate.thickness} /></label>
+                      <label><span>Tije lungi pe grupul de montanți</span><input type="number" step="1" min="1" bind:value={cw.second_plate.count} /></label>
+                    </div>
+                    <FastenerForm bind:fastener={cw.second_plate.fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+                  {/if}
+                  <FastenerForm bind:fastener={cw.collar_fastener} kinds={["screw", "bolt", "nail_ring"]} />
+                  <p class="hint">Montantul e articulat jos și primește împingerea H sus; cleștele îl ține la e sub talpa de sus. Rezultă M = H·e în montant, iar forța din clește crește la H·L/(L−e). Tijele din capul montantului lucrează în lemn de capăt (capacitate laterală 1/3); frecarea μ·V_G (doar permanentă, talpa dublată și căpriorul apasă peste prindere) se scade din H la aceste tije. Compresiunea din montant se verifică la perete.</p>
+                {/if}
+              </fieldset>
+            {/if}
             {#if g.ridge_hinge}
               <p class="hint">Cele două ape se calculează împreună: căpriorii se împing la coamă, iar la bază apare o împingere orizontală. {g.collar ? "Cleștii o preiau ca întindere (sau compresiune la vânt) și se verifică la EC5." : "Fără clești, împingerea merge în cosoroabe și pereți; valoarea ei apare la rezultate."} Vântul bate din stânga; zăpada are și cazul (ii), cu 0,5·μ pe apa din stânga.</p>
             {:else}
@@ -441,10 +501,15 @@
           </div>
           {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
+          {#if rs.roof.panel}
+            <PanelGirderForm bind:girder={rs.roof.panel.girder} {materials} inner />
+            {#if rs.roof.panel.girder}<p class="hint">Căpriorul panoului = fața exterioară ({rs.roof.panel.per_face} piese) + fața interioară, legate prin traverse; interaxul = lățimea modulului. Cleștele dat e cel de pe o față și se pune pe ambele fețe.</p>
+            {:else}<p class="hint">Panou cu cadru dublu: cele două fețe sunt identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului. Se calculează o față: căpriorul = {rs.roof.panel.per_face} piese alăturate, la jumătate din lățimea modulului; cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.</p>{/if}
+          {/if}
           <p class="hint">Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</p>
         </fieldset>
 
-        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend="Căprior" bearing={false}
+        <MemberForm bind:member={rs.roof.members.rafter} {materials} legend={rs.roof.panel ? (rs.roof.panel.girder ? "O piesă a feței exterioare a panoului" : "O piesă a căpriorului panoului (pe o față)") : "Căprior"} bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />

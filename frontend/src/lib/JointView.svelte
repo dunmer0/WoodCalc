@@ -34,8 +34,11 @@
     lastKey = "";
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const cur = js;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
@@ -44,10 +47,12 @@
       const r = cur.mode === "actions"
         ? await analyzeJoint(s, actions, $state.snapshot(cur.forces).slice(0, actions.length), [])
         : await analyzeJoint(s, [], [], $state.snapshot(cur.direct));
+      if (my !== reqSeq) return;
       report = r;
       error = "";
       cur.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       report = null;
       error = String(e);
     }

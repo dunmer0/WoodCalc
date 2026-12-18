@@ -166,6 +166,10 @@ pub struct RoofJoints {
     /// Ancorele metalice de căprior (tip LK, bandă perforată în Z) la cosoroabă și la pană
     #[serde(default = "default_tie")]
     pub rafter_tie: RafterTie,
+    /// Prinderea de la coamă a căpriorilor (panourilor) articulați cap în cap, fără pană de
+    /// coamă: tije pe fiecare legătură piesă–piesă (la panou: fiecare talpă)
+    #[serde(default)]
+    pub ridge: Option<BoltGroup>,
 }
 
 /// Ancoră metalică de căprior: bandă perforată prinsă cu cuie pe fața căpriorului și pe fața
@@ -263,6 +267,7 @@ impl Default for RoofJoints {
             overlap: default_overlap(),
             seismic: false,
             rafter_tie: default_tie(),
+            ridge: None,
         }
     }
 }
@@ -362,8 +367,11 @@ pub struct RoofJointSources<'a> {
     pub wall_plate_design: &'a MemberDesign,
     pub purlin_design: &'a MemberDesign,
     pub rafter: &'a BeamAnalysis,
-    /// Pentru clești: N pe acțiuni (acțiunile căpriorului)
-    pub collar_n: Option<&'a [f64]>,
+    /// Pentru fiecare rând de clești: numele și N pe acțiuni (acțiunile căpriorului)
+    pub collars: Vec<(&'a str, &'a [f64])>,
+    /// Articulația de la coamă: forța pe căprior (global: orizontal, vertical) pe acțiuni și
+    /// numărul de legături piesă–piesă între care se împarte
+    pub ridge: Option<(&'a [[f64; 2]], f64)>,
     /// Pentru fiecare cosoroabă: nume, forța orizontală și verticală pe căprior pe acțiuni,
     /// raportul reacțiune ancoră / forță pe căprior
     pub plates: Vec<(String, &'a [f64], &'a [f64], f64)>,
@@ -434,7 +442,7 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
     }
 
     // cleștii: la fiecare capăt, prinși de căprior
-    if let Some(n) = s.collar_n {
+    for (cname, n) in &s.collars {
         let cd = s.collar_design;
         let (joint, t) = if j.collar_double {
             (JointType::TimberDouble, in_mm(cd.section.b) / 2.0)
@@ -459,7 +467,7 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
             .collect();
         let report = check_joint(&spec, &cases_from_actions(actions, &forces));
         out.push(RoofJointResult {
-            name: "Clește – căprior".into(),
+            name: format!("{cname} – căprior"),
             description: format!(
                 "forța din clește, la fiecare capăt; {}",
                 if j.collar_double {
@@ -467,6 +475,48 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
                 } else {
                     "clește simplu (o tăietură)"
                 }
+            ),
+            spec,
+            report,
+        });
+    }
+
+    // coama: căpriorii (panourile) cap în cap, prinși cu tije; compresiunea în lungul căpriorului
+    // trece prin contact, tijele preiau tăietoarea și eventuala întindere
+    if let (Some(rg), Some((f, links))) = (&j.ridge, s.ridge) {
+        let rd = s.rafter_design;
+        let a = g.slope_deg.to_radians();
+        let links = links.max(1.0);
+        let forces: Vec<JointActionForces> = f
+            .iter()
+            .map(|[fx, fz]| JointActionForces {
+                n: (fx * a.cos() + fz * a.sin()) / links,
+                v: (-fx * a.sin() + fz * a.cos()) / links,
+                ..Default::default()
+            })
+            .collect();
+        let mut cases = cases_from_actions(actions, &forces);
+        for c in cases.iter_mut() {
+            c.n = c.n.max(0.0);
+        }
+        cases.retain(|c| c.n.abs() + c.v.abs() > 1e-9);
+        let spec = spec_of(
+            rg,
+            JointType::TimberSingle,
+            member_of(rd, in_mm(rd.section.b)),
+            Some(member_of(
+                rd,
+                (rg.fastener.length - in_mm(rd.section.b)).max(0.0),
+            )),
+            (180.0 - 2.0 * g.slope_deg).clamp(0.0, 90.0),
+            sc,
+            j.seismic,
+        );
+        let report = check_joint(&spec, &cases);
+        out.push(RoofJointResult {
+            name: "Coamă – căprior pe căprior".into(),
+            description: format!(
+                "căpriorii cap în cap la coamă; forța din articulație împărțită pe {links:.0} legături; compresiunea trece prin contact, tijele preiau tăietoarea și întinderea"
             ),
             spec,
             report,
