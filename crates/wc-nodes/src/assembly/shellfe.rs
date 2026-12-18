@@ -53,7 +53,13 @@ pub(super) struct ShellModel {
     kr: f64,
     /// Zonele găurilor (centru, rază) pe fiecare placă: excluse din verificarea tensiunilor
     pub holes: Vec<Vec<(P2, f64)>>,
+    /// Factorul rigidității secante a fiecărui triunghi (1 = elastic; < 1 = curs, oțel
+    /// elastic-perfect plastic prin metoda secantei)
+    pub ef: Vec<Vec<f64>>,
 }
+
+/// Deformația plastică limită (EN 1993-1-5 Anexa C.8, nota 1: 5%).
+pub(super) const EPS_PL_LIM: f64 = 0.05;
 
 /// Latura ochiului unei plăci: ~250 de pătrate, între 5 și 20 mm, cel puțin 3 pe latura mică.
 fn mesh_h(p: &AsmPlate) -> f64 {
@@ -172,6 +178,16 @@ fn add_row(tr: &mut Triplets, row: &[(usize, f64)], k: f64) {
 
 impl ShellModel {
     pub fn build(sp: &AssemblySpec, pr: &Prepared, cps: &[Cp]) -> Result<ShellModel, String> {
+        Self::build_with(sp, pr, cps, None)
+    }
+
+    /// Ca `build`, cu factorii rigidității secante pe triunghiuri (iterația plastică).
+    pub fn build_with(
+        sp: &AssemblySpec,
+        pr: &Prepared,
+        cps: &[Cp],
+        ef_in: Option<&[Vec<f64>]>,
+    ) -> Result<ShellModel, String> {
         let np = sp.plates.len();
         let anchored = sp
             .anchors
@@ -370,9 +386,18 @@ impl ShellModel {
             let rmat = [fr.u, fr.v, fr.n];
             let t = sp.plates[pl].t;
             let mesh = &meshes[pl];
-            for t3 in &mesh.tris {
+            for (ti, t3) in mesh.tris.iter().enumerate() {
                 let p = [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]];
-                let kl = shell_k_local(p, t);
+                let mut kl = shell_k_local(p, t);
+                let f = ef_in
+                    .and_then(|e| e.get(pl))
+                    .and_then(|e| e.get(ti))
+                    .copied()
+                    .unwrap_or(1.0);
+                if f != 1.0 {
+                    kl.iter_mut()
+                        .for_each(|row| row.iter_mut().for_each(|x| *x *= f));
+                }
                 // K_g(a,b) = Rᵀ·K_l(a,b)·R pe blocuri 3×3
                 for a in 0..6 {
                     for b in 0..6 {
@@ -673,6 +698,10 @@ impl ShellModel {
                 s[b][a] = v;
             }
         }
+        let ef = match ef_in {
+            Some(e) => e.to_vec(),
+            None => meshes.iter().map(|m| vec![1.0; m.tris.len()]).collect(),
+        };
         Ok(ShellModel {
             meshes,
             off,
@@ -690,6 +719,7 @@ impl ShellModel {
             kp,
             kr,
             holes,
+            ef,
         })
     }
 
@@ -709,8 +739,58 @@ impl ShellModel {
         u
     }
 
-    /// von Mises (maximul celor două fețe) pe fiecare triunghi al fiecărei plăci [N/mm²].
+    /// von Mises (maximul celor două fețe) pe fiecare triunghi al fiecărei plăci [N/mm²],
+    /// cu rigiditatea secantă (tensiunea reală în curgere).
     pub fn stresses(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<Vec<f64>> {
+        self.face_stress(sp, pr, u)
+            .iter()
+            .enumerate()
+            .map(|(pl, v)| {
+                v.iter()
+                    .enumerate()
+                    .map(|(ti, s)| self.ef[pl][ti] * von_mises(s[0]).max(von_mises(s[1])))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Starea fiecărui triunghi: (φ Ilyushin = n² + |m| cu tensiunile secante, deformația
+    /// plastică echivalentă pe fețe). n = σ_vm,membrană/fyd, m = σ_vm,încovoiere/(1,5·fyd).
+    pub fn plastic_state(
+        &self,
+        sp: &AssemblySpec,
+        pr: &Prepared,
+        u: &[f64],
+    ) -> Vec<Vec<(f64, f64)>> {
+        let fyd = sp.f_y / GAMMA_M0;
+        self.face_stress(sp, pr, u)
+            .iter()
+            .enumerate()
+            .map(|(pl, v)| {
+                v.iter()
+                    .enumerate()
+                    .map(|(ti, s)| {
+                        let f = self.ef[pl][ti];
+                        let mem: [f64; 3] = std::array::from_fn(|k| f * (s[0][k] + s[1][k]) / 2.0);
+                        let ben: [f64; 3] = std::array::from_fn(|k| f * (s[0][k] - s[1][k]) / 2.0);
+                        let n = von_mises(mem) / fyd;
+                        let m = von_mises(ben) / (1.5 * fyd);
+                        // deformația totală echivalentă (din tensiunea elastică E·ε) minus partea elastică
+                        let eps = von_mises(s[0]).max(von_mises(s[1])) / E_STEEL;
+                        let eps_pl = if f < 1.0 {
+                            (eps - fyd / E_STEEL).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        (n * n + m, eps_pl)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Tensiunile pe cele două fețe ale fiecărui triunghi, cu rigiditatea elastică (E·ε).
+    fn face_stress(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<Vec<[[f64; 3]; 2]>> {
         let mut out = vec![Vec::new(); sp.plates.len()];
         for (pl, mesh) in self.meshes.iter().enumerate() {
             if self.off[pl] == NONE {
@@ -734,8 +814,7 @@ impl ShellModel {
                             }
                         }
                     }
-                    let s = shell_stress(p, t, &ul);
-                    von_mises(s[0]).max(von_mises(s[1]))
+                    shell_stress(p, t, &ul)
                 })
                 .collect();
         }
@@ -833,18 +912,21 @@ impl ShellModel {
     ) -> (Vec<CheckResult>, Vec<Vec<f64>>) {
         let fyd = sp.f_y / GAMMA_M0;
         let vm = self.stresses(sp, pr, u);
+        let st = self.plastic_state(sp, pr, u);
         let mut ch = Vec::new();
         for &pl in &pr.order {
             if vm[pl].is_empty() {
                 continue;
             }
             let mesh = &self.meshes[pl];
-            let mut best = 0.0f64;
+            let (mut best, mut phi, mut eps) = (0.0f64, 0.0f64, 0.0f64);
+            let mut yielded = false;
             for (ti, t3) in mesh.tris.iter().enumerate() {
                 let c = [
                     (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
                     (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
                 ];
+                yielded |= self.ef[pl][ti] < 1.0;
                 if self.holes[pl]
                     .iter()
                     .any(|(h, r)| (c[0] - h[0]).hypot(c[1] - h[1]) < *r)
@@ -852,21 +934,48 @@ impl ShellModel {
                     continue;
                 }
                 best = best.max(vm[pl][ti]);
+                phi = phi.max(st[pl][ti].0);
+                eps = eps.max(st[pl][ti].1);
             }
-            ch.push(check(
-                "EN 1993-1-1 6.2.1 (6.1)",
-                &format!(
-                    "{}: tensiunea von Mises (element finit shell, elastic)",
-                    sp.plates[pl].name
-                ),
-                ratio(best, fyd),
-                vec![
-                    v("σ_vm,max", best, "N/mm²"),
-                    v("fy/γM0", fyd, "N/mm²"),
-                    v("t", sp.plates[pl].t, "mm"),
-                    v("ochi", mesh.h, "mm"),
-                ],
-            ));
+            let name = &sp.plates[pl].name;
+            if sp.plate_plastic {
+                ch.push(check(
+                    "EN 1993-1-1 6.2.1, 6.2.9 (Ilyushin)",
+                    &format!("{name}: secțiunea plăcii, membrană + încovoiere (FE shell, elastic-plastic)"),
+                    // după curgere φ rămâne ≈ 1: placa e plastificată local, deformația decide
+                    if yielded && phi <= 1.05 { phi.min(1.0) } else { phi },
+                    vec![
+                        v("φ = n² + |m|", phi, "-"),
+                        v("σ_vm,max", best, "N/mm²"),
+                        v("fy/γM0", fyd, "N/mm²"),
+                        v("t", sp.plates[pl].t, "mm"),
+                        v("ochi", mesh.h, "mm"),
+                    ],
+                ));
+                if yielded {
+                    ch.push(check(
+                        "EN 1993-1-5 C.8 (1)",
+                        &format!("{name}: deformația plastică (FE shell)"),
+                        ratio(eps, EPS_PL_LIM),
+                        vec![
+                            v("ε_pl,max", eps * 100.0, "%"),
+                            v("ε_lim", EPS_PL_LIM * 100.0, "%"),
+                        ],
+                    ));
+                }
+            } else {
+                ch.push(check(
+                    "EN 1993-1-1 6.2.1 (6.1)",
+                    &format!("{name}: tensiunea von Mises (element finit shell, elastic)"),
+                    ratio(best, fyd),
+                    vec![
+                        v("σ_vm,max", best, "N/mm²"),
+                        v("fy/γM0", fyd, "N/mm²"),
+                        v("t", sp.plates[pl].t, "mm"),
+                        v("ochi", mesh.h, "mm"),
+                    ],
+                ));
+            }
         }
         for (c, t, fw, len, ok) in self.weld_forces(pr, u) {
             let pc = &sp.plates[c];
@@ -1000,6 +1109,108 @@ impl ShellModel {
     }
 }
 
+/// Iterația plastică a unei ipoteze (metoda secantei, oțel elastic-perfect plastic): triunghiurile
+/// cu φ > 1 își scad rigiditatea până când φ ≈ 1; rețeaua se recondensează și ipoteza se reface.
+/// Zonele găurilor (inelele rigide ale tijelor concentrează artificial tensiunile) curg și ele,
+/// dar nu decid convergența și nici colapsul.
+pub(super) fn plastic_case(
+    sp: &AssemblySpec,
+    pr: &Prepared,
+    c: &AsmCase,
+    mut r: AsmCaseResult,
+    notes: &mut Vec<String>,
+) -> AsmCaseResult {
+    const TOL: f64 = 0.04;
+    const MAX_IT: usize = 25;
+    let Some(elastic) = pr.shell.as_ref() else {
+        return r;
+    };
+    if r.fe_u.is_empty() {
+        return r;
+    }
+    let st0 = elastic.plastic_state(sp, pr, &r.fe_u);
+    if !st0.iter().flatten().any(|s| s.0 > 1.0 + TOL) {
+        return r;
+    }
+    // triunghiurile din afara găurilor
+    let free: Vec<Vec<bool>> = elastic
+        .meshes
+        .iter()
+        .enumerate()
+        .map(|(pl, mesh)| {
+            mesh.tris
+                .iter()
+                .map(|t3| {
+                    let cx =
+                        (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0;
+                    let cy =
+                        (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0;
+                    !elastic.holes[pl]
+                        .iter()
+                        .any(|(h, rr)| (cx - h[0]).hypot(cy - h[1]) < *rr)
+                })
+                .collect()
+        })
+        .collect();
+    let cps = contact_points(sp, pr);
+    let mut ef = elastic.ef.clone();
+    let mut st = st0;
+    let mut converged = false;
+    for _ in 0..MAX_IT {
+        let mut done = true;
+        for (pl, v) in st.iter().enumerate() {
+            for (ti, &(phi, _)) in v.iter().enumerate() {
+                let f = ef[pl][ti];
+                if free[pl][ti] && (phi > 1.0 + TOL || (f < 1.0 && phi < 1.0 - TOL)) {
+                    done = false;
+                }
+                if phi > 1.0 || f < 1.0 {
+                    ef[pl][ti] = (f / phi.max(1e-6).powf(0.6)).clamp(1e-3, 1.0);
+                }
+            }
+        }
+        if done {
+            converged = true;
+            break;
+        }
+        let m = match ShellModel::build_with(sp, pr, &cps, Some(&ef)) {
+            Ok(m) => m,
+            Err(e) => {
+                notes.push(format!("Iterația plastică a plăcilor s-a oprit: {e}"));
+                break;
+            }
+        };
+        r = run_case_with(sp, pr, Some(&m), c, notes);
+        if r.mechanism || r.fe_u.is_empty() {
+            // mecanism din tije / reazeme: rezultatul ipotezei îl spune deja
+            return r;
+        }
+        st = m.plastic_state(sp, pr, &r.fe_u);
+    }
+    if !converged {
+        // colaps: în afara găurilor, curgerea a mers până la rigiditate ~0 sau deformații uriașe
+        let collapse = st.iter().enumerate().any(|(pl, v)| {
+            v.iter()
+                .enumerate()
+                .any(|(ti, s)| free[pl][ti] && (ef[pl][ti] <= 2e-3 || s.1 > 10.0 * EPS_PL_LIM))
+        });
+        if collapse {
+            r.mechanism = true;
+            r.utilization = f64::INFINITY;
+            notes.push(format!(
+                "{}: plăcile nu mai preiau încărcarea (curgere întinsă, mecanism plastic).",
+                c.name
+            ));
+        } else {
+            notes.push(format!(
+                "{}: iterația plastică a plăcilor nu a convergit complet ({MAX_IT} pași); rezultatul e aproximativ.",
+                c.name
+            ));
+        }
+    }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::u_shoe;
@@ -1094,7 +1305,7 @@ mod tests {
         let all: Vec<&CheckResult> = c.groups.iter().flat_map(|g| g.1.iter()).collect();
         let x = all
             .iter()
-            .find(|x| x.title.starts_with("Laterala 1: tensiunea"))
+            .find(|x| x.title.starts_with("Laterala 1: secțiunea"))
             .unwrap();
         let s_ref = 0.5e6 / (10.0 * 160.0 * 160.0 / 6.0);
         let s_fe = val(x, "σ_vm,max");
@@ -1154,8 +1365,57 @@ mod tests {
         assert!((4.9..8.0).contains(&n), "{n}");
         let base = all
             .iter()
-            .find(|x| x.title.starts_with("Placa de bază: tensiunea"))
+            .find(|x| x.title.starts_with("Placa de bază: secțiunea"))
             .unwrap();
         assert!(val(base, "σ_vm,max") > 5.0);
+    }
+
+    /// Plasticitatea: momentul peste cel elastic al plăcilor laterale (în planul lor) se
+    /// preia prin curgere (până la ~1,5·M_el), cu deformație plastică mică.
+    #[test]
+    fn fe_side_plates_yield_in_plane() {
+        let mut s = u_shoe();
+        s.fe = true;
+        s.fe_timber = false;
+        s.contacts.clear();
+        for g in s.groups.iter_mut() {
+            g.fastener.d = 24.0; // tije tari: cedează placa, nu tijele
+        }
+        let run = |m: f64| {
+            let r = check_assembly(
+                &s,
+                &[case(AsmForces {
+                    m,
+                    ..Default::default()
+                })],
+            );
+            let c = r.cases[0].clone();
+            let all: Vec<CheckResult> = c.groups.iter().flat_map(|g| g.1.clone()).collect();
+            let phi = all
+                .iter()
+                .filter(|x| x.title.contains("secțiunea plăcii"))
+                .map(|x| val(x, "φ = n² + |m|"))
+                .fold(0.0, f64::max);
+            let eps = all
+                .iter()
+                .filter(|x| x.title.contains("deformația plastică"))
+                .map(|x| val(x, "ε_pl,max"))
+                .fold(0.0, f64::max);
+            eprintln!(
+                "M {m}: φ {phi:.3} ε {eps:.3}% mech {} {:?}",
+                c.mechanism,
+                r.notes
+                    .iter()
+                    .filter(|n| n.contains("plast"))
+                    .collect::<Vec<_>>()
+            );
+            (phi, eps, c.mechanism)
+        };
+        let (p1, e1, m1) = run(5.0);
+        assert!(p1 < 1.0 && e1 == 0.0 && !m1);
+        let (p2, e2, m2) = run(25.0);
+        assert!(!m2 && p2 <= 1.05 && e2 > 0.0 && e2 < 5.0, "{p2} {e2}");
+        let (_, _, m3) = run(34.0);
+        assert!(m3, "peste M_pl ≈ 30 kNm placa trebuie să cedeze");
     }
 }

@@ -20,6 +20,8 @@ export interface AssemblySpec {
   fe_timber?: boolean;
   /** Verificarea distanțelor minime ale tijelor */
   spacing?: SpacingCheck;
+  /** Oțelul plăcilor FE elastic-perfect plastic (lipsă = da) */
+  plate_plastic?: boolean;
 }
 export type SpacingCheck = "all" | "loaded" | "off";
 export const SPACING_CHECKS: { id: SpacingCheck; label: string }[] = [
