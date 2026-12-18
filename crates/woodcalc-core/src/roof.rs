@@ -338,6 +338,9 @@ pub struct PurlinRoofInput {
     /// Cleștele e prins de montanții pereților, sub talpa de sus (cota cleștilor = 0)
     #[serde(default)]
     pub collar_wall: Option<crate::collar_wall::CollarWall>,
+    /// Acoperiș în patru ape: fronturi înclinate, căpriori de colț și ciungi
+    #[serde(default)]
+    pub hip: Option<crate::hip_roof::HipRoof>,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -435,6 +438,9 @@ pub struct RoofAnalysis {
     /// Montantul peretelui în care e prins cleștele și prinderile lui
     #[serde(default)]
     pub collar_wall: Option<crate::collar_wall::CollarWallResult>,
+    /// Acoperișul în patru ape (căpriori de colț, ciungi, apa frontului)
+    #[serde(default)]
+    pub hip: Option<crate::hip_roof::HipResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -866,7 +872,7 @@ impl From<AnalysisError> for RoofError {
     }
 }
 
-fn geo_err(s: &str) -> RoofError {
+pub(crate) fn geo_err(s: &str) -> RoofError {
     RoofError::Geometry(s.into())
 }
 
@@ -1087,12 +1093,12 @@ fn purlin_supports(layout: &RoofLayout) -> Result<Vec<(f64, PurlinSupport)>, Roo
     Ok(pts)
 }
 
-fn first_permanent(actions: &[Action]) -> Option<usize> {
+pub(crate) fn first_permanent(actions: &[Action]) -> Option<usize> {
     actions.iter().position(|a| a.kind == ActionKind::Permanent)
 }
 
 /// Verifică un element comprimat centric (pop, contrafișă) cu forțele pe acțiuni.
-fn axial_member(
+pub(crate) fn axial_member(
     name: String,
     member: &MemberDesign,
     length: f64,
@@ -1719,6 +1725,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .chain(joints.iter().map(|j| j.report.max_utilization))
         .chain(collar_wall.iter().map(|c| c.max_utilization))
         .fold(rafter.max_utilization, f64::max);
+    let hip = match &inp.hip {
+        Some(h) => Some(crate::hip_roof::analyze_hip(inp, h)?),
+        None => None,
+    };
+    let max_utilization = hip
+        .as_ref()
+        .map_or(max_utilization, |h| max_utilization.max(h.max_utilization));
     Ok(RoofAnalysis {
         rafter,
         purlins,
@@ -1734,6 +1747,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         wall_plates,
         joints,
         collar_wall,
+        hip,
     })
 }
 
@@ -1779,6 +1793,7 @@ pub(crate) mod tests {
             joints: Default::default(),
             panel: None,
             collar_wall: None,
+            hip: None,
         }
     }
 

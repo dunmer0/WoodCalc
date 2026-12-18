@@ -261,6 +261,20 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
 }
 
 /**
+ * Șarpantă în patru ape: pe scaune (pană intermediară + pană de coamă), cu fronturi înclinate cu
+ * aceeași pantă, căpriori de colț 120×220 și ciungi din aceeași secțiune cu căpriorii.
+ */
+export function newHipRoof(name: string): RoofState {
+  const rs = newRoof(name);
+  rs.roof.hip = { length: 12, end_slope_deg: null, hip: defaultHipMember() };
+  return rs;
+}
+
+export function defaultHipMember(): MemberDesign {
+  return { ...defaultMember(), service_class: "SC2", section: { b: 120, h: 220 }, stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null } };
+}
+
+/**
  * Șarpantă din panouri PAECO: panouri cu cadru dublu (50×100, câte 2 pe față la îmbinare,
  * module de 1 m), rezemate pe pereți și cap în cap la coamă, fără pană; clește jos. Pantă 45°.
  */

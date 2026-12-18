@@ -282,6 +282,27 @@ export interface RoofSpec {
   panel?: { per_face: number; girder?: PanelGirder | null } | null;
   /** Cleștele prins în montanții pereților, sub talpa de sus */
   collar_wall?: CollarWall | null;
+  /** Acoperiș în patru ape: fronturi înclinate, căpriori de colț și ciungi */
+  hip?: HipRoof | null;
+}
+export interface HipRoof {
+  /** Lungimea clădirii în lungul coamei, între axele pereților de fronton [m] */
+  length: number;
+  /** Panta fronturilor [°]; null = aceeași cu apele lungi */
+  end_slope_deg: number | null;
+  hip: MemberDesign;
+}
+export interface JackInfo { end_face: boolean; pos: number; run: number; on_purlin: boolean; max_utilization: number }
+export interface HipSupport { name: string; x: number; v_per_action: number[] }
+export interface HipResult {
+  height: number; end_run: number; end_slope_deg: number; ridge_length: number;
+  hip_plan_length: number; hip_true_length: number; hip_slope_deg: number; hip_plan_angle_deg: number;
+  purlin_length_long: number | null; purlin_length_end: number | null;
+  hip: BeamAnalysis; hip_supports: HipSupport[];
+  purlin_corner_post: AxialMember | null; ridge_end_post: AxialMember;
+  jack: BeamAnalysis | null; jack_label: string; jacks: JackInfo[];
+  end_rafter: BeamAnalysis; end_purlin: PurlinResult | null;
+  max_utilization: number;
 }
 export interface CollarWall {
   stud: MemberDesign; stud_height: number; depth: number; top_plate: MemberDesign;
@@ -304,7 +325,7 @@ export interface WallPlateResult {
   anchor_shear_d: number; anchor_tension_d: number;
   report: ElementReport; max_utilization: number;
 }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null; hip?: HipResult | null }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [
   { id: "gravity_projected", label: "Vertical, pe proiecție" },

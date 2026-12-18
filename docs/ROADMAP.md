@@ -59,7 +59,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
 - [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
 - [x] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape, la căpriorii articulați la coamă (la căpriorii pe pane apele sunt independente și cazul (i) e determinant)
-- [ ] Alte tipuri: mansardă, acoperiș în patru ape
+- [x] Acoperiș în patru ape (bifă pe șarpanta pe scaune sau „+ Șarpantă în 4 ape”): fronturi cu pantă proprie,
+      căpriori de colț încărcați cu reacțiunile ciungilor de pe ambele ape (pe acțiuni), ciungii calculați fiecare cu
+      lungimea lui, căpriorul din mijlocul frontului, pana intermediară de pe front cu popii ei, popii din colțul penelor
+      și de la capătul coamei; plan cu utilizarea elementelor, în breviar
+- [ ] Acoperiș în patru ape: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), dolii (acoperiș în L / T),
+      încovoierea oblică a căpriorului de colț din vânt pe o singură apă
+- [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme
 
