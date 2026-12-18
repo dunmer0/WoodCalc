@@ -1705,8 +1705,22 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             c.n_per_action.iter().map(|n| n / collar_faces).collect(),
         )
     };
-    let collar_n_one: Vec<(String, Vec<f64>)> =
+    let mut collar_n_one: Vec<(String, Vec<f64>)> =
         collar.iter().chain(collar2.iter()).map(one).collect();
+    // cleștele de sub popul de coamă: prins de căpriorii scaunului, ține tot cadrul (tirant)
+    if let Some(rc) = &ridge_collar {
+        let ra = &purlins[purlins.len() - 1].analysis.actions;
+        let n: Vec<f64> = rafter
+            .actions
+            .iter()
+            .map(|a| {
+                ra.iter()
+                    .position(|b| b.name == a.name)
+                    .map_or(0.0, |k| rc.member.n_per_action[k])
+            })
+            .collect();
+        collar_n_one.push(("Clește sub popul de coamă (scaun)".into(), n));
+    }
     let joints = crate::joints::roof_joints(
         &inp.joints,
         &crate::joints::RoofJointSources {
@@ -3159,5 +3173,16 @@ pub(crate) mod tests {
         // căpriorul scaunului primește compresiunea de la coamă
         assert!(c.rafter.p_d > 0.0);
         assert!(c.rafter.max_utilization > a.rafter.max_utilization);
+        // nodul clește–căprior al scaunului e verificat cu forța din clește
+        let j = a
+            .joints
+            .iter()
+            .find(|j| j.name.starts_with("Clește sub popul de coamă"))
+            .expect("nodul clește–căprior");
+        assert!(j.report.max_utilization > 0.0);
+        println!(
+            "nod clește–căprior: {:.0}%",
+            j.report.max_utilization * 100.0
+        );
     }
 }
