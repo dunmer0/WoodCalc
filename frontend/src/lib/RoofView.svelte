@@ -78,7 +78,7 @@
   }
 
   // Lista elementelor calculate
-  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult; actions?: Action[] };
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud" | "check"; check?: { title: string; checks: CheckResult[] }; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult; actions?: Action[] };
   // utilizarea unui pop include strivirea tălpii de sub el
   const axUtil = (a: AxialMember) => Math.max(a.max_utilization, a.sill?.max_utilization ?? 0);
   const items = $derived.by<Item[]>(() => {
@@ -91,7 +91,12 @@
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
     if (analysis.collar2) out.push({ key: "collar2", label: analysis.collar2.name, util: analysis.collar2.max_utilization, kind: "axial", axial: analysis.collar2 });
-    if (analysis.ridge_collar) out.push({ key: "ridge_collar", label: `Clește sub popul de coamă (cel mai solicitat: popul ${analysis.ridge_collar.post + 1})`, util: analysis.ridge_collar.analysis.max_utilization, kind: "beam", beam: analysis.ridge_collar.analysis });
+    if (analysis.ridge_collar) out.push({ key: "ridge_collar", label: `Clește sub popul de coamă (cel mai solicitat: popul ${analysis.ridge_collar.post + 1})`, util: analysis.ridge_collar.member.max_utilization, kind: "axial", axial: analysis.ridge_collar.member, actions: analysis.purlins[analysis.purlins.length - 1]?.analysis.actions });
+    if (analysis.ridge_collar) {
+      const sr = analysis.ridge_collar.rafter;
+      out.push({ key: "scaun_rafter", label: "Căpriorul de la scaun (cu forța de la coamă)", util: sr.max_utilization, kind: "check",
+        check: { title: `Căpriorul de la scaun · combinația lui + forța de la coamă P_d = ${fmtNum(sr.p_d)} kN (${sr.combination}) · N = ${fmtNum(sr.forces.n)} kN, M = ${fmtNum(sr.forces.m_y)} kNm`, checks: sr.report.checks } });
+    }
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
     if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
@@ -153,7 +158,8 @@
     if (analysis.collar2 && analysis.collar2.max_utilization > 1) out.push({ key: "collar2", name: analysis.collar2.name, util: analysis.collar2.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
-    if (analysis.ridge_collar && analysis.ridge_collar.analysis.max_utilization > 1) out.push({ key: "ridge_collar", name: "Clește sub popul de coamă", util: analysis.ridge_collar.analysis.max_utilization });
+    if (analysis.ridge_collar && analysis.ridge_collar.rafter.max_utilization > 1) out.push({ key: "scaun_rafter", name: "Căpriorul de la scaun", util: analysis.ridge_collar.rafter.max_utilization });
+    if (analysis.ridge_collar && analysis.ridge_collar.member.max_utilization > 1) out.push({ key: "ridge_collar", name: "Clește sub popul de coamă", util: analysis.ridge_collar.member.max_utilization });
     for (const it of hipItems(analysis)) if (it.util > 1) out.push({ key: it.key, name: it.label, util: it.util });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
@@ -180,6 +186,7 @@
       ];
     }
     if (!current) return [];
+    if (current.kind === "check" && current.check) return [current.check];
     if (current.kind === "stud" && current.stud) {
       const st = current.stud;
       const d = analysis?.collar_wall?.displacement;
@@ -449,6 +456,10 @@
           </p>
         {:else if current?.axial && axialRes}
           <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
+          {#if current.key === "ridge_collar" && analysis.ridge_collar}
+            {@const rc = analysis.ridge_collar}
+            <p class="hint">Cadrul scaunului (căpriorii perechii de la scaun, cleștele prins de ei la {fmtNum(rc.span)} m deschidere, popul de coamă pe mijlocul lui): din 1 kN pus la coamă, popul duce {fmtNum(rc.post_share * 100, 0)}% (încovoaie cleștele, M = {fmtNum(rc.m_unit, 3)} kNm), iar restul coboară prin căpriori, cu cleștele ca tirant (N = {fmtNum(rc.n_unit, 3)} kN întindere). Căpriorii scaunului primesc o compresiune în plus de {fmtNum(Math.abs(rc.rafter_n_unit), 3)} kN pe 1 kN; prinderea cleștelui de căpriori trebuie să ducă forța N. Cosoroaba din dreapta e luată liberă orizontal (împingerea o ia cleștele).</p>
+          {/if}
           <p class="hint">Forțe caracteristice pe acțiuni:
             {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{(current.actions ?? (analysis.purlins[Number(current.key.split(":")[1])]?.analysis ?? analysis.rafter).actions)[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
           </p>
@@ -564,6 +575,7 @@
             {/if}
             {#if g.purlin_x !== null}<label><span>Înălțime pop pană intermediară [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_purlin} /></label>{/if}
             {#if g.ridge_purlin && g.purlin_x !== null}<label class="inline" title="Scaun dublu cu pop central: cleștele orizontal leagă capetele popilor penelor intermediare, iar popul de coamă stă pe el, la mijloc"><input type="checkbox" bind:checked={g.ridge_post_on_collar} /> Popul de coamă stă pe clești (la nivelul penelor intermediare)</label>{/if}
+            {#if g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin}<label><span>Cleștele deasupra axei penei [m] (gol = automat)</span><input type="number" step="0.01" min="0.02" value={g.ridge_collar_offset ?? ""} onchange={(e) => (g.ridge_collar_offset = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label>{/if}
             {#if g.ridge_purlin && !(g.ridge_post_on_collar && g.purlin_x !== null)}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
           </div>
           {#if g.posts}

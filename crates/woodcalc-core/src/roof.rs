@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
-use wc_common::units::{in_kn, in_kn_per_m, in_m, in_mm, kn, m};
+use wc_common::units::{in_kn, in_kn_per_m, in_knm, in_m, in_mm, kn, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::seismic::SeismicSite;
@@ -125,6 +125,10 @@ pub struct RoofGeometry {
     /// penelor intermediare
     #[serde(default)]
     pub ridge_post_on_collar: bool,
+    /// Cât e axa cleștelui (de sub popul de coamă) deasupra axei penei intermediare, pe verticală [m];
+    /// `None` = jumătate din înălțimea penei + jumătate din cea a cleștelui
+    #[serde(default)]
+    pub ridge_collar_offset: Option<f64>,
 }
 
 fn default_batten_spacing() -> Option<f64> {
@@ -1535,7 +1539,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let on_collar = ridge_on_collar && Some(idx) == ridge_idx;
         let height = if on_collar {
             // de la clește (la cota penei intermediare) până sub pana de coamă
-            g.rise_at(x) - g.rise_at(g.purlin_x.unwrap_or(0.0))
+            g.rise_at(x) - g.rise_at(g.purlin_x.unwrap_or(0.0)) - ridge_collar_offset(inp).max(0.02)
         } else {
             post_h.unwrap_or_else(|| g.rise_at(x))
         }
@@ -1630,7 +1634,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
 
     // ---------------- Cleștii de sub popii de coamă ----------------
     let ridge_collar = if ridge_on_collar && purlins.len() >= 2 {
-        Some(ridge_collars(inp, &mut purlins, &layout)?)
+        Some(ridge_collars(
+            inp,
+            &mut purlins,
+            &layout,
+            &rafter,
+            &rafter_member,
+        )?)
     } else {
         None
     };
@@ -1758,7 +1768,11 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .chain(wall_plates.iter().map(|c| c.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
         .chain(collar_wall.iter().map(|c| c.max_utilization))
-        .chain(ridge_collar.iter().map(|c| c.analysis.max_utilization))
+        .chain(
+            ridge_collar
+                .iter()
+                .map(|c| c.member.max_utilization.max(c.rafter.max_utilization)),
+        )
         .fold(rafter.max_utilization, f64::max);
     let hip = match &inp.hip {
         Some(h) => Some(crate::hip_roof::analyze_hip(inp, h)?),
@@ -1797,31 +1811,205 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
 /// Cleștele orizontal de sub un pop de coamă (scaun dublu cu pop central).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RidgeCollar {
-    /// Cleștele cel mai solicitat (sub popul de coamă cu forța cea mai mare)
-    pub analysis: BeamAnalysis,
-    /// Deschiderea cleștelui, între popii penelor intermediare [m]
+    /// Cleștele cel mai solicitat (sub popul de coamă cu forța cea mai mare): N (întindere),
+    /// M și V pe acțiuni, verificat la EC5 (întindere / compresiune cu încovoiere)
+    pub member: AxialMember,
+    /// Pe 1 kN pus la coamă (cadrul scaunului): forța axială în clește (+ întindere) [kN],
+    /// momentul maxim [kNm] și cât din forță merge prin pop (restul prin căpriori) [-]
+    pub n_unit: f64,
+    pub m_unit: f64,
+    pub post_share: f64,
+    /// Compresiunea suplimentară în căpriorii scaunului, pe 1 kN la coamă [kN]
+    pub rafter_n_unit: f64,
+    /// Deschiderea cleștelui, între penele intermediare [m]
     pub span: f64,
     /// Popul de coamă de deasupra lui (indexul în lungul penei)
     pub post: usize,
+    /// Căpriorul de la scaun: eforturile lui (combinația determinantă) plus cele din forța de la
+    /// coamă (cadrul scaunului), verificat la EC5
+    pub rafter: ScaunRafter,
 }
 
-/// Fiecare pop de coamă reazemă la mijlocul unui clește simplu rezemat pe capetele popilor penelor
-/// intermediare; reacțiunile cleștelui (pe acțiuni) se adaugă popilor intermediari, care se
-/// reverifică (cu talpa de sub ei).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScaunRafter {
+    pub forces: DesignForces,
+    /// Forța de calcul la coamă (de la pana de coamă) și combinația ei
+    pub p_d: f64,
+    pub combination: String,
+    pub report: wc_ec5::MemberReport,
+    pub max_utilization: f64,
+}
+
+/// Cadrul transversal al unui scaun cu popul de coamă pe clește: căpriorii perechii de la scaun
+/// (continui peste pana intermediară, articulați la coamă), cleștele prins articulat de căpriori la
+/// nivelul penelor intermediare, popul de coamă articulat pe mijlocul cleștelui, popii penelor
+/// intermediare. Reazeme: cosoroaba stângă fixă, cea dreaptă simplă (împingerea o ia cleștele),
+/// popii articulați jos. Se încarcă cu 1 kN vertical la coamă: forța penei de coamă se împarte
+/// între pop (care încovoaie cleștele) și căpriori (triunghi cu cleștele ca tirant).
+struct CollarFrameUnit {
+    n_collar: f64,
+    m_collar: f64,
+    v_collar: f64,
+    post_share: f64,
+    rafter_n: f64,
+    /// Momentul maxim în căpriorul scaunului și forța axială în aceeași secțiune
+    rafter_m: f64,
+    rafter_n_at_m: f64,
+    /// Reacțiunea verticală în jos la baza fiecărui pop intermediar [kN]
+    purlin_post: f64,
+}
+
+/// Cota axei cleștelui de sub popul de coamă deasupra axei penei intermediare [m].
+pub fn ridge_collar_offset(inp: &PurlinRoofInput) -> f64 {
+    inp.geometry.ridge_collar_offset.unwrap_or_else(|| {
+        (in_mm(inp.members.purlin.section.h) + in_mm(inp.members.collar.section.h)) / 2000.0
+    })
+}
+
+fn collar_frame_unit(
+    inp: &PurlinRoofInput,
+    px: f64,
+    post_h: f64,
+) -> Result<CollarFrameUnit, RoofError> {
+    use wc_statics::{solve, Frame, LoadCase, Member, NodalLoad, Node, Support};
+    let g = &inp.geometry;
+    let (half, l) = (g.half(), g.span);
+    let hp = g.rise_at(px);
+    let hr = g.rise_at(half);
+    // cleștele prins de căpriori puțin deasupra penei
+    let hc = hp + ridge_collar_offset(inp).max(0.02);
+    let xc = hc / g.tan();
+    if xc >= half - 0.05 {
+        return Err(geo_err(
+            "cleștele de sub popul de coamă iese peste coamă; micșorează cota lui",
+        ));
+    }
+    let nodes = vec![
+        Node::new(m(0.0), m(0.0)),
+        Node::new(m(px), m(hp)),
+        Node::new(m(half), m(hr)),
+        Node::new(m(l - px), m(hp)),
+        Node::new(m(l), m(0.0)),
+        Node::new(m(half), m(hc)),
+        Node::new(m(px), m(hp - post_h)),
+        Node::new(m(l - px), m(hp - post_h)),
+        Node::new(m(xc), m(hc)),
+        Node::new(m(l - xc), m(hc)),
+    ];
+    let bar = |i, j, d: &MemberDesign, hi: bool, hj: bool| {
+        let p = d.material.props();
+        Member {
+            i,
+            j,
+            e: p.e0_mean,
+            g: p.g_mean,
+            area: d.section.area(),
+            inertia: d.section.i_y(),
+            shear_factor: 5.0 / 6.0,
+            hinge_i: hi,
+            hinge_j: hj,
+            hinges: vec![],
+        }
+    };
+    let (r, c, p) = (&inp.members.rafter, &inp.members.collar, &inp.members.post);
+    let members = vec![
+        bar(0, 1, r, false, false),
+        bar(1, 8, r, false, false),
+        bar(8, 2, r, false, true),
+        bar(2, 9, r, false, false),
+        bar(9, 3, r, false, false),
+        bar(3, 4, r, false, false),
+        bar(8, 5, c, true, false),
+        bar(5, 9, c, false, true),
+        bar(5, 2, p, true, true),
+        bar(6, 1, p, true, true),
+        bar(7, 3, p, true, true),
+    ];
+    let frame = Frame {
+        nodes,
+        members,
+        supports: vec![
+            Support::pinned(0),
+            Support::roller(4),
+            Support::pinned(6),
+            Support::pinned(7),
+        ],
+        segments: 10,
+    };
+    let lc = LoadCase {
+        member_loads: vec![],
+        nodal_loads: vec![NodalLoad {
+            node: 2,
+            fx: kn(0.0),
+            fz: kn(-1.0),
+            my: wc_common::units::knm(0.0),
+        }],
+    };
+    let res = solve(&frame, &lc).map_err(|e| RoofError::Analysis(AnalysisError::Statics(e)))?;
+    let st = |k: usize| res.members[k].stations.iter();
+    let (mut n_c, mut m_c, mut v_c) = (0.0f64, 0.0f64, 0.0f64);
+    for k in [6, 7] {
+        for s in st(k) {
+            n_c = in_kn(s.n);
+            if in_knm(s.m).abs() > m_c.abs() {
+                m_c = in_knm(s.m);
+            }
+            v_c = v_c.max(in_kn(s.v).abs());
+        }
+    }
+    let post_n = st(8).map(|s| in_kn(s.n)).next().unwrap_or(0.0);
+    let rafter_n = st(2).map(|s| in_kn(s.n)).fold(0.0f64, |a, b| a.min(b));
+    let (mut rafter_m, mut rafter_n_at_m) = (0.0f64, 0.0f64);
+    for k in [0, 1, 2] {
+        for s in st(k) {
+            if in_knm(s.m).abs() > rafter_m.abs() {
+                rafter_m = in_knm(s.m);
+                rafter_n_at_m = in_kn(s.n);
+            }
+        }
+    }
+    let purlin_post = res
+        .reactions
+        .iter()
+        .find(|r| r.node == 6)
+        .map(|r| in_kn(r.fz))
+        .unwrap_or(0.0);
+    Ok(CollarFrameUnit {
+        n_collar: n_c,
+        m_collar: m_c,
+        v_collar: v_c,
+        post_share: -post_n,
+        rafter_n,
+        rafter_m,
+        rafter_n_at_m,
+        purlin_post,
+    })
+}
+
+/// Fiecare pop de coamă reazemă la mijlocul unui clește prins de căpriorii scaunului; forța lui se
+/// împarte după cadrul scaunului (`collar_frame_unit`). Popii penelor intermediare primesc
+/// reacțiunile cadrului (pe acțiuni) și se reverifică (cu talpa de sub ei).
 fn ridge_collars(
     inp: &PurlinRoofInput,
     purlins: &mut [PurlinResult],
     layout: &RoofLayout,
+    rafter: &BeamAnalysis,
+    rafter_member: &MemberDesign,
 ) -> Result<RidgeCollar, RoofError> {
     let g = &inp.geometry;
     let px = g.purlin_x.unwrap_or(0.0);
-    let span = g.span - 2.0 * px;
+    let span = g.span - 2.0 * (px + ridge_collar_offset(inp).max(0.02) / g.tan());
     if span < 0.3 {
         return Err(geo_err(
             "penele intermediare sunt prea apropiate pentru clește",
         ));
     }
     let ridge = purlins.len() - 1;
+    let post_h = purlins
+        .first()
+        .and_then(|p| p.posts.first())
+        .map_or(g.rise_at(px), |a| a.length);
+    let u = collar_frame_unit(inp, px, post_h)?;
     let ridge_actions = purlins[ridge].analysis.actions.clone();
     let mut member = inp.members.collar.clone();
     let user = member.stability;
@@ -1831,84 +2019,135 @@ fn ridge_collars(
         l_ef_z: user.l_ef_z.or(Some(m(span / 2.0))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(span / 2.0))),
     };
+    let sw = in_kn_per_m(self_weight_of(&inp.members.collar));
+    let perm = first_permanent(&ridge_actions);
     let mut best: Option<RidgeCollar> = None;
     for pi in 0..purlins[ridge].posts.len() {
-        let n = purlins[ridge].posts[pi].n_per_action.clone();
-        let loads: Vec<ElementLoad> = n
+        // forța de la pana de coamă (fără greutatea popului scurt, mică)
+        let p_a: Vec<f64> = purlins[ridge].posts[pi]
+            .n_per_action
+            .iter()
+            .map(|n| -n)
+            .collect();
+        let forces: Vec<DesignForces> = p_a
             .iter()
             .enumerate()
-            .filter(|(_, v)| v.abs() > 1e-12)
-            .map(|(a, v)| ElementLoad {
-                action: a,
-                load: LoadSpec::Point {
-                    value: -v,
-                    x: span / 2.0,
-                    direction: LoadDirection::GravityLength,
-                },
+            .map(|(a, p)| {
+                let m_sw = if Some(a) == perm {
+                    sw * span * span / 8.0
+                } else {
+                    0.0
+                };
+                DesignForces {
+                    n: kn(p * u.n_collar),
+                    m_y: wc_common::units::knm(p * u.m_collar.abs() + m_sw),
+                    v_z: kn(p * u.v_collar),
+                    ..Default::default()
+                }
             })
             .collect();
-        let analysis = analyze_beam(&BeamAnalysisInput {
-            element: BeamElement {
-                name: format!("{} · clește sub popul de coamă {}", inp.name, pi + 1),
-                member: member.clone(),
-                beam: BeamModel {
-                    spans: vec![m(span)],
-                    supports: vec![SupportKind::Pinned, SupportKind::Roller],
-                    cantilever_left: None,
-                    cantilever_right: None,
-                    slope_deg: 0.0,
-                    hinges: vec![],
-                },
-                tributary_width: None,
-                self_weight: true,
-                auto_snow: false,
-                auto_wind: None,
-                auto_seismic: false,
-                loads,
-                sls: SlsOptions {
-                    category: DeflectionCategory::RaftersAndPurlins,
-                    provisional: false,
-                    precamber: m(0.0),
-                },
-                panel: None,
-            },
+        let report = check_element_with_actions(&ElementWithActions {
+            member: member.clone(),
             actions: ridge_actions.clone(),
-            snow: None,
-            wind: None,
-            seismic: None,
-        })?;
-        // popul intermediar de sub capătul cleștelui primește reacțiunea (aceeași pe ambele părți)
+            forces,
+        })
+        .expect("aceleași dimensiuni");
+        let max_utilization = report
+            .governing
+            .map(|k| report.results[k].report.max_utilization)
+            .unwrap_or(0.0);
+        let am = AxialMember {
+            name: format!("Clește sub popul de coamă {}", pi + 1),
+            length: span,
+            n_per_action: p_a.iter().map(|p| p * u.n_collar).collect(),
+            report,
+            max_utilization,
+            x: purlins[ridge].posts[pi].x,
+            post: Some(pi),
+            sill: None,
+        };
+        // popii intermediari: reacțiunea cadrului (în loc de nimic, cum era fără clește)
         for pr in purlins[..ridge].iter_mut() {
             let pa = pr.analysis.actions.clone();
             let Some(post) = pr.posts.get_mut(pi) else {
                 continue;
             };
             let mut nn = post.n_per_action.clone();
-            for (k, a) in analysis.actions.iter().enumerate() {
+            for (k, a) in ridge_actions.iter().enumerate() {
                 if let Some(j) = pa.iter().position(|b| b.name == a.name) {
-                    nn[j] -= in_kn(analysis.action_reactions[k][0].fz);
+                    nn[j] -= p_a[k] * u.purlin_post;
+                    if Some(k) == perm {
+                        nn[j] -= sw * span / 2.0;
+                    }
                 }
             }
-            let mut am = axial_member(post.name.clone(), &inp.members.post, post.length, &pa, nn);
-            am.x = post.x;
+            let mut a2 = axial_member(post.name.clone(), &inp.members.post, post.length, &pa, nn);
+            a2.x = post.x;
             if post.sill.is_some() {
                 let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
-                am.sill = Some(check_post_on_sill(
+                a2.sill = Some(check_post_on_sill(
                     &inp.members.sill,
                     inp.members.post.section,
                     &pa,
-                    &am.n_per_action,
+                    &a2.n_per_action,
                     at_end,
                 ));
             }
-            *post = am;
+            *post = a2;
         }
-        if best
-            .as_ref()
-            .is_none_or(|b| analysis.max_utilization > b.analysis.max_utilization)
-        {
+        // popul de coamă duce doar partea lui din forță
+        let rp = &mut purlins[ridge].posts[pi];
+        let n_post: Vec<f64> = rp.n_per_action.iter().map(|n| n * u.post_share).collect();
+        let mut a3 = axial_member(
+            rp.name.clone(),
+            &inp.members.post,
+            rp.length,
+            &ridge_actions,
+            n_post,
+        );
+        a3.x = rp.x;
+        *rp = a3;
+        // căpriorul scaunului: eforturile lui + cele din forța de calcul maximă de la coamă
+        let (mut p_d, mut pc) = (0.0f64, String::new());
+        for c in wc_actions::combinations::uls(&ridge_actions) {
+            let v: f64 = c.factors.iter().zip(&p_a).map(|(f, p)| f * p).sum();
+            if v > p_d {
+                p_d = v;
+                pc = c.name.clone();
+            }
+        }
+        let gov = rafter.governing.map(|k| &rafter.combos[k]);
+        let own_n = gov.map_or(0.0, |c| in_kn(c.governing_n));
+        let own_m = gov.map_or(0.0, |c| in_knm(c.governing_m).abs());
+        let own_v = gov.map_or(0.0, |c| in_kn(c.governing_v).abs());
+        let duration = gov.map_or(wc_common::LoadDuration::ShortTerm, |c| {
+            c.combination.duration
+        });
+        let rf = DesignForces {
+            n: kn(own_n + p_d * u.rafter_n_at_m.min(u.rafter_n)),
+            m_y: wc_common::units::knm(own_m + p_d * u.rafter_m.abs()),
+            v_z: kn(own_v),
+            ..Default::default()
+        };
+        let rr = wc_ec5::check_member(rafter_member, &rf, duration);
+        let scaun = ScaunRafter {
+            forces: rf,
+            p_d,
+            combination: pc,
+            max_utilization: rr.max_utilization,
+            report: rr,
+        };
+        if best.as_ref().is_none_or(|b| {
+            am.max_utilization.max(scaun.max_utilization)
+                > b.member.max_utilization.max(b.rafter.max_utilization)
+        }) {
             best = Some(RidgeCollar {
-                analysis,
+                rafter: scaun,
+                member: am,
+                n_unit: u.n_collar,
+                m_unit: u.m_collar.abs(),
+                post_share: u.post_share,
+                rafter_n_unit: u.rafter_n,
                 span,
                 post: pi,
             });
@@ -1992,6 +2231,7 @@ pub(crate) mod tests {
             post_sills: true,
             rafters_fixed_on_purlins: false,
             ridge_post_on_collar: false,
+            ridge_collar_offset: None,
         }
     }
 
@@ -2881,29 +3121,31 @@ pub(crate) mod tests {
         g.slope_deg = 35.0;
         g.purlin_x = Some(2.0);
         g.post_height_ridge = None;
-        let base = analyze_purlin_roof(&input(g.clone())).unwrap();
         g.ridge_post_on_collar = true;
+        g.ridge_collar_offset = Some(0.2);
         let a = analyze_purlin_roof(&input(g.clone())).unwrap();
         let c = a
             .ridge_collar
             .as_ref()
             .expect("cleștele de sub popul de coamă");
-        assert!((c.span - 4.0).abs() < 1e-9);
-        // popul de coamă: de la clește (cota penei) la pana de coamă
+        let off = 0.2 / g.tan();
+        assert!((c.span - (4.0 - 2.0 * off)).abs() < 1e-9);
+        // popul de coamă: de la clește la pana de coamă
         let ridge = a.purlins.last().unwrap();
-        let h = (g.half() - 2.0) * g.tan();
+        let h = (g.half() - 2.0) * g.tan() - 0.2;
         assert!((ridge.posts[0].length - h).abs() < 1e-9);
         assert!(ridge.posts[0].sill.is_none());
-        // popul intermediar preia jumătate din forța popului de coamă (+ cleștele)
-        let gi = 0;
-        let n_ridge = -ridge.posts[0].n_per_action[gi];
-        let before = -base.purlins[0].posts[0].n_per_action[gi];
-        let after = -a.purlins[0].posts[0].n_per_action[gi];
+        // cadrul scaunului: căpriorii preiau o parte, cleștele e întins
+        assert!(c.n_unit > 0.1, "N clește pe 1 kN = {}", c.n_unit);
         assert!(
-            after - before > 0.5 * n_ridge - 1e-6,
-            "{before} → {after}, pop coamă {n_ridge}"
+            c.post_share > 0.0 && c.post_share < 1.0,
+            "pop {}",
+            c.post_share
         );
-        assert!(after - before < 0.5 * n_ridge + 0.2);
-        assert!(c.analysis.max_utilization > 0.0);
+        assert!(c.rafter_n_unit < 0.0);
+        assert!(c.member.max_utilization > 0.0);
+        // căpriorul scaunului primește compresiunea de la coamă
+        assert!(c.rafter.p_d > 0.0);
+        assert!(c.rafter.max_utilization > a.rafter.max_utilization);
     }
 }

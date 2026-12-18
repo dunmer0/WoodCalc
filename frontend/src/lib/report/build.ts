@@ -219,9 +219,15 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   if (a.rafter_right) s.blocks.push(beamBlock("Căprior dreapta", mem.rafter, a.rafter_right, o.diagrams));
   if (a.thrust) s.notes.push(`Împingerea la cosoroabe (SLU): H_d = ${f2(Math.abs(a.thrust.design_max))} kN pe căprior = ${f2(Math.abs(a.thrust.design_per_m))} kN/m (${a.thrust.combination}).`);
   if (a.ridge_collar) {
-    const rc = beamBlock(`Clește sub popul de coamă (cel mai solicitat: popul ${a.ridge_collar.post + 1})`, mem.collar ?? null, a.ridge_collar.analysis, o.diagrams);
-    rc.lines.push(`Simplu rezemat pe capetele popilor penelor intermediare, deschiderea ${f2(a.ridge_collar.span)} m; popul de coamă la mijloc. Reacțiunile lui se adaugă popilor penelor intermediare.`);
-    s.blocks.push(rc);
+    const rc = a.ridge_collar;
+    s.blocks.push(axialBlock(`Clește sub popul de coamă (cel mai solicitat: popul ${rc.post + 1})`, mem.collar ?? null, rc.member.report, rc.member.max_utilization, [
+      `Cadrul scaunului: căpriorii perechii, cleștele prins de ei deasupra penei (deschidere ${f2(rc.span)} m), popul de coamă pe mijloc. Din 1 kN la coamă: popul ${Math.round(rc.post_share * 100)}%, cleștele N = ${f2(rc.n_unit)} kN (întindere), M = ${f2(rc.m_unit)} kNm; căpriorii scaunului +${f2(Math.abs(rc.rafter_n_unit))} kN compresiune.`,
+    ]));
+    s.blocks.push({
+      title: "Căpriorul de la scaun (cu forța de la coamă)", util: rc.rafter.max_utilization,
+      lines: [`Eforturile căpriorului din combinația lui determinantă + cele din forța de calcul de la coamă P_d = ${f2(rc.rafter.p_d)} kN (${rc.rafter.combination}), prin cadrul scaunului (acoperitor: combinații diferite însumate)`],
+      groups: [{ title: `SLU · ${forcesText(rc.rafter.forces)}`, checks: rc.rafter.report.checks, report: rc.rafter.report }], figs: [],
+    });
   }
   if (a.collar) s.blocks.push(axialBlock(a.collar.name, mem.collar ?? null, a.collar.report, a.collar.max_utilization, [`L = ${f2(a.collar.length)} m`]));
   if (a.collar2) s.blocks.push(axialBlock(a.collar2.name, mem.collar ?? null, a.collar2.report, a.collar2.max_utilization, [`L = ${f2(a.collar2.length)} m`]));
