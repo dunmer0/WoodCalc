@@ -16,7 +16,8 @@
   let error = $state("");
   let caseIdx = $state<number | null>(null);
 
-  const actionList = $derived(store.project.actions);
+  // acțiunile: ale papucului (preluat din model) sau ale proiectului
+  const actionList = $derived(ss?.actions ?? store.project.actions);
   $effect(() => {
     if (!ss) return;
     while (ss.forces.length < actionList.length) ss.forces.push(zeroShoe());
@@ -43,7 +44,7 @@
     const cur = js;
     if (!cur?.shoe) return;
     try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const actions = $state.snapshot(cur.shoe.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const s = $state.snapshot(cur.shoe.spec);
       const r = cur.mode === "actions"
         ? await analyzeShoe(s, actions, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
@@ -179,7 +180,7 @@
           <thead><tr><th>Piesa</th><th>Buc.</th></tr></thead>
           <tbody>{#each report.items as it}<tr><td>{it.label}</td><td class="mono">{it.count}</td></tr>{/each}</tbody>
         </table>
-        {#each report.notes as n}<p class="hint">{n}</p>{/each}
+        {#each [...(ss.notes ?? []), ...report.notes] as n}<p class="hint">{n}</p>{/each}
       </section>
     {/if}
 
@@ -335,6 +336,7 @@
           <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
         </div>
         {#if js.mode === "actions"}
+          {#if ss.actions}<p class="hint">Acțiunile și eforturile vin din modelul din care a fost creat papucul. <button class="small ghost" onclick={() => { ss!.actions = undefined; ss!.forces = []; }}>Folosește acțiunile proiectului</button></p>{/if}
           <table class="input">
             <thead><tr><th>Acțiunea</th><th>N [kN]</th><th>V [kN]</th><th>M [kNm]</th><th>V<sub>lat</sub> [kN]</th></tr></thead>
             <tbody>

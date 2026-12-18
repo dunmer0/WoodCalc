@@ -96,6 +96,14 @@ fn node_from_model(
 }
 
 #[tauri::command]
+fn shoe_from_model(
+    source: woodcalc_core::nodes::ModelSource,
+    id: String,
+) -> Result<woodcalc_core::nodes::ShoeFromModel, String> {
+    woodcalc_core::nodes::shoe_from_model(&source, &id)
+}
+
+#[tauri::command]
 fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
     truss::analyze_truss(&input).map_err(|e| e.to_string())
 }
@@ -132,6 +140,7 @@ pub fn run() {
             model_node_candidates,
             analyze_shoe,
             node_from_model,
+            shoe_from_model,
             analyze_wall
         ])
         .run(tauri::generate_context!())

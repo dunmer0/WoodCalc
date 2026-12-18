@@ -51,7 +51,7 @@ export interface NodeState {
   notes?: string[];
 }
 
-export interface NodeCandidate { id: string; label: string }
+export interface NodeCandidate { id: string; label: string; shoe?: boolean }
 export type ModelSource = { kind: "truss" | "roof"; input: Record<string, unknown> };
 export interface NodeFromModel { name: string; input: { spec: NodeSpec; actions: Action[]; forces: MemberForces[][] }; notes: string[] }
 

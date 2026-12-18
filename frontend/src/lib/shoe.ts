@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { newJoint, type JointState } from "./project.svelte";
 import { defaultFastener, type Action, type CheckResult, type LoadDuration, type ServiceClass } from "./types";
-import type { FastenerGroup, NodeReport, P2 } from "./nodes";
+import type { FastenerGroup, ModelSource, NodeReport, P2 } from "./nodes";
 
 export interface ShoeMember { material: string; b: number; h: number; angle_deg: number }
 export interface SidePlates { t: number; height: number; length: number }
@@ -56,7 +56,7 @@ export interface ShoeReport {
   geometry: CheckResult[]; governing: number | null; max_utilization: number; notes: string[];
 }
 
-export interface ShoeState { spec: ShoeSpec; forces: ShoeForces[]; direct: ShoeCase[] }
+export interface ShoeState { spec: ShoeSpec; forces: ShoeForces[]; direct: ShoeCase[]; actions?: Action[]; notes?: string[] }
 
 export const zeroShoe = (): ShoeForces => ({ n: 0, v: 0, m: 0, v_lat: 0 });
 
@@ -124,3 +124,24 @@ export function newShoe(name: string, template = "inclined_post"): JointState {
 
 export const analyzeShoe = (spec: ShoeSpec, actions: Action[], forces: ShoeForces[], direct: ShoeCase[]) =>
   invoke<ShoeReport>("analyze_shoe", { input: { spec, actions, forces, direct } });
+
+export interface ShoeFromModel { name: string; member: ShoeMember; service_class: ServiceClass; actions: Action[]; forces: ShoeForces[]; notes: string[] }
+export const shoeFromModel = (source: ModelSource, id: string) => invoke<ShoeFromModel>("shoe_from_model", { source, id });
+
+/** Papuc nou din model: șablonul „papuc U pe placă de bază”, cu piesa și eforturile modelului. */
+export function shoeJointFromModel(r: ShoeFromModel): JointState {
+  const j = newShoe(r.name, "u_base_gussets");
+  const s = j.shoe!;
+  s.spec.member = r.member;
+  s.spec.service_class = r.service_class;
+  s.spec.side.height = Math.max(s.spec.side.height, r.member.h + 40);
+  s.spec.base.length = Math.max(s.spec.base.length, s.spec.side.length + 20);
+  s.spec.base.width = Math.max(s.spec.base.width, r.member.b + 2 * s.spec.side.t + 2 * ((s.spec.gussets?.width ?? 0) + 10));
+  // piesă mai îngustă decât în șablon: un singur rând de tije, ca să încapă distanțele la margine
+  if (r.member.h < 200) for (const g of s.spec.groups) g.rows = 1;
+  s.forces = r.forces;
+  s.actions = r.actions;
+  s.notes = r.notes;
+  j.mode = "actions";
+  return j;
+}

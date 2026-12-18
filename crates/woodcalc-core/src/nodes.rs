@@ -74,6 +74,9 @@ use crate::truss::{analyze_truss, TrussInput};
 pub struct NodeCandidate {
     pub id: String,
     pub label: String,
+    /// Papuc metalic (vezi [`shoe_from_model`]), nu nod cu mai multe piese
+    #[serde(default)]
+    pub shoe: bool,
 }
 
 /// Nodul generat: numele propus, datele și acțiunile (cele ale modelului, cu zăpada și vântul
@@ -171,6 +174,7 @@ pub fn truss_node_candidates(inp: &TrussInput) -> Result<Vec<NodeCandidate>, Str
                 .collect();
             (bars.len() >= 2).then(|| NodeCandidate {
                 id: format!("truss:{n}"),
+                shoe: false,
                 label: format!(
                     "Nodul {} ({:.2}; {:.2} m): {}",
                     n + 1,
@@ -384,6 +388,7 @@ pub fn roof_node_candidates(inp: &PurlinRoofInput) -> Result<Vec<NodeCandidate>,
         out.push(NodeCandidate {
             id: "roof:collar".into(),
             label: "Căprior – clești".into(),
+            shoe: false,
         });
     }
     for (p, pr) in an.purlins.iter().enumerate() {
@@ -391,10 +396,19 @@ pub fn roof_node_candidates(inp: &PurlinRoofInput) -> Result<Vec<NodeCandidate>,
             out.push(NodeCandidate {
                 id: format!("roof:brace_top:{p}:{k}"),
                 label: format!("{}: vârful, pe pană", b.name),
+                shoe: false,
             });
             out.push(NodeCandidate {
                 id: format!("roof:brace_base:{p}:{k}"),
                 label: format!("{}: baza, pe pop", b.name),
+                shoe: false,
+            });
+        }
+        for (i, post) in pr.posts.iter().enumerate() {
+            out.push(NodeCandidate {
+                id: format!("roof:post_base:{p}:{i}"),
+                label: format!("{}: papuc metalic la bază", post.name),
+                shoe: true,
             });
         }
     }
@@ -568,6 +582,56 @@ pub fn node_from_model(src: &ModelSource, id: &str) -> Result<NodeFromModel, Str
     }
 }
 
+/// Papucul generat dintr-un model: piesa (secțiunea, înclinarea), acțiunile și eforturile
+/// caracteristice pe acțiuni; plăcile, tijele și ancorele vin din șablonul ales în interfață.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShoeFromModel {
+    pub name: String,
+    pub member: wc_nodes::shoe::ShoeMember,
+    pub service_class: wc_common::ServiceClass,
+    pub actions: Vec<Action>,
+    pub forces: Vec<ShoeForces>,
+    pub notes: Vec<String>,
+}
+
+pub fn shoe_from_model(src: &ModelSource, id: &str) -> Result<ShoeFromModel, String> {
+    let ModelSource::Roof(inp) = src else {
+        return Err(format!("papuc necunoscut: {id}"));
+    };
+    let parts: Vec<&str> = id.split(':').collect();
+    let ["roof", "post_base", p, i] = parts.as_slice() else {
+        return Err(format!("papuc necunoscut: {id}"));
+    };
+    let p: usize = p.parse().map_err(|_| "pană greșită")?;
+    let i: usize = i.parse().map_err(|_| "pop greșit")?;
+    let an = analyze_purlin_roof(inp).map_err(|e| format!("{e:?}"))?;
+    let pr = an.purlins.get(p).ok_or("pana nu există")?;
+    let post = pr.posts.get(i).ok_or("popul nu există")?;
+    let d = &inp.members.post;
+    Ok(ShoeFromModel {
+        name: format!("{} · papuc {}", inp.name, post.name),
+        member: wc_nodes::shoe::ShoeMember {
+            material: d.material,
+            b: in_mm(d.section.b),
+            h: in_mm(d.section.h),
+            angle_deg: 0.0,
+        },
+        service_class: d.service_class,
+        actions: an.rafter.actions.clone(),
+        forces: post
+            .n_per_action
+            .iter()
+            .map(|&n| ShoeForces {
+                n,
+                ..Default::default()
+            })
+            .collect(),
+        notes: vec![
+            "Popul e articulat la bază în modelul șarpantei: doar forța axială; forța orizontală din vânt sau seism pe pop se adaugă manual (V, V_lat).".into(),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +701,29 @@ mod tests {
     }
 
     #[test]
+    fn roof_post_shoe() {
+        let src = ModelSource::Roof(Box::new(roof_braces()));
+        let c = model_node_candidates(&src).unwrap();
+        let ids: Vec<&str> = c.iter().filter(|c| c.shoe).map(|c| c.id.as_str()).collect();
+        assert!(!ids.is_empty(), "{c:?}");
+        let s = shoe_from_model(&src, ids[0]).unwrap();
+        assert_eq!(s.forces.len(), s.actions.len());
+        // popul e comprimat sub greutatea proprie
+        assert!(s.forces[0].n < 0.0, "{:?}", s.forces);
+        let spec = wc_nodes::shoe::template_inclined_post();
+        let r = analyze_shoe(&ShoeAnalysisInput {
+            spec: ShoeSpec {
+                member: s.member.clone(),
+                ..spec
+            },
+            actions: s.actions.clone(),
+            forces: s.forces.clone(),
+            direct: vec![],
+        });
+        assert!(!r.cases.is_empty());
+    }
+
+    #[test]
     fn roof_nodes() {
         let rb = roof_braces();
         let rc = roof_collar();
@@ -650,7 +737,8 @@ mod tests {
         let all = cb
             .iter()
             .map(|c| (c, &rb))
-            .chain(cc.iter().map(|c| (c, &rc)));
+            .chain(cc.iter().map(|c| (c, &rc)))
+            .filter(|(c, _)| !c.shoe);
         for (c, r) in all {
             let nm = node_from_model(&ModelSource::Roof(Box::new(r.clone())), &c.id).unwrap();
             let rep = analyze_node(&nm.input);

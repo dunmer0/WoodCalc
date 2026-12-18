@@ -3,6 +3,7 @@
   // secțiunile, unghiurile, tijele și eforturile pe acțiuni se iau din model.
   import { modelNodeCandidates, nodeFromModel, type ModelSource, type NodeCandidate } from "./nodes";
   import { newJoint, store } from "./project.svelte";
+  import { shoeFromModel, shoeJointFromModel } from "./shoe";
 
   let { source }: { source: () => ModelSource } = $props();
   let cands = $state<NodeCandidate[]>([]);
@@ -34,10 +35,15 @@
     if (!chosen) return;
     busy = true;
     try {
-      const r = await nodeFromModel(source(), chosen);
-      const j = newJoint(r.name);
-      j.mode = "actions";
-      j.node = { spec: r.input.spec, forces: r.input.forces, direct: [], actions: r.input.actions, notes: r.notes };
+      let j;
+      if (cands.find((c) => c.id === chosen)?.shoe) {
+        j = shoeJointFromModel(await shoeFromModel(source(), chosen));
+      } else {
+        const r = await nodeFromModel(source(), chosen);
+        j = newJoint(r.name);
+        j.mode = "actions";
+        j.node = { spec: r.input.spec, forces: r.input.forces, direct: [], actions: r.input.actions, notes: r.notes };
+      }
       const p = store.project;
       p.joints.push(j);
       store.selectedJoint = p.joints.length - 1;
@@ -52,7 +58,7 @@
 </script>
 
 <fieldset class="panel">
-  <legend>Nod detaliat (piese, placă, tije-arc)</legend>
+  <legend>Nod detaliat sau papuc metalic</legend>
   {#if cands.length}
     <div class="grid">
       <label><span>Nodul</span>
@@ -60,7 +66,7 @@
       </label>
       <button onclick={create} disabled={busy || !chosen}>Creează nodul la Îmbinări</button>
     </div>
-    <p class="hint">Se copiază piesele (secțiuni, unghiuri), tijele și eforturile pe acțiuni ale modelului în acest moment. Dacă modifici modelul, creează nodul din nou.</p>
+    <p class="hint">Se copiază piesele (secțiuni, unghiuri), tijele și eforturile pe acțiuni ale modelului în acest moment; papucii pornesc de la șablonul cu placă de bază și rigidizări. Dacă modifici modelul, creează nodul din nou.</p>
   {:else if !error}
     <p class="muted small">Nu sunt noduri de detaliat în model.</p>
   {/if}

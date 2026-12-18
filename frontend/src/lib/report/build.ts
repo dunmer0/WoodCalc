@@ -341,7 +341,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
   const ss = js.shoe!;
   const s = empty(js.id, "joint", "Papuc metalic", js.name);
   const spec = snap(ss.spec);
-  const actions = actionsOf(p);
+  const actions = ss.actions ? snap(ss.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeShoe(spec, actions, snap(ss.forces).slice(0, actions.length), [])
     : await analyzeShoe(spec, [], [], snap(ss.direct));
