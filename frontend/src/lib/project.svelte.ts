@@ -273,7 +273,7 @@ export function newHipRoof(name: string): RoofState {
 /** Șarpantă generată pe conturul pereților (L implicit), pe scaune cu pană intermediară. */
 export function newOutlineRoof(name: string): RoofState {
   const rs = newRoof(name);
-  rs.roof.outline = { points: [[0, 0], [7, 0], [7, 6], [14, 6], [14, 15], [0, 15]], hip: defaultHipMember() };
+  rs.roof.outline = { points: [[0, 0], [7, 0], [7, 6], [14, 6], [14, 15], [0, 15]], slopes: [], hip: defaultHipMember() };
   return rs;
 }
 

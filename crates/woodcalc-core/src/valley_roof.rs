@@ -58,6 +58,9 @@ pub struct ValleyResult {
     pub purlin_corner_post: Option<AxialMember>,
     /// Popul de la capătul de sus al doliei
     pub top_post: AxialMember,
+    /// La o dolie din interiorul acoperișului: popul de sub capătul de jos
+    #[serde(default)]
+    pub bottom_post: Option<AxialMember>,
     /// Cel mai solicitat ciung de dolie
     pub jack: Option<BeamAnalysis>,
     pub jack_label: String,
@@ -95,36 +98,80 @@ pub(crate) fn valley_line(
     ridge_main: f64,
     valleys: usize,
 ) -> Result<ValleyResult, RoofError> {
+    let a = inp.geometry.slope_deg;
+    let vg = ValleyGeom {
+        e: [hw, hw],
+        depth: [ridge_wing, ridge_main],
+        slope: [a, a],
+        plan: hw * 2f64.sqrt(),
+        height: hw * inp.geometry.tan(),
+        from: 0.0,
+    };
+    valley_line_g(inp, valley_member, &vg, valleys)
+}
+
+/// Geometria unei dolii la un colț intrând drept: apa 0 = aripa, apa 1 = apa principală.
+pub(crate) struct ValleyGeom {
+    /// Distanța capătului de sus al doliei de peretele fiecărei ape [m]
+    pub e: [f64; 2],
+    /// Proiecția fiecărei ape până la coama ei, de la cosoroabă [m]
+    pub depth: [f64; 2],
+    pub slope: [f64; 2],
+    /// Lungimea doliei în plan și cota capătului de sus [m]
+    pub plan: f64,
+    pub height: f64,
+    /// Fracțiunea de la care începe dolia reală (0 = din colțul pereților; > 0 = muchie din
+    /// interiorul acoperișului, prelungită în calcul până la un colț virtual)
+    pub from: f64,
+}
+
+/// Dolia cu ciungii ei, pe apele cu pante (eventual) diferite.
+pub(crate) fn valley_line_g(
+    inp: &PurlinRoofInput,
+    valley_member: &MemberDesign,
+    vg: &ValleyGeom,
+    valleys: usize,
+) -> Result<ValleyResult, RoofError> {
     let g = &inp.geometry;
-    let tan = g.tan();
-    let plan = hw * 2f64.sqrt();
-    let slope = (hw * tan / plan).atan().to_degrees();
+    let from = vg.from.clamp(0.0, 0.95);
+    let plan = vg.plan;
+    let height = vg.height;
+    let slope = (height / plan).atan().to_degrees();
     let s = g.rafter_spacing;
+    // cota penei intermediare (aceeași pe toate apele)
+    let pz = g.purlin_x.map(|px| px * g.tan());
+    let x0 = from * plan;
 
     // ---------------- Ciungii de dolie ----------------
     let mut jacks = Vec::new();
     let mut best: Option<(f64, BeamAnalysis, String)> = None;
     let mut actions = Vec::new();
     let mut loads = Vec::new();
-    // (apa aripii, proiecția apei până la coamă)
-    for (wing, ridge) in [(true, ridge_wing), (false, ridge_main)] {
+    for f in 0..2 {
+        let wing = f == 0;
+        let other = vg.e[1 - f];
+        let tan_f = vg.slope[f].to_radians().tan();
         let mut k = 1;
         loop {
             let u = k as f64 * s;
             k += 1;
-            if u >= hw - 1e-6 {
+            if u >= other - 1e-6 {
                 break;
             }
-            let run = ridge - u;
+            let t = u / other;
+            if t <= from + 1e-9 {
+                continue;
+            }
+            let at = t * vg.e[f];
+            let run = vg.depth[f] - at;
             if run < 0.15 {
                 continue;
             }
-            // pana aripii e la aceeași distanță de cosoroabă ca la acoperișul principal, dacă
-            // încape sub coama ei
-            let purlin = g
-                .purlin_x
-                .filter(|px| !wing || *px < hw - 0.1)
-                .map(|px| px - u)
+            // pana, la aceeași cotă, dacă încape sub coama apei
+            let purlin = pz
+                .map(|z| z / tan_f)
+                .filter(|px| *px < vg.depth[f] - 0.1)
+                .map(|px| px - at)
                 .filter(|x| *x > 0.0);
             let label = format!(
                 "ciung de dolie {} la {:.2} m de colț",
@@ -132,9 +179,9 @@ pub(crate) fn valley_line(
                 u
             );
             let (a, _, on_purlin) =
-                jack_analysis(inp, g.slope_deg, purlin, run, &label, false, Some(0.0))?;
+                jack_analysis(inp, vg.slope[f], purlin, run, &label, false, Some(0.0))?;
             let ah = if on_purlin {
-                jack_analysis(inp, g.slope_deg, purlin, run, &label, true, Some(0.0))?.0
+                jack_analysis(inp, vg.slope[f], purlin, run, &label, true, Some(0.0))?.0
             } else {
                 a.clone()
             };
@@ -148,7 +195,7 @@ pub(crate) fn valley_line(
                     action: idx,
                     load: LoadSpec::Point {
                         value: r,
-                        x: u / hw * plan,
+                        x: t * plan - x0,
                         direction: LoadDirection::GravityLength,
                     },
                 });
@@ -168,11 +215,13 @@ pub(crate) fn valley_line(
 
     // ---------------- Căpriorul de dolie ----------------
     let mut xs = vec![0.0];
-    let purlin_t = g.purlin_x.filter(|px| *px < hw - 0.1).map(|px| px / hw);
+    let purlin_t = pz
+        .map(|z| z / height)
+        .filter(|t| *t > from + 0.02 && *t < 1.0 - 0.02);
     if let Some(t) = purlin_t {
-        xs.push(t * plan);
+        xs.push(t * plan - x0);
     }
-    xs.push(plan);
+    xs.push(plan - x0);
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, xs.len() - 1));
     let beam = BeamModel {
@@ -189,7 +238,9 @@ pub(crate) fn valley_line(
     let user = member.stability;
     member.stability = Stability {
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
-        l_ef_z: user.l_ef_z.or(Some(m(s * 2f64.sqrt() / cos_b))),
+        l_ef_z: user
+            .l_ef_z
+            .or(Some(m(s * plan / vg.e[0].min(vg.e[1]).max(0.1) / cos_b))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
     };
     if first_permanent(&actions).is_none() {
@@ -230,7 +281,11 @@ pub(crate) fn valley_line(
     };
     let last = xs.len() - 1;
     let mut sup = vec![HipSupport {
-        name: "Colțul interior al pereților".into(),
+        name: if from > 0.0 {
+            "Capătul de jos (nod în interiorul acoperișului)".into()
+        } else {
+            "Colțul interior al pereților".into()
+        },
         x: 0.0,
         v_per_action: react(0),
     }];
@@ -243,7 +298,7 @@ pub(crate) fn valley_line(
     }
     sup.push(HipSupport {
         name: "Capătul coamei aripii".into(),
-        x: plan,
+        x: plan - x0,
         v_per_action: react(last),
     });
     let post_sw = in_kn_per_m(self_weight_of(&inp.members.post));
@@ -257,37 +312,46 @@ pub(crate) fn valley_line(
         am.x = xs[k];
         am
     };
-    let purlin_corner_post = g.purlin_x.filter(|_| purlin_t.is_some()).map(|px| {
+    let purlin_corner_post = pz.filter(|_| purlin_t.is_some()).map(|z| {
         post(
             "Pop în colțul penelor de la dolie (din căpriorul de dolie)",
             1,
-            g.post_height_purlin.unwrap_or(px * tan).max(0.1),
+            g.post_height_purlin.unwrap_or(z).max(0.1),
         )
     });
     let top_post = post(
         "Pop la capătul de sus al doliei (din căpriorul de dolie)",
         last,
-        (hw * tan).max(0.1),
+        height.max(0.1),
     );
+    let bottom_post = (from > 0.0).then(|| {
+        post(
+            "Pop la capătul de jos al doliei (până la planșeu)",
+            0,
+            (from * height).max(0.1),
+        )
+    });
     let (jack, jack_label) = match best {
         Some((_, a, l)) => (Some(a), l),
         None => (None, String::new()),
     };
     let max_utilization = [valley.max_utilization, top_post.max_utilization]
         .into_iter()
+        .chain(bottom_post.iter().map(|a| a.max_utilization))
         .chain(purlin_corner_post.iter().map(|a| a.max_utilization))
         .chain(jack.iter().map(|a| a.max_utilization))
         .fold(0.0, f64::max);
     Ok(ValleyResult {
-        wing_height: hw * tan,
-        plan_length: plan,
-        true_length: plan / cos_b,
+        wing_height: height,
+        plan_length: plan - x0,
+        true_length: (plan - x0) / cos_b,
         slope_deg: slope,
         valleys: valleys.max(1),
         valley,
         supports: sup,
         purlin_corner_post,
         top_post,
+        bottom_post,
         jack,
         jack_label,
         jacks,

@@ -217,8 +217,11 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     const r = a.generated.roof;
     const n = (k: string) => r.lines.filter((l) => l.kind === k).length;
     s.data.push(["Contur", r.outline.map((q, i) => `${i + 1}(${f2(q[0])}; ${f2(q[1])})`).join(" · ")]);
-    s.data.push(["Acoperiș generat", `pante egale ${f2(r.slope_deg)}°, muchiile pe bisectoare (45° în plan la colțuri drepte) · ${n("ridge")} coame, ${n("hip")} căpriori de colț, ${n("valley")} dolii · coama cea mai înaltă ${f2(r.max_height)} m · apa cea mai adâncă ${f2(r.max_depth)} m · ${f2(r.area_plan)} m² în plan, ${f2(r.area_true)} m² pe pantă`]);
-    s.data.push(["Ipoteze", `căpriorul curent, penele și popii se calculează pentru apa cea mai adâncă (deschidere echivalentă ${f2(2 * r.max_depth)} m); căpriorii de colț și doliile care pornesc din colțuri se calculează ca la un colț drept, încărcați cu ciungii de pe ambele ape${a.generated.unchecked.length ? `; ${a.generated.unchecked.length} muchii înclinate din interiorul acoperișului nu se calculează separat` : ""}`]);
+    const sl = r.slopes ?? [];
+    if (sl.some((x) => Math.abs(x - r.slope_deg) > 1e-9)) s.data.push(["Pantele pereților", sl.map((x, i) => `${i + 1}–${(i + 1) % sl.length + 1}: ${x === 90 ? "fronton" : `${f2(x)}°`}`).join(" · ")]);
+    s.data.push(["Acoperiș generat", `${sl.some((x) => Math.abs(x - r.slope_deg) > 1e-9) ? "pante diferite pe pereți (schelet drept ponderat)" : `pante egale ${f2(r.slope_deg)}°, muchiile pe bisectoare (45° în plan la colțuri drepte)`} · ${n("ridge")} coame, ${n("hip")} căpriori de colț, ${n("valley")} dolii · coama cea mai înaltă ${f2(r.max_height)} m · apa cea mai adâncă ${f2(r.max_depth)} m · ${f2(r.area_plan)} m² în plan, ${f2(r.area_true)} m² pe pantă`]);
+    const gd = a.generated.rafter_depth ?? r.max_depth;
+    s.data.push(["Ipoteze", `căpriorul curent, penele și popii se calculează pentru apa cea mai solicitată dintre cele mai adânci de fiecare pantă (${f2(gd)} m la ${f2(a.generated.rafter_slope_deg ?? r.slope_deg)}°, deschidere echivalentă ${f2(2 * gd)} m); căpriorii de colț și doliile se calculează ca la un colț drept, încărcați cu ciungii de pe ambele ape; muchiile care pornesc din interiorul acoperișului se iau pe porțiunea lor reală, cu ciungi lungi până la pereți (acoperitor) și pop sub capătul de jos${a.generated.unchecked.length ? `; ${a.generated.unchecked.length} muchii foarte scurte nu se calculează separat` : ""}`]);
     s.figs.push({ kind: "gen_plan", a: a.generated, view: "plan" }, { kind: "gen_plan", a: a.generated, view: "3d" });
   }
   s.figs.push({ kind: "roof", g, a });
@@ -253,6 +256,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.blocks.push(axialBlock(pl.name, mem.wall_plate ?? null, pl.report, pl.max_utilization, [
       `${f2(pl.length)} m, ${pl.anchors} ancore la ${f2(pl.anchor_spacing)} m`,
       `Pe căprior: apăsare ${f2(pl.press_d)} kN · orizontal ${f2(pl.horizontal_d)} kN · ridicare ${f2(pl.uplift_d)} kN; pe ancoră: forfecare ${f2(pl.anchor_shear_d)} kN, smulgere ${f2(pl.anchor_tension_d)} kN`,
+      ...(pl.scaun ? [`La căpriorul scaunului (pop de coamă pe clește, căpriori articulați pe ambele cosoroabe): apăsare ${f2(pl.scaun.press_d)} kN · orizontal ${f2(pl.scaun.horizontal_d)} kN; forța în plus pusă în poziția cea mai defavorabilă și toată pe o ancoră`] : []),
     ]));
   }
   const axUtil = (x: AxialMember) => Math.max(x.max_utilization, x.sill?.max_utilization ?? 0);
@@ -280,7 +284,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
       for (const sp of c.supports) b.lines.push(`${sp.name}: ${sp.v_per_action.map((x, k) => `${actionName(c.analysis.actions, k)} ${f2(x)} kN`).join(" · ")}`);
       s.blocks.push(b);
       if (c.jack) s.blocks.push(beamBlock(`Ciung cel mai solicitat la ${valley ? "D" : "C"}${i + 1} (${c.jack_label})`, mem.rafter, c.jack, o.diagrams));
-      for (const pp of [c.purlin_corner_post, c.top_post]) {
+      for (const pp of [c.purlin_corner_post, c.top_post, c.bottom_post ?? null]) {
         if (!pp) continue;
         s.blocks.push(axialBlock(`${pp.name} (${valley ? "D" : "C"}${i + 1})`, mem.post, pp.report, pp.max_utilization, [
           `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(c.analysis.actions, k)} ${f2(n)} kN`).join(" · ")}`,

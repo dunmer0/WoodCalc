@@ -41,8 +41,22 @@ pub struct WallPlateResult {
     /// Reacțiunea maximă pe o ancoră la 1 kN pe fiecare căprior (din grinda continuă pe ancore)
     #[serde(default)]
     pub anchor_ratio: f64,
+    /// Căpriorul scaunului cu pop de coamă pe clește: forțele în plus față de un căprior curent
+    #[serde(default)]
+    pub scaun: Option<ScaunAtPlate>,
     pub report: ElementReport,
     pub max_utilization: f64,
+}
+
+/// Forțele în plus aduse pe cosoroabă de căpriorul scaunului (cadrul cu popul de coamă pe
+/// clește), pe acțiuni [kN]: orizontal (pozitiv = spre exterior) și vertical (pozitiv = apasă).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScaunAtPlate {
+    pub h_per_action: Vec<f64>,
+    pub v_per_action: Vec<f64>,
+    /// Valorile de calcul maxime la căpriorul scaunului (cu tot cu forța lui curentă) [kN]
+    pub press_d: f64,
+    pub horizontal_d: f64,
 }
 
 /// Cazul unitar: 1 kN la fiecare căprior, cosoroaba continuă pe ancore.
@@ -111,11 +125,26 @@ pub fn check_wall_plate(
     actions: &[Action],
     h_per_action: Vec<f64>,
     v_per_action: Vec<f64>,
+    scaun: Option<(Vec<f64>, Vec<f64>)>,
 ) -> Option<WallPlateResult> {
     if anchor_spacing <= 0.0 || length <= 0.0 {
         return None;
     }
     let (mu, vu, ru, anchors) = unit_case(length, rafters, anchor_spacing, member)?;
+    // căpriorul scaunului: o forță în plus, în poziția cea mai defavorabilă (mijlocul deschiderii
+    // de capăt pentru moment; deasupra unei ancore pentru reacțiune = toată forța)
+    let span1 = length / (anchors - 1) as f64;
+    let (mu1, vu1) = match &scaun {
+        Some(_) => {
+            let (a, b, _, _) = unit_case(length, &[span1 / 2.0], anchor_spacing, member)?;
+            (a, b.max(1.0))
+        }
+        None => (0.0, 0.0),
+    };
+    let (dh, dv) = scaun.clone().unwrap_or_default();
+    let (mut sc_press, mut sc_h) = (0.0f64, 0.0f64);
+    let mut anchor_shear = 0.0f64;
+    let mut anchor_tension = 0.0f64;
     let mut mem = member.clone();
     // cosoroaba e ținută pe toată lungimea de căpriori și de zid: fără flambaj / deversare
     mem.stability = Stability::default();
@@ -134,13 +163,26 @@ pub fn check_wall_plate(
             press_d = press_d.max(vd);
             uplift_d = uplift_d.max(up);
             horizontal_d = horizontal_d.max(h.abs());
+            let (dhd, dvd) = if scaun.is_some() {
+                (sum(&dh), sum(&dv))
+            } else {
+                (0.0, 0.0)
+            };
+            // la scaun: ridicarea și împingerea în plus se adaugă (acoperitor, în modul)
+            let dup = (-(vd + dvd)).max(0.0) - up;
+            let dup = dup.max(0.0);
+            sc_press = sc_press.max(vd + dvd);
+            sc_h = sc_h.max((h + dhd).abs());
+            anchor_shear = anchor_shear.max(h.abs() * ru + dhd.abs());
+            anchor_tension = anchor_tension.max(up * ru + dup);
             let forces = DesignForces {
                 n: kn(0.0),
-                m_y: knm(up * mu),
-                m_z: knm(h.abs() * mu),
-                v_z: kn(up * vu),
-                v_y: kn(h.abs() * vu),
+                m_y: knm(up * mu + dup * mu1),
+                m_z: knm(h.abs() * mu + dhd.abs() * mu1),
+                v_z: kn(up * vu + dup * vu1),
+                v_y: kn(h.abs() * vu + dhd.abs() * vu1),
             };
+            let vd = vd + dvd.max(0.0);
             mem.bearing = (vd > 0.0).then(|| Bearing {
                 force: kn(vd),
                 length: mm(rafter_width_mm),
@@ -177,9 +219,15 @@ pub fn check_wall_plate(
         press_d,
         uplift_d,
         horizontal_d,
-        anchor_shear_d: horizontal_d * ru,
-        anchor_tension_d: uplift_d * ru,
+        anchor_shear_d: anchor_shear,
+        anchor_tension_d: anchor_tension,
         anchor_ratio: ru,
+        scaun: scaun.map(|(h, v)| ScaunAtPlate {
+            h_per_action: h,
+            v_per_action: v,
+            press_d: sc_press,
+            horizontal_d: sc_h,
+        }),
         report: ElementReport { results, governing },
         max_utilization,
     })
@@ -232,6 +280,7 @@ mod tests {
             &actions,
             vec![0.0, 1.0, 2.0],
             vec![3.0, 4.0, -5.0],
+            None,
         )
         .unwrap();
         // ridicare maximă: 1,0·G − 1,5·W = 3 − 7,5 = −4,5 → 4,5 kN
