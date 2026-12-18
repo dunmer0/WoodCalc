@@ -84,7 +84,7 @@
     ss!.spec.gussets = on ? { count: 2, t: 6, width: 50, height: 100 } : null;
   }
   function setAnchors(on: boolean) {
-    ss!.spec.anchors = on ? { ...catalogAnchor(0, 16), positions: anchorGrid(2, 2, 200, 200), n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 } : null;
+    ss!.spec.anchors = on ? { ...catalogAnchor(0, 16), positions: anchorGrid(2, 2, 200, 200), n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } } : null;
   }
   let catKind = $state(0);
   let catSize = $state(16);
@@ -281,8 +281,20 @@
             <label><span>Denumire</span><input bind:value={ss.spec.anchors.label} /></label>
             <label><span>Diametru [mm]</span><input type="number" min="6" bind:value={ss.spec.anchors.d} /></label>
             <label><span>Betonul f<sub>ck</sub> [N/mm²]</span><input type="number" min="8" bind:value={ss.spec.anchors.f_ck} /></label>
-            <label><span>Distanța minimă la margine [mm] (0 = departe)</span><input type="number" min="0" step="5" bind:value={ss.spec.anchors.edge} /></label>
           </div>
+          {#if ss.spec.anchors.concrete}
+            {@const cb = ss.spec.anchors.concrete}
+            <div class="grid">
+              <label><span>Grosimea betonului h [mm] (0 = masiv)</span><input type="number" min="0" step="10" bind:value={cb.h} /></label>
+              <label><span>Margine x− [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[0]} /></label>
+              <label><span>Margine x+ [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[1]} /></label>
+              <label><span>Margine y− [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[2]} /></label>
+              <label><span>Margine y+ [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[3]} /></label>
+            </div>
+            <p class="hint">Marginile se dau ca distanță de la axa piesei (originea plăcii de bază) până la fața betonului; 0 = departe. La o centură, de obicei marginile y± (lățimea centurii) și grosimea.</p>
+          {:else}
+            <button class="small" onclick={() => (ss!.spec.anchors!.concrete = { h: 0, edges: [0, 0, 0, 0] })}>Dă marginile betonului</button>
+          {/if}
           <div role="group" aria-label="Rezistența ancorei" class="segmented">
             <button class:active={!!ss.spec.anchors.design} aria-pressed={!!ss.spec.anchors.design} onclick={() => setDesignMode(true)}>Calculată (SR EN 1992-4)</button>
             <button class:active={!ss.spec.anchors.design} aria-pressed={!ss.spec.anchors.design} onclick={() => setDesignMode(false)}>N<sub>Rd</sub> / V<sub>Rd</sub> direct din ETA</button>
@@ -308,8 +320,10 @@
                 <label><span>τ<sub>Rk</sub> aderență (din ETA) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk} /></label>
               {/if}
               <label><span>k<sub>8</sub> pryout (din ETA)</span><input type="number" min="1" step="0.5" bind:value={d.k8} /></label>
+              <label><span>c<sub>cr,sp</sub> despicare (din ETA) [mm]</span><input type="number" min="0" step="5" bind:value={d.c_cr_sp} /></label>
+              <label><span>h<sub>min</sub> (din ETA) [mm]</span><input type="number" min="0" step="10" bind:value={d.h_min} /></label>
             </div>
-            <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pentru o ancoră singură. h<sub>ef</sub> implicit din catalog e orientativ: ia-l din ETA-ul produsului, la fel N<sub>Rk,p</sub> / τ<sub>Rk</sub>.</p>
+            <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pe tot grupul, cu marginile betonului: conul, despicarea (dacă dai c<sub>cr,sp</sub>), pryout-ul și cedarea marginii la forfecare. h<sub>ef</sub> implicit din catalog e orientativ: ia-l din ETA-ul produsului, la fel N<sub>Rk,p</sub> / τ<sub>Rk</sub>.</p>
           {:else}
             <div class="grid">
               <label><span>N<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={ss.spec.anchors.n_rd} /></label>

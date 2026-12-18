@@ -19,14 +19,15 @@ use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
 use wc_materials::coefficients::{gamma_m, k_mod};
 use wc_materials::StrengthClass;
 
+use crate::anchors::{check_group, ConcreteBlock, GroupLoad};
 use crate::geometry::P2;
 use crate::node::{
     check_node, FastenerGroup, Link, MemberForces, NodeCase, NodeMember, NodePlate, NodeReport,
     NodeSpec, PlatePosition,
 };
 use crate::steel::{
-    anchor_interaction, anchor_rd, bearing_c, f_jd, fillet_rd, group_cone_factor, l_eff_row,
-    psi_s_n, t_stub, AnchorDesign, AnchorRd,
+    anchor_interaction, anchor_rd, bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, AnchorDesign,
+    AnchorRd,
 };
 
 fn default_fy() -> f64 {
@@ -101,28 +102,17 @@ pub struct Anchors {
     /// Dacă e dat, NRd / VRd se calculează (SR EN 1992-4, ancoră singură) în loc de n_rd / v_rd
     #[serde(default)]
     pub design: Option<AnchorDesign>,
-    /// Distanța minimă de la o ancoră la marginea betonului [mm] (0 = departe de margini)
+    /// Blocul de beton: grosimea și marginile (pentru calculul pe grup din SR EN 1992-4)
     #[serde(default)]
-    pub edge: f64,
+    pub concrete: ConcreteBlock,
 }
 
 impl Anchors {
-    /// NRd, VRd folosite (calculate din `design` sau date) [kN].
+    /// NRd, VRd ale unei ancore singure (calculate din `design` sau date) [kN].
     pub fn rd(&self) -> (f64, f64, Option<AnchorRd>) {
         match &self.design {
             Some(d) => {
-                let mut r = anchor_rd(self.d, d, self.f_ck);
-                // grupul și marginea reduc conul de beton (și pryout-ul, care vine din el)
-                let k = group_cone_factor(&self.positions, r.s_cr) * psi_s_n(self.edge, r.c_cr);
-                if k < 1.0 {
-                    let p_rd = r.n_rd_p.unwrap_or(f64::INFINITY);
-                    let cp_c = r.v_rd_cp / (r.n_rd_c.min(p_rd)).max(1e-12);
-                    r.n_rd_c *= k;
-                    r.n_rd = r.n_rd_s.min(r.n_rd_c).min(p_rd);
-                    r.v_rd_cp = cp_c * r.n_rd_c.min(p_rd);
-                    r.v_rd = r.v_rd_s.min(r.v_rd_cp);
-                }
-                r.cone_factor = k;
+                let r = anchor_rd(self.d, d, self.f_ck);
                 (r.n_rd, r.v_rd, Some(r))
             }
             None => (self.n_rd, self.v_rd, None),
@@ -550,14 +540,21 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         ));
     }
     if let Some(a) = &sp.anchors {
-        let (_, _, rd) = a.rd();
-        if let Some(r) = rd {
-            if r.cone_factor < 1.0 {
-                notes.push(format!(
-                    "Ancorele sunt mai aproape decât s_cr,N = {:.0} mm între ele sau c_cr,N = {:.0} mm de margine: conul de beton e redus cu factorul A_c,N/(n·A0_c,N)·ψ_s,N = {:.2} (efectul de margine asupra ariei A_c,N nu e inclus).",
-                    r.s_cr, r.c_cr, r.cone_factor
-                ));
-            }
+        let e = a.concrete.edges;
+        let over = [
+            (e[0], -bx0),
+            (e[1], bx1),
+            (e[2], bp.width / 2.0),
+            (e[3], bp.width / 2.0),
+        ]
+        .iter()
+        .filter(|(edge, ext)| *edge > 0.0 && *ext > *edge + 1e-6)
+        .map(|(edge, ext)| ext - edge)
+        .fold(0.0, f64::max);
+        if over > 0.0 {
+            notes.push(format!(
+                "Placa de bază iese cu {over:.0} mm peste marginea betonului: strivirea betonului se calculează pe toată amprenta, verifică rezemarea."
+            ));
         }
     }
     if sp.side.height + 1e-6 < sp.member.h * 0.5 {
@@ -749,58 +746,73 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
             let my_g = my - fz * (0.0 - cx);
             let mx_g = mx;
             let v_each = fx.hypot(fy) / na / 1000.0;
-            let mut worst: Option<(f64, Vec<Value>, f64, usize)> = None;
-            for (ai, p) in a.positions.iter().enumerate() {
-                let mut t = fz / na;
-                if ix > 0.0 {
-                    t += -my_g * (p[0] - cx) / ix;
+            let tensions: Vec<f64> = a
+                .positions
+                .iter()
+                .map(|p| {
+                    let mut t = fz / na;
+                    if ix > 0.0 {
+                        t += -my_g * (p[0] - cx) / ix;
+                    }
+                    if iy > 0.0 {
+                        t += mx_g * (p[1] - cy) / iy;
+                    }
+                    t.max(0.0) / 1000.0
+                })
+                .collect();
+            let label = if a.label.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", a.label)
+            };
+            // ancora cea mai întinsă (pentru T-stub)
+            let mut worst: Option<(f64, usize)> = None;
+            for (ai, &t) in tensions.iter().enumerate() {
+                if worst.is_none_or(|w| t > w.0) {
+                    worst = Some((t, ai));
                 }
-                if iy > 0.0 {
-                    t += mx_g * (p[1] - cy) / iy;
+            }
+            match (&a.design, &rd) {
+                (Some(des), Some(_)) => {
+                    let g = check_group(
+                        &a.positions,
+                        a.d,
+                        des,
+                        a.f_ck,
+                        &a.concrete,
+                        &GroupLoad {
+                            tensions: tensions.clone(),
+                            shear: [fx / 1000.0, fy / 1000.0],
+                        },
+                    );
+                    for mut c in g.checks {
+                        if !label.is_empty() && c.title.starts_with("Ancora") {
+                            c.title = format!("{c}{label}", c = c.title);
+                        }
+                        base.push(c);
+                    }
+                    notes.extend(g.notes);
                 }
-                let t = t.max(0.0) / 1000.0;
-                let u = anchor_interaction(t, n_rd, v_each, v_rd);
-                if worst.as_ref().is_none_or(|w| u > w.0) {
-                    worst = Some((
+                _ => {
+                    let (u, ai) = tensions
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &t)| (anchor_interaction(t, n_rd, v_each, v_rd), i))
+                        .fold((0.0, 0), |m, x| if x.0 > m.0 { x } else { m });
+                    base.push(check(
+                        "SR EN 1992-4 7.2.3 (7.55)",
+                        &format!("Ancora cea mai solicitată{label} (N–V)"),
                         u,
                         vec![
-                            v("N_Ed", t, "kN"),
+                            v("N_Ed", tensions[ai], "kN"),
                             v("V_Ed", v_each, "kN"),
                             v("N_Rd", n_rd, "kN"),
                             v("V_Rd", v_rd, "kN"),
                         ],
-                        t,
-                        ai,
                     ));
                 }
             }
-            if let Some((u, vals, t, ai)) = worst {
-                base.push(check(
-                    "SR EN 1992-4 7.2.3 (7.55)",
-                    &format!(
-                        "Ancora cea mai solicitată{} (N–V)",
-                        if a.label.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", a.label)
-                        }
-                    ),
-                    u,
-                    vals,
-                ));
-                if let Some(r) = &rd {
-                    let mut vals = vec![v("N_Rd,s", r.n_rd_s, "kN"), v("N_Rd,c", r.n_rd_c, "kN")];
-                    if let Some(p) = r.n_rd_p {
-                        vals.push(v("N_Rd,p", p, "kN"));
-                    }
-                    vals.extend([v("V_Rd,s", r.v_rd_s, "kN"), v("V_Rd,cp", r.v_rd_cp, "kN")]);
-                    base.push(check(
-                        "SR EN 1992-4 7.2",
-                        "Rezistențele ancorei (oțel, con de beton, smulgere, pryout)",
-                        ratio(t, r.n_rd).max(ratio(v_each, r.v_rd)),
-                        vals,
-                    ));
-                }
+            if let Some((t, ai)) = worst {
                 // T-stub: placa de bază între ancoră și placa laterală
                 if t > 0.0 {
                     let p = a.positions[ai];
@@ -906,7 +918,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
     match sp.anchors.as_ref().and_then(|a| a.design.as_ref().map(|d| (a, d))) {
         Some((_, d)) => {
             notes.push(
-                "Ancorele: NRd / VRd calculate după SR EN 1992-4 pentru o ancoră singură (oțel, con de beton cu k1 = 7,7 fisurat / 11,0 nefisurat, pryout k8·NRk,c), cu γMc = 1,5·γinst; conul redus pentru grup (A_c,N/A0_c,N) și margine (ψ_s,N). Nu sunt incluse încă: efectul marginii asupra ariei A_c,N, despicarea și cedarea marginii la forfecare. Interacțiunea (7.55)."
+                "Ancorele, după SR EN 1992-4 pe grup: oțel (7.54) pe ancora cea mai solicitată; smulgere / aderență din ETA; conul de beton cu A_c,N tăiat de margini, ψs,N și ψec,N (ψre,N = 1); despicare dacă ETA dă c_cr,sp; pryout k8·NRk,c; cedarea marginii la forfecare spre fiecare margine dată (toată forfecarea pe rândul din față); interacțiunea în beton (7.55). γMc = 1,5·γinst (1,5 la forfecare). Distribuția întinderilor: placă rigidă, ancore elastice."
                     .into(),
             );
             let missing = match d.kind {
@@ -1006,7 +1018,7 @@ pub fn template_inclined_post() -> ShoeSpec {
             v_rd: 20.0,
             f_ck: 20.0,
             design: None,
-            edge: 0.0,
+            concrete: ConcreteBlock::default(),
         }),
         plastic: true,
         slip_limit: 10.0,

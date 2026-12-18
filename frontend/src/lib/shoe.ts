@@ -11,11 +11,13 @@ export interface Gussets { count: number; t: number; width: number; height: numb
 export type AnchorKind = "expansion" | "bonded";
 export interface AnchorDesign {
   kind: AnchorKind; h_ef: number; f_uk: number; f_yk: number; cracked: boolean; gamma_inst: number;
-  n_rk_p: number; tau_rk: number; k8: number;
+  n_rk_p: number; tau_rk: number; k8: number; c_cr_sp: number; h_min: number;
 }
+/** Blocul de beton: grosimea și distanțele de la origine la margini (x−, x+, y−, y+); 0 = departe. */
+export interface ConcreteBlock { h: number; edges: [number, number, number, number] }
 export interface Anchors {
   label: string; d: number; positions: P2[]; n_rd: number; v_rd: number; f_ck: number;
-  design?: AnchorDesign | null; edge?: number;
+  design?: AnchorDesign | null; concrete?: ConcreteBlock;
 }
 
 export const ANCHOR_STEELS = [
@@ -36,7 +38,7 @@ export function catalogAnchor(kindIdx: number, d: number): { label: string; d: n
   const st = ANCHOR_STEELS.find((x) => x.label === k.steel)!;
   return {
     label: `${k.name} M${d}${k.id === "bonded" ? ` ${k.steel}` : ""}`, d,
-    design: { kind: k.id, h_ef: k.h_ef(d), f_uk: st.f_uk, f_yk: st.f_yk, cracked: true, gamma_inst: 1.2, n_rk_p: 0, tau_rk: 0, k8: 2 },
+    design: { kind: k.id, h_ef: k.h_ef(d), f_uk: st.f_uk, f_yk: st.f_yk, cracked: true, gamma_inst: 1.2, n_rk_p: 0, tau_rk: 0, k8: 2, c_cr_sp: 0, h_min: 0 },
   };
 }
 export interface ShoeSpec {
@@ -81,7 +83,7 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
       side: { t: 8, height: 250, length: 230 }, base: { t: 10, length: 410, width: 400, offset_x: 0 }, gussets: null,
       f_y: 235, f_u: 360, weld_a: 5,
       groups: [grp(rod(), 1, 1, 112, 64, 120, "outer_both"), grp(screw(), 2, 2, 70, 40, 100, "both_faces_single")],
-      anchors: { ...catalogAnchor(0, 20), positions: anchorGrid(2, 2, 280, 280), n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 },
+      anchors: { ...catalogAnchor(0, 20), positions: anchorGrid(2, 2, 280, 280), n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } },
       plastic: true, slip_limit: 10,
     }),
   },
@@ -94,7 +96,7 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
       gussets: { count: 2, t: 6, width: 50, height: 100 },
       f_y: 235, f_u: 360, weld_a: 5,
       groups: [grp(rod(), 2, 2, 112, 70, 112, "outer_both"), grp(screw(), 2, 4, 70, 40, 280, "both_faces_single")],
-      anchors: { ...catalogAnchor(0, 20), positions: [[-190, 0], [190, 0]], n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 },
+      anchors: { ...catalogAnchor(0, 20), positions: [[-190, 0], [190, 0]], n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } },
       plastic: true, slip_limit: 10,
     }),
   },

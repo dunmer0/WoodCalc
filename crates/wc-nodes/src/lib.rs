@@ -13,6 +13,7 @@
 //!
 //! Unități în interior: N, mm, Nmm. La granița JSON: kN, kNm, mm.
 
+pub mod anchors;
 pub mod body;
 pub mod geometry;
 pub mod node;

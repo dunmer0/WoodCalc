@@ -358,7 +358,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
   if (spec.anchors) {
     const a = spec.anchors, d = a.design;
     s.data.push(["Ancore", d
-      ? `${a.label} · ${d.kind === "bonded" ? "chimică" : "mecanică"} · hef ${d.h_ef} mm · fuk ${d.f_uk} · ${d.cracked ? "beton fisurat" : "nefisurat"} · γinst ${d.gamma_inst} · fck ${a.f_ck} (calcul SR EN 1992-4)`
+      ? `${a.label} · ${d.kind === "bonded" ? "chimică" : "mecanică"} · hef ${d.h_ef} mm · fuk ${d.f_uk} · ${d.cracked ? "beton fisurat" : "nefisurat"} · γinst ${d.gamma_inst} · fck ${a.f_ck} (calcul SR EN 1992-4)${a.concrete && (a.concrete.h > 0 || a.concrete.edges.some((e) => e > 0)) ? ` · beton h ${a.concrete.h || "masiv"}, margini x− ${a.concrete.edges[0] || "—"} / x+ ${a.concrete.edges[1] || "—"} / y− ${a.concrete.edges[2] || "—"} / y+ ${a.concrete.edges[3] || "—"} mm` : ""}`
       : `${a.label} · NRd ${a.n_rd} kN, VRd ${a.v_rd} kN (ETA) · fck ${a.f_ck}`]);
   }
   s.tables.push({ title: "Extras plăci", head: ["Piesa", "Buc."], rows: r.items.map((it) => [it.label, String(it.count)]) });
