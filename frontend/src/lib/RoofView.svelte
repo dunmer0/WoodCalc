@@ -43,8 +43,11 @@
     sel = "rafter";
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const current = rs;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
@@ -52,10 +55,12 @@
       // înnădirea are sens doar cu pană intermediară și pană de coamă
       if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
       const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+      if (my !== reqSeq) return;
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       analysis = null;
       error = String(e);
     }

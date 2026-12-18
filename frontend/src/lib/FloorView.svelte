@@ -36,16 +36,21 @@
     sel = null;
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const current = fs;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const r = await analyzeFloor({ ...$state.snapshot(current.floor), actions });
+      if (my !== reqSeq) return;
       analysis = r;
       error = "";
       current.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       analysis = null;
       error = String(e);
     }

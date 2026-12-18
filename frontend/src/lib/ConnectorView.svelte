@@ -37,8 +37,11 @@
     lastKey = "";
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const cur = js;
     if (!cur?.connector) return;
     try {
@@ -47,10 +50,12 @@
       const r = mode === "actions"
         ? await analyzeConnector(s, actions, $state.snapshot(cur.connector.forces).slice(0, actions.length), [])
         : await analyzeConnector(s, [], [], $state.snapshot(cur.connector.direct));
+      if (my !== reqSeq) return;
       report = r;
       error = "";
       cur.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       report = null;
       error = String(e);
     }

@@ -1637,9 +1637,14 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .collect();
     // la panou sunt doi clești (câte unul pe fiecare față): prinderea se verifică pe unul
     let collar_faces = if panel_girder.is_some() { 2.0 } else { 1.0 };
-    let collar_n_one: Option<Vec<f64>> = collar
-        .as_ref()
-        .map(|c| c.n_per_action.iter().map(|n| n / collar_faces).collect());
+    let one = |c: &AxialMember| -> (String, Vec<f64>) {
+        (
+            c.name.clone(),
+            c.n_per_action.iter().map(|n| n / collar_faces).collect(),
+        )
+    };
+    let collar_n_one: Vec<(String, Vec<f64>)> =
+        collar.iter().chain(collar2.iter()).map(one).collect();
     let joints = crate::joints::roof_joints(
         &inp.joints,
         &crate::joints::RoofJointSources {
@@ -1649,7 +1654,10 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             wall_plate_design: &inp.members.wall_plate,
             purlin_design: &inp.members.purlin,
             rafter: &rafter,
-            collar_n: collar_n_one.as_deref(),
+            collars: collar_n_one
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_slice()))
+                .collect(),
             plates: plate_src,
         },
     );
@@ -2139,6 +2147,10 @@ mod tests {
         let m = |a: &RoofAnalysis| a.rafter.max_utilization;
         assert!(m(&r) < m(&base));
         assert!(r.max_utilization >= c2.max_utilization);
+        // prinderea rândului 2 de căprior se verifică și ea
+        let j: Vec<&str> = r.joints.iter().map(|j| j.name.as_str()).collect();
+        assert!(j.contains(&"Clește (rândul 2) – căprior"), "{j:?}");
+        assert!(j.contains(&"Clește – căprior"));
     }
 
     #[test]

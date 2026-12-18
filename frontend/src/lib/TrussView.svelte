@@ -41,12 +41,16 @@
     combo = null;
   });
 
+  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
+  let reqSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++reqSeq;
     const current = ts;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+      if (my !== reqSeq) return;
       const keep = analysis && combo !== null && combo < r.combos.length && analysis.combos[combo]?.combination.name === r.combos[combo].combination.name;
       analysis = r;
       error = "";
@@ -54,6 +58,7 @@
       if (sel !== null && sel >= r.bars.length) sel = null;
       current.lastUtil = r.max_utilization;
     } catch (e) {
+      if (my !== reqSeq) return;
       analysis = null;
       error = String(e);
     }

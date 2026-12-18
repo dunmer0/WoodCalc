@@ -362,8 +362,8 @@ pub struct RoofJointSources<'a> {
     pub wall_plate_design: &'a MemberDesign,
     pub purlin_design: &'a MemberDesign,
     pub rafter: &'a BeamAnalysis,
-    /// Pentru clești: N pe acțiuni (acțiunile căpriorului)
-    pub collar_n: Option<&'a [f64]>,
+    /// Pentru fiecare rând de clești: numele și N pe acțiuni (acțiunile căpriorului)
+    pub collars: Vec<(&'a str, &'a [f64])>,
     /// Pentru fiecare cosoroabă: nume, forța orizontală și verticală pe căprior pe acțiuni,
     /// raportul reacțiune ancoră / forță pe căprior
     pub plates: Vec<(String, &'a [f64], &'a [f64], f64)>,
@@ -434,7 +434,7 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
     }
 
     // cleștii: la fiecare capăt, prinși de căprior
-    if let Some(n) = s.collar_n {
+    for (cname, n) in &s.collars {
         let cd = s.collar_design;
         let (joint, t) = if j.collar_double {
             (JointType::TimberDouble, in_mm(cd.section.b) / 2.0)
@@ -459,7 +459,7 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
             .collect();
         let report = check_joint(&spec, &cases_from_actions(actions, &forces));
         out.push(RoofJointResult {
-            name: "Clește – căprior".into(),
+            name: format!("{cname} – căprior"),
             description: format!(
                 "forța din clește, la fiecare capăt; {}",
                 if j.collar_double {
