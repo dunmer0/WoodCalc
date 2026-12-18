@@ -242,7 +242,7 @@
 
     {#if tab === "joints"}
       {#if rs.roof.joints}
-        <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)}
+        <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)} ridgeHinge={!g.ridge_purlin && g.ridge_hinge}
           slope={g.slope_deg} rafterH={rs.roof.members.rafter.section.h} plate={rs.roof.members.wall_plate?.section} purlin={rs.roof.members.purlin.section} />
       {/if}
     {:else if tab === "scheme"}

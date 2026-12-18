@@ -30,6 +30,9 @@ pub struct PairOutput {
     /// Reacțiunea orizontală la cosoroaba din stânga și din dreapta, pe acțiuni [kN]
     /// (pozitiv = spre exteriorul clădirii, adică împingere)
     pub plate_h: Vec<[f64; 2]>,
+    /// Forța primită de căpriorul din stânga în articulația de la coamă, pe acțiuni, în axe
+    /// globale [kN]: (orizontal, + spre dreapta; vertical, + în sus)
+    pub ridge: Vec<[f64; 2]>,
 }
 
 fn stiffness(d: &MemberDesign) -> Stiffness {
@@ -360,6 +363,7 @@ pub fn analyze_pair(
 
     let mut collar_n: Vec<Vec<f64>> = vec![Vec::with_capacity(actions.len()); collars.len()];
     let mut plate_h = Vec::with_capacity(actions.len());
+    let mut ridge_f = Vec::with_capacity(actions.len());
     for a in 0..actions.len() {
         let ll = split_loads(beam.load_case(&prep_l.per_action[a])?, split);
         let lr = split_loads(beam.load_case(&prep_r.per_action[a])?, split);
@@ -376,6 +380,7 @@ pub fn analyze_pair(
         let (n, v) = (in_kn(st.n), in_kn(st.v));
         let fx = n * ex.0 - v * ez.0;
         let fz = n * ex.1 - v * ez.1;
+        ridge_f.push([fx, fz]);
         let c: Vec<f64> = collar_members
             .iter()
             .map(|&cm| in_kn(res.members[cm].stations[0].n))
@@ -418,5 +423,6 @@ pub fn analyze_pair(
         collar_n,
         collar_length,
         plate_h,
+        ridge: ridge_f,
     })
 }

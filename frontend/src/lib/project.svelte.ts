@@ -245,6 +245,8 @@ export function newPaecoRoof(name: string): RoofState {
     },
   };
   rs.roof.geometry.collar_height = 0;
+  rs.roof.joints ??= defaultRoofJoints();
+  rs.roof.joints.ridge = { fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, rows: 1, per_row: 2, a1: 60, a2: 30, a3: 100 };
   return rs;
 }
 

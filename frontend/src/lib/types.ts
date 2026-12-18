@@ -442,7 +442,7 @@ export interface JointReport {
 export interface BoltGroup { fastener: Fastener; rows: number; per_row: number; a1: number; a2: number; a3: number }
 export interface RoofJoints {
   anchor: { fastener: Fastener }; collar: BoltGroup; collar_double: boolean; splice: BoltGroup; splice_side_t: number;
-  overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie;
+  overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie; ridge?: BoltGroup | null;
 }
 export interface RoofJointResult { name: string; description: string; spec: JointSpec; report: JointReport }
 export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number };

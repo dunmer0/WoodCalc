@@ -1215,6 +1215,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     let mut rafter_right = None;
     let mut collar = None;
     let mut collar2: Option<AxialMember> = None;
+    let mut ridge_force: Option<Vec<[f64; 2]>> = None;
     let mut thrust = None;
     let (rafter, mut rafter_wind, wind_e) = if pair {
         let mut loads_r = loads.clone();
@@ -1262,6 +1263,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 .collect::<Vec<_>>(),
         )?;
         let ra = out.left.actions.clone();
+        ridge_force = Some(out.ridge.clone());
         if let (Some(n), Some(xc2)) = (out.collar_n.get(1), g.collar2_x()) {
             let mut am = axial_member(
                 "Clește (rândul 2)".into(),
@@ -1658,6 +1660,14 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 .iter()
                 .map(|(n, v)| (n.as_str(), v.as_slice()))
                 .collect(),
+            ridge: ridge_force.as_deref().map(|f| {
+                (
+                    f,
+                    panel_girder
+                        .as_ref()
+                        .map_or(1.0, |gd| 2.0 * gd.lines as f64),
+                )
+            }),
             plates: plate_src,
         },
     );
@@ -2132,6 +2142,40 @@ mod tests {
         let e = analyze_purlin_roof(&eq).unwrap();
         assert!((p.max_utilization - e.max_utilization).abs() < 1e-12);
         assert!(p.collar.is_some());
+    }
+
+    #[test]
+    fn ridge_joint_is_checked() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        assert!(!analyze_purlin_roof(&inp)
+            .unwrap()
+            .joints
+            .iter()
+            .any(|j| j.name.starts_with("Coamă")));
+        inp.joints.ridge = Some(crate::joints::BoltGroup {
+            fastener: wc_connections::Fastener::new(
+                wc_connections::FastenerKind::Screw,
+                6.0,
+                160.0,
+                800.0,
+            ),
+            rows: 1,
+            per_row: 2,
+            a1: 60.0,
+            a2: 30.0,
+            a3: 80.0,
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let j = r
+            .joints
+            .iter()
+            .find(|j| j.name.starts_with("Coamă"))
+            .expect("coama");
+        // simetric, sub greutatea proprie coama are doar compresiune (prin contact): tăietoarea vine
+        // din încărcările nesimetrice (zăpadă (ii), vânt)
+        assert!(j.report.max_utilization > 0.0 && j.report.max_utilization.is_finite());
+        assert!(r.max_utilization >= j.report.max_utilization);
     }
 
     #[test]
