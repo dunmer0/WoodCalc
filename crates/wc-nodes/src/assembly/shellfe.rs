@@ -1,0 +1,972 @@
+//! Piesa metalică în element finit: fiecare placă e o rețea de triunghiuri shell (membrană CST +
+//! încovoiere DKT, [`crate::shell`]); plăcile sudate se leagă rigid pe muchia sudată (nodurile
+//! muchiei copilului urmăresc fața plăcii-părinte, cu brațul grosimii); tijele, ancorele și
+//! contactele se prind de plăci prin „păianjeni” (inel rigid care se poate roti) sau prin
+//! interpolare pe triunghi; betonul e câte un resort doar la compresiune sub fiecare nod al
+//! plăcii cu ancore.
+//!
+//! Tot oțelul se condensează static o singură dată pe gradele de libertate „de interfață”
+//! (punctele tijelor, ancorelor, contactelor și ale betonului), așa că iterațiile neliniare
+//! (plasticizarea tijelor, contactul, betonul, ancorele) lucrează doar pe o matrice mică.
+
+#![allow(clippy::needless_range_loop)]
+
+use super::*;
+use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
+use crate::shell::{shell_k_local, shell_stress, von_mises, Triplets};
+
+const NONE: usize = usize::MAX;
+
+/// O legătură de sudură: nodul copilului de pe muchie, cu cele 6 rânduri ale constrângerii
+/// (3 translații, 3 rotiri).
+struct Tie {
+    child: usize,
+    target: usize,
+    rows: Vec<Vec<(usize, f64)>>,
+    /// Poziția nodului (globală)
+    pos: V3,
+}
+
+pub(super) struct ShellModel {
+    pub meshes: Vec<PlateMesh>,
+    /// Offsetul gradelor de libertate ale fiecărei plăci (NONE = fixă sau fără rețea)
+    off: Vec<usize>,
+    nb: usize,
+    pub m: usize,
+    /// Rigiditatea condensată pe interfață (m × m)
+    pub s: Vec<Vec<f64>>,
+    /// K_BB⁻¹·K_BI pe coloane (u_B = −Σ x_j·u_I,j)
+    x: Vec<Vec<f64>>,
+    /// Interfața (3 translații) a fiecărui punct al fiecărei tije (NONE = placă fixă)
+    pub fast: Vec<Vec<usize>>,
+    /// Interfața (deplasarea în lungul direcției) a fiecărui punct de contact
+    pub contact: Vec<usize>,
+    /// Betonul: (interfață, nodul plăcii, rigiditatea [N/mm], aria aferentă [mm²])
+    pub conc: Vec<(usize, usize, f64, f64)>,
+    /// Ancorele: interfața (3 translații)
+    pub anch: Vec<usize>,
+    /// Rigiditatea ancorei la întindere și la forfecare [N/mm]
+    pub ka: f64,
+    pub ks: f64,
+    ties: Vec<Tie>,
+    kp: f64,
+    kr: f64,
+    /// Zonele găurilor (centru, rază) pe fiecare placă: excluse din verificarea tensiunilor
+    pub holes: Vec<Vec<(P2, f64)>>,
+}
+
+/// Latura ochiului unei plăci: ~250 de pătrate, între 5 și 20 mm, cel puțin 3 pe latura mică.
+fn mesh_h(p: &AsmPlate) -> f64 {
+    let (mut u0, mut u1, mut v0, mut v1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for q in &p.outline {
+        u0 = u0.min(q[0]);
+        u1 = u1.max(q[0]);
+        v0 = v0.min(q[1]);
+        v1 = v1.max(q[1]);
+    }
+    let small = (u1 - u0).min(v1 - v0);
+    (plate_area(p) / 250.0)
+        .sqrt()
+        .clamp(5.0, 20.0)
+        .min(small / 3.0)
+        .max(2.0)
+}
+
+/// Triunghiul care conține punctul (sau cel mai apropiat) și coordonatele baricentrice.
+fn locate(mesh: &PlateMesh, p: P2) -> ([usize; 3], [f64; 3]) {
+    let mut best = (f64::INFINITY, 0usize, [0.0; 3]);
+    for (ti, t3) in mesh.tris.iter().enumerate() {
+        let [a, b, c] = [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]];
+        let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let l1 = ((p[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (p[1] - a[1])) / det;
+        let l2 = ((b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1])) / det;
+        let l0 = 1.0 - l1 - l2;
+        let out = (-l0).max(-l1).max(-l2).max(0.0);
+        if out < best.0 {
+            best = (out, ti, [l0, l1, l2]);
+            if out == 0.0 {
+                break;
+            }
+        }
+    }
+    let mut w = best.2;
+    if best.0 > 0.0 {
+        // în afara rețelei: proiecție pe triunghi (coordonate tăiate la [0, 1])
+        for x in w.iter_mut() {
+            *x = x.max(0.0);
+        }
+        let s: f64 = w.iter().sum::<f64>().max(1e-12);
+        for x in w.iter_mut() {
+            *x /= s;
+        }
+    }
+    (mesh.tris[best.1], w)
+}
+
+/// Termenii lui (θ × r)[k] pe rotirile cu baza `rot` (coeficientul fiecărei rotiri).
+fn cross_terms(rot: usize, r: V3, k: usize) -> [(usize, f64); 2] {
+    match k {
+        0 => [(rot + 1, r[2]), (rot + 2, -r[1])],
+        1 => [(rot + 2, r[0]), (rot, -r[2])],
+        _ => [(rot, r[1]), (rot + 1, -r[0])],
+    }
+}
+
+fn add_row(tr: &mut Triplets, row: &[(usize, f64)], k: f64) {
+    let r: Vec<(usize, f64)> = row.iter().copied().filter(|x| x.0 != NONE).collect();
+    tr.add_penalty(&r, k);
+}
+
+impl ShellModel {
+    pub fn build(sp: &AssemblySpec, pr: &Prepared, cps: &[Cp]) -> Result<ShellModel, String> {
+        let np = sp.plates.len();
+        let anchored = sp
+            .anchors
+            .as_ref()
+            .filter(|a| !a.positions.is_empty() && sp.anchor_plate < np)
+            .map(|_| sp.anchor_plate);
+        let t_ref = sp.plates.iter().map(|p| p.t).fold(1.0, f64::max);
+        let kp = 1e3 * E_STEEL * t_ref;
+        let kr = kp * t_ref * t_ref;
+        let mut meshes = vec![PlateMesh::default(); np];
+        let mut off = vec![NONE; np];
+        let mut nb = 0;
+        if pr.order.len() != np {
+            return Err("plăcile nu formează un arbore".into());
+        }
+        for &i in &pr.order {
+            let p = &sp.plates[i];
+            let mesh = mesh_polygon(&p.outline, mesh_h(p));
+            if mesh.tris.is_empty() {
+                return Err(format!("{}: rețeaua nu se poate face", p.name));
+            }
+            let fixed = p.parent.is_none() && anchored != Some(i);
+            if !fixed {
+                off[i] = nb;
+                nb += 6 * mesh.nodes.len();
+            }
+            meshes[i] = mesh;
+        }
+        let dof = |pl: usize, n: usize, c: usize| -> usize {
+            if off[pl] == NONE {
+                NONE
+            } else {
+                off[pl] + 6 * n + c
+            }
+        };
+
+        // ---- păianjenii (tije, ancore): inelul de noduri ----
+        struct Spider {
+            plate: usize,
+            c3: V3,
+            ring: Vec<usize>,
+        }
+        let ring_of = |pl: usize, c: P2, d: f64| -> Vec<usize> {
+            let mesh = &meshes[pl];
+            let rr = (0.6 * (d + 2.0)).max(0.75 * mesh.h);
+            let mut near: Vec<(f64, usize)> = mesh
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, q)| ((q[0] - c[0]).hypot(q[1] - c[1]), i))
+                .collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut s: Vec<usize> = near.iter().filter(|x| x.0 <= rr).map(|x| x.1).collect();
+            if s.len() < 3 {
+                s = near.iter().take(3).map(|x| x.1).collect();
+            }
+            s
+        };
+        let mut spiders: Vec<Spider> = Vec::new();
+        let mut holes: Vec<Vec<(P2, f64)>> = vec![Vec::new(); np];
+        // tijele: indicele păianjenului pe fiecare punct (NONE = placă fixă)
+        let mut fsp: Vec<Vec<usize>> = Vec::new();
+        for f in &pr.fx {
+            let d = sp.groups[f.group].fastener.d;
+            let mut v = Vec::new();
+            for &(pl, p3) in &f.points {
+                let l = pr.frames[pl].local(p3);
+                let c = [l[0], l[1]];
+                let rr =
+                    (d + 2.0).max(0.6 * (d + 2.0).max(0.75 * meshes[pl].h) + 0.5 * meshes[pl].h);
+                holes[pl].push((c, rr));
+                if off[pl] == NONE {
+                    v.push(NONE);
+                    continue;
+                }
+                v.push(spiders.len());
+                spiders.push(Spider {
+                    plate: pl,
+                    c3: p3,
+                    ring: ring_of(pl, c, d),
+                });
+            }
+            fsp.push(v);
+        }
+        let mut asp: Vec<usize> = Vec::new();
+        let (mut ka, mut ks) = (0.0, 0.0);
+        if let (Some(ap), Some(a)) = (anchored, sp.anchors.as_ref()) {
+            let pl = &sp.plates[ap];
+            let des_h = a.design.as_ref().map(|d| d.h_ef).unwrap_or(10.0 * a.d);
+            ka = 210_000.0 * crate::steel::stress_area(a.d) / (des_h + pl.t);
+            ks = ka;
+            for p in &a.positions {
+                let rr = (a.d + 2.0)
+                    .max(0.6 * (a.d + 2.0).max(0.75 * meshes[ap].h) + 0.5 * meshes[ap].h);
+                holes[ap].push((*p, rr));
+                asp.push(spiders.len());
+                spiders.push(Spider {
+                    plate: ap,
+                    c3: pr.frames[ap].to_global(*p),
+                    ring: ring_of(ap, *p, a.d),
+                });
+            }
+        }
+        // rotirile păianjenilor: interne, după nodurile plăcilor
+        let rot0 = nb;
+        nb += 3 * spiders.len();
+
+        // ---- interfața ----
+        let mut m = 0;
+        let sp_if: Vec<usize> = spiders
+            .iter()
+            .map(|_| {
+                m += 3;
+                m - 3
+            })
+            .collect();
+        let fast: Vec<Vec<usize>> = fsp
+            .iter()
+            .map(|v| {
+                v.iter()
+                    .map(|&s| if s == NONE { NONE } else { sp_if[s] })
+                    .collect()
+            })
+            .collect();
+        let anch: Vec<usize> = asp.iter().map(|&s| sp_if[s]).collect();
+        let mut contact = Vec::with_capacity(cps.len());
+        for cp in cps {
+            if off[cp.plate] == NONE {
+                contact.push(NONE);
+            } else {
+                contact.push(m);
+                m += 1;
+            }
+        }
+        let mut conc = Vec::new();
+        if let Some(ap) = anchored {
+            let mesh = &meshes[ap];
+            let mut trib = vec![0.0; mesh.nodes.len()];
+            for t3 in &mesh.tris {
+                let p = [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]];
+                let a = area(&p).abs();
+                for &n in t3 {
+                    trib[n] += a / 3.0;
+                }
+            }
+            for (n, &a) in trib.iter().enumerate() {
+                if a > 0.0 {
+                    conc.push((m, n, 100.0 * a, a));
+                    m += 1;
+                }
+            }
+        }
+        let gi = |i: usize| nb + i;
+
+        // ---- rigiditatea ----
+        let mut tr = Triplets::default();
+        for &pl in &pr.order {
+            if off[pl] == NONE {
+                continue;
+            }
+            let fr = &pr.frames[pl];
+            let rmat = [fr.u, fr.v, fr.n];
+            let t = sp.plates[pl].t;
+            let mesh = &meshes[pl];
+            for t3 in &mesh.tris {
+                let p = [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]];
+                let kl = shell_k_local(p, t);
+                // K_g(a,b) = Rᵀ·K_l(a,b)·R pe blocuri 3×3
+                for a in 0..6 {
+                    for b in 0..6 {
+                        let mut blk = [[0.0; 3]; 3];
+                        for i in 0..3 {
+                            for j in 0..3 {
+                                blk[i][j] = kl[3 * a + i][3 * b + j];
+                            }
+                        }
+                        let mut g = [[0.0; 3]; 3];
+                        for i in 0..3 {
+                            for j in 0..3 {
+                                let mut s = 0.0;
+                                for k in 0..3 {
+                                    for l in 0..3 {
+                                        s += rmat[k][i] * blk[k][l] * rmat[l][j];
+                                    }
+                                }
+                                g[i][j] = s;
+                            }
+                        }
+                        let (na, ca) = (t3[a / 2], 3 * (a % 2));
+                        let (nbb, cb) = (t3[b / 2], 3 * (b % 2));
+                        for i in 0..3 {
+                            for j in 0..3 {
+                                let (r, c) = (dof(pl, na, ca + i), dof(pl, nbb, cb + j));
+                                if r >= c {
+                                    tr.add(r, c, g[i][j]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // un resort foarte mic spre teren (doar pentru plăcile fără legături)
+            for n in 0..mesh.nodes.len() {
+                for c in 0..3 {
+                    tr.add(dof(pl, n, c), dof(pl, n, c), 1e-6 * E_STEEL * t);
+                    tr.add(
+                        dof(pl, n, c + 3),
+                        dof(pl, n, c + 3),
+                        1e-6 * E_STEEL * t * t * t,
+                    );
+                }
+            }
+        }
+        // păianjenii: u_n − u_m − θ_m × r = 0
+        for (si, s) in spiders.iter().enumerate() {
+            let rot = rot0 + 3 * si;
+            let im = gi(sp_if[si]);
+            let fr = &pr.frames[s.plate];
+            for &n in &s.ring {
+                let r = sub3(fr.to_global(meshes[s.plate].nodes[n]), s.c3);
+                for k in 0..3 {
+                    let ct = cross_terms(rot, r, k);
+                    let row = vec![
+                        (dof(s.plate, n, k), 1.0),
+                        (im + k, -1.0),
+                        (ct[0].0, -ct[0].1),
+                        (ct[1].0, -ct[1].1),
+                    ];
+                    add_row(&mut tr, &row, kp);
+                }
+            }
+            for k in 0..3 {
+                tr.add(rot + k, rot + k, 1e-6 * E_STEEL * t_ref.powi(3));
+            }
+        }
+        // contactele: y − Σ N_i·dir·u_i = 0
+        for (ci, cp) in cps.iter().enumerate() {
+            if contact[ci] == NONE {
+                continue;
+            }
+            let l = pr.frames[cp.plate].local(cp.p);
+            let (t3, w) = locate(&meshes[cp.plate], [l[0], l[1]]);
+            let mut row = vec![(gi(contact[ci]), 1.0)];
+            for (k, &n) in t3.iter().enumerate() {
+                for c in 0..3 {
+                    row.push((dof(cp.plate, n, c), -w[k] * cp.dir[c]));
+                }
+            }
+            add_row(&mut tr, &row, kp);
+        }
+        // betonul: y − n·u = 0
+        if let Some(ap) = anchored {
+            let nrm = pr.frames[ap].n;
+            for &(iface, n, _, _) in &conc {
+                let mut row = vec![(gi(iface), 1.0)];
+                for c in 0..3 {
+                    row.push((dof(ap, n, c), -nrm[c]));
+                }
+                add_row(&mut tr, &row, kp);
+            }
+        }
+        // sudurile: nodurile muchiei copilului urmăresc fața plăcii-țintă
+        let mut ties = Vec::new();
+        for &c in &pr.order {
+            let mesh_c = &meshes[c];
+            let fc = &pr.frames[c];
+            for (target, w) in &pr.welds[c] {
+                let ft = &pr.frames[*target];
+                let mut taken = vec![false; mesh_c.nodes.len()];
+                for &(a, b) in &w.edges_child {
+                    let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    if len < 1e-9 {
+                        continue;
+                    }
+                    let dir2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+                    let mut on: Vec<(f64, usize)> = Vec::new();
+                    for (n, q) in mesh_c.nodes.iter().enumerate() {
+                        if taken[n] || seg_dist(*q, a, b) > 0.55 * mesh_c.h {
+                            continue;
+                        }
+                        let s = (q[0] - a[0]) * dir2[0] + (q[1] - a[1]) * dir2[1];
+                        if s < -0.5 * mesh_c.h || s > len + 0.5 * mesh_c.h {
+                            continue;
+                        }
+                        taken[n] = true;
+                        on.push((s.clamp(0.0, len), n));
+                    }
+                    on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    for &(_, n) in &on {
+                        let c3 = fc.to_global(mesh_c.nodes[n]);
+                        let lt = ft.local(c3);
+                        let (t3, wt) = locate(&meshes[*target], [lt[0], lt[1]]);
+                        let r = sub3(c3, ft.to_global([lt[0], lt[1]]));
+                        let mut rows = Vec::with_capacity(6);
+                        for k3 in 0..3 {
+                            let mut row = vec![(dof(c, n, k3), 1.0)];
+                            for (j, &pn) in t3.iter().enumerate() {
+                                row.push((dof(*target, pn, k3), -wt[j]));
+                                let base = dof(*target, pn, 3);
+                                if base != NONE {
+                                    for (d, v) in cross_terms(base, r, k3) {
+                                        row.push((d, -wt[j] * v));
+                                    }
+                                }
+                            }
+                            rows.push(row);
+                        }
+                        for k3 in 0..3 {
+                            let mut row = vec![(dof(c, n, 3 + k3), 1.0)];
+                            for (j, &pn) in t3.iter().enumerate() {
+                                row.push((dof(*target, pn, 3 + k3), -wt[j]));
+                            }
+                            rows.push(row);
+                        }
+                        for (k3, row) in rows.iter().enumerate() {
+                            add_row(&mut tr, row, if k3 < 3 { kp } else { kr });
+                        }
+                        ties.push(Tie {
+                            child: c,
+                            target: *target,
+                            rows,
+                            pos: c3,
+                        });
+                    }
+                }
+            }
+        }
+
+        // ---- condensarea ----
+        let mut first: Vec<usize> = (0..nb).collect();
+        let mut kib: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
+        let mut kii = vec![vec![0.0; m]; m];
+        for &(i, j, _) in &tr.t {
+            if i < nb {
+                first[i] = first[i].min(j);
+            }
+        }
+        let mut kbb = Skyline::new(first);
+        for &(i, j, v) in &tr.t {
+            if i < nb {
+                kbb.add(i, j, v);
+            } else if j < nb {
+                kib[i - nb].push((j, v));
+            } else {
+                kii[i - nb][j - nb] += v;
+                if i != j {
+                    kii[j - nb][i - nb] += v;
+                }
+            }
+        }
+        if !kbb.factor() {
+            return Err("matricea plăcilor e singulară".into());
+        }
+        let mut x: Vec<Vec<f64>> = Vec::with_capacity(m);
+        for col in &kib {
+            let mut b = vec![0.0; nb];
+            for &(j, v) in col {
+                b[j] += v;
+            }
+            kbb.solve(&mut b);
+            x.push(b);
+        }
+        let mut s = kii;
+        for a in 0..m {
+            for b in 0..m {
+                let d: f64 = kib[b].iter().map(|&(j, v)| v * x[a][j]).sum();
+                s[b][a] -= d;
+            }
+        }
+        for a in 0..m {
+            for b in 0..a {
+                let v = 0.5 * (s[a][b] + s[b][a]);
+                s[a][b] = v;
+                s[b][a] = v;
+            }
+        }
+        Ok(ShellModel {
+            meshes,
+            off,
+            nb,
+            m,
+            s,
+            x,
+            fast,
+            contact,
+            conc,
+            anch,
+            ka,
+            ks,
+            ties,
+            kp,
+            kr,
+            holes,
+        })
+    }
+
+    /// Toate deplasările (interne + interfață) din cele ale interfeței.
+    pub fn recover(&self, ui: &[f64]) -> Vec<f64> {
+        let mut u = vec![0.0; self.nb + self.m];
+        for (a, xa) in self.x.iter().enumerate() {
+            let v = ui[a];
+            if v == 0.0 {
+                continue;
+            }
+            for (j, x) in xa.iter().enumerate() {
+                u[j] -= x * v;
+            }
+        }
+        u[self.nb..].copy_from_slice(ui);
+        u
+    }
+
+    /// von Mises (maximul celor două fețe) pe fiecare triunghi al fiecărei plăci [N/mm²].
+    pub fn stresses(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<Vec<f64>> {
+        let mut out = vec![Vec::new(); sp.plates.len()];
+        for (pl, mesh) in self.meshes.iter().enumerate() {
+            if self.off[pl] == NONE {
+                continue;
+            }
+            let fr = &pr.frames[pl];
+            let rmat = [fr.u, fr.v, fr.n];
+            let t = sp.plates[pl].t;
+            out[pl] = mesh
+                .tris
+                .iter()
+                .map(|t3| {
+                    let p = [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]];
+                    let mut ul = [0.0; 18];
+                    for (k, &n) in t3.iter().enumerate() {
+                        for blk in 0..2 {
+                            let g: V3 =
+                                std::array::from_fn(|c| u[self.off[pl] + 6 * n + 3 * blk + c]);
+                            for (i, r) in rmat.iter().enumerate() {
+                                ul[6 * k + 3 * blk + i] = dot3(*r, g);
+                            }
+                        }
+                    }
+                    let s = shell_stress(p, t, &ul);
+                    von_mises(s[0]).max(von_mises(s[1]))
+                })
+                .collect();
+        }
+        out
+    }
+
+    /// Sudurile: efortul total pe fiecare sudură (copil → țintă) din forțele legăturilor FE,
+    /// distribuit apoi pe cordoane ca un grup de suduri (liniar elastic, ca în calculul de
+    /// mână EN 1993-1-8; vârfurile de la capetele unei legături rigide se redistribuie în
+    /// realitate prin plasticizarea sudurii). Întoarce (copil, țintă, f_w,Ed max [N/mm],
+    /// lungimea [mm], grupul preia tot efortul).
+    pub fn weld_forces(&self, pr: &Prepared, u: &[f64]) -> Vec<(usize, usize, f64, f64, bool)> {
+        let mut acc: Vec<(usize, usize, Wrench)> = Vec::new();
+        for t in &self.ties {
+            let g: Vec<f64> = t
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .filter(|x| x.0 != NONE)
+                        .map(|&(d, c)| c * u[d])
+                        .sum()
+                })
+                .collect();
+            let f: V3 = [-self.kp * g[0], -self.kp * g[1], -self.kp * g[2]];
+            let mo: V3 = [-self.kr * g[3], -self.kr * g[4], -self.kr * g[5]];
+            let mut w = Wrench::at(f, t.pos);
+            w.m = add3(w.m, mo);
+            match acc.iter_mut().find(|x| x.0 == t.child && x.1 == t.target) {
+                Some(x) => x.2.add(w),
+                None => acc.push((t.child, t.target, w)),
+            }
+        }
+        let mut out = Vec::new();
+        for (c, tg, w) in acc {
+            let Some((_, wd)) = pr.welds[c].iter().find(|x| x.0 == tg) else {
+                continue;
+            };
+            let pf = &pr.frames[tg];
+            let fl = pf.comps(w.f);
+            let ml = pf.comps(w.moment_about(pf.o));
+            let (field, ok) = line_field(&wd.cordons, fl, ml);
+            let mut fmax = 0.0f64;
+            for l in &wd.cordons {
+                for q in [l.a, l.b] {
+                    fmax = fmax.max(norm3(field(q)));
+                }
+            }
+            out.push((c, tg, fmax, wd.length, ok));
+        }
+        out
+    }
+
+    /// Plăcile pentru desen: doar cele calculate (fără plăcile-rădăcină fixe).
+    pub fn report_meshes(&self) -> Vec<PlateMesh> {
+        self.meshes
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                if self.off[i] == NONE {
+                    PlateMesh::default()
+                } else {
+                    m.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// Verificările oțelului din FE: tensiunea von Mises în fiecare placă (în afara zonelor
+    /// găurilor) și sudurile din forțele legăturilor.
+    pub fn steel_checks(
+        &self,
+        sp: &AssemblySpec,
+        pr: &Prepared,
+        u: &[f64],
+    ) -> (Vec<CheckResult>, Vec<Vec<f64>>) {
+        let fyd = sp.f_y / GAMMA_M0;
+        let vm = self.stresses(sp, pr, u);
+        let mut ch = Vec::new();
+        for &pl in &pr.order {
+            if vm[pl].is_empty() {
+                continue;
+            }
+            let mesh = &self.meshes[pl];
+            let mut best = 0.0f64;
+            for (ti, t3) in mesh.tris.iter().enumerate() {
+                let c = [
+                    (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
+                    (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
+                ];
+                if self.holes[pl]
+                    .iter()
+                    .any(|(h, r)| (c[0] - h[0]).hypot(c[1] - h[1]) < *r)
+                {
+                    continue;
+                }
+                best = best.max(vm[pl][ti]);
+            }
+            ch.push(check(
+                "EN 1993-1-1 6.2.1 (6.1)",
+                &format!(
+                    "{}: tensiunea von Mises (element finit shell, elastic)",
+                    sp.plates[pl].name
+                ),
+                ratio(best, fyd),
+                vec![
+                    v("σ_vm,max", best, "N/mm²"),
+                    v("fy/γM0", fyd, "N/mm²"),
+                    v("t", sp.plates[pl].t, "mm"),
+                    v("ochi", mesh.h, "mm"),
+                ],
+            ));
+        }
+        for (c, t, fw, len, ok) in self.weld_forces(pr, u) {
+            let pc = &sp.plates[c];
+            let fwr = fillet_rd(pc.weld_a, sp.f_u);
+            let lap = pr.welds[c].iter().any(|(tt, w)| *tt == t && w.lap);
+            ch.push(check(
+                "EN 1993-1-8 4.5.3.3",
+                &format!(
+                    "Sudura {} pe {} ({}, efort din FE)",
+                    pc.name,
+                    sp.plates[t].name,
+                    if lap {
+                        "de jur împrejur"
+                    } else {
+                        "pe ambele fețe"
+                    }
+                ),
+                if ok { ratio(fw, fwr) } else { f64::INFINITY },
+                vec![
+                    v("L", len, "mm"),
+                    v("a", pc.weld_a, "mm"),
+                    v("f_w,Ed", fw, "N/mm"),
+                    v("F_w,Rd", fwr, "N/mm"),
+                ],
+            ));
+        }
+        (ch, vm)
+    }
+
+    /// Betonul și ancorele plăcii de bază din FE.
+    pub fn base_checks(
+        &self,
+        sp: &AssemblySpec,
+        pr: &Prepared,
+        a: &Anchors,
+        qi: &[f64],
+        conc_on: &[bool],
+        anch_on: &[bool],
+    ) -> (Vec<CheckResult>, Vec<(P2, f64)>) {
+        let i = sp.anchor_plate;
+        let f = &pr.frames[i];
+        let mut ch = Vec::new();
+        let fjd = f_jd(a.f_ck);
+        let mut sigma_max = 0.0f64;
+        let mut c_force = 0.0;
+        let mut a_c = 0.0;
+        let mut pts = Vec::new();
+        for (k, &(iface, n, kc, ar)) in self.conc.iter().enumerate() {
+            let y = qi[iface];
+            let s = if conc_on[k] && y < 0.0 {
+                -y * kc / ar
+            } else {
+                0.0
+            };
+            if s > 0.0 {
+                a_c += ar;
+            }
+            sigma_max = sigma_max.max(s);
+            c_force += s * ar;
+            pts.push((self.meshes[i].nodes[n], (s * 100.0).round() / 100.0));
+        }
+        if c_force > 0.0 {
+            ch.push(check(
+                "EN 1993-1-8 6.2.5",
+                "Strivirea betonului sub placă (presiunea maximă, FE elastic)",
+                ratio(sigma_max, fjd),
+                vec![
+                    v("C", c_force / 1000.0, "kN"),
+                    v("A_c", a_c, "mm²"),
+                    v("σ_max", sigma_max, "N/mm²"),
+                    v("fjd", fjd, "N/mm²"),
+                ],
+            ));
+        }
+        let mut tensions = Vec::new();
+        let mut shears: Vec<[f64; 2]> = Vec::new();
+        for (j, &iface) in self.anch.iter().enumerate() {
+            let ug = [qi[iface], qi[iface + 1], qi[iface + 2]];
+            let l = f.comps(ug);
+            let t = if anch_on[j] && l[2] > 0.0 {
+                self.ka * l[2]
+            } else {
+                0.0
+            };
+            tensions.push(t / 1000.0);
+            shears.push([self.ks * l[0] / 1000.0, self.ks * l[1] / 1000.0]);
+        }
+        let shear = [
+            shears.iter().map(|s| s[0]).sum::<f64>(),
+            shears.iter().map(|s| s[1]).sum::<f64>(),
+        ];
+        let (n_rd, v_rd, _) = a.rd();
+        match &a.design {
+            Some(d) => {
+                let r = check_group(
+                    &a.positions,
+                    a.d,
+                    d,
+                    a.f_ck,
+                    &a.concrete,
+                    &GroupLoad {
+                        tensions: tensions.clone(),
+                        shear,
+                    },
+                );
+                ch.extend(r.checks);
+            }
+            None => {
+                let mut worst = (0.0f64, 0.0, 0.0);
+                for (t, s) in tensions.iter().zip(&shears) {
+                    let vs = s[0].hypot(s[1]);
+                    let u = crate::steel::anchor_interaction(*t, n_rd, vs, v_rd);
+                    if u >= worst.0 {
+                        worst = (u, *t, vs);
+                    }
+                }
+                ch.push(check(
+                    "SR EN 1992-4 (7.55)",
+                    &format!("Ancora cea mai solicitată ({})", a.label),
+                    worst.0,
+                    vec![
+                        v("N_Ed", worst.1, "kN"),
+                        v("N_Rd", n_rd, "kN"),
+                        v("V_Ed", worst.2, "kN"),
+                        v("V_Rd", v_rd, "kN"),
+                    ],
+                ));
+            }
+        }
+        (ch, pts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::u_shoe;
+    use super::*;
+
+    fn case(f: AsmForces) -> AsmCase {
+        AsmCase {
+            name: "c".into(),
+            duration: LoadDuration::ShortTerm,
+            forces: vec![f],
+        }
+    }
+
+    fn val(c: &CheckResult, s: &str) -> f64 {
+        c.values.iter().find(|x| x.symbol == s).unwrap().value
+    }
+
+    /// Cu placa de bază fixă, FE dă aceleași forțe în tije ca modelul rigid (plăcile laterale
+    /// sunt rigide în planul lor), iar sudurile și tensiunile sunt de ordinul celor analitice.
+    #[test]
+    fn fe_u_shoe_matches_rigid_model() {
+        let f = AsmForces {
+            n: 10.0,
+            v: 4.0,
+            ..Default::default()
+        };
+        let rigid = check_assembly(&u_shoe(), &[case(f)]);
+        let mut s = u_shoe();
+        s.fe = true;
+        let t0 = std::time::Instant::now();
+        let r = check_assembly(&s, &[case(f)]);
+        let dt = t0.elapsed();
+        assert!(
+            r.notes.iter().all(|n| !n.contains("nu s-au putut")),
+            "{:?}",
+            r.notes
+        );
+        let c = &r.cases[0];
+        assert!(c.converged && !c.mechanism, "{c:?}");
+        let a: f64 = rigid.cases[0].fasteners.iter().map(|f| f.f_lat).sum();
+        let b: f64 = c.fasteners.iter().map(|f| f.f_lat).sum();
+        assert!((a - b).abs() < 0.05 * a, "rigid {a} FE {b}");
+        assert_eq!(c.plate_vm.len(), 3);
+        assert!(!c.plate_vm[1].is_empty() && c.plate_vm[0].is_empty());
+        let all: Vec<&CheckResult> = c.groups.iter().flat_map(|g| g.1.iter()).collect();
+        for x in &all {
+            eprintln!(
+                "{} {:.3} {:?}",
+                x.title,
+                x.utilization,
+                x.values
+                    .iter()
+                    .map(|v| (v.symbol.clone(), v.value))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let rw: Vec<f64> = rigid.cases[0]
+            .groups
+            .iter()
+            .flat_map(|g| g.1.iter())
+            .filter(|x| x.title.starts_with("Sudura"))
+            .map(|x| val(x, "f_w,Ed"))
+            .collect();
+        let fw: Vec<f64> = all
+            .iter()
+            .filter(|x| x.title.starts_with("Sudura"))
+            .map(|x| val(x, "f_w,Ed"))
+            .collect();
+        assert_eq!(fw.len(), 2);
+        eprintln!("sudura rigid {rw:?} FE {fw:?}, timp {dt:?}");
+        for w in &fw {
+            assert!(*w > 0.7 * rw[0] && *w < 2.5 * rw[0], "{w} vs {:?}", rw);
+        }
+    }
+
+    /// Plăcile laterale ca console în planul lor: momentul M în jurul lui y se împarte pe două
+    /// plăci; la sudură σ ≈ (M/2)/(t·L²/6).
+    #[test]
+    fn fe_side_plates_in_plane_bending() {
+        let mut s = u_shoe();
+        s.fe = true;
+        s.contacts.clear();
+        let r = check_assembly(
+            &s,
+            &[case(AsmForces {
+                m: 1.0,
+                ..Default::default()
+            })],
+        );
+        let c = &r.cases[0];
+        assert!(c.converged && !c.mechanism, "{c:?}");
+        let all: Vec<&CheckResult> = c.groups.iter().flat_map(|g| g.1.iter()).collect();
+        let x = all
+            .iter()
+            .find(|x| x.title.starts_with("Laterala 1: tensiunea"))
+            .unwrap();
+        let s_ref = 0.5e6 / (10.0 * 160.0 * 160.0 / 6.0);
+        let s_fe = val(x, "σ_vm,max");
+        assert!(
+            s_fe > 0.9 * s_ref && s_fe < 1.6 * s_ref,
+            "{s_fe} vs {s_ref}"
+        );
+    }
+
+    /// Placă de bază pe beton cu ancore, la smulgere: ancorele preiau toată întinderea, iar
+    /// placa se încovoaie (tensiuni de încovoiere în placa de bază).
+    #[test]
+    fn fe_base_plate_uplift() {
+        let mut s = u_shoe();
+        s.fe = true;
+        s.anchors = Some(Anchors {
+            label: "M16".into(),
+            d: 16.0,
+            positions: vec![
+                [-120.0, -70.0],
+                [120.0, -70.0],
+                [120.0, 70.0],
+                [-120.0, 70.0],
+            ],
+            n_rd: 20.0,
+            v_rd: 15.0,
+            f_ck: 25.0,
+            design: None,
+            concrete: Default::default(),
+        });
+        let t0 = std::time::Instant::now();
+        let r = check_assembly(
+            &s,
+            &[case(AsmForces {
+                n: 20.0,
+                ..Default::default()
+            })],
+        );
+        eprintln!("timp {:?}", t0.elapsed());
+        let c = &r.cases[0];
+        assert!(c.converged && !c.mechanism, "{c:?}");
+        let all: Vec<&CheckResult> = c.groups.iter().flat_map(|g| g.1.iter()).collect();
+        for x in &all {
+            eprintln!(
+                "{} {:.3} {:?}",
+                x.title,
+                x.utilization,
+                x.values
+                    .iter()
+                    .map(|v| (v.symbol.clone(), v.value))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let anc = all.iter().find(|x| x.title.starts_with("Ancora")).unwrap();
+        // 4 ancore, simetric: 5 kN fiecare (+ efectul de pârghie: ≥ 5)
+        let n = val(anc, "N_Ed");
+        assert!((4.9..8.0).contains(&n), "{n}");
+        let base = all
+            .iter()
+            .find(|x| x.title.starts_with("Placa de bază: tensiunea"))
+            .unwrap();
+        assert!(val(base, "σ_vm,max") > 5.0);
+    }
+}

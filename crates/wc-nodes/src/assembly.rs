@@ -32,6 +32,8 @@ use crate::solver::solve_dense;
 use crate::steel::{bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, GAMMA_M0};
 use crate::v3::*;
 
+mod shellfe;
+
 fn default_weld() -> f64 {
     4.0
 }
@@ -139,6 +141,10 @@ pub struct AssemblySpec {
     pub plastic: bool,
     #[serde(default = "default_slip")]
     pub slip_limit: f64,
+    /// Plăcile în element finit (shell: membrană + încovoiere), legate prin suduri; altfel
+    /// piesa metalică e un corp rigid
+    #[serde(default = "default_true")]
+    pub fe: bool,
 }
 
 /// Eforturile pe care o piesă le transmite nodului, în capătul ei: N în lungul axei (< 0
@@ -191,6 +197,9 @@ pub struct AsmCaseResult {
     pub converged: bool,
     pub mechanism: bool,
     pub utilization: f64,
+    /// Tensiunea von Mises pe triunghiurile fiecărei plăci (FE) [N/mm²]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_vm: Vec<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +217,9 @@ pub struct AssemblyReport {
     pub governing: Option<usize>,
     pub max_utilization: f64,
     pub notes: Vec<String>,
+    /// Rețelele FE ale plăcilor (goale pentru plăcile rigide/fixe)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<crate::fe::PlateMesh>,
 }
 
 fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
@@ -382,6 +394,8 @@ struct Weld {
     /// Lungimea sudată (o dată, nu pe cordoane) [mm]
     length: f64,
     lap: bool,
+    /// Muchiile sudate în coordonatele plăcii-copil (pentru legăturile FE)
+    edges_child: Vec<(P2, P2)>,
 }
 
 fn find_weld(child: &AsmPlate, cf: &Frame, parent: &AsmPlate, pf: &Frame) -> Weld {
@@ -417,6 +431,16 @@ fn find_weld(child: &AsmPlate, cf: &Frame, parent: &AsmPlate, pf: &Frame) -> Wel
                 continue;
             }
             w.length += len;
+            {
+                let (ca, cb) = (child.outline[i], child.outline[(i + 1) % n]);
+                let d2 = [lb[0] - la[0], lb[1] - la[1]];
+                let l2 = (d2[0] * d2[0] + d2[1] * d2[1]).max(1e-12);
+                let at = |q: P2| {
+                    let s = ((q[0] - la[0]) * d2[0] + (q[1] - la[1]) * d2[1]) / l2;
+                    [ca[0] + s * (cb[0] - ca[0]), ca[1] + s * (cb[1] - ca[1])]
+                };
+                w.edges_child.push((at(a), at(b)));
+            }
             if lap {
                 w.cordons.push(WLine { a, b, w: 1.0 });
             } else {
@@ -470,6 +494,7 @@ struct Prepared {
     welds: Vec<Vec<(usize, Weld)>>,
     order: Vec<usize>,
     kef: Vec<(usize, f64)>,
+    shell: Option<shellfe::ShellModel>,
 }
 
 fn member_axes(m: &AsmMember) -> (V3, V3, V3) {
@@ -750,14 +775,24 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         }
     }
 
-    let prep = Prepared {
+    let mut prep = Prepared {
         frames,
         mframes,
         fx,
         welds,
         order,
         kef,
+        shell: None,
     };
+    if sp.fe && geometry.iter().all(|c| c.utilization.is_finite()) {
+        let cps = contact_points(sp, &prep);
+        match shellfe::ShellModel::build(sp, &prep, &cps) {
+            Ok(m) => prep.shell = Some(m),
+            Err(e) => notes.push(format!(
+                "Elementele finite nu s-au putut folosi ({e}); piesa metalică e luată rigidă."
+            )),
+        }
+    }
 
     // ---- desen și extras ----
     let mut plates3 = Vec::new();
@@ -892,11 +927,25 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
     }
     notes.sort();
     notes.dedup();
+    if prep.shell.is_some() {
+        notes.push("Plăcile sunt elemente finite shell (membrană CST + încovoiere DKT, elastic), sudate rigid pe muchii; tijele și ancorele se prind prin inele rigide care se pot roti. Tensiunea von Mises e verificată elastic (acoperitor față de calculul plastic), în afara zonei găurilor; sudurile din forțele de pe muchie.".into());
+    }
     notes.push(format!(
-        "Piesa metalică e un corp rigid; piesele de lemn sunt corpuri rigide legate de plăci prin tije-arc (Ku = 2/3·Kser{}).",
-        if sp.plastic { ", plasticizare la Fv,Rd pentru modurile ductile" } else { "" }
+        "{}; piesele de lemn sunt corpuri rigide legate de plăci prin tije-arc (Ku = 2/3·Kser{}).",
+        if prep.shell.is_some() {
+            "Piesa metalică e în element finit"
+        } else {
+            "Piesa metalică e un corp rigid"
+        },
+        if sp.plastic {
+            ", plasticizare la Fv,Rd pentru modurile ductile"
+        } else {
+            ""
+        }
     ));
-    if sp.anchors.is_some() {
+    if sp.anchors.is_some() && prep.shell.is_some() {
+        notes.push("Betonul sub placa de bază: un resort doar la compresiune sub fiecare nod (k = 100 N/mm³), presiunea maximă elastică comparată cu fjd (acoperitor); ancorele doar la întindere în lungul lor și la forfecare. Frecarea nu se ia în calcul.".into());
+    } else if sp.anchors.is_some() {
         notes.push("Betonul sub placa de bază: resorturi doar la compresiune pe aria efectivă (c din EN 1993-1-8 6.2.5), k = 100 N/mm³; presiunea maximă elastică comparată cu fjd (acoperitor). Forfecarea merge pe ancore, frecarea nu se ia în calcul.".into());
     }
     AssemblyReport {
@@ -911,6 +960,11 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         governing,
         max_utilization: max_u,
         notes,
+        meshes: prep
+            .shell
+            .as_ref()
+            .map(|m| m.report_meshes())
+            .unwrap_or_default(),
     }
 }
 
@@ -1021,6 +1075,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
         service_class: sh.service_class,
         plastic: sh.plastic,
         slip_limit: sh.slip_limit,
+        fe: true,
     }
 }
 
@@ -1083,6 +1138,23 @@ fn add_spring(kg: &mut [Vec<f64>], base: usize, t: &[[f64; 6]; 3], k: &[[f64; 3]
     }
 }
 
+/// Arcul dintre punctul corpului (T·q) și punctul plăcii (3 grade de la `r`): termenii în
+/// afara blocului corpului (−Tᵀk, −kT, +k).
+fn add_coupling(kg: &mut [Vec<f64>], base: usize, t: &[[f64; 6]; 3], r: usize, k: &[[f64; 3]; 3]) {
+    for a in 0..6 {
+        for j in 0..3 {
+            let v: f64 = (0..3).map(|i| t[i][a] * k[i][j]).sum();
+            kg[base + a][r + j] -= v;
+            kg[r + j][base + a] -= v;
+        }
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            kg[r + i][r + j] += k[i][j];
+        }
+    }
+}
+
 fn mat_vec(k: &[[f64; 3]; 3], d: V3) -> V3 {
     [dot3(k[0], d), dot3(k[1], d), dot3(k[2], d)]
 }
@@ -1118,42 +1190,18 @@ fn lateral_rd(f: &Fx, kef: (usize, f64), alpha: f64, kmod: f64) -> (f64, bool, S
     )
 }
 
-fn run_case(
-    sp: &AssemblySpec,
-    pr: &Prepared,
-    c: &AsmCase,
-    notes: &mut Vec<String>,
-) -> AsmCaseResult {
-    let nm = sp.members.len();
-    let ndof = 6 * nm;
-    let mut groups: Vec<(String, Vec<CheckResult>)> = Vec::new();
-    // încărcările pieselor [N, Nmm]
-    let mut load = vec![0.0; ndof];
-    for (i, m) in sp.members.iter().enumerate() {
-        let f = c.forces.get(i).copied().unwrap_or_default();
-        let (e, nh, bd) = pr.mframes[i];
-        let fv = add3(add3(scale3(e, f.n), scale3(nh, f.v)), scale3(bd, f.vb));
-        let mv = add3(scale3(bd, f.m), scale3(nh, f.mb));
-        for k in 0..3 {
-            load[6 * i + k] = fv[k] * 1000.0;
-            load[6 * i + 3 + k] = mv[k] * 1e6;
-        }
-        let _ = m;
-    }
-    let kmods: Vec<f64> = sp
-        .members
-        .iter()
-        .map(|m| k_mod(m.material.kind(), sp.service_class, c.duration))
-        .collect();
+/// Un punct de contact pe fața de capăt a unei piese.
+struct Cp {
+    member: usize,
+    plate: usize,
+    p: V3,
+    dir: V3,
+    k: f64,
+}
 
-    // contactele: puncte pe fața de capăt
-    struct Cp {
-        member: usize,
-        plate: usize,
-        p: V3,
-        dir: V3,
-        k: f64,
-    }
+/// Contactele: 5 × 5 puncte pe fața de capăt, aduse în lungul axei pe fața plăcii.
+fn contact_points(sp: &AssemblySpec, pr: &Prepared) -> Vec<Cp> {
+    let nm = sp.members.len();
     let mut cps: Vec<Cp> = Vec::new();
     for ct in &sp.contacts {
         if ct.member >= nm || ct.plate >= sp.plates.len() {
@@ -1195,28 +1243,132 @@ fn run_case(
             }
         }
     }
+    cps
+}
+
+fn run_case(
+    sp: &AssemblySpec,
+    pr: &Prepared,
+    c: &AsmCase,
+    notes: &mut Vec<String>,
+) -> AsmCaseResult {
+    let nm = sp.members.len();
+    let ndof = 6 * nm;
+    let mut groups: Vec<(String, Vec<CheckResult>)> = Vec::new();
+    // încărcările pieselor [N, Nmm]
+    let mut load = vec![0.0; ndof];
+    for (i, m) in sp.members.iter().enumerate() {
+        let f = c.forces.get(i).copied().unwrap_or_default();
+        let (e, nh, bd) = pr.mframes[i];
+        let fv = add3(add3(scale3(e, f.n), scale3(nh, f.v)), scale3(bd, f.vb));
+        let mv = add3(scale3(bd, f.m), scale3(nh, f.mb));
+        for k in 0..3 {
+            load[6 * i + k] = fv[k] * 1000.0;
+            load[6 * i + 3 + k] = mv[k] * 1e6;
+        }
+        let _ = m;
+    }
+    let kmods: Vec<f64> = sp
+        .members
+        .iter()
+        .map(|m| k_mod(m.material.kind(), sp.service_class, c.duration))
+        .collect();
+
+    let cps = contact_points(sp, pr);
+    let sh = pr.shell.as_ref();
+    let ntot = ndof + sh.map(|s| s.m).unwrap_or(0);
+    load.resize(ntot, 0.0);
+    let mut conc_on: Vec<bool> = sh.map(|s| vec![true; s.conc.len()]).unwrap_or_default();
+    let mut anch_on: Vec<bool> = sh.map(|s| vec![true; s.anch.len()]).unwrap_or_default();
+    // interfața FE a punctului k al tijei i, a contactului i (NONE = placă rigidă)
+    let pt_if = |i: usize, k: usize| sh.map(|s| s.fast[i][k]).unwrap_or(usize::MAX);
+    let ct_if = |i: usize| sh.map(|s| s.contact[i]).unwrap_or(usize::MAX);
+    // deplasarea piesei în punctul p minus deplasarea plăcii acolo
+    let rel = |q: &[f64], member: usize, p: V3, iface: usize| -> V3 {
+        let d = disp(q, 6 * member, &tmat(p, sp.members[member].origin));
+        if iface == usize::MAX {
+            d
+        } else {
+            sub3(
+                d,
+                [q[ndof + iface], q[ndof + iface + 1], q[ndof + iface + 2]],
+            )
+        }
+    };
+    let rel_n = |q: &[f64], i: usize| -> f64 {
+        let cp = &cps[i];
+        let d = dot3(
+            disp(q, 6 * cp.member, &tmat(cp.p, sp.members[cp.member].origin)),
+            cp.dir,
+        );
+        let f = ct_if(i);
+        if f == usize::MAX {
+            d
+        } else {
+            d - q[ndof + f]
+        }
+    };
 
     let nf = pr.fx.len();
     let mut k_lat: Vec<f64> = pr.fx.iter().map(|f| f.k_lat).collect();
     let mut active: Vec<bool> = vec![true; cps.len()];
-    let mut q = vec![0.0; ndof];
+    let mut q = vec![0.0; ntot];
     let mut converged = false;
     let mut singular = false;
     let mut caps: Vec<(f64, bool, String, f64)> = vec![(0.0, false, String::new(), 0.0); nf];
     for it in 0..150 {
-        let mut kg = vec![vec![0.0; ndof]; ndof];
+        let mut kg = vec![vec![0.0; ntot]; ntot];
         for (i, f) in pr.fx.iter().enumerate() {
             let o = sp.members[f.member].origin;
             let k = spring_k(f.nrm, k_lat[i], f.k_ax);
-            for (_, p) in &f.points {
-                add_spring(&mut kg, 6 * f.member, &tmat(*p, o), &k);
+            for (kp_, (_, p)) in f.points.iter().enumerate() {
+                let t = tmat(*p, o);
+                add_spring(&mut kg, 6 * f.member, &t, &k);
+                let fi = pt_if(i, kp_);
+                if fi != usize::MAX {
+                    add_coupling(&mut kg, 6 * f.member, &t, ndof + fi, &k);
+                }
             }
         }
         for (i, cp) in cps.iter().enumerate() {
             if active[i] {
                 let o = sp.members[cp.member].origin;
                 let k = cp.dir.map(|a| cp.dir.map(|b| cp.k * a * b));
-                add_spring(&mut kg, 6 * cp.member, &tmat(cp.p, o), &k);
+                let t = tmat(cp.p, o);
+                add_spring(&mut kg, 6 * cp.member, &t, &k);
+                let fi = ct_if(i);
+                if fi != usize::MAX {
+                    // y = deplasarea plăcii în lungul lui dir
+                    let r = ndof + fi;
+                    for a in 0..6 {
+                        let ta: f64 = (0..3).map(|l| t[l][a] * cp.dir[l]).sum::<f64>() * cp.k;
+                        kg[6 * cp.member + a][r] -= ta;
+                        kg[r][6 * cp.member + a] -= ta;
+                    }
+                    kg[r][r] += cp.k;
+                }
+            }
+        }
+        if let Some(s) = sh {
+            for a in 0..s.m {
+                for b in 0..s.m {
+                    kg[ndof + a][ndof + b] += s.s[a][b];
+                }
+            }
+            for (k, c) in s.conc.iter().enumerate() {
+                if conc_on[k] {
+                    kg[ndof + c.0][ndof + c.0] += c.2;
+                }
+            }
+            let nrm = pr.frames[sp.anchor_plate.min(sp.plates.len().saturating_sub(1))].n;
+            for (k, &fi) in s.anch.iter().enumerate() {
+                let ka = if anch_on[k] { s.ka } else { 0.0 };
+                let km = spring_k(nrm, s.ks, ka);
+                for a in 0..3 {
+                    for b in 0..3 {
+                        kg[ndof + fi + a][ndof + fi + b] += km[a][b];
+                    }
+                }
             }
         }
         // o rigiditate foarte mică pe fiecare grad de libertate (piesele fără legături ies
@@ -1233,11 +1385,10 @@ fn run_case(
         let mut change = 0.0f64;
         let mut new_k = k_lat.clone();
         for (i, f) in pr.fx.iter().enumerate() {
-            let o = sp.members[f.member].origin;
             // deplasarea laterală medie a tijei
             let mut dl = [0.0; 3];
-            for (_, p) in &f.points {
-                let d = disp(&q, 6 * f.member, &tmat(*p, o));
+            for (kp_, (_, p)) in f.points.iter().enumerate() {
+                let d = rel(&q, f.member, *p, pt_if(i, kp_));
                 let lat = sub3(d, scale3(f.nrm, dot3(d, f.nrm)));
                 dl = add3(dl, scale3(lat, 1.0 / f.points.len() as f64));
             }
@@ -1257,13 +1408,28 @@ fn run_case(
             new_k[i] = kk;
         }
         let mut flips = false;
-        for (i, cp) in cps.iter().enumerate() {
-            let o = sp.members[cp.member].origin;
-            let d = disp(&q, 6 * cp.member, &tmat(cp.p, o));
-            let a = dot3(d, cp.dir) < 0.0;
-            if a != active[i] {
+        for (i, act) in active.iter_mut().enumerate() {
+            let a = rel_n(&q, i) < 0.0;
+            if a != *act {
                 flips = true;
-                active[i] = a;
+                *act = a;
+            }
+        }
+        if let Some(s) = sh {
+            for (k, c) in s.conc.iter().enumerate() {
+                let on = q[ndof + c.0] < 0.0;
+                if on != conc_on[k] {
+                    conc_on[k] = on;
+                    flips = true;
+                }
+            }
+            let nrm = pr.frames[sp.anchor_plate.min(sp.plates.len().saturating_sub(1))].n;
+            for (k, &fi) in s.anch.iter().enumerate() {
+                let on = dot3([q[ndof + fi], q[ndof + fi + 1], q[ndof + fi + 2]], nrm) > 0.0;
+                if on != anch_on[k] {
+                    anch_on[k] = on;
+                    flips = true;
+                }
             }
         }
         k_lat = new_k;
@@ -1280,13 +1446,12 @@ fn run_case(
     let mut max_slip = 0.0f64;
     let mut plate_bearing: Vec<(usize, f64, P2, f64)> = Vec::new();
     for (i, f) in pr.fx.iter().enumerate() {
-        let o = sp.members[f.member].origin;
         let ks = spring_k(f.nrm, k_lat[i], f.k_ax);
         let mut flat = [0.0; 3];
         let mut fax = 0.0;
         let mut dl_max = 0.0f64;
-        for (pi, p) in &f.points {
-            let d = disp(&q, 6 * f.member, &tmat(*p, o));
+        for (kp_, (pi, p)) in f.points.iter().enumerate() {
+            let d = rel(&q, f.member, *p, pt_if(i, kp_));
             let fp = mat_vec(&ks, d); // forța pe placă
             plate_loads[*pi].add(Wrench::at(fp, *p));
             point_loads[*pi].push((fp, *p));
@@ -1320,9 +1485,7 @@ fn run_case(
         if !active[i] {
             continue;
         }
-        let o = sp.members[cp.member].origin;
-        let d = disp(&q, 6 * cp.member, &tmat(cp.p, o));
-        let fn_ = cp.k * dot3(d, cp.dir); // < 0: compresiune
+        let fn_ = cp.k * rel_n(&q, i); // < 0: compresiune
         let fp = scale3(cp.dir, fn_);
         plate_loads[cp.plate].add(Wrench::at(fp, cp.p));
         point_loads[cp.plate].push((fp, cp.p));
@@ -1434,8 +1597,7 @@ fn run_case(
                 req[0] = req[0].max(ms.a1);
                 req[1] = req[1].max(ms.a2);
                 // forța tijei pe lemn: opusă celei pe placă
-                let o = sp.members[mi].origin;
-                let d = disp(&q, 6 * mi, &tmat(fi.points[0].1, o));
+                let d = rel(&q, mi, fi.points[0].1, pt_if(i, 0));
                 let to_end = dot3(d, e) < 0.0 && fl > 1e-6;
                 let (_, nh, bd) = pr.mframes[mi];
                 let wdir = if dot3(fi.nrm, bd).abs() >= dot3(fi.nrm, nh).abs() {
@@ -1616,7 +1778,7 @@ fn run_case(
     // ele trece direct și nu mai trece prin sudura lor pe placa de deasupra
     let mut transfer: Vec<Wrench> = vec![Wrench::default(); np];
     let mut root_load: Vec<Wrench> = vec![Wrench::default(); np];
-    for &c in &pr.order {
+    for &c in pr.order.iter().filter(|_| sh.is_none()) {
         let Some(p) = sp.plates[c].parent else {
             continue;
         };
@@ -1758,6 +1920,13 @@ fn run_case(
             }
         }
     }
+    let mut plate_vm = Vec::new();
+    if let Some(s) = sh {
+        let u_fe = s.recover(&q[ndof..]);
+        let (ch, vm) = s.steel_checks(sp, pr, &u_fe);
+        steel_checks.extend(ch);
+        plate_vm = vm;
+    }
     if !steel_checks.is_empty() {
         groups.push(("Plăcile și sudurile".into(), steel_checks));
     }
@@ -1771,6 +1940,12 @@ fn run_case(
         }
         reaction.add(root_load[i]);
         match &sp.anchors {
+            Some(a) if sp.anchor_plate == i && sh.is_some_and(|s| !s.anch.is_empty()) => {
+                let s = sh.unwrap();
+                let (ch, pts) = s.base_checks(sp, pr, a, &q[ndof..], &conc_on, &anch_on);
+                bearing_pts = pts;
+                groups.push((format!("{}: beton și ancore", sp.plates[i].name), ch));
+            }
             Some(a) if sp.anchor_plate == i => {
                 let (ch, pts) = base_plate(sp, pr, i, a, &root_load[i], &point_loads, notes);
                 bearing_pts = pts;
@@ -1815,6 +1990,7 @@ fn run_case(
         converged,
         mechanism,
         utilization,
+        plate_vm,
     }
 }
 
@@ -2174,6 +2350,7 @@ mod tests {
             service_class: ServiceClass::SC2,
             plastic: true,
             slip_limit: 10.0,
+            fe: false,
         }
     }
 
@@ -2386,7 +2563,8 @@ mod cmp_shoe {
                 forces: f,
             }],
         );
-        let a = shoe_to_assembly(&sh);
+        let mut a = shoe_to_assembly(&sh);
+        a.fe = false;
         let r2 = check_assembly(
             &a,
             &[AsmCase {
@@ -2411,5 +2589,22 @@ mod cmp_shoe {
         };
         let (n1, n2) = (anchor(&r1.cases[0].groups), anchor(&r2.cases[0].groups));
         assert!((n1 - n2).abs() < 0.05 * n1, "{n1} {n2}");
+        // aceeași piesă în element finit: plăcile se deformează, forțele se schimbă puțin
+        let mut fe = a.clone();
+        fe.fe = true;
+        let r3 = check_assembly(
+            &fe,
+            &[AsmCase {
+                name: "c".into(),
+                duration: LoadDuration::ShortTerm,
+                forces: vec![shoe_forces(&f)],
+            }],
+        );
+        assert!(!r3.meshes.is_empty());
+        let rod3 = r3.cases[0].fasteners[0].f_lat;
+        assert!((rod1 - rod3).abs() / rod1 < 0.15, "{rod1} {rod3}");
+        let n3 = anchor(&r3.cases[0].groups);
+        // efectul de pârghie (placa de bază se încovoaie) mărește forța din ancore
+        assert!(n3 > 0.95 * n1 && n3 < 2.0 * n1, "{n1} {n3}");
     }
 }
