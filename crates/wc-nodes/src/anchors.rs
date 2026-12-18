@@ -152,9 +152,11 @@ pub fn check_group(
         };
     }
     let r = anchor_rd(d, des, f_ck);
+    if !des.source.is_empty() {
+        notes.push(format!("Valorile ancorei din {}.", des.source));
+    }
     let g_mc = 1.5 * des.gamma_inst.max(1.0);
-    let k1 = if des.cracked { 7.7 } else { 11.0 };
-    let n0_rk_c = k1 * f_ck.sqrt() * des.h_ef.powf(1.5) / 1000.0; // kN
+    let n0_rk_c = des.k1() * f_ck.sqrt() * des.h_ef.powf(1.5) / 1000.0; // kN
     let a0 = r.s_cr * r.s_cr;
     let v_tot = load.shear[0].hypot(load.shear[1]);
     let v_each = v_tot / n as f64;
@@ -226,11 +228,12 @@ pub fn check_group(
             ],
         ));
         // despicare (7.2.1.7), dacă ETA dă c_cr,sp
-        if des.c_cr_sp > 0.0 {
-            let skip = c_min >= 1.2 * des.c_cr_sp
+        let c_cr_sp = des.c_cr_sp_for(block.h);
+        if c_cr_sp > 0.0 {
+            let skip = c_min >= 1.2 * c_cr_sp
                 && (des.h_min <= 0.0 || block.h <= 0.0 || block.h >= des.h_min);
             if !skip {
-                let s_sp = 2.0 * des.c_cr_sp;
+                let s_sp = 2.0 * c_cr_sp;
                 let a_sp = cone_area(&pts, s_sp, block);
                 let n0 = n0_rk_c.min(r.n_rd_p.map(|p| p * g_mc).unwrap_or(f64::INFINITY));
                 let psh = if des.h_min > 0.0 && block.h > 0.0 {
@@ -241,7 +244,7 @@ pub fn check_group(
                 };
                 let n_rd_sp = n0
                     * (a_sp / (s_sp * s_sp))
-                    * psi_s(c_min, des.c_cr_sp)
+                    * psi_s(c_min, c_cr_sp)
                     * psi_ec(cx - gx, s_sp)
                     * psi_ec(cy - gy, s_sp)
                     * psh
@@ -254,7 +257,7 @@ pub fn check_group(
                     u,
                     vec![
                         v("N_Ed,g", n_grp, "kN"),
-                        v("c_cr,sp", des.c_cr_sp, "mm"),
+                        v("c_cr,sp", c_cr_sp, "mm"),
                         v("ψh,sp", psh, ""),
                         v("N_Rd,sp", n_rd_sp, "kN"),
                     ],
@@ -446,6 +449,7 @@ mod tests {
             k8: 2.0,
             c_cr_sp: 0.0,
             h_min: 0.0,
+            ..AnchorDesign::default()
         }
     }
 

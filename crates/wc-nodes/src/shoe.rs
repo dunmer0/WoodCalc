@@ -27,7 +27,7 @@ use crate::node::{
 };
 use crate::steel::{
     anchor_interaction, anchor_rd, bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, AnchorDesign,
-    AnchorRd,
+    AnchorKind, AnchorRd,
 };
 
 fn default_fy() -> f64 {
@@ -88,7 +88,7 @@ pub struct Gussets {
 /// Ancore în beton, cu rezistențele de calcul din ETA (pe ancoră).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Anchors {
-    /// Denumirea (ex. „Conexpand M20”)
+    /// Denumirea (ex. „fischer FAZ II M20”)
     #[serde(default)]
     pub label: String,
     pub d: f64,
@@ -1021,7 +1021,7 @@ pub fn template_inclined_post() -> ShoeSpec {
             },
         ],
         anchors: Some(Anchors {
-            label: "Conexpand M20".into(),
+            label: "fischer FAZ II M20".into(),
             d: 20.0,
             positions: vec![
                 [-140.0, 140.0],
@@ -1032,7 +1032,26 @@ pub fn template_inclined_post() -> ShoeSpec {
             n_rd: 15.0,
             v_rd: 20.0,
             f_ck: 20.0,
-            design: None,
+            design: Some(AnchorDesign {
+                kind: AnchorKind::Expansion,
+                h_ef: 100.0,
+                f_uk: 800.0,
+                f_yk: 640.0,
+                cracked: true,
+                gamma_inst: 1.0,
+                n_rk_p: 34.4,
+                n_rk_p_ucr: 49.2,
+                psi_c_exp: 0.5,
+                n_rk_s: 123.3,
+                gamma_ms_n: 1.5,
+                v_rk_s: 81.4,
+                gamma_ms_v: 1.25,
+                k8: 2.6,
+                c_cr_sp: 240.0,
+                h_min: 160.0,
+                source: "fischer FAZ II, ETA-05/0069 din 24.04.2020, tab. C1.1, C2.1, B3.1".into(),
+                ..AnchorDesign::default()
+            }),
             concrete: ConcreteBlock::default(),
         }),
         plastic: true,

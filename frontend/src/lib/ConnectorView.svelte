@@ -4,7 +4,8 @@
   import ChecksPanel from "./ChecksPanel.svelte";
   import ConnectorSketch from "./ConnectorSketch.svelte";
   import FastenerForm from "./FastenerForm.svelte";
-  import { connectorFromProduct, store } from "./project.svelte";
+  import { connectorFromEta, connectorFromProduct, store } from "./project.svelte";
+  import { ETA_CONNECTORS, etaLabel } from "./connectorsEta";
   import { CONNECTOR_KINDS, CONNECTOR_PRODUCTS, DURATIONS, durationLabel, fmtNum, pct, utilClass, type CheckResult, type ConnectorReport, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -67,6 +68,13 @@
     js.connector = connectorFromProduct(p, js.connector);
     js.name = `${js.name.split(" · ")[0]} · ${p.model}`;
   }
+  const etaFamilies = [...new Set(ETA_CONNECTORS.map((c) => c.family))];
+  function chooseEta(id: string) {
+    const c = ETA_CONNECTORS.find((x) => x.id === id);
+    if (!c || !js) return;
+    js.connector = connectorFromEta(c, js.connector);
+    js.name = `${js.name.split(" · ")[0]} · ${c.model}`;
+  }
   const nullable = (v: number | string) => (v === "" || v === null || Number.isNaN(Number(v)) ? null : Number(v));
 
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
@@ -115,6 +123,7 @@
         </tbody>
       </table>
       {#each report.notes as n}<p class="muted small">{n}</p>{/each}
+      {#if cs.eta_id}{#each cs.eta_notes ?? [] as n}<p class="muted small">{n}</p>{/each}{/if}
     {/if}
 
     <div class="form-stack">
@@ -123,12 +132,20 @@
         <div class="grid">
           <label><span>Nume</span><input bind:value={js.name} /></label>
           <label><span>Produs din bibliotecă</span>
-            <select value={cs.spec.model} onchange={(e) => choose(e.currentTarget.value)}>
+            <select value={cs.spec.model} onchange={(e) => { choose(e.currentTarget.value); if (cs) cs.eta_id = undefined; }}>
               {#each CONNECTOR_KINDS as k}
                 {@const list = CONNECTOR_PRODUCTS.filter((p) => p.kind === k.id)}
                 {#if list.length}<optgroup label={k.label}>{#each list as p}<option value={p.model}>{p.model}</option>{/each}</optgroup>{/if}
               {/each}
               {#if !CONNECTOR_PRODUCTS.some((p) => p.model === cs.spec.model)}<option value={cs.spec.model}>{cs.spec.model}</option>{/if}
+            </select>
+          </label>
+          <label class="wide"><span>Din ETA Rothoblaas (valori completate)</span>
+            <select value={cs.eta_id ?? ""} onchange={(e) => chooseEta(e.currentTarget.value)}>
+              <option value="">— alege produsul, schema și tijele —</option>
+              {#each etaFamilies as fam}
+                <optgroup label={fam}>{#each ETA_CONNECTORS.filter((c) => c.family === fam) as c}<option value={c.id}>{etaLabel(c)}</option>{/each}</optgroup>
+              {/each}
             </select>
           </label>
           <label><span>Model (cum apare în ETA)</span><input bind:value={cs.spec.model} /></label>

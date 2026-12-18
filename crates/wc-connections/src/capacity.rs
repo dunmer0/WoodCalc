@@ -11,7 +11,8 @@ use crate::fastener::Fastener;
 ///   rășinoase.
 pub fn f_h_k(f: &Fastener, rho_k: f64, alpha_deg: f64) -> f64 {
     let d = f.d_ef();
-    if f.nail_rules() {
+    // ETA-11/0030: șuruburi ⟂ fibre, fh independent de direcția forței, cu d exterior
+    if f.nail_rules() || f.is_eta_screw() {
         if f.predrilled {
             0.082 * (1.0 - 0.01 * d) * rho_k
         } else {

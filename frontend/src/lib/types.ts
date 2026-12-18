@@ -411,6 +411,10 @@ export interface Fastener {
   kind: FastenerKind; d: number; length: number; f_u: number; predrilled: boolean;
   d_core?: number | null; thread_length?: number | null; head_d?: number | null;
   f_ax_k?: number | null; f_head_k?: number | null; washer_d?: number | null;
+  /** Șuruburi din ETA: My,k [Nm], ftens,k [kN], ρa [kg/m³] */
+  m_y_k_nm?: number | null; f_tens_k_kn?: number | null; rho_a?: number | null;
+  /** Produsul din catalog (doar pentru afișare) */
+  eta_screw?: string | null;
 }
 export type JointType =
   | { kind: "timber_single" }
