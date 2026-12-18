@@ -217,6 +217,12 @@ pub struct AsmCaseResult {
     /// Utilizarea lemnului pe triunghiurile fiecărei rețele (în ordinea `timber` din raport)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timber_util: Vec<Vec<f64>>,
+    /// Deplasările nodurilor plăcilor FE [mm] (pentru forma deformată)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_u: Vec<Vec<V3>>,
+    /// Mișcarea fiecărei piese de lemn: translația [mm] și rotirea [rad] în capătul ei
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_q: Vec<[f64; 6]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1997,8 +2003,10 @@ fn run_case(
         }
     }
     let mut plate_vm = Vec::new();
+    let mut plate_u = Vec::new();
     if let Some(s) = sh {
         let u_fe = s.recover(&q[ndof..]);
+        plate_u = s.node_disp(&u_fe);
         let (ch, vm) = s.steel_checks(sp, pr, &u_fe);
         steel_checks.extend(ch);
         plate_vm = vm;
@@ -2068,6 +2076,10 @@ fn run_case(
         utilization,
         plate_vm,
         timber_util,
+        plate_u,
+        member_q: (0..nm)
+            .map(|i| std::array::from_fn(|k| q[6 * i + k]))
+            .collect(),
     }
 }
 

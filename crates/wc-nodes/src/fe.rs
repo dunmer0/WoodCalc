@@ -86,11 +86,68 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
             tris.push([a, c, d]);
         }
     }
+    snap_to_outline(outline, &mut nodes, &mut tris, hx.min(hy));
     PlateMesh {
         nodes,
         tris,
         h: hx.max(hy),
     }
+}
+
+/// Nodurile din afara conturului (rețeaua în trepte) se mută pe cel mai apropiat punct al
+/// conturului, ca marginile oblice să fie drepte; triunghiurile turtite sau întoarse se scot,
+/// iar nodurile rămase fără triunghi se renumerotează.
+fn snap_to_outline(outline: &[P2], nodes: &mut Vec<P2>, tris: &mut Vec<[usize; 3]>, h: f64) {
+    let n = outline.len();
+    let closest = |p: P2| -> P2 {
+        let mut best = (f64::INFINITY, p);
+        for i in 0..n {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = if l2 > 0.0 {
+                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = [a[0] + t * d[0], a[1] + t * d[1]];
+            let dist = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if dist < best.0 {
+                best = (dist, q);
+            }
+        }
+        best.1
+    };
+    let mut moved = false;
+    for p in nodes.iter_mut() {
+        if !inside(outline, *p) {
+            let q = closest(*p);
+            if (q[0] - p[0]).hypot(q[1] - p[1]) > 1e-9 {
+                *p = q;
+                moved = true;
+            }
+        }
+    }
+    if !moved {
+        return;
+    }
+    let signed = |t: &[usize; 3]| {
+        let [a, b, c] = [nodes[t[0]], nodes[t[1]], nodes[t[2]]];
+        ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2.0
+    };
+    tris.retain(|t| signed(t) > 0.08 * h * h);
+    let mut used = vec![usize::MAX; nodes.len()];
+    let mut out = Vec::new();
+    for t in tris.iter_mut() {
+        for k in t.iter_mut() {
+            if used[*k] == usize::MAX {
+                used[*k] = out.len();
+                out.push(nodes[*k]);
+            }
+            *k = used[*k];
+        }
+    }
+    *nodes = out;
 }
 
 /// Matricea B (3×6) și aria unui triunghi CST.

@@ -738,6 +738,25 @@ impl ShellModel {
         out
     }
 
+    /// Deplasările (translațiile globale) nodurilor fiecărei plăci [mm] (goale pentru cele fixe).
+    pub fn node_disp(&self, u: &[f64]) -> Vec<Vec<V3>> {
+        self.meshes
+            .iter()
+            .enumerate()
+            .map(|(pl, m)| {
+                if self.off[pl] == NONE {
+                    return Vec::new();
+                }
+                (0..m.nodes.len())
+                    .map(|n| {
+                        let b = self.off[pl] + 6 * n;
+                        [u[b], u[b + 1], u[b + 2]]
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Plăcile pentru desen: doar cele calculate (fără plăcile-rădăcină fixe).
     pub fn report_meshes(&self) -> Vec<PlateMesh> {
         self.meshes

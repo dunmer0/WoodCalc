@@ -29,6 +29,10 @@ export interface AsmCaseResult {
   plate_vm?: number[][];
   /** Utilizarea lemnului pe triunghiuri (în ordinea report.timber) */
   timber_util?: number[][];
+  /** Deplasările nodurilor plăcilor FE [mm] */
+  plate_u?: V3[][];
+  /** Mișcarea pieselor de lemn: translație [mm], rotire [rad] */
+  member_q?: [number, number, number, number, number, number][];
 }
 export interface AssemblyReport {
   plates: Plate3[]; holes: Hole3[]; members: V3[][]; welds: [V3, V3][]; items: PlateItem[]; mass: number;
