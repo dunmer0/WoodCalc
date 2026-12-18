@@ -238,6 +238,7 @@
             </select>
           </label>
           <label class="inline"><input type="checkbox" checked={as.spec.fe ?? true} onchange={(e) => (as.spec.fe = (e.currentTarget as HTMLInputElement).checked)} /> Plăcile în element finit (shell: membrană + încovoiere)</label>
+          <label class="inline"><input type="checkbox" checked={as.spec.fe_timber ?? true} onchange={(e) => (as.spec.fe_timber = (e.currentTarget as HTMLInputElement).checked)} /> Lemnul din zona tijelor în element finit (ortotrop)</label>
           <label class="inline"><input type="checkbox" bind:checked={as.spec.plastic} /> Redistribuire plastică între tije</label>
           {#if as.spec.plastic}<label><span>Lunecarea ultimă δ<sub>u</sub> [mm]</span><input type="number" min="1" bind:value={as.spec.slip_limit} /></label>{/if}
         </div>

@@ -10,7 +10,7 @@
   // harta tensiunilor von Mises (FE), pe fața plăcii dinspre privitor
   let showStress = $state(true);
   const fyd = $derived(spec.f_y / 1.0);
-  const hasStress = $derived(!!result?.plate_vm?.some((v) => v.length) && !!report?.meshes?.length);
+  const hasStress = $derived((!!result?.plate_vm?.some((v) => v.length) && !!report?.meshes?.length) || !!result?.timber_util?.length);
   const vmColor = (r: number) => (r >= 1 ? "hsl(0 80% 42%)" : `hsl(${Math.round(230 * (1 - Math.max(0, r)))} 75% 55%)`);
   const vmMax = $derived(Math.max(0, ...(result?.plate_vm ?? []).flat()));
 
@@ -59,6 +59,23 @@
         const f = q.map((i) => m[i]);
         out.push({ pts: f, fill: "#f1e3cf", stroke: "#8a5a2b", opacity: 0.5, d: depth(f), plate: null });
       }
+    }
+    // lemnul în FE: utilizarea pe fața dinspre privitor a piesei
+    if (showStress) {
+      (report.timber ?? []).forEach((tm, ti) => {
+        const ut = result?.timber_util?.[ti];
+        if (!ut || ut.length !== tm.tris.length) return;
+        const n = tm.normal;
+        const a = tm.nodes.map((p) => off(p, n, -tm.t / 2 - 0.5));
+        const b = tm.nodes.map((p) => off(p, n, tm.t / 2 + 0.5));
+        const near = depth(a) < depth(b) ? a : b;
+        const dn = depth(near);
+        tm.tris.forEach((t, k) => {
+          const f = t.map((j) => near[j]);
+          const c = vmColor(ut[k]);
+          out.push({ pts: f, fill: c, stroke: c, opacity: 1, d: dn - 2e-3, plate: null });
+        });
+      });
     }
     report.plates.forEach((pl, i) => {
       const sel = selected === i;
@@ -180,7 +197,7 @@
     {#if showStress && hasStress}
       <g transform="translate({W - 215},18)">
         <rect x="-6" y="-14" width="210" height="48" rx="4" fill="#fff" fill-opacity="0.9" stroke="#d5dbe1" />
-        <text x="0" y="0" font-size="11" fill="#1c2127">σ<tspan font-size="8" dy="2">vm</tspan><tspan dy="-2"> / f</tspan><tspan font-size="8" dy="2">y</tspan><tspan dy="-2"> (max {fmtNum(vmMax, 0)} N/mm²)</tspan></text>
+        <text x="0" y="0" font-size="11" fill="#1c2127">oțel σ<tspan font-size="8" dy="2">vm</tspan><tspan dy="-2"> / f</tspan><tspan font-size="8" dy="2">y</tspan><tspan dy="-2"> (max {fmtNum(vmMax, 0)}) · lemn σ / f</tspan><tspan font-size="8" dy="2">d</tspan></text>
         {#each [0, 0.25, 0.5, 0.75, 1] as r, k}
           <rect x={k * 34} y="6" width="34" height="10" fill={vmColor(r === 1 ? 0.999 : r)} />
           <text x={k * 34} y="28" font-size="9" fill="#5b6570">{r}</text>

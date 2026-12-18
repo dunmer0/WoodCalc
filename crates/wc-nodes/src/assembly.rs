@@ -33,6 +33,7 @@ use crate::steel::{bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, GAMMA_M0};
 use crate::v3::*;
 
 mod shellfe;
+mod timberfe;
 
 fn default_weld() -> f64 {
     4.0
@@ -145,6 +146,19 @@ pub struct AssemblySpec {
     /// piesa metalică e un corp rigid
     #[serde(default = "default_true")]
     pub fe: bool,
+    /// Lemnul din zona tijelor în element finit (ortotrop, în plan)
+    #[serde(default = "default_true")]
+    pub fe_timber: bool,
+}
+
+/// Rețeaua FE a unei piese de lemn, pentru desen (nodurile în planul de mijloc).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimberMesh3 {
+    pub member: usize,
+    pub nodes: Vec<V3>,
+    pub tris: Vec<[usize; 3]>,
+    pub normal: V3,
+    pub t: f64,
 }
 
 /// Eforturile pe care o piesă le transmite nodului, în capătul ei: N în lungul axei (< 0
@@ -200,6 +214,9 @@ pub struct AsmCaseResult {
     /// Tensiunea von Mises pe triunghiurile fiecărei plăci (FE) [N/mm²]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plate_vm: Vec<Vec<f64>>,
+    /// Utilizarea lemnului pe triunghiurile fiecărei rețele (în ordinea `timber` din raport)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timber_util: Vec<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -220,6 +237,9 @@ pub struct AssemblyReport {
     /// Rețelele FE ale plăcilor (goale pentru plăcile rigide/fixe)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meshes: Vec<crate::fe::PlateMesh>,
+    /// Rețelele FE ale pieselor de lemn
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timber: Vec<TimberMesh3>,
 }
 
 fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
@@ -495,6 +515,11 @@ struct Prepared {
     order: Vec<usize>,
     kef: Vec<(usize, f64)>,
     shell: Option<shellfe::ShellModel>,
+    /// Lemnul în FE: modelele, gradele de libertate δ (în plan) ale fiecărei tije
+    /// (indice după cele 6·nm ale pieselor, axele e, w) și numărul lor
+    timber: Vec<timberfe::TimberFe>,
+    fx_delta: Vec<Option<(usize, V3, V3)>>,
+    nd: usize,
 }
 
 fn member_axes(m: &AsmMember) -> (V3, V3, V3) {
@@ -783,7 +808,27 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         order,
         kef,
         shell: None,
+        timber: Vec::new(),
+        fx_delta: Vec::new(),
+        nd: 0,
     };
+    prep.fx_delta = vec![None; prep.fx.len()];
+    if sp.fe_timber && geometry.iter().all(|c| c.utilization.is_finite()) {
+        for mi in 0..nm {
+            match timberfe::TimberFe::build(sp, &prep, mi) {
+                Some(Ok(t)) => {
+                    let base = prep.nd;
+                    for &(fi, k) in &t.fx_point {
+                        prep.fx_delta[fi] = Some((base + 2 * k, t.e, t.w));
+                    }
+                    prep.nd += 2 * t.npts();
+                    prep.timber.push(t);
+                }
+                Some(Err(e)) => notes.push(e),
+                None => {}
+            }
+        }
+    }
     if sp.fe && geometry.iter().all(|c| c.utilization.is_finite()) {
         let cps = contact_points(sp, &prep);
         match shellfe::ShellModel::build(sp, &prep, &cps) {
@@ -927,6 +972,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
     }
     notes.sort();
     notes.dedup();
+    if !prep.timber.is_empty() {
+        notes.push("Lemnul din zona tijelor e în element finit: stare plană de tensiune ortotropă (E90 = E0/30, G), în planul feței străpunse, legat rigid de piesă la 2·lățimea feței după ultima tijă. σ0 și τ verificate elastic în afara zonei 1,5·d din jurul tijelor; întinderea ⟂ fibre e doar informativă (EC5 o acoperă prin distanțele minime și 8.1.4). Contactul pe capăt rămâne pe piesa rigidă.".into());
+    }
     if prep.shell.is_some() {
         notes.push("Plăcile sunt elemente finite shell (membrană CST + încovoiere DKT, elastic), sudate rigid pe muchii; tijele și ancorele se prind prin inele rigide care se pot roti. Tensiunea von Mises e verificată elastic (acoperitor față de calculul plastic), în afara zonei găurilor; sudurile din forțele de pe muchie.".into());
     }
@@ -965,6 +1013,7 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
             .as_ref()
             .map(|m| m.report_meshes())
             .unwrap_or_default(),
+        timber: prep.timber.iter().map(|t| t.mesh3(sp)).collect(),
     }
 }
 
@@ -1076,6 +1125,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
         plastic: sh.plastic,
         slip_limit: sh.slip_limit,
         fe: true,
+        fe_timber: true,
     }
 }
 
@@ -1134,23 +1184,6 @@ fn add_spring(kg: &mut [Vec<f64>], base: usize, t: &[[f64; 6]; 3], k: &[[f64; 3]
         for b in 0..6 {
             let s: f64 = (0..3).map(|i| t[i][a] * kt[i][b]).sum();
             kg[base + a][base + b] += s;
-        }
-    }
-}
-
-/// Arcul dintre punctul corpului (T·q) și punctul plăcii (3 grade de la `r`): termenii în
-/// afara blocului corpului (−Tᵀk, −kT, +k).
-fn add_coupling(kg: &mut [Vec<f64>], base: usize, t: &[[f64; 6]; 3], r: usize, k: &[[f64; 3]; 3]) {
-    for a in 0..6 {
-        for j in 0..3 {
-            let v: f64 = (0..3).map(|i| t[i][a] * k[i][j]).sum();
-            kg[base + a][r + j] -= v;
-            kg[r + j][base + a] -= v;
-        }
-    }
-    for i in 0..3 {
-        for j in 0..3 {
-            kg[r + i][r + j] += k[i][j];
         }
     }
 }
@@ -1253,7 +1286,7 @@ fn run_case(
     notes: &mut Vec<String>,
 ) -> AsmCaseResult {
     let nm = sp.members.len();
-    let ndof = 6 * nm;
+    let ndof = 6 * nm + pr.nd;
     let mut groups: Vec<(String, Vec<CheckResult>)> = Vec::new();
     // încărcările pieselor [N, Nmm]
     let mut load = vec![0.0; ndof];
@@ -1283,17 +1316,41 @@ fn run_case(
     // interfața FE a punctului k al tijei i, a contactului i (NONE = placă rigidă)
     let pt_if = |i: usize, k: usize| sh.map(|s| s.fast[i][k]).unwrap_or(usize::MAX);
     let ct_if = |i: usize| sh.map(|s| s.contact[i]).unwrap_or(usize::MAX);
-    // deplasarea piesei în punctul p minus deplasarea plăcii acolo
-    let rel = |q: &[f64], member: usize, p: V3, iface: usize| -> V3 {
-        let d = disp(q, 6 * member, &tmat(p, sp.members[member].origin));
-        if iface == usize::MAX {
-            d
-        } else {
-            sub3(
-                d,
-                [q[ndof + iface], q[ndof + iface + 1], q[ndof + iface + 2]],
-            )
-        }
+    // deplasarea relativă a fiecărui punct de tijă: piesa (corp rigid + deformația locală a
+    // lemnului în FE) minus placa (FE) — ca termeni (grad, coeficient 3D)
+    let pms: Vec<Vec<Vec<(usize, V3)>>> = pr
+        .fx
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            f.points
+                .iter()
+                .enumerate()
+                .map(|(k, (_, p))| {
+                    let t = tmat(*p, sp.members[f.member].origin);
+                    let mut v: Vec<(usize, V3)> = (0..6)
+                        .map(|j| (6 * f.member + j, [t[0][j], t[1][j], t[2][j]]))
+                        .collect();
+                    if let Some((b, e, w)) = pr.fx_delta[i] {
+                        v.push((6 * nm + b, e));
+                        v.push((6 * nm + b + 1, w));
+                    }
+                    let fi = pt_if(i, k);
+                    if fi != usize::MAX {
+                        for c in 0..3 {
+                            let mut u = [0.0; 3];
+                            u[c] = -1.0;
+                            v.push((ndof + fi + c, u));
+                        }
+                    }
+                    v
+                })
+                .collect()
+        })
+        .collect();
+    let pm_disp = |q: &[f64], pm: &[(usize, V3)]| -> V3 {
+        pm.iter()
+            .fold([0.0; 3], |a, &(d, c)| add3(a, scale3(c, q[d])))
     };
     let rel_n = |q: &[f64], i: usize| -> f64 {
         let cp = &cps[i];
@@ -1319,15 +1376,27 @@ fn run_case(
     for it in 0..150 {
         let mut kg = vec![vec![0.0; ntot]; ntot];
         for (i, f) in pr.fx.iter().enumerate() {
-            let o = sp.members[f.member].origin;
             let k = spring_k(f.nrm, k_lat[i], f.k_ax);
-            for (kp_, (_, p)) in f.points.iter().enumerate() {
-                let t = tmat(*p, o);
-                add_spring(&mut kg, 6 * f.member, &t, &k);
-                let fi = pt_if(i, kp_);
-                if fi != usize::MAX {
-                    add_coupling(&mut kg, 6 * f.member, &t, ndof + fi, &k);
+            for pm in &pms[i] {
+                for &(a, ca) in pm {
+                    let kc = mat_vec(&k, ca);
+                    for &(b, cb) in pm {
+                        kg[a][b] += dot3(kc, cb);
+                    }
                 }
+            }
+        }
+        // lemnul în FE: rigiditatea condensată pe δ
+        {
+            let mut base = 6 * nm;
+            for t in &pr.timber {
+                let n2 = t.k.len();
+                for a in 0..n2 {
+                    for b in 0..n2 {
+                        kg[base + a][base + b] += t.k[a][b];
+                    }
+                }
+                base += n2;
             }
         }
         for (i, cp) in cps.iter().enumerate() {
@@ -1387,8 +1456,8 @@ fn run_case(
         for (i, f) in pr.fx.iter().enumerate() {
             // deplasarea laterală medie a tijei
             let mut dl = [0.0; 3];
-            for (kp_, (_, p)) in f.points.iter().enumerate() {
-                let d = rel(&q, f.member, *p, pt_if(i, kp_));
+            for (kp_, _) in f.points.iter().enumerate() {
+                let d = pm_disp(&q, &pms[i][kp_]);
                 let lat = sub3(d, scale3(f.nrm, dot3(d, f.nrm)));
                 dl = add3(dl, scale3(lat, 1.0 / f.points.len() as f64));
             }
@@ -1451,7 +1520,7 @@ fn run_case(
         let mut fax = 0.0;
         let mut dl_max = 0.0f64;
         for (kp_, (pi, p)) in f.points.iter().enumerate() {
-            let d = rel(&q, f.member, *p, pt_if(i, kp_));
+            let d = pm_disp(&q, &pms[i][kp_]);
             let fp = mat_vec(&ks, d); // forța pe placă
             plate_loads[*pi].add(Wrench::at(fp, *p));
             point_loads[*pi].push((fp, *p));
@@ -1514,6 +1583,7 @@ fn run_case(
     }
 
     // ---- lemnul și tijele ----
+    let mut timber_util: Vec<Vec<f64>> = Vec::new();
     for (mi, m) in sp.members.iter().enumerate() {
         let mut ch: Vec<CheckResult> = Vec::new();
         let (e, _, _) = pr.mframes[mi];
@@ -1597,7 +1667,7 @@ fn run_case(
                 req[0] = req[0].max(ms.a1);
                 req[1] = req[1].max(ms.a2);
                 // forța tijei pe lemn: opusă celei pe placă
-                let d = rel(&q, mi, fi.points[0].1, pt_if(i, 0));
+                let d = pm_disp(&q, &pms[i][0]);
                 let to_end = dot3(d, e) < 0.0 && fl > 1e-6;
                 let (_, nh, bd) = pr.mframes[mi];
                 let wdir = if dot3(fi.nrm, bd).abs() >= dot3(fi.nrm, nh).abs() {
@@ -1720,6 +1790,12 @@ fn run_case(
                 ratio(max_slip, sp.slip_limit),
                 vec![v("δ", max_slip, "mm"), v("δu", sp.slip_limit, "mm")],
             ));
+        }
+        if let Some((ti, t)) = pr.timber.iter().enumerate().find(|x| x.1.member == mi) {
+            let base = 6 * nm + pr.timber[..ti].iter().map(|x| x.k.len()).sum::<usize>();
+            let (tc, tu) = t.checks(sp, &q[base..base + t.k.len()], kmods[mi]);
+            ch.extend(tc);
+            timber_util.push(tu);
         }
         if !ch.is_empty() {
             groups.push((m.name.clone(), ch));
@@ -1991,6 +2067,7 @@ fn run_case(
         mechanism,
         utilization,
         plate_vm,
+        timber_util,
     }
 }
 
@@ -2351,6 +2428,7 @@ mod tests {
             plastic: true,
             slip_limit: 10.0,
             fe: false,
+            fe_timber: false,
         }
     }
 
