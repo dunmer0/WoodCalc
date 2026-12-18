@@ -1,5 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
+import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
 import type { NodeState } from "./nodes";
 import type { ShoeState } from "./shoe";
@@ -124,6 +125,10 @@ export interface ConnectorState {
   direct: ConnectorCase[];
   /** Dimensiunile produsului, pentru schiță */
   dims: number[];
+  /** Varianta din catalogul ETA, dacă a fost aleasă de acolo */
+  eta_id?: string;
+  /** Condițiile ETA pentru variantă (lungimea tijelor, ancore, densitate) */
+  eta_notes?: string[];
 }
 
 export function connectorFromProduct(p: ConnectorProduct, keep?: ConnectorState): ConnectorState {
@@ -139,6 +144,26 @@ export function connectorFromProduct(p: ConnectorProduct, keep?: ConnectorState)
     forces: keep?.forces.map((row) => p.directions.map((_, k) => row[k] ?? 0)) ?? [],
     direct: [{ name: "Ipoteza 1", duration: "short_term", forces: p.directions.map(() => 0) }],
     dims: [...p.dims],
+  };
+}
+
+/** Conector din ETA (capacitățile copiate din tabele, tijele din varianta aleasă). */
+export function connectorFromEta(c: EtaConnector, keep?: ConnectorState): ConnectorState {
+  const fz = ETA_FASTENERS[c.fastener];
+  const fastener = { ...defaultFastener(fz.kind), d: fz.d, length: fz.length, ...(fz.kind === "nail_ring" ? { head_d: 2 * fz.d } : {}) };
+  const member = { material: "C24", t: 100, h: 200 };
+  return {
+    spec: {
+      kind: c.kind, model: `Rothoblaas ${c.model} · ${c.variant}`, plate_t: c.plate_t, count: keep?.spec.count ?? 1,
+      flanges: c.flanges.map((f, i) => ({ name: f.name, count: f.count, fastener: { ...fastener }, member: { ...(keep?.spec.flanges[i]?.member ?? member) } })),
+      capacities: c.capacities.map((d) => ({ direction: d.direction, r_k: d.r_k, r_k_steel: d.r_k_steel, shear_flanges: [] })),
+      interaction: "linear", service_class: keep?.spec.service_class ?? "SC2", eta: c.eta,
+    },
+    forces: keep?.forces.map((row) => c.capacities.map((_, k) => row[k] ?? 0)) ?? [],
+    direct: [{ name: "Ipoteza 1", duration: "short_term", forces: c.capacities.map(() => 0) }],
+    dims: [...c.dims],
+    eta_id: c.id,
+    eta_notes: [...c.notes],
   };
 }
 
