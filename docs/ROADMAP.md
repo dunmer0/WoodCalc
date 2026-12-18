@@ -66,7 +66,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Dolie (acoperiș în L / T, aripă cu aceeași pantă, dolia la 45° în plan): căpriorul de dolie încărcat cu ciungii de dolie
       de pe ambele ape, ciungii calculați fiecare, popii din colțul penelor și de la capătul coamei aripii; plan și breviar
 - [x] Popul de coamă pe clești puțin deasupra penelor intermediare (scaun dublu cu pop central): cleștele prins de căpriori, cadru plan al scaunului (clește tirant N + M), popii intermediari și căpriorul scaunului reverificați, nodul clește–căprior verificat (EC5 cap. 8) cu forța din clește
-- [ ] Acoperiș în patru ape / dolie: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), zăpada aglomerată
+- [x] Vântul pe zonele acoperișului în patru ape (CR 1-1-4 Tabel 4.6, F … N): căpriori, ciungi (+ fâșia L), fronturi, contur generat
+- [ ] Acoperiș în patru ape / dolie: zăpada aglomerată
       în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
 - [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
 - [ ] Contur generat: pante diferite pe laturi (fronton / pantă proprie), muchiile înclinate din interior calculate separat, căpriorul curent pe fiecare apă (acum: apa cea mai adâncă)

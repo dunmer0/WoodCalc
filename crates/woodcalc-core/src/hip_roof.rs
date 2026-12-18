@@ -179,6 +179,10 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
     e.outline = None;
     e.panel = None;
     e.collar_wall = None;
+    e.hipped_wind = Some(crate::roof::HippedFace {
+        other_slope_deg: g.slope_deg,
+        near_hip: false,
+    });
     let eg = &mut e.geometry;
     eg.span = 2.0 * p.end_run;
     eg.slope_deg = h.end_slope_deg.unwrap_or(g.slope_deg);
@@ -278,6 +282,17 @@ pub(crate) fn jack_analysis(
         });
     }
     let wind_on = inp.wind.is_some() && (inp.wind_zone.is_some() || inp.wind_all_zones);
+    let mut actions = actions;
+    // înfășurătoarea pe zone: pozițiile ciungului (în patru ape și fâșia L de lângă muchie)
+    let envelope = wind_on && inp.wind_all_zones;
+    if envelope {
+        let mut ji = inp.clone();
+        ji.geometry = g.clone();
+        if let Some(h) = &mut ji.hipped_wind {
+            h.near_hip = true;
+        }
+        crate::roof::rafter_wind_cases(&ji, &beam, &mut actions, &mut loads)?;
+    }
     let mut member = inp.members.rafter.clone();
     member.stability = rafter_stability(&g, &beam, member.stability);
     let el = BeamElement {
@@ -287,7 +302,7 @@ pub(crate) fn jack_analysis(
         tributary_width: Some(m(g.rafter_spacing)),
         self_weight: true,
         auto_snow: inp.auto_snow,
-        auto_wind: wind_on.then(|| ElementWind {
+        auto_wind: (wind_on && !envelope).then(|| ElementWind {
             roof: WindRoof::Duopitch,
             zone: inp.wind_zone.unwrap_or(RoofZone::H),
             area: None,
@@ -744,5 +759,39 @@ mod tests {
         assert!(p.ridge_end_post.name.contains("4"));
         // prea scurt
         assert!(crate::roof::analyze_purlin_roof(&hip_input(6.0, None, false)).is_err());
+    }
+
+    #[test]
+    fn hipped_wind_zones() {
+        use wc_actions::{Action, ActionKind};
+        use wc_loads::wind::{Building, WindSite};
+        use wc_loads::{ImportanceClass, TerrainCategory};
+        let mut inp = hip_input(12.0, Some(45.0), true);
+        inp.wind = Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 6.0,
+            importance: ImportanceClass::II,
+            internal_pressure: true,
+            building: Some(Building { length: 12.0, width: 9.0 }),
+        });
+        inp.actions = vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("W+", ActionKind::Wind).in_group("vânt"),
+            Action::new("W−", ActionKind::Wind).in_group("vânt"),
+        ];
+        inp.wind_all_zones = true;
+        let a = crate::roof::analyze_purlin_roof(&inp).unwrap();
+        // apa lungă: F/G/IJ/JI la θ = 0° și K, M, N laterale (cu panta frontului)
+        let codes: Vec<&str> = a.rafter_wind.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, ["0°/F", "0°/G", "0°/IJ", "0°/JI", "90°/K", "90°/M", "90°/N"]);
+        let k = &a.rafter_wind[4].strips[0];
+        // K la 45° (panta frontului): −0,3, nu valoarea de la 35°
+        assert!((k.wind.cpe.cpe_neg - -0.3).abs() < 1e-9, "{}", k.wind.cpe.cpe_neg);
+        // ciungii au și zona L, pe lângă cele de mai sus
+        let h = a.hip.unwrap();
+        let jack = h.jack.expect("ciung");
+        assert!(jack.actions.iter().any(|x| x.name.contains("90°/L")));
+        assert!(h.hip.actions.iter().any(|x| x.name.contains("90°/L")));
     }
 }

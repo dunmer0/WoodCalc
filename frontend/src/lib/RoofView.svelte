@@ -457,7 +457,7 @@
               {#each analysis.hip.jacks as j}<tr><td>{j.end_face ? "front" : "apa lungă"}</td><td>{fmtNum(j.pos)}</td><td>{fmtNum(j.run)}</td><td>{j.on_purlin ? "da" : "nu"}</td><td class={utilClass(j.max_utilization)}>{pct(j.max_utilization)}</td></tr>{/each}
             </tbody>
           </table>
-          <p class="hint">Fiecare ciung e un căprior cu lungimea lui, pe cosoroabă, pe pana intermediară (dacă trece peste ea) și sus pe căpriorul de colț. Vântul pe ciungi se ia pe zona aleasă la „Încărcări” (implicit H).</p>
+          <p class="hint">Fiecare ciung e un căprior cu lungimea lui, pe cosoroabă, pe pana intermediară (dacă trece peste ea) și sus pe căpriorul de colț. Cu „toate zonele” la vânt, ciungii, căpriorii și căpriorul de colț se verifică pe zonele acoperișului în patru ape (CR 1-1-4 Tabel 4.6, F … N; la ciungi și fâșia L de lângă muchie); cu o singură zonă aleasă, se ia zona aceea.</p>
         {/if}
         {#if current?.key.startsWith("purlin:") && analysis.purlins[Number(current.key.split(":")[1])]?.lateral}
           {@const lat = analysis.purlins[Number(current.key.split(":")[1])].lateral!}
@@ -720,7 +720,7 @@
               </select>
             </label>
           </div>
-          {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
+          {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (în patru ape și pe contur: zonele F … N din Tabel 4.6; zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
           {#if rs.roof.panel}
             <PanelGirderForm bind:girder={rs.roof.panel.girder} {materials} inner />

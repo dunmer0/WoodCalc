@@ -21,7 +21,9 @@ use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
-use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
+use wc_loads::wind::{
+    duopitch_wind_90, hipped_wind, roof_wind, RoofWind, RoofZone, WindRoof, WindSite,
+};
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
 
 use crate::beam_analysis::{
@@ -357,6 +359,19 @@ pub struct PurlinRoofInput {
     /// după regula de desen)
     #[serde(default)]
     pub outline: Option<crate::generated_roof::RoofOutline>,
+    /// Apa face parte dintr-un acoperiș în patru ape: vântul pe zonele F … N (Tabel 4.6), nu
+    /// pe cele ale acoperișului în două ape. Se completează în calcul, nu vine din interfață.
+    #[serde(skip)]
+    pub hipped_wind: Option<HippedFace>,
+}
+
+/// O apă a acoperișului în patru ape, pentru vânt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HippedFace {
+    /// Panta apelor perpendiculare (din vânt la θ = 90°) [°]
+    pub other_slope_deg: f64,
+    /// Elementul e lângă căpriorul de colț (ciung): intră și zona L (fâșia de lângă muchie)
+    pub near_hip: bool,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -573,9 +588,60 @@ fn rafter_layouts(e: Option<(f64, f64)>, l: f64) -> Vec<Layout> {
     }
 }
 
+/// Pozițiile pe o apă a acoperișului în patru ape (Fig. 4.9): θ = 0° = vântul bate pe apa
+/// aceasta sau pe cea opusă (panta proprie), θ = 90° = vântul bate pe apele perpendiculare, apa
+/// aceasta e laterală (zonele K, L, M, N, cu panta acelor ape). Pe apa sub vânt, fâșia J se ia
+/// pe rând la coamă și la streașină (acoperitor). Zonele laterale se iau pe tot elementul.
+fn hipped_layouts(e: Option<(f64, f64)>, l: f64, near_hip: bool) -> Vec<Layout> {
+    use RoofZone::*;
+    let mut v: Vec<Layout> = match e {
+        Some((e0, _)) => {
+            let s0 = (e0 / 10.0).min(l);
+            vec![
+                ("0°/F", "4 ape, apa din vânt lângă colț (F pe e/10 la streașină, apoi H)", 0, vec![(F, 0.0, s0), (H, s0, l)]),
+                ("0°/G", "4 ape, apa din vânt, curent (G pe e/10 la streașină, apoi H)", 0, vec![(G, 0.0, s0), (H, s0, l)]),
+                ("0°/IJ", "4 ape, apa sub vânt (I, apoi J pe e/10 la coamă)", 0, vec![(I, 0.0, l - s0), (J, l - s0, l)]),
+                ("0°/JI", "4 ape, apa sub vânt (J pe e/10 la streașină, apoi I)", 0, vec![(J, 0.0, s0), (I, s0, l)]),
+            ]
+        }
+        None => [(F, "0°/F"), (G, "0°/G"), (H, "0°/H"), (I, "0°/I"), (J, "0°/J")]
+            .into_iter()
+            .map(|(z, c)| -> Layout { (c, "4 ape, zona pe tot elementul (fără dimensiunile clădirii)", 0, vec![(z, 0.0, l)]) })
+            .collect(),
+    };
+    let side: &[(RoofZone, &'static str, &'static str)] = &[
+        (K, "90°/K", "4 ape, apă laterală, la colțul din vânt (K)"),
+        (M, "90°/M", "4 ape, apă laterală, curent (M)"),
+        (N, "90°/N", "4 ape, apă laterală, spre spatele clădirii (N)"),
+    ];
+    for &(z, c, lbl) in side {
+        v.push((c, lbl, 90, vec![(z, 0.0, l)]));
+    }
+    if near_hip {
+        v.push(("90°/L", "4 ape, apă laterală, fâșia de lângă căpriorul de colț (L)", 90, vec![(L, 0.0, l)]));
+    }
+    v
+}
+
+/// Vântul pe o zonă: în patru ape cu Tabel 4.6 (panta apei din vânt), altfel în două ape.
+fn zone_wind(
+    site: &WindSite,
+    hipped: Option<HippedFace>,
+    theta: u16,
+    zone: RoofZone,
+    alpha: f64,
+    area: f64,
+) -> Result<RoofWind, RoofError> {
+    Ok(match hipped {
+        Some(h) => hipped_wind(site, zone, if theta == 90 { h.other_slope_deg } else { alpha }, area),
+        None if theta == 90 => duopitch_wind_90(site, zone, alpha, area).map_err(AnalysisError::Wind)?,
+        None => roof_wind(site, WindRoof::Duopitch, zone, alpha, area).map_err(AnalysisError::Wind)?,
+    })
+}
+
 /// Adaugă pe căprior toate ipotezele de vânt (acoperiș în două ape) ca acțiuni din același grup
 /// exclusiv. Acțiunile de vânt din proiect se refolosesc (redenumite), restul se adaugă.
-fn rafter_wind_cases(
+pub(crate) fn rafter_wind_cases(
     inp: &PurlinRoofInput,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
@@ -616,18 +682,17 @@ fn rafter_wind_cases(
         }
     };
     let mut out = Vec::new();
-    for (code, label, theta, zones) in rafter_layouts(e, total_x) {
+    let layouts = match inp.hipped_wind {
+        Some(h) => hipped_layouts(e, total_x, h.near_hip),
+        None => rafter_layouts(e, total_x),
+    };
+    for (code, label, theta, zones) in layouts {
         let mut strips = Vec::new();
         for (zone, x1, x2) in zones {
             if x2 - x1 <= 1e-6 {
                 continue;
             }
-            let rw = if theta == 90 {
-                duopitch_wind_90(&site, zone, alpha, area)
-            } else {
-                roof_wind(&site, WindRoof::Duopitch, zone, alpha, area)
-            }
-            .map_err(AnalysisError::Wind)?;
+            let rw = zone_wind(&site, inp.hipped_wind, theta, zone, alpha, area)?;
             strips.push(WindStrip {
                 zone,
                 x1,
@@ -722,6 +787,7 @@ pub(crate) fn pair_snow(
 /// `w` = distanța dintre elementele încărcate (căpriori, ferme) [m].
 pub(crate) fn pair_wind_cases(
     site: Option<WindSite>,
+    hipped: Option<HippedFace>,
     w: f64,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
@@ -763,6 +829,20 @@ pub(crate) fn pair_wind_cases(
             })
             .collect(),
     };
+    // în patru ape: aceleași poziții pe apa din vânt / sub vânt cu Tabel 4.6; la θ = 90° ambele
+    // ape sunt laterale (K, M, N pe tot căpriorul)
+    let cases: Vec<(String, String, u16, Z, Z)> = if hipped.is_some() {
+        let mut c: Vec<(String, String, u16, Z, Z)> = cases.into_iter().filter(|c| c.2 == 0).map(|mut c| {
+            c.1 = format!("4 ape, {}", c.1);
+            c
+        }).collect();
+        for z in [K, M, N] {
+            c.push((format!("90°/{z:?}"), format!("4 ape, ambele ape laterale ({z:?})"), 90, vec![(z, 0.0, l)], vec![(z, 0.0, l)]));
+        }
+        c
+    } else {
+        cases
+    };
     let group = actions
         .iter()
         .find(|a| a.kind == ActionKind::Wind)
@@ -793,12 +873,7 @@ pub(crate) fn pair_wind_cases(
             if x2 - x1 <= 1e-6 {
                 continue;
             }
-            let rw = if theta == 90 {
-                duopitch_wind_90(&site, zone, alpha, area)
-            } else {
-                roof_wind(&site, WindRoof::Duopitch, zone, alpha, area)
-            }
-            .map_err(AnalysisError::Wind)?;
+            let rw = zone_wind(&site, hipped, theta, zone, alpha, area)?;
             out.push(WindStrip {
                 zone,
                 x1,
@@ -1169,6 +1244,15 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     if let Some(o) = &inp.outline {
         return crate::generated_roof::analyze_generated(inp, o);
     }
+    // apele lungi ale acoperișului în patru ape: vântul pe zonele F … N
+    if let (Some(h), None) = (&inp.hip, inp.hipped_wind) {
+        let mut i2 = inp.clone();
+        i2.hipped_wind = Some(HippedFace {
+            other_slope_deg: h.end_slope_deg.unwrap_or(inp.geometry.slope_deg),
+            near_hip: false,
+        });
+        return analyze_purlin_roof(&i2);
+    }
     if let Some(p) = inp.panel.as_ref().filter(|p| p.girder.is_none()) {
         return analyze_purlin_roof(&panel_face_input(inp, p));
     }
@@ -1256,6 +1340,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let (cases, e) = if envelope {
             pair_wind_cases(
                 inp.wind,
+                inp.hipped_wind,
                 g.rafter_spacing,
                 &rafter_beam,
                 &mut actions,
@@ -2226,6 +2311,7 @@ pub(crate) mod tests {
             hip: None,
             valley: None,
             outline: None,
+            hipped_wind: None,
         }
     }
 

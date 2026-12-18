@@ -181,6 +181,11 @@ pub enum RoofZone {
     H,
     I,
     J,
+    /// K, L, M, N: doar la acoperișul în patru ape (Fig. 4.9 / EN Fig. 7.9)
+    K,
+    L,
+    M,
+    N,
 }
 
 /// (cpe,10 negativ, cpe,10 pozitiv, cpe,1 negativ, cpe,1 pozitiv); 0 = cazul nu există
@@ -328,6 +333,10 @@ fn zone_index(z: RoofZone) -> usize {
         RoofZone::H => 2,
         RoofZone::I => 3,
         RoofZone::J => 4,
+        RoofZone::K => 5,
+        RoofZone::L => 6,
+        RoofZone::M => 7,
+        RoofZone::N => 8,
     }
 }
 
@@ -386,7 +395,7 @@ pub fn roof_cpe(
     area: f64,
 ) -> Result<ExternalPressure, WindError> {
     let zi = zone_index(zone);
-    if roof == WindRoof::Monopitch && zi > 2 {
+    if zi > 4 || roof == WindRoof::Monopitch && zi > 2 {
         return Err(WindError::ZoneNotOnRoof);
     }
     let v: Cpe = if alpha_deg < 5.0 {
@@ -431,6 +440,104 @@ pub fn duopitch_cpe_90(
         cpe_neg: for_area(v[0], v[2], area),
         cpe_pos: for_area(v[1], v[3], area),
     })
+}
+
+/// Acoperiș în patru ape, CR 1-1-4 Tabel 4.6 (= EN 1991-1-4 Tabel 7.5): [unghi][F … N], unghiul
+/// fiind panta apei din vânt (α0 la θ = 0°, α90 la θ = 90°). Rândurile 15° și 30° (cpe,10) sunt
+/// verificate pe un exemplu publicat; celelalte valori sunt din tabelul EN și trebuie confirmate pe
+/// textul CR. Zonele I … N nu au valori pozitive.
+const HIP: [[Cpe; 9]; 6] = [
+    [
+        c(-1.7, 0.0, -2.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.4, 0.0, -0.4, 0.0),
+    ],
+    [
+        c(-0.9, 0.2, -2.0, 0.2),
+        c(-0.8, 0.2, -1.5, 0.2),
+        c(-0.3, 0.2, -0.3, 0.2),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-1.0, 0.0, -1.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+    ],
+    [
+        c(-0.5, 0.5, -1.5, 0.5),
+        c(-0.5, 0.7, -1.5, 0.7),
+        c(-0.2, 0.4, -0.2, 0.4),
+        c(-0.4, 0.0, -0.4, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.2, 0.0, -0.2, 0.0),
+    ],
+    [
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.6, 0.0, 0.6),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.2, 0.0, -0.2, 0.0),
+    ],
+    [
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(0.0, 0.7, 0.0, 0.7),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.4, 0.0, -0.4, 0.0),
+        c(-0.2, 0.0, -0.2, 0.0),
+    ],
+    [
+        c(0.0, 0.8, 0.0, 0.8),
+        c(0.0, 0.8, 0.0, 0.8),
+        c(0.0, 0.8, 0.0, 0.8),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.3, 0.0, -0.3, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.4, 0.0, -0.4, 0.0),
+        c(-0.2, 0.0, -0.2, 0.0),
+    ],
+];
+
+/// cpe pentru acoperiș în patru ape (zonele F … N). `alpha_windward_deg` = panta apei din vânt
+/// (nota 3 a tabelului: ea dă coeficienții pentru tot acoperișul).
+pub fn hipped_cpe(zone: RoofZone, alpha_windward_deg: f64, area: f64) -> ExternalPressure {
+    let zi = zone_index(zone);
+    let v: Cpe = if alpha_windward_deg < 5.0 {
+        FLAT[zi.min(3)]
+    } else {
+        interp(alpha_windward_deg, |k| HIP[k][zi])
+    };
+    ExternalPressure {
+        cpe_neg: for_area(v[0], v[2], area),
+        cpe_pos: for_area(v[1], v[3], area),
+    }
+}
+
+/// Ca `roof_wind`, pentru acoperiș în patru ape.
+pub fn hipped_wind(
+    site: &WindSite,
+    zone: RoofZone,
+    alpha_windward_deg: f64,
+    area: f64,
+) -> RoofWind {
+    net_wind(site, hipped_cpe(zone, alpha_windward_deg, area))
 }
 
 /// Presiunile nete pe acoperiș (exterior − interior), pozitiv = spre suprafață.
@@ -534,6 +641,31 @@ mod tests {
             duopitch_cpe_90(RoofZone::H, 30.0, 10.0).unwrap().cpe_pos,
             0.0
         );
+    }
+
+    #[test]
+    fn hipped_matches_worked_example() {
+        // exemplu publicat (EN 1991-1-4, α0 = α90 = 20°): F −0,77, G −0,70, H −0,27, I −0,47,
+        // J −0,90, K −0,97, L −1,40, M −0,67, N −0,27
+        use RoofZone::*;
+        let want = [
+            (F, -0.77),
+            (G, -0.70),
+            (H, -0.27),
+            (I, -0.47),
+            (J, -0.90),
+            (K, -0.97),
+            (L, -1.40),
+            (M, -0.67),
+            (N, -0.27),
+        ];
+        for (z, v) in want {
+            let c = hipped_cpe(z, 20.0, 10.0).cpe_neg;
+            assert!((c - v).abs() < 0.005, "{z:?}: {c}");
+        }
+        assert_eq!(hipped_cpe(L, 30.0, 1.0).cpe_neg, -2.0);
+        assert_eq!(hipped_cpe(M, 30.0, 10.0).cpe_pos, 0.0);
+        assert!(roof_cpe(WindRoof::Duopitch, K, 30.0, 10.0).is_err());
     }
 
     #[test]

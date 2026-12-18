@@ -74,6 +74,11 @@ pub fn analyze_generated(
     base.outline = None;
     base.hip = None;
     base.valley = None;
+    // conturul închis nu are frontoane: vântul ca la acoperișul în patru ape (pante egale)
+    base.hipped_wind = Some(crate::roof::HippedFace {
+        other_slope_deg: g.slope_deg,
+        near_hip: false,
+    });
     base.geometry.span = 2.0 * roof.max_depth;
     if g.purlin_x.is_some_and(|px| px >= roof.max_depth - 0.1) {
         base.geometry.purlin_x = None;

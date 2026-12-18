@@ -193,7 +193,7 @@ export interface SnowCaseLoad { case: string; label: string; mu_left: number; mu
 
 export type TerrainCategory = "0" | "I" | "II" | "III" | "IV";
 export type WindRoof = "monopitch" | "duopitch";
-export type RoofZone = "F" | "G" | "H" | "I" | "J";
+export type RoofZone = "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M" | "N";
 export interface Building { length: number; width: number }
 export interface WindSite { q_b: number; terrain: TerrainCategory; z_e: number; importance: ImportanceClass; internal_pressure: boolean; building?: Building | null }
 export interface WindProfile { z: number; cr2: number; iv: number; cpq: number; ce: number; qp: number }
