@@ -16,6 +16,8 @@ export interface AnchorDesign {
   n_rk_p_ucr?: number; tau_rk_ucr?: number; psi_c_exp?: number;
   n_rk_s?: number; gamma_ms_n?: number; v_rk_s?: number; gamma_ms_v?: number;
   k_cr_n?: number; k_ucr_n?: number; c_cr_sp_by_h?: boolean; source?: string;
+  /** Chimice: ψ⁰sus din ETA și αsus = N_Ed,sus / N_Ed (implicit 1, acoperitor) */
+  psi0_sus?: number; alpha_sus?: number;
 }
 /** Blocul de beton: grosimea și distanțele de la origine la margini (x−, x+, y−, y+); 0 = departe. */
 export interface ConcreteBlock { h: number; edges: [number, number, number, number] }
@@ -45,6 +47,8 @@ export interface AnchorProduct {
   /** Referința: ETA, data, tabelele, condițiile pentru care s-au luat valorile */
   source: string;
   gamma_inst: number; psi_c_exp: number; c_cr_sp_by_h?: boolean;
+  /** ψ⁰sus din ETA (chimice, la temperatura aleasă) */
+  psi0_sus?: number;
   sizes: Partial<Record<number, AnchorSize>>;
   /** Interval h_ef admis de ETA (chimice), afișat ca indicație */
   h_ef_range?: Partial<Record<number, [number, number]>>;
@@ -84,8 +88,8 @@ export const ANCHOR_PRODUCTS: AnchorProduct[] = [
   },
   {
     id: "hilti_hy200", kind: "bonded", label: "Hilti HIT-HY 200-A V3 + tijă filetată (chimică)", name: "Hilti HIT-HY 200-A V3", steel: "8.8",
-    source: "ETA-19/0601 din 08.09.2025, tab. B2, C1, C2 (găuri cu percuție, beton uscat/umed, temp. I 24/40 °C, 50 ani)",
-    gamma_inst: 1.0, psi_c_exp: 0.1, c_cr_sp_by_h: true,
+    source: "ETA-19/0601 din 08.09.2025, tab. B2, C1, C2 (găuri cu percuție, beton uscat/umed, temp. I 24/40 °C, 50 ani; ψ⁰sus 0,80 din tab. C1)",
+    gamma_inst: 1.0, psi_c_exp: 0.1, c_cr_sp_by_h: true, psi0_sus: 0.8,
     sizes: {
       12: bonded(12, null, 100, 2.0, 9.5, 18),
       16: bonded(16, 18, 100, 2.0, 9.5, 18),
@@ -96,8 +100,8 @@ export const ANCHOR_PRODUCTS: AnchorProduct[] = [
   },
   {
     id: "fischer_fis_em_plus", kind: "bonded", label: "fischer FIS EM Plus + tijă filetată (chimică)", name: "fischer FIS EM Plus", steel: "8.8",
-    source: "ETA-17/0979 din 12.02.2026, tab. B4.1, C1.1, C5.1, C6.1 (găuri cu percuție, beton uscat/umed, temp. I 24/40 °C, 50 ani)",
-    gamma_inst: 1.0, psi_c_exp: 0.1, c_cr_sp_by_h: true,
+    source: "ETA-17/0979 din 12.02.2026, tab. B4.1, C1.1, C5.1, C6.1 (găuri cu percuție, beton uscat/umed, temp. I 24/40 °C, 50 ani; ψ⁰sus 1,0)",
+    gamma_inst: 1.0, psi_c_exp: 0.1, c_cr_sp_by_h: true, psi0_sus: 1.0,
     sizes: {
       12: bonded(12, null, 80, 2.0, 10.1, 18.8),
       16: bonded(16, 18, 80, 2.0, 9.5, 17.6),
@@ -109,8 +113,8 @@ export const ANCHOR_PRODUCTS: AnchorProduct[] = [
   },
   {
     id: "sika_af3030", kind: "bonded", label: "Sika AnchorFix-3030 + tijă filetată (chimică)", name: "Sika AnchorFix-3030", steel: "8.8",
-    source: "ETA-17/0694 din 09.09.2025, tab. B1, C1, C4, C10 (găuri cu percuție, beton uscat/umed, temp. T3 50/70 °C)",
-    gamma_inst: 1.0, psi_c_exp: 0.1,
+    source: "ETA-17/0694 din 09.09.2025, tab. B1, C1, C4, C10 (găuri cu percuție, beton uscat/umed, temp. T3 50/70 °C; ψ⁰sus 0,72 din tab. C4)",
+    gamma_inst: 1.0, psi_c_exp: 0.1, psi0_sus: 0.72,
     sizes: {
       12: bonded(12, null, 100, 2.0, 9.7, 14.8, 2),
       16: bonded(16, 18, 100, 2.0, 9.5, 12.2, 2),
@@ -137,6 +141,7 @@ export function catalogAnchor(productIdx: number, d: number, steel?: string): { 
       n_rk_p_ucr: z.n_rk_p_ucr ?? 0, tau_rk_ucr: z.tau_rk_ucr ?? 0, psi_c_exp: p.psi_c_exp,
       n_rk_s: z.n_rk_s ?? 0, gamma_ms_n: z.gamma_ms_n ?? 0, v_rk_s: z.v_rk_s ?? 0, gamma_ms_v: z.gamma_ms_v ?? 0,
       c_cr_sp_by_h: !!p.c_cr_sp_by_h, source: `${p.name}, ${p.source}`,
+      psi0_sus: p.psi0_sus ?? 0, alpha_sus: 1,
     },
   };
 }
