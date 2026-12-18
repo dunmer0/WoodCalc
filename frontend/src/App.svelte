@@ -9,6 +9,7 @@
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store, seismicSite } from "./lib/project.svelte";
   import ProjectLoads from "./lib/ProjectLoads.svelte";
+  import BuildingSeismic from "./lib/BuildingSeismic.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import ReportDialog from "./lib/report/ReportDialog.svelte";
   import RoofView from "./lib/RoofView.svelte";
@@ -19,6 +20,7 @@
   import ShoeView from "./lib/ShoeView.svelte";
   import AssemblyView from "./lib/AssemblyView.svelte";
   import WallView from "./lib/WallView.svelte";
+  import FloorView from "./lib/FloorView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
@@ -55,7 +57,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
   $effect(() => {
-    if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null || store.selectedWall !== null) return;
+    if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null || store.selectedWall !== null || store.selectedFloor !== null) return;
     const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
     if (key === lastKey) return;
     clearTimeout(timer);
@@ -124,7 +126,7 @@
       <strong>WoodCalc</strong>
       <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
     </div>
-    {#if el && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null}
+    {#if el && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null}
       <div role="group" aria-label="Mod de calcul" class="segmented">
         <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
         <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
@@ -140,6 +142,7 @@
     </span>
     <button class="outline" onclick={() => (store.settingsOpen = true)}>Setări</button>
     <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
+    <button class="outline" onclick={() => (store.seismicOpen = true)}>Seism global</button>
     <button class="outline" onclick={() => recalc()}>Recalculează</button>
     <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
     <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
@@ -148,6 +151,7 @@
   </header>
 
   <ProjectLoads />
+  <BuildingSeismic />
   <SettingsDialog />
   <ReportDialog />
 
@@ -169,7 +173,9 @@
   <div class="panes">
     <Sidebar />
 
-    {#if store.selectedWall !== null}
+    {#if store.selectedFloor !== null}
+      <FloorView {materials} />
+    {:else if store.selectedWall !== null}
       <WallView {materials} />
     {:else if store.selectedJoint !== null}
       {#if store.project.joints[store.selectedJoint]?.node}<NodeView {materials} />{:else if store.project.joints[store.selectedJoint]?.shoe}<ShoeView {materials} />{:else if store.project.joints[store.selectedJoint]?.assembly}<AssemblyView {materials} />{:else if store.project.joints[store.selectedJoint]?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}

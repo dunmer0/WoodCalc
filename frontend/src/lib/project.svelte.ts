@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
 import type { NodeState } from "./nodes";
 import type { ShoeState } from "./shoe";
 import type { AssemblyState } from "./assembly";
@@ -36,6 +36,8 @@ export interface Project {
   joints: JointState[];
   /** Pereți timberframe (etapa 6) */
   walls: WallState[];
+  /** Planșee din grinzi / panouri PAECO */
+  floors: FloorState[];
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
@@ -80,6 +82,20 @@ export interface WallState {
   /** Încărcările de pe talpa superioară luate dintr-o șarpantă / fermă din proiect */
   source: WallSourceRef | null;
   lastUtil: number | null;
+  /** Planșeul care reazemă pe perete / e prins la fața lui */
+  floor?: WallFloorRef | null;
+  /** Seismul global: direcția pe care peretele preia forța și ponderea (gol = lungimea plină) */
+  seismic?: { dir: "X" | "Y" | null; weight: number | null } | null;
+  /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
+  group?: "paeco";
+}
+
+export interface FloorState {
+  id: string;
+  floor: FloorSpec & FloorKind;
+  lastUtil: number | null;
+  /** Seismul global: lățimea planșeului (perpendicular pe deschidere) [m] */
+  seismic_width?: number | null;
 }
 
 export interface JointState {
@@ -143,6 +159,8 @@ export interface RoofState {
   id: string;
   roof: RoofSpec;
   lastUtil: number | null;
+  /** Seismul global: numărul de căpriori / module de-a lungul clădirii */
+  seismic_count?: number | null;
 }
 
 const KEY = "woodcalc.project.v1";
@@ -210,6 +228,72 @@ export function newRoof(name = "Șarpantă Ș1"): RoofState {
       wind_all_zones: true,
       joints: defaultRoofJoints(),
     },
+  };
+}
+
+/**
+ * Șarpantă din panouri PAECO: panouri cu cadru dublu (50×100, câte 2 pe față la îmbinare,
+ * module de 1 m), rezemate pe pereți și cap în cap la coamă, fără pană; clește jos. Pantă 45°.
+ */
+export function newPaecoRoof(name: string): RoofState {
+  const rs = newRoof(name);
+  const g = rs.roof.geometry;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  Object.assign(g, {
+    span: 8, slope_deg: 45, overhang: 0.5, rafter_spacing: 1.0,
+    purlin_x: null, ridge_purlin: false, ridge_hinge: true, collar: true, collar_height: 1.0,
+    brace_offset: null, post_height_purlin: null, post_height_ridge: null,
+  });
+  rs.roof.members.rafter = { ...m(50, 100), stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null } };
+  rs.roof.members.collar = m(2 * 50, 150);
+  rs.roof.members.wall_plate = m(100, 50);
+  // învelitoarea + șipci; greutatea panoului (lemn + paie) se adaugă automat
+  rs.roof.dead_load = 0.6;
+  // după DWG-ul casei din Sânpetru Almașului: fața exterioară 50×100, cea interioară 50×150,
+  // panou de 400 mm, traverse la ~0,775 m; nodul ca la buiandrug: 4 Ø6 axiale 2×2, prin talpa
+  // interioară de 150 → Ø6×200
+  rs.roof.panel = {
+    per_face: 2,
+    girder: {
+      ...defaultPanelGirder(), post_spacing: 0.775,
+      fastener: { ...defaultFastener("screw"), d: 6, length: 200 }, bottom: m(50, 150),
+    },
+  };
+  rs.roof.geometry.collar_height = 0;
+  rs.roof.joints ??= defaultRoofJoints();
+  rs.roof.joints.ridge = { fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, rows: 1, per_row: 2, a1: 60, a2: 30, a3: 100 };
+  return rs;
+}
+
+/**
+ * Panou PAECO ca grindă Vierendeel (ca la buiandrug): traversa (montantul) 100×50 între tălpi, la
+ * 0,5 m, prinsă cu 4 șuruburi Ø6 axiale în grilă 2×2 (rânduri la 50 mm în lungul tălpii, 25 mm de
+ * margine), lungimea aleasă pentru talpa cea mai groasă (aici 200 → Ø6×260, pătrundere 60 mm);
+ * panou de 400 mm, paie 110 kg/m³.
+ */
+/**
+ * Clește prins în montanții pereților (detaliul PAECO): montant dublat 100×100 (două piese 50×100)
+ * de 0,5 m, cleștele chiar sub talpa de sus (axa la 0,075 m); montantul prins de talpă cu 4 Ø6×100, cleștele de
+ * montant cu 4 Ø8×140.
+ */
+export function defaultCollarWall(): CollarWall {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), service_class: "SC2", section: { b, h } });
+  return {
+    stud: m(100, 100), stud_height: 0.5, depth: 0.25, top_plate: m(100, 50),
+    top_fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, top_count: 4,
+    collar_fastener: { ...defaultFastener("screw"), d: 8, length: 140 }, collar_count: 4, friction: 0.25,
+    second_plate: { thickness: 50, fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, count: 2 },
+  };
+}
+
+export function defaultPanelGirder(): PanelGirder {
+  return {
+    thickness: 400,
+    post: { ...defaultMember(), service_class: "SC2", section: { b: 100, h: 50 } },
+    post_spacing: 0.5,
+    joint_kind: "axial",
+    fastener: { ...defaultFastener("screw"), d: 6, length: 260 },
+    count: 4, a1: 50, a3: 25, skip_spacing: false, k_r: null, straw_density: 110,
   };
 }
 
@@ -338,6 +422,115 @@ export function newWall(name: string): WallState {
   };
 }
 
+/** Buiandrug PAECO: rândul de module scurte de peste gol, cu tălpile continue (grindă Vierendeel). */
+export function defaultVierendeel(depth = 0.85): VierendeelSpec {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  return {
+    depth: Math.round(Math.max(depth, 0.2) * 100) / 100, panels: 3, chord: m(100, 50), chord_layers: 2, post: m(100, 100),
+    joint: { kind: "screwed" },
+    screws: { fastener: { kind: "screw", d: 8, length: 200, f_u: 800, predrilled: false }, per_row: 2, lever: 60 },
+    diagonals: null,
+  };
+}
+
+/** Diagonalele implicite ale buiandrugului: 50×100 ca montanții panoului, Pratt, 4 șuruburi Ø6×120 la capăt. */
+export function defaultVierendeelDiagonals(): VierendeelDiagonals {
+  return {
+    member: { ...defaultMember(), section: { b: 50, h: 100 } }, pattern: "pratt",
+    fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false }, count: 4,
+  };
+}
+
+/** Perete din module PAECO (cadru dublu, miez de paie, tencuit): doar cadrul de lemn intră în calcul. */
+export function newPaecoWall(name: string): WallState {
+  const ws = newWall(name);
+  const w = ws.wall;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  w.height = 2.5;
+  w.stud_spacing = 1.0;
+  w.frame = { kind: "double", thickness: 400, studs_per_face: 2 };
+  w.members = { stud: m(50, 100), top_plate: m(100, 50), bottom_plate: m(100, 50), lintel: m(100, 100) };
+  w.end_studs = 1;
+  w.sheathing.sides = 0;
+  w.nogging_spacing = 0.71;
+  w.dead_load = 1.3;
+  w.openings = [];
+  w.racking.enabled = true;
+  w.racking.bracing = {
+    member: { kind: "timber", member: m(50, 100) },
+    panels: 2, panel_width: 0.4, faces: 2, bays: 4,
+    fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false },
+    fastener_count: 4,
+    whole_wall: true,
+    module_joint: defaultModuleJoint(),
+  };
+  return ws;
+}
+
+/** Îmbinarea dintre două module PAECO: Ø8×100 la 40 cm, pe fiecare față. */
+export function defaultModuleJoint(): ModuleJoint {
+  return { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false }, spacing: 0.4 };
+}
+
+/**
+ * Perete de compartimentare din sistemul PAECO: timberframe fără plăci, montanți din dulapi
+ * 50×200 (50 în planul peretelui), interior (fără vânt), fără diafragmă.
+ */
+export function newPaecoPartition(name: string): WallState {
+  const ws = newWall(name);
+  const w = ws.wall;
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  ws.group = "paeco";
+  w.height = 2.5;
+  w.length = 4;
+  w.stud_spacing = 0.625;
+  w.members = { stud: { ...m(50, 200), k_sys: 1.1 }, top_plate: m(200, 50), bottom_plate: m(200, 50), lintel: m(100, 200) };
+  w.end_studs = 1;
+  w.sheathing.sides = 0;
+  w.nogging_spacing = 1.25;
+  w.dead_load = 0.5;
+  w.top_loads = [{ action: 0, value: 2 }];
+  w.auto_wind = false;
+  w.openings = [{ x: 1, width: 0.9, height: 2.1, king_studs: 1, jack_studs: 1, vierendeel: null }];
+  w.racking.enabled = false;
+  w.racking.facade_area = 0;
+  return ws;
+}
+
+/** Acțiunea de încărcare utilă rezidențială (o adaugă în proiect dacă lipsește). */
+export function imposedAction(p: Project): number {
+  let i = p.actions.findIndex((a) => a.kind.startsWith("imposed"));
+  if (i < 0) {
+    p.actions.push({ name: "Q", kind: "imposed_residential", duration: null, exclusive_group: null });
+    i = p.actions.length - 1;
+  }
+  return i;
+}
+
+/**
+ * Planșeu PAECO: dulapi 50×200 la 0,6 m, sau panou cu cadru dublu (fața de jos 50×200, fața de
+ * sus 50×100, câte 2 piese la îmbinarea modulelor, interax = lățimea modulului).
+ */
+export function newFloor(p: Project, name: string, panel: boolean): FloorState {
+  const m = (b: number, h: number): MemberDesign => ({ ...defaultMember(), section: { b, h } });
+  const g = Math.max(0, p.actions.findIndex((a) => a.kind === "permanent"));
+  const q = imposedAction(p);
+  return {
+    id: uid(),
+    lastUtil: null,
+    floor: {
+      name,
+      ...(panel ? { kind: "panel" as const, top: m(50, 100), per_face: 2, girder: defaultPanelGirder() } : { kind: "joists" as const }),
+      joist: m(50, panel ? 200 : 200),
+      spans: [4.0],
+      spacing: panel ? 0.8 : 0.6,
+      loads: [{ action: g, value: 1.0 }, { action: q, value: 1.5 }],
+      sls: "floor_timber_finish",
+      vibration: { width: 5, deck_ei: 4300, a: 1.5, damping: 0.01 },
+    },
+  };
+}
+
 export function defaultRoofJoints(): RoofJoints {
   const bolt = (d: number) => ({ ...defaultFastener("bolt"), d });
   return {
@@ -362,6 +555,48 @@ export const defaultSeismic = (): SeismicSettings => ({
   site: { a_g: 0.2, importance: "III", q: 1.5, ductility: "dcl", beta0: 2.5, lambda: 1, coefficient: null },
 });
 /** Datele seismice trimise la calcul (null dacă seismul nu e activ) */
+/**
+ * Intrarea `source` pentru calculul unui perete: șarpanta / ferma de pe el sau peretele de la etaj
+ * care reazemă pe el (cu sursa lui, recursiv; cel mult 3 niveluri, fără bucle).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0): any {
+  if (!src || depth > 2) return null;
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+  if (src.kind === "posts") {
+    const r = p.roofs.find((x) => x.id === src.id);
+    return r ? { kind: "roof_posts", roof: { ...$state.snapshot(r.roof), ...site }, purlin: src.purlin ?? "ridge" } : null;
+  }
+  if (src.kind === "roof") {
+    const r = p.roofs.find((x) => x.id === src.id);
+    return r ? { kind: "roof", roof: { ...$state.snapshot(r.roof), ...site }, side: src.side } : null;
+  }
+  if (src.kind === "wall") {
+    const up = p.walls.find((x) => x.id === src.id);
+    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor), ...site } } : null;
+  }
+  const t = p.trusses.find((x) => x.id === src.id);
+  return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
+}
+
+/** Intrarea `floor` pentru calculul unui perete (planșeul legat, cu acțiunile proiectului). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined): any {
+  if (!ref) return null;
+  const fl = p.floors.find((x) => x.id === ref.id);
+  if (!fl) return null;
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
+}
+
+/** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
+export function upperWallOptions(p: Project, id: string): WallState[] {
+  const restsOn = (w: WallState, target: string, depth = 0): boolean =>
+    depth < 4 && w.source?.kind === "wall" && (w.source.id === target || restsOn(p.walls.find((x) => x.id === w.source!.id) ?? w, target, depth + 1));
+  return p.walls.filter((w) => w.id !== id && !restsOn(w, id));
+}
+
 export const seismicSite = (p: Project): SeismicSite | null => (p.seismic?.enabled ? $state.snapshot(p.seismic.site) : null);
 
 export const defaultSnow = (): SnowSite => ({ s_k: 2.0, importance: "III", exposure: "normal", c_t: 1, snow_guards: false });
@@ -389,6 +624,7 @@ export function defaultProject(): Project {
     trusses: [],
     joints: [],
     walls: [],
+    floors: [],
     info: defaultInfo(),
     report: defaultReportOptions(),
   };
@@ -403,6 +639,7 @@ function upgrade(p: Project): Project {
   p.trusses ??= [];
   p.joints ??= [];
   p.walls ??= [];
+  p.floors ??= [];
   p.info = { ...defaultInfo(), ...(p.info ?? {}) };
   p.report = { ...defaultReportOptions(), ...(p.report ?? {}) };
   for (const r of p.roofs) {
@@ -417,6 +654,10 @@ function upgrade(p: Project): Project {
     w.wall.sheathing.second ??= null;
     w.wall.sheathing.similar_slip ??= true;
     w.wall.racking.method ??= "A";
+    w.wall.racking.bracing ??= null;
+    for (const o of w.wall.openings) o.vierendeel ??= null;
+    if (w.wall.racking.bracing) w.wall.racking.bracing.bays ??= 1;
+    w.wall.frame ??= { kind: "single" };
   }
   for (const t of p.trusses) {
     // fermele desenate salvate cu reazemele vechi [stânga, dreapta]
@@ -447,7 +688,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, seismicOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null });
 
 export function persist() {
   try {
@@ -474,7 +715,7 @@ export async function importProject(file: File) {
   store.selectedRoof = null;
   store.selectedTruss = null;
   store.selectedJoint = null;
-  store.selectedWall = null;
+  store.selectedWall = null; store.selectedFloor = null;
   persist();
 }
 
@@ -492,6 +733,7 @@ export function removeAction(i: number) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
   }
+  for (const f of p.floors) f.floor.loads = fix(f.floor.loads) as typeof f.floor.loads;
   for (const t of p.trusses) {
     t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
     t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;

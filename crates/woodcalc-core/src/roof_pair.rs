@@ -23,13 +23,16 @@ use crate::beam_analysis::{
 pub struct PairOutput {
     pub left: BeamAnalysis,
     pub right: BeamAnalysis,
-    /// Forța din clește pe fiecare acțiune (din `left.actions`) [kN, pozitiv = întindere]
-    pub collar_n: Option<Vec<f64>>,
-    /// Lungimea cleștelui [m]
-    pub collar_length: f64,
+    /// Forța din fiecare rând de clești, pe acțiuni (din `left.actions`) [kN, pozitiv = întindere]
+    pub collar_n: Vec<Vec<f64>>,
+    /// Lungimea fiecărui rând de clești [m]
+    pub collar_length: Vec<f64>,
     /// Reacțiunea orizontală la cosoroaba din stânga și din dreapta, pe acțiuni [kN]
     /// (pozitiv = spre exteriorul clădirii, adică împingere)
     pub plate_h: Vec<[f64; 2]>,
+    /// Forța primită de căpriorul din stânga în articulația de la coamă, pe acțiuni, în axe
+    /// globale [kN]: (orizontal, + spre dreapta; vertical, + în sus)
+    pub ridge: Vec<[f64; 2]>,
 }
 
 fn stiffness(d: &MemberDesign) -> Stiffness {
@@ -184,7 +187,7 @@ fn split_loads(lc: LoadCase, sp: Option<Split>) -> LoadCase {
 pub fn analyze_pair(
     mut left: BeamAnalysisInput,
     mut right: BeamAnalysisInput,
-    collar: Option<(&MemberDesign, f64)>,
+    collars: &[(&MemberDesign, f64)],
 ) -> Result<PairOutput, AnalysisError> {
     let l0 = left.clone();
     pad_actions(&mut left, &right);
@@ -204,7 +207,7 @@ pub fn analyze_pair(
     let beam: &BeamModel = &left.element.beam;
 
     // ---------- cadrul cu cele două ape ----------
-    let mut fl = beam.to_frame(stiffness(&left.element.member))?;
+    let mut fl = beam.to_frame(crate::beam_analysis::element_stiffness(&left.element)?)?;
     let ridge = fl.nodes.len() - 1;
     let xr = fl.nodes[ridge].x;
     let support_nodes = beam.support_nodes();
@@ -212,53 +215,60 @@ pub fn analyze_pair(
     // nodul cleștelui: un nod existent sau unul nou, prin tăierea barei
     let parts = beam.parts();
     let cos = beam.slope_deg.to_radians().cos();
-    let mut split = None;
-    let collar_node = match collar {
-        None => None,
-        Some((_, xc)) => {
-            let node_x: Vec<f64> = std::iter::once(0.0)
-                .chain(parts.iter().map(|p| (p.x_start + p.projected).value))
-                .collect();
-            if let Some(n) = node_x.iter().position(|&x| (x - xc).abs() < 1e-6) {
-                Some(n)
-            } else {
-                let pi = parts
-                    .iter()
-                    .position(|p| xc > p.x_start.value && xc < (p.x_start + p.projected).value)
-                    .ok_or(AnalysisError::PairMismatch)?;
-                let mi = parts[pi].member;
-                let at = (xc - parts[pi].x_start.value) / cos;
-                let (ni, nj) = (fl.members[mi].i, fl.members[mi].j);
-                let (a, b) = (fl.nodes[ni], fl.nodes[nj]);
-                let len = ((b.x - a.x).value.powi(2) + (b.z - a.z).value.powi(2)).sqrt();
-                let t = at / len;
-                fl.nodes
-                    .push(Node::new(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t));
-                let nn = fl.nodes.len() - 1;
-                let mut second = fl.members[mi].clone();
-                second.i = nn;
-                second.hinge_i = false;
-                second.hinges = fl.members[mi]
-                    .hinges
-                    .iter()
-                    .filter(|&&h| h > at + 1e-9)
-                    .map(|h| h - at)
+    let mut split: Option<Split> = None;
+    let mut collar_nodes = Vec::new();
+    for &(_, xc) in collars {
+        let node = {
+            {
+                let node_x: Vec<f64> = std::iter::once(0.0)
+                    .chain(parts.iter().map(|p| (p.x_start + p.projected).value))
                     .collect();
-                let first = &mut fl.members[mi];
-                first.j = nn;
-                first.hinge_j = false;
-                first.hinges.retain(|&h| h < at - 1e-9);
-                fl.members.push(second);
-                split = Some(Split {
-                    member: mi,
-                    at,
-                    new_member: fl.members.len() - 1,
-                });
-                Some(nn)
+                if let Some(n) = node_x.iter().position(|&x| (x - xc).abs() < 1e-6) {
+                    Some(n)
+                } else {
+                    if split.is_some() {
+                        // un singur rând de clești poate tăia o bară (celălalt e într-un nod existent)
+                        return Err(AnalysisError::PairMismatch);
+                    }
+                    let pi = parts
+                        .iter()
+                        .position(|p| xc > p.x_start.value && xc < (p.x_start + p.projected).value)
+                        .ok_or(AnalysisError::PairMismatch)?;
+                    let mi = parts[pi].member;
+                    let at = (xc - parts[pi].x_start.value) / cos;
+                    let (ni, nj) = (fl.members[mi].i, fl.members[mi].j);
+                    let (a, b) = (fl.nodes[ni], fl.nodes[nj]);
+                    let len = ((b.x - a.x).value.powi(2) + (b.z - a.z).value.powi(2)).sqrt();
+                    let t = at / len;
+                    fl.nodes
+                        .push(Node::new(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t));
+                    let nn = fl.nodes.len() - 1;
+                    let mut second = fl.members[mi].clone();
+                    second.i = nn;
+                    second.hinge_i = false;
+                    second.hinges = fl.members[mi]
+                        .hinges
+                        .iter()
+                        .filter(|&&h| h > at + 1e-9)
+                        .map(|h| h - at)
+                        .collect();
+                    let first = &mut fl.members[mi];
+                    first.j = nn;
+                    first.hinge_j = false;
+                    first.hinges.retain(|&h| h < at - 1e-9);
+                    fl.members.push(second);
+                    split = Some(Split {
+                        member: mi,
+                        at,
+                        new_member: fl.members.len() - 1,
+                    });
+                    Some(nn)
+                }
             }
-        }
-    };
-    if collar_node.is_some_and(|n| n == ridge || n == plate) {
+        };
+        collar_nodes.push(node.expect("nodul cleștelui"));
+    }
+    if collar_nodes.contains(&ridge) {
         return Err(AnalysisError::PairMismatch);
     }
     let nl = fl.nodes.len();
@@ -282,22 +292,26 @@ pub fn analyze_pair(
         r.j = map_r(mb.j);
         members.push(r);
     }
-    let collar_member = collar_node.map(|cn| {
-        let st = stiffness(collar.expect("clește").0);
-        members.push(Member {
-            i: cn,
-            j: map_r(cn),
-            e: st.e,
-            g: st.g,
-            area: st.area,
-            inertia: st.inertia,
-            shear_factor: 5.0 / 6.0,
-            hinge_i: true,
-            hinge_j: true,
-            hinges: vec![],
-        });
-        members.len() - 1
-    });
+    let collar_members: Vec<usize> = collar_nodes
+        .iter()
+        .zip(collars)
+        .map(|(&cn, (cd, _))| {
+            let st = stiffness(cd);
+            members.push(Member {
+                i: cn,
+                j: map_r(cn),
+                e: st.e,
+                g: st.g,
+                area: st.area,
+                inertia: st.inertia,
+                shear_factor: 5.0 / 6.0,
+                hinge_i: true,
+                hinge_j: true,
+                hinges: vec![],
+            });
+            members.len() - 1
+        })
+        .collect();
     let mut supports = Vec::new();
     for s in fl.supports.iter().filter(|s| s.node != ridge) {
         supports.push(*s);
@@ -307,7 +321,7 @@ pub fn analyze_pair(
         let mut r = *s;
         r.node = map_r(s.node);
         // cu clește, cosoroaba din dreapta nu preia forțe orizontale (împingerea o ia cleștele)
-        if s.node == plate && collar.is_some() {
+        if s.node == plate && !collars.is_empty() {
             r.ux = false;
         }
         supports.push(r);
@@ -342,13 +356,14 @@ pub fn analyze_pair(
         .iter()
         .map(|p| p.projected)
         .fold(m(0.0), |a, b| a + b);
-    let x_collar: Option<Length> = collar.map(|(_, xc)| m(xc));
-    let collar_length = collar_node
-        .map(|cn| 2.0 * (xr - frame.nodes[cn].x).value)
-        .unwrap_or(0.0);
+    let collar_length: Vec<f64> = collar_nodes
+        .iter()
+        .map(|&cn| 2.0 * (xr - frame.nodes[cn].x).value)
+        .collect();
 
-    let mut collar_n = Vec::with_capacity(actions.len());
+    let mut collar_n: Vec<Vec<f64>> = vec![Vec::with_capacity(actions.len()); collars.len()];
     let mut plate_h = Vec::with_capacity(actions.len());
+    let mut ridge_f = Vec::with_capacity(actions.len());
     for a in 0..actions.len() {
         let ll = split_loads(beam.load_case(&prep_l.per_action[a])?, split);
         let lr = split_loads(beam.load_case(&prep_r.per_action[a])?, split);
@@ -365,8 +380,14 @@ pub fn analyze_pair(
         let (n, v) = (in_kn(st.n), in_kn(st.v));
         let fx = n * ex.0 - v * ez.0;
         let fz = n * ex.1 - v * ez.1;
-        let c = collar_member.map(|cm| in_kn(res.members[cm].stations[0].n));
-        collar_n.push(c.unwrap_or(0.0));
+        ridge_f.push([fx, fz]);
+        let c: Vec<f64> = collar_members
+            .iter()
+            .map(|&cm| in_kn(res.members[cm].stations[0].n))
+            .collect();
+        for (k, ck) in c.iter().enumerate() {
+            collar_n[k].push(*ck);
+        }
         // împingerea = forța cu care căpriorul apasă cosoroaba spre exterior
         plate_h.push([
             in_kn(res.reactions[plate_l].fx),
@@ -385,10 +406,10 @@ pub fn analyze_pair(
                 x: x_top,
                 direction: LoadDirection::GravityLength,
             });
-            if let (Some(c), Some(xc)) = (c, x_collar) {
+            for (ck, (_, xc)) in c.iter().zip(collars) {
                 prep.per_action[a].push(BeamLoad::Point {
-                    p: kn(c),
-                    x: xc,
+                    p: kn(*ck),
+                    x: m(*xc),
                     direction: LoadDirection::Horizontal,
                 });
             }
@@ -399,8 +420,9 @@ pub fn analyze_pair(
     Ok(PairOutput {
         left: left_res,
         right: right_res,
-        collar_n: collar.map(|_| collar_n),
+        collar_n,
         collar_length,
         plate_h,
+        ridge: ridge_f,
     })
 }

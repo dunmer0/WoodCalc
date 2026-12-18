@@ -144,6 +144,30 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Talpă superioară dublă (două rânduri suprapuse, cu înnădirile decalate) și opțiunea „căpriori / ferme peste montanți”
       (încărcarea trece direct în montant, fără încovoierea tălpii)
 
+## Etapa 6b – panouri PAECO (cadru de lemn cu miez de paie, tencuit)
+
+Agrementul PAECO dă doar geometria și încercări „fără cedare”; în calcul intră numai cadrul de lemn
+(paiele și tencuiala nu se iau în considerare, la cererea lui Catalin).
+
+- [x] Pereți din module cu cadru dublu (față + spate), montanți dublați la îmbinările dintre module; încărcarea de sus
+      pe fețe după excentricitate (½ + e/d), vântul ⊥ egal pe fețe, flambaj în plan între rigle
+- [x] Regula NP 005 5.3.1.2(3) (s ≤ 65 cm) aplicată doar pereților placați
+- [x] Forțele orizontale în plan, la alegere pe perete: fără diafragmă (le preiau alți pereți), diagonale de lemn în
+      zig-zag în panourile de capăt (grindă cu zăbrele în consolă, prinderi cu șuruburi) sau benzi metalice în X;
+      montanții panoului contravântuit, ancorele și ancorajul la răsturnare
+- [x] Buiandrugi din module: grindă Vierendeel cu tălpi continue, noduri semi-rigide din șuruburi; opțional diagonale
+      (Pratt / Howe)
+- [x] Perete pe perete (cel mult 2 niveluri): reacțiunea și forța în plan a peretelui de sus trec pe cel de jos
+- [x] Pereți de compartimentare: timberframe fără plăci, dulapi 50×200
+- [x] Planșee: dulapi simpli sau panouri cu cadru dublu (fața de jos mai înaltă, dublată la îmbinări), SLU, săgeți,
+      vibrații EC5 7.3.3; legătura cu peretele: rezemat pe panou sau prins la fața lui pe riglă de bordaj (cu prinderea)
+- [x] Panouri de acoperiș PAECO: perechi de căpriori cu cadru dublu, cap în cap la coamă, clește jos (o față calculată)
+- [x] Panouri de acoperiș și planșeu ca grinzi Vierendeel pe grosime (fețele = tălpi, traversele 50×50 = montanți, noduri semi-rigide din tije); bară echivalentă cu EI_ef calibrat pe cadrul exact
+- [x] Greutatea paielor presate (densitate) pe tot panoul, la acțiunea permanentă
+- [x] Clești „din perete în perete” (cota 0 = tirant între cosoroabe)
+- [ ] Panou Vierendeel: calibrare pe schema reală (pereche de căpriori cu clește), nu pe grinda simplu rezemată; flambajul global al panoului comprimat
+- [ ] Distanțele șuruburilor autoforante din ETA (a1, a3 reduse) ca bibliotecă
+
 ## Etapa 7 – breviar de calcul ✅
 
 - [x] Setări generale: firma, adresa, CUI, contact, logo, proiectantul și verificatorul (pentru toate proiectele)

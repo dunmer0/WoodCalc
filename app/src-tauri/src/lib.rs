@@ -5,6 +5,7 @@ use woodcalc_core::catalog::{self, DeflectionCategoryEntry, MaterialEntry};
 use woodcalc_core::common::LoadDuration;
 use woodcalc_core::connections::{ConnectorReport, JointReport};
 use woodcalc_core::ec5::{check_member, DesignForces, MemberDesign, MemberReport};
+use woodcalc_core::floor::{self, FloorAnalysis, FloorInput};
 use woodcalc_core::joints::{self, ConnectorAnalysisInput, JointAnalysisInput};
 use woodcalc_core::loads::{self, RoofShape, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind};
 use woodcalc_core::roof::{self, PurlinRoofInput, RoofAnalysis};
@@ -134,6 +135,18 @@ fn analyze_wall(input: WallInput) -> Result<WallAnalysis, String> {
     wall::analyze_wall(&input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_floor(input: FloorInput) -> Result<FloorAnalysis, String> {
+    floor::analyze_floor(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn analyze_building_seismic(
+    input: woodcalc_core::building_seismic::BuildingSeismicInput,
+) -> woodcalc_core::building_seismic::BuildingSeismic {
+    woodcalc_core::building_seismic::analyze_building_seismic(&input)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -165,7 +178,9 @@ pub fn run() {
             node_to_assembly,
             node_from_model,
             shoe_from_model,
-            analyze_wall
+            analyze_wall,
+            analyze_floor,
+            analyze_building_seismic
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

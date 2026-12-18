@@ -1,0 +1,651 @@
+//! Planșeu din grinzi de lemn (sistemul PAECO):
+//! - **dulapi** simpli (ex. 50×200 / 50×250 la 50–70 cm);
+//! - **panou** cu cadru dublu culcat: fața de jos din dulapi mai înalți (ex. 50×150 / 50×200),
+//!   fața de sus din rigle 50×100, legate prin traverse; la îmbinarea modulelor grinzile se
+//!   dublează (câte `per_face` piese pe fiecare față), interaxul = lățimea modulului.
+//!
+//! La panou fețele sunt legate prin traverse, deci au aceeași săgeată, dar nu lucrează compus:
+//! încărcarea se împarte după rigiditatea la încovoiere, EI_jos / (EI_jos + EI_sus). Miezul
+//! (paie) nu se ia în calcul.
+//!
+//! Fiecare grup de grinzi se calculează ca grindă (SLU, reazeme, săgeți EC5 / NB Tabel 7.3),
+//! iar planșeul se verifică la vibrații după EC5 7.3.3 (clădiri de locuit).
+
+use serde::{Deserialize, Serialize};
+use wc_actions::Action;
+use wc_common::units::{in_kn, in_m, m};
+use wc_common::{v, CheckResult};
+use wc_ec5::sls::DeflectionCategory;
+use wc_ec5::MemberDesign;
+use wc_materials::RectSection;
+use wc_statics::{BeamModel, LoadDirection, SupportKind};
+
+use crate::beam_analysis::{
+    analyze_beam, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement, ElementLoad,
+    LoadSpec, SlsOptions,
+};
+
+const GRAVITY: f64 = 9.81;
+
+/// Alcătuirea planșeului.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FloorKind {
+    /// Dulapi simpli, câte unul la fiecare interax
+    Joists,
+    /// Panou cu cadru dublu: `joist` = o piesă a feței de jos, `top` = o piesă a feței de sus,
+    /// `per_face` piese pe fiecare față la îmbinarea modulelor
+    Panel {
+        top: MemberDesign,
+        #[serde(default = "two")]
+        per_face: usize,
+        /// Fețele lucrează împreună ca grindă Vierendeel pe grosime (traversele = montanți);
+        /// `None` = fețe fără conlucrare, încărcarea împărțită după EI
+        #[serde(default)]
+        girder: Option<Box<crate::panel::PanelGirder>>,
+    },
+}
+
+fn two() -> usize {
+    2
+}
+
+/// O încărcare pe suprafață [kN/m²] pe o acțiune.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FloorLoad {
+    pub action: usize,
+    pub value: f64,
+}
+
+/// Datele pentru verificarea la vibrații (EC5 7.3.3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FloorVibration {
+    /// Lățimea planșeului, perpendicular pe grinzi [m]
+    pub width: f64,
+    /// Rigiditatea plăcii de deasupra perpendicular pe grinzi, (EI)_b [Nm²/m]
+    pub deck_ei: f64,
+    /// Limita săgeții sub 1 kN, a [mm/kN] (NB: 1,0 … 1,6)
+    #[serde(default = "a_default")]
+    pub a: f64,
+    /// Fracțiunea din amortizarea critică ζ (EC5 7.3.1(3): 0,01)
+    #[serde(default = "zeta_default")]
+    pub damping: f64,
+}
+
+fn a_default() -> f64 {
+    1.5
+}
+fn zeta_default() -> f64 {
+    0.01
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorInput {
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: FloorKind,
+    /// O piesă a grinzii (la panou: a feței de jos)
+    pub joist: MemberDesign,
+    /// Deschiderile [m] (simplu rezemat: una)
+    pub spans: Vec<f64>,
+    /// Interaxul grinzilor / lățimea modulului [m]
+    pub spacing: f64,
+    /// Încărcări pe suprafață [kN/m²], pe acțiuni (greutatea grinzilor se adaugă automat)
+    #[serde(default)]
+    pub loads: Vec<FloorLoad>,
+    pub sls: DeflectionCategory,
+    #[serde(default)]
+    pub vibration: Option<FloorVibration>,
+    pub actions: Vec<Action>,
+}
+
+/// Rezultatul pe un grup de grinzi (o față).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorGroup {
+    pub name: String,
+    /// Piese în grup și partea din încărcare preluată
+    pub pieces: usize,
+    pub share: f64,
+    pub analysis: BeamAnalysis,
+}
+
+/// Reacțiunea planșeului pe reazem, pe acțiuni [kN/m de reazem] (caracteristic).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorReaction {
+    pub action: Action,
+    pub left: f64,
+    pub right: f64,
+    /// Suma reacțiunilor de pe toate reazemele (greutatea pe metru de lățime a planșeului)
+    #[serde(default)]
+    pub total: f64,
+    /// Reacțiunile pe fiecare reazem, de la stânga la dreapta (inclusiv cele intermediare)
+    #[serde(default)]
+    pub supports: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VibrationResult {
+    pub mass: f64,
+    pub ei_l: f64,
+    pub f1: f64,
+    pub w: f64,
+    pub k_dist: f64,
+    pub v: Option<f64>,
+    pub v_lim: Option<f64>,
+    pub checks: Vec<CheckResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorAnalysis {
+    pub groups: Vec<FloorGroup>,
+    pub reactions: Vec<FloorReaction>,
+    pub vibration: Option<VibrationResult>,
+    pub notes: Vec<String>,
+    pub max_utilization: f64,
+    pub ok: bool,
+}
+
+fn multiplied(member: &MemberDesign, n: usize) -> MemberDesign {
+    let mut m2 = member.clone();
+    m2.section = RectSection::new(member.section.b * n.max(1) as f64, member.section.h);
+    m2
+}
+
+/// Greutatea proprie a unei piese [kN/m].
+fn weight_per_m(md: &MemberDesign) -> f64 {
+    in_m(md.section.b)
+        * in_m(md.section.h)
+        * wc_common::units::in_kg_m3(md.material.props().rho_mean)
+        * GRAVITY
+        / 1000.0
+}
+
+/// EI [Nm²] al unei grinzi (E0,mean).
+fn ei(md: &MemberDesign) -> f64 {
+    let e = wc_common::units::in_n_mm2(md.material.props().e0_mean) * 1e6;
+    let (b, h) = (in_m(md.section.b), in_m(md.section.h));
+    e * b * h * h * h / 12.0
+}
+
+/// b din a (EC5 Figura 7.2, dreapta recomandată prin punctele (0,5;150) (1;120) (2;80) (4;50)).
+pub fn b_from_a(a: f64) -> f64 {
+    let pts = [(0.5, 150.0), (1.0, 120.0), (2.0, 80.0), (4.0, 50.0)];
+    if a <= pts[0].0 {
+        return pts[0].1;
+    }
+    for w in pts.windows(2) {
+        let ((a0, b0), (a1, b1)) = (w[0], w[1]);
+        if a <= a1 {
+            return b0 + (b1 - b0) * (a - a0) / (a1 - a0);
+        }
+    }
+    pts[3].1
+}
+
+pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
+    let mut notes = Vec::new();
+    let s = inp.spacing.max(0.05);
+    let (groups_spec, kind_note): (Vec<(String, MemberDesign, usize)>, &str) = match &inp.kind {
+        FloorKind::Joists => (vec![("Grinda planșeului".into(), inp.joist.clone(), 1)], ""),
+        FloorKind::Panel { top, per_face, .. } => {
+            let n = (*per_face).max(1);
+            (
+                vec![
+                    (
+                        format!("Fața de jos a panoului ({n} piese la îmbinare)"),
+                        inp.joist.clone(),
+                        n,
+                    ),
+                    (
+                        format!("Fața de sus a panoului ({n} piese la îmbinare)"),
+                        top.clone(),
+                        n,
+                    ),
+                ],
+                "Panou cu cadru dublu: fețele au aceeași săgeată (legate prin traverse), fără \
+                 conlucrare; încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.",
+            )
+        }
+    };
+    if !kind_note.is_empty() {
+        notes.push(kind_note.to_string());
+    }
+    let n_sp = inp.spans.len().max(1);
+    let beam = BeamModel {
+        spans: inp.spans.iter().map(|x| m(*x)).collect(),
+        supports: (0..=n_sp)
+            .map(|k| {
+                if k == 0 {
+                    SupportKind::Pinned
+                } else {
+                    SupportKind::Roller
+                }
+            })
+            .collect(),
+        cantilever_left: None,
+        cantilever_right: None,
+        slope_deg: 0.0,
+        hinges: vec![],
+    };
+    let g_action = inp.actions.iter().position(|a| a.kind.is_permanent());
+    let area_loads: Vec<ElementLoad> = inp
+        .loads
+        .iter()
+        .map(|l| ElementLoad {
+            action: l.action,
+            load: LoadSpec::Area {
+                value: l.value,
+                direction: LoadDirection::GravityLength,
+            },
+        })
+        .collect();
+    let sls_opt = SlsOptions {
+        category: inp.sls,
+        provisional: false,
+        precamber: wc_common::units::mm(0.0),
+    };
+    let (groups, ei_sum, sw_total) = if let FloorKind::Panel {
+        top,
+        per_face,
+        girder: Some(gd),
+    } = &inp.kind
+    {
+        let n = (*per_face).max(1);
+        let mut gd = (**gd).clone();
+        gd.lines = n;
+        gd.bottom = Some(inp.joist.clone());
+        notes.retain(|x| !x.starts_with("Panou cu cadru dublu"));
+        notes.push(
+            "Panou cu cadru dublu lucrând ca grindă Vierendeel pe grosime: fețele sunt tălpile, \
+             traversele sunt montanții (noduri semi-rigide din tije). Miezul (paie) nu se ia în \
+             calcul la rezistență."
+                .into(),
+        );
+        let el = BeamElement {
+            name: format!("Panou ({n} piese pe fiecare față la îmbinare)"),
+            member: multiplied(top, n),
+            beam: beam.clone(),
+            tributary_width: Some(m(s)),
+            self_weight: true,
+            auto_snow: false,
+            auto_wind: None,
+            auto_seismic: false,
+            loads: area_loads.clone(),
+            sls: sls_opt.clone(),
+            panel: Some(gd),
+        };
+        let analysis = analyze_beam(&BeamAnalysisInput {
+            element: el,
+            actions: inp.actions.clone(),
+            snow: None,
+            wind: None,
+            seismic: None,
+        })?;
+        let pm = analysis.panel.as_ref().map(|p| p.model.clone());
+        let ei_eff = pm.as_ref().map_or(0.0, |p| p.ei_eff * 1000.0);
+        let sw = pm
+            .as_ref()
+            .map_or(0.0, |p| p.timber_weight + p.straw_weight);
+        (
+            vec![FloorGroup {
+                name: "Panou Vierendeel".into(),
+                pieces: n,
+                share: 1.0,
+                analysis,
+            }],
+            ei_eff,
+            sw,
+        )
+    } else {
+        let eis: Vec<f64> = groups_spec
+            .iter()
+            .map(|(_, md, n)| ei(md) * *n as f64)
+            .collect();
+        let ei_sum: f64 = eis.iter().sum();
+        // greutatea proprie a tuturor grinzilor de pe un interax [kN/m], împărțită ca restul
+        // încărcării (după EI), ca fețele să aibă aceeași săgeată
+        let sw_total: f64 = groups_spec
+            .iter()
+            .map(|(_, md, n)| weight_per_m(md) * *n as f64)
+            .sum();
+        let mut groups = Vec::new();
+        for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
+            let share = if ei_sum > 0.0 { e / ei_sum } else { 1.0 };
+            let mut loads = area_loads.clone();
+            if let Some(g) = g_action {
+                loads.push(ElementLoad {
+                    action: g,
+                    load: LoadSpec::Line {
+                        value: sw_total * share,
+                        direction: LoadDirection::GravityLength,
+                    },
+                });
+            }
+            let el = BeamElement {
+                name: name.clone(),
+                member: multiplied(md, *n),
+                beam: beam.clone(),
+                tributary_width: Some(m(s * share)),
+                self_weight: g_action.is_none(),
+                auto_snow: false,
+                auto_wind: None,
+                auto_seismic: false,
+                loads,
+                sls: sls_opt.clone(),
+                panel: None,
+            };
+            let analysis = analyze_beam(&BeamAnalysisInput {
+                element: el,
+                actions: inp.actions.clone(),
+                snow: None,
+                wind: None,
+                seismic: None,
+            })?;
+            groups.push(FloorGroup {
+                name: name.clone(),
+                pieces: *n,
+                share,
+                analysis,
+            });
+        }
+
+        (groups, ei_sum, sw_total)
+    };
+
+    // reacțiunile pe acțiuni, însumate pe fețe, pe metru de reazem
+    let mut reactions: Vec<FloorReaction> = Vec::new();
+    for g in &groups {
+        let a = &g.analysis;
+        for (k, act) in a.actions.iter().enumerate() {
+            let rs = &a.action_reactions[k];
+            let (l, r) = (
+                rs.first().map_or(0.0, |x| in_kn(x.fz)),
+                rs.last().map_or(0.0, |x| in_kn(x.fz)),
+            );
+            let t: f64 = rs.iter().map(|x| in_kn(x.fz)).sum();
+            let each: Vec<f64> = rs.iter().map(|x| in_kn(x.fz) / s).collect();
+            match reactions
+                .iter_mut()
+                .find(|x| x.action.name == act.name && x.action.kind == act.kind)
+            {
+                Some(x) => {
+                    x.left += l / s;
+                    x.right += r / s;
+                    x.total += t / s;
+                    for (a, b) in x.supports.iter_mut().zip(&each) {
+                        *a += b;
+                    }
+                }
+                None => reactions.push(FloorReaction {
+                    action: act.clone(),
+                    left: l / s,
+                    right: r / s,
+                    total: t / s,
+                    supports: each,
+                }),
+            }
+        }
+    }
+
+    // vibrații EC5 7.3.3
+    let vibration = inp.vibration.map(|vb| {
+        let l = inp.spans.iter().copied().fold(0.0, f64::max);
+        let g_area: f64 = inp
+            .loads
+            .iter()
+            .filter(|x| {
+                inp.actions
+                    .get(x.action)
+                    .is_some_and(|a| a.kind.is_permanent())
+            })
+            .map(|x| x.value)
+            .sum();
+        let self_w = sw_total / s;
+        let mass = (g_area + self_w) * 1000.0 / GRAVITY;
+        let ei_l = ei_sum / s;
+        let f1 = std::f64::consts::PI / (2.0 * l * l) * (ei_l / mass.max(1.0)).sqrt();
+        let mut checks = vec![CheckResult {
+            reference: "EC5 7.3.3(1) · (7.5)".into(),
+            title: "Frecvența fundamentală f₁ > 8 Hz (altfel investigații speciale)".into(),
+            utilization: 8.0 / f1.max(1e-6),
+            values: vec![
+                v("m", mass, "kg/m²"),
+                v("(EI)_l", ei_l / 1000.0, "kNm²/m"),
+                v("ℓ", l, "m"),
+                v("f₁", f1, "Hz"),
+            ],
+        }];
+        // săgeata sub 1 kN: grinda (grupul) cu repartiția transversală a plăcii
+        // k_dist = max(0,38 − 0,08·ln(14·(EI)_b / s⁴); 0,30)
+        let k_dist = (0.38 - 0.08 * (14.0 * vb.deck_ei / s.powi(4)).ln()).clamp(0.30, 1.0);
+        let ei_joist = ei_sum; // un interax (grupul de la o îmbinare)
+        let w = k_dist * 1000.0 * l.powi(3) / (48.0 * ei_joist) * 1000.0;
+        checks.push(CheckResult {
+            reference: "EC5 7.3.3(2) · (7.3), NB: a = 1,0…1,6 mm/kN".into(),
+            title: "Săgeata sub forța concentrată F = 1 kN: w/F ≤ a".into(),
+            utilization: w / vb.a,
+            values: vec![
+                v("k_dist", k_dist, ""),
+                v("(EI)_b", vb.deck_ei, "Nm²/m"),
+                v("w/F", w, "mm/kN"),
+                v("a", vb.a, "mm/kN"),
+            ],
+        });
+        let (mut vv, mut v_lim) = (None, None);
+        if f1 > 8.0 && vb.width > 0.0 && vb.deck_ei > 0.0 {
+            let b = vb.width;
+            let n40 = (((40.0 / f1).powi(2) - 1.0).max(0.0) * (b / l).powi(4) * ei_l / vb.deck_ei)
+                .powf(0.25);
+            let vel = 4.0 * (0.4 + 0.6 * n40) / (mass * b * l + 200.0);
+            let bb = b_from_a(vb.a);
+            let lim = bb.powf(f1 * vb.damping - 1.0);
+            checks.push(CheckResult {
+                reference: "EC5 7.3.3(2) · (7.4), (7.6), (7.7), Figura 7.2".into(),
+                title: "Viteza de răspuns la impuls unitar: v ≤ b^(f₁ζ−1)".into(),
+                utilization: vel / lim,
+                values: vec![
+                    v("n₄₀", n40, ""),
+                    v("b (din a)", bb, ""),
+                    v("ζ", vb.damping, ""),
+                    v("v", vel * 1000.0, "mm/(Ns²)"),
+                    v("v_lim", lim * 1000.0, "mm/(Ns²)"),
+                ],
+            });
+            vv = Some(vel);
+            v_lim = Some(lim);
+        }
+        VibrationResult {
+            mass,
+            ei_l,
+            f1,
+            w,
+            k_dist,
+            v: vv,
+            v_lim,
+            checks,
+        }
+    });
+    if vibration.is_some() {
+        notes.push(
+            "Vibrații (EC5 7.3.3): masa doar din acțiunile permanente; săgeata sub 1 kN pe un \
+             interax, cu repartiția transversală a plăcii k_dist = max(0,38 − 0,08·ln(14·(EI)_b/s⁴); \
+             0,30) (relația din anexa națională britanică, EC5 nu dă una)."
+                .into(),
+        );
+    }
+
+    let max_utilization = groups
+        .iter()
+        .map(|g| g.analysis.max_utilization)
+        .chain(
+            vibration
+                .iter()
+                .flat_map(|vb| vb.checks.iter().map(|c| c.utilization)),
+        )
+        .fold(0.0, f64::max);
+    Ok(FloorAnalysis {
+        groups,
+        reactions,
+        vibration,
+        notes,
+        ok: max_utilization <= 1.0,
+        max_utilization,
+    })
+}
+
+/// Reacțiunile planșeului pe un reazem, ca încărcare liniară [kN/m] pe acțiuni.
+pub fn floor_reaction(inp: &FloorInput, right: bool) -> Result<Vec<(Action, f64)>, AnalysisError> {
+    let r = analyze_floor(inp)?;
+    Ok(r.reactions
+        .into_iter()
+        .map(|x| (x.action, if right { x.right } else { x.left }))
+        .collect())
+}
+
+/// Reacțiunea pe reazemul `index` (0 = stânga, apoi reazemele intermediare, ultimul = dreapta).
+pub fn floor_support_reaction(
+    inp: &FloorInput,
+    index: usize,
+) -> Result<Vec<(Action, f64)>, AnalysisError> {
+    let r = analyze_floor(inp)?;
+    Ok(r.reactions
+        .into_iter()
+        .map(|x| {
+            let v = x.supports.get(index).copied().unwrap_or(0.0);
+            (x.action, v)
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wc_actions::ActionKind;
+    use wc_common::ServiceClass;
+    use wc_ec5::Stability;
+    use wc_materials::StrengthClass;
+
+    fn md(b: f64, h: f64) -> MemberDesign {
+        MemberDesign {
+            material: StrengthClass::C24,
+            section: RectSection::mm(b, h),
+            service_class: ServiceClass::SC1,
+            k_sys: 1.0,
+            stability: Stability::default(),
+            bearing: None,
+        }
+    }
+
+    fn floor(kind: FloorKind, joist: MemberDesign) -> FloorInput {
+        FloorInput {
+            name: "PL1".into(),
+            kind,
+            joist,
+            spans: vec![4.0],
+            spacing: 0.6,
+            loads: vec![
+                FloorLoad {
+                    action: 0,
+                    value: 1.0,
+                },
+                FloorLoad {
+                    action: 1,
+                    value: 1.5,
+                },
+            ],
+            sls: DeflectionCategory::FloorTimberFinish,
+            vibration: Some(FloorVibration {
+                width: 5.0,
+                deck_ei: 4300.0,
+                a: 1.5,
+                damping: 0.01,
+            }),
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("Q", ActionKind::ImposedResidential),
+            ],
+        }
+    }
+
+    #[test]
+    fn joists_reactions_and_vibration() {
+        let r = analyze_floor(&floor(FloorKind::Joists, md(50.0, 250.0))).unwrap();
+        assert_eq!(r.groups.len(), 1);
+        let q = r.reactions.iter().find(|x| x.action.name == "Q").unwrap();
+        assert!((q.left - 1.5 * 4.0 / 2.0).abs() < 1e-6, "{}", q.left);
+        let vb = r.vibration.unwrap();
+        // f1 = π/(2ℓ²)·√(EI_l/m)
+        let ei = 11000e6 * 0.05 * 0.25f64.powi(3) / 12.0 / 0.6;
+        let sw = 0.05 * 0.25 * 350.0 * 9.81 / 1000.0 / 0.6;
+        let mass = (1.0 + sw) * 1000.0 / 9.81;
+        let f1 = std::f64::consts::PI / 32.0 * (ei / mass).sqrt();
+        assert!((vb.f1 - f1).abs() / f1 < 0.02, "{} {f1}", vb.f1);
+        assert!(vb.checks.len() == 3);
+    }
+
+    #[test]
+    fn panel_splits_by_stiffness() {
+        let r = analyze_floor(&floor(
+            FloorKind::Panel {
+                top: md(50.0, 100.0),
+                per_face: 2,
+                girder: None,
+            },
+            md(50.0, 200.0),
+        ))
+        .unwrap();
+        assert_eq!(r.groups.len(), 2);
+        // EI ∝ h³: 200³ / (200³ + 100³) = 8/9
+        assert!((r.groups[0].share - 8.0 / 9.0).abs() < 1e-9);
+        let q = r.reactions.iter().find(|x| x.action.name == "Q").unwrap();
+        assert!((q.left - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vierendeel_panel_floor() {
+        let gd = crate::panel::tests::girder(400.0);
+        let mut f = floor(
+            FloorKind::Panel {
+                top: md(50.0, 100.0),
+                per_face: 2,
+                girder: Some(Box::new(gd)),
+            },
+            md(50.0, 200.0),
+        );
+        let r = analyze_floor(&f).unwrap();
+        assert_eq!(r.groups.len(), 1);
+        let p = r.groups[0].analysis.panel.as_ref().unwrap();
+        assert!(p.model.ei_eff > 0.95 * p.model.ei_separate);
+        assert!(p.model.ei_eff < p.model.ei_full);
+        // reacțiunea Q nu se schimbă; paiele măresc G
+        let q = r.reactions.iter().find(|x| x.action.name == "Q").unwrap();
+        assert!((q.left - 3.0).abs() < 1e-6);
+        let g0 = r
+            .reactions
+            .iter()
+            .find(|x| x.action.name == "G")
+            .unwrap()
+            .left;
+        if let FloorKind::Panel {
+            girder: Some(g), ..
+        } = &mut f.kind
+        {
+            g.straw_density = 110.0;
+        }
+        let r2 = analyze_floor(&f).unwrap();
+        let g1 = r2
+            .reactions
+            .iter()
+            .find(|x| x.action.name == "G")
+            .unwrap()
+            .left;
+        // miez 400 − 100 − 200 = 100 mm → 110·9,81·0,1 = 0,108 kN/m² · 4 m / 2
+        assert!((g1 - g0 - 0.10791 * 2.0).abs() < 1e-3, "{g0} {g1}");
+    }
+
+    #[test]
+    fn b_curve() {
+        assert!((b_from_a(1.5) - 100.0).abs() < 1e-9);
+        assert!((b_from_a(1.0) - 120.0).abs() < 1e-9);
+    }
+}

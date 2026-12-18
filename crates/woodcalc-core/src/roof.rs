@@ -98,6 +98,10 @@ pub struct RoofGeometry {
     /// `None` = la nivelul penei intermediare
     #[serde(default)]
     pub collar_height: Option<f64>,
+    /// Al doilea rând de clești (de ex. la mijlocul căpriorului, peste tirantul de la cosoroabe):
+    /// cota față de cosoroabă [m]; `None` = fără
+    #[serde(default)]
+    pub collar2_height: Option<f64>,
     /// Distanța maximă dintre ancorele cosoroabei [m]
     #[serde(default = "default_anchor_spacing")]
     pub anchor_spacing: f64,
@@ -177,6 +181,8 @@ impl RoofGeometry {
             return None;
         }
         match self.collar_height {
+            // sub 5 cm: tirant la nivelul cosoroabelor (cleștii prinși în pereți)
+            Some(h) if h < 0.05 => Some(0.0),
             Some(h) => Some(if self.tan() > 1e-9 {
                 h / self.tan()
             } else {
@@ -184,6 +190,16 @@ impl RoofGeometry {
             }),
             None => self.purlin_x,
         }
+    }
+
+    /// Abscisa (în plan, de la cosoroabă) celui de-al doilea rând de clești
+    pub fn collar2_x(&self) -> Option<f64> {
+        if !self.collar || self.tan() <= 1e-9 {
+            return None;
+        }
+        self.collar2_height
+            .filter(|h| *h > 0.05)
+            .map(|h| h / self.tan())
     }
 }
 
@@ -316,6 +332,38 @@ pub struct PurlinRoofInput {
     /// Îmbinările (ancore, clești, înnădirea căpriorului)
     #[serde(default)]
     pub joints: crate::joints::RoofJoints,
+    /// Panouri de acoperiș cu cadru dublu (PAECO) în loc de căpriori
+    #[serde(default)]
+    pub panel: Option<RoofPanel>,
+    /// Cleștele e prins de montanții pereților, sub talpa de sus (cota cleștilor = 0)
+    #[serde(default)]
+    pub collar_wall: Option<crate::collar_wall::CollarWall>,
+}
+
+/// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
+/// unul lângă altul: la îmbinarea modulelor sunt `per_face` căpriori pe fiecare față
+/// (`members.rafter` = o piesă), interaxul = lățimea modulului. Miezul (paie) nu se ia în calcul
+/// la rezistență.
+/// - cu `girder`: fețele lucrează împreună ca grindă Vierendeel pe grosimea panoului (traversele
+///   sunt montanții); cleștele dat e cel de pe o față și se pune pe ambele fețe;
+/// - fără `girder`: fețele nu conlucrează, fiecare preia jumătate din fâșie (se calculează o față,
+///   interax = modul / 2, cleștele dat = cel de pe o față).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoofPanel {
+    pub per_face: usize,
+    #[serde(default)]
+    pub girder: Option<crate::panel::PanelGirder>,
+}
+
+/// Intrarea echivalentă pentru o față a panoului.
+fn panel_face_input(inp: &PurlinRoofInput, p: &RoofPanel) -> PurlinRoofInput {
+    let mut f = inp.clone();
+    f.panel = None;
+    f.geometry.rafter_spacing = inp.geometry.rafter_spacing / 2.0;
+    let r = &inp.members.rafter;
+    f.members.rafter.section =
+        wc_materials::RectSection::new(r.section.b * p.per_face.max(1) as f64, r.section.h);
+    f
 }
 
 /// Un element comprimat (pop, contrafișă).
@@ -373,6 +421,9 @@ pub struct RoofAnalysis {
     pub rafter_right: Option<BeamAnalysis>,
     #[serde(default)]
     pub collar: Option<AxialMember>,
+    /// Al doilea rând de clești (de obicei comprimat)
+    #[serde(default)]
+    pub collar2: Option<AxialMember>,
     #[serde(default)]
     pub thrust: Option<Thrust>,
     /// Cosoroabele (una dacă apele sunt identice, altfel stânga și dreapta)
@@ -381,6 +432,9 @@ pub struct RoofAnalysis {
     /// Îmbinările verificate (EC5 cap. 8)
     #[serde(default)]
     pub joints: Vec<crate::joints::RoofJointResult>,
+    /// Montantul peretelui în care e prins cleștele și prinderile lui
+    #[serde(default)]
+    pub collar_wall: Option<crate::collar_wall::CollarWallResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -859,9 +913,25 @@ pub fn rafter_model(
         return Err(geo_err("fără pană intermediară, dă cota cleștilor"));
     }
     if let Some(xc) = g.collar_x() {
-        if !(xc > 0.05 && xc < half - 0.05) {
+        if !((xc == 0.0 || xc > 0.05) && xc < half - 0.05) {
             return Err(geo_err(
                 "cleștii trebuie să fie între cosoroabă și coamă (cota între 0 și înălțimea coamei)",
+            ));
+        }
+    }
+    if let Some(x2) = g.collar2_x() {
+        let x1 = g.collar_x().unwrap_or(0.0);
+        if !(x2 > x1 + 0.05 && x2 < half - 0.05) {
+            return Err(geo_err(
+                "al doilea rând de clești trebuie să fie între primul rând și coamă",
+            ));
+        }
+        if x1 > 0.0
+            && g.purlin_x
+                .is_some_and(|p| (p - x1).abs() > 1e-6 && (p - x2).abs() > 1e-6)
+        {
+            return Err(geo_err(
+                "cu pană intermediară, un rând de clești trebuie să fie la pană",
             ));
         }
     }
@@ -1065,6 +1135,23 @@ fn axial_member(
 }
 
 pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofError> {
+    if let Some(p) = inp.panel.as_ref().filter(|p| p.girder.is_none()) {
+        return analyze_purlin_roof(&panel_face_input(inp, p));
+    }
+    // panou Vierendeel: căpriorul = toate piesele feței de sus, cleștii pe ambele fețe
+    let (panel_girder, collar_member) = match &inp.panel {
+        Some(RoofPanel {
+            per_face,
+            girder: Some(gd),
+        }) => {
+            let mut gd = gd.clone();
+            gd.lines = (*per_face).max(1);
+            let mut c = inp.members.collar.clone();
+            c.section = wc_materials::RectSection::new(c.section.b * 2.0, c.section.h);
+            (Some(gd), c)
+        }
+        _ => (None, inp.members.collar.clone()),
+    };
     let g = &inp.geometry;
     let (rafter_beam, purlin_idx, ridge_idx) = rafter_model(g)?;
 
@@ -1098,6 +1185,12 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         precamber: m(0.0),
     };
     let mut rafter_member = inp.members.rafter.clone();
+    if let Some(gd) = &panel_girder {
+        rafter_member.section = wc_materials::RectSection::new(
+            rafter_member.section.b * gd.lines as f64,
+            rafter_member.section.h,
+        );
+    }
     rafter_member.stability = rafter_stability(g, &rafter_beam, rafter_member.stability);
     let rafter_el = |name: &str, loads: Vec<ElementLoad>, auto: bool| BeamElement {
         name: format!("{} · {name}", inp.name),
@@ -1117,9 +1210,12 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         auto_seismic: inp.seismic.is_some(),
         loads,
         sls: sls.clone(),
+        panel: panel_girder.clone(),
     };
     let mut rafter_right = None;
     let mut collar = None;
+    let mut collar2: Option<AxialMember> = None;
+    let mut ridge_force: Option<Vec<[f64; 2]>> = None;
     let mut thrust = None;
     let (rafter, mut rafter_wind, wind_e) = if pair {
         let mut loads_r = loads.clone();
@@ -1160,15 +1256,39 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let out = crate::roof_pair::analyze_pair(
             input(rafter_el("căprior stânga", loads.clone(), false)),
             input(rafter_el("căprior dreapta", loads_r, false)),
-            g.collar_x()
-                .map(|xc| (&inp.members.collar, g.overhang.max(0.0) + xc)),
+            &g.collar_x()
+                .iter()
+                .chain(g.collar2_x().iter())
+                .map(|xc| (&collar_member, g.overhang.max(0.0) + xc))
+                .collect::<Vec<_>>(),
         )?;
         let ra = out.left.actions.clone();
-        if let Some(n) = out.collar_n {
+        ridge_force = Some(out.ridge.clone());
+        if let (Some(n), Some(xc2)) = (out.collar_n.get(1), g.collar2_x()) {
+            let mut am = axial_member(
+                "Clește (rândul 2)".into(),
+                &collar_member,
+                out.collar_length[1],
+                &ra,
+                n.clone(),
+            );
+            am.x = xc2;
+            collar2 = Some(am);
+        }
+        if let Some(n) = out.collar_n.first().cloned() {
+            // cleștele prins în montanții pereților, sub talpa de sus: forța din el crește cu
+            // L/(L−e) (montantul e o pârghie cu reazemul la clește)
+            let n = match &inp.collar_wall {
+                Some(cw) if cw.stud_height > cw.depth && cw.depth > 0.0 => {
+                    let f = cw.stud_height / (cw.stud_height - cw.depth);
+                    n.iter().map(|x| x * f).collect()
+                }
+                _ => n,
+            };
             let mut am = axial_member(
                 "Clește".into(),
-                &inp.members.collar,
-                out.collar_length,
+                &collar_member,
+                out.collar_length[0],
                 &ra,
                 n,
             );
@@ -1349,6 +1469,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 provisional: false,
                 precamber: m(0.0),
             },
+            panel: None,
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,
@@ -1516,6 +1637,16 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             )
         })
         .collect();
+    // la panou sunt doi clești (câte unul pe fiecare față): prinderea se verifică pe unul
+    let collar_faces = if panel_girder.is_some() { 2.0 } else { 1.0 };
+    let one = |c: &AxialMember| -> (String, Vec<f64>) {
+        (
+            c.name.clone(),
+            c.n_per_action.iter().map(|n| n / collar_faces).collect(),
+        )
+    };
+    let collar_n_one: Vec<(String, Vec<f64>)> =
+        collar.iter().chain(collar2.iter()).map(one).collect();
     let joints = crate::joints::roof_joints(
         &inp.joints,
         &crate::joints::RoofJointSources {
@@ -1525,11 +1656,50 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             wall_plate_design: &inp.members.wall_plate,
             purlin_design: &inp.members.purlin,
             rafter: &rafter,
-            collar_n: collar.as_ref().map(|c| c.n_per_action.as_slice()),
+            collars: collar_n_one
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_slice()))
+                .collect(),
+            ridge: ridge_force.as_deref().map(|f| {
+                (
+                    f,
+                    panel_girder
+                        .as_ref()
+                        .map_or(1.0, |gd| 2.0 * gd.lines as f64),
+                )
+            }),
             plates: plate_src,
         },
     );
 
+    // împingerea pe un modul = forța din clește la nivelul cosoroabei
+    let collar_wall = match (&inp.collar_wall, &collar) {
+        (Some(cw), Some(c)) => {
+            let f = cw.stud_height / (cw.stud_height - cw.depth).max(1e-9);
+            let h: Vec<f64> = c.n_per_action.iter().map(|n| n / f).collect();
+            // reazemul vertical al căpriorului (modulului) pe talpă
+            let v = wall_plates
+                .first()
+                .map(|w| w.v_per_action.clone())
+                .unwrap_or_default();
+            Some(
+                crate::collar_wall::analyze_collar_wall(
+                    cw,
+                    &inp.members.collar,
+                    &h,
+                    &v,
+                    &rafter.actions,
+                    collar_faces,
+                )
+                .map_err(|e| geo_err(&e))?,
+            )
+        }
+        _ => None,
+    };
+    let mut joints = joints;
+    if let Some(cw) = &collar_wall {
+        joints.extend(cw.joints.iter().cloned());
+    }
     let max_utilization = purlins
         .iter()
         .flat_map(|p| {
@@ -1544,8 +1714,10 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         })
         .chain(rafter_right.iter().map(|r| r.max_utilization))
         .chain(collar.iter().map(|c| c.max_utilization))
+        .chain(collar2.iter().map(|c| c.max_utilization))
         .chain(wall_plates.iter().map(|c| c.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
+        .chain(collar_wall.iter().map(|c| c.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
@@ -1557,14 +1729,16 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         layout,
         rafter_right,
         collar,
+        collar2,
         thrust,
         wall_plates,
         joints,
+        collar_wall,
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use wc_common::ServiceClass;
     use wc_materials::{RectSection, StrengthClass};
@@ -1580,7 +1754,7 @@ mod tests {
         }
     }
 
-    fn input(g: RoofGeometry) -> PurlinRoofInput {
+    pub(crate) fn input(g: RoofGeometry) -> PurlinRoofInput {
         PurlinRoofInput {
             name: "Ș1".into(),
             geometry: g,
@@ -1603,10 +1777,12 @@ mod tests {
             wind: None,
             seismic: None,
             joints: Default::default(),
+            panel: None,
+            collar_wall: None,
         }
     }
 
-    fn geom() -> RoofGeometry {
+    pub(crate) fn geom() -> RoofGeometry {
         RoofGeometry {
             span: 8.0,
             slope_deg: 0.0,
@@ -1627,6 +1803,7 @@ mod tests {
             ridge_hinge: false,
             collar: false,
             collar_height: None,
+            collar2_height: None,
             anchor_spacing: 1.0,
             eave_snow: false,
             batten_spacing: None,
@@ -1943,6 +2120,180 @@ mod tests {
             g.post_height_purlin = Some(2.0);
         }
         input(g)
+    }
+
+    #[test]
+    fn paeco_panel_roof_is_one_face() {
+        // panou cu 2 piese pe față la modul de 1 m = o față cu 2 piese la 0,5 m
+        let mut inp = arch(false, true);
+        inp.geometry.slope_deg = 45.0;
+        inp.geometry.collar_height = Some(0.8);
+        inp.geometry.rafter_spacing = 1.0;
+        inp.members.rafter.section = wc_materials::RectSection::mm(50.0, 100.0);
+        inp.panel = Some(RoofPanel {
+            per_face: 2,
+            girder: None,
+        });
+        let p = analyze_purlin_roof(&inp).unwrap();
+        let mut eq = inp.clone();
+        eq.panel = None;
+        eq.geometry.rafter_spacing = 0.5;
+        eq.members.rafter.section = wc_materials::RectSection::mm(100.0, 100.0);
+        let e = analyze_purlin_roof(&eq).unwrap();
+        assert!((p.max_utilization - e.max_utilization).abs() < 1e-12);
+        assert!(p.collar.is_some());
+    }
+
+    #[test]
+    fn ridge_joint_is_checked() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        assert!(!analyze_purlin_roof(&inp)
+            .unwrap()
+            .joints
+            .iter()
+            .any(|j| j.name.starts_with("Coamă")));
+        inp.joints.ridge = Some(crate::joints::BoltGroup {
+            fastener: wc_connections::Fastener::new(
+                wc_connections::FastenerKind::Screw,
+                6.0,
+                160.0,
+                800.0,
+            ),
+            rows: 1,
+            per_row: 2,
+            a1: 60.0,
+            a2: 30.0,
+            a3: 80.0,
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let j = r
+            .joints
+            .iter()
+            .find(|j| j.name.starts_with("Coamă"))
+            .expect("coama");
+        // simetric, sub greutatea proprie coama are doar compresiune (prin contact): tăietoarea vine
+        // din încărcările nesimetrice (zăpadă (ii), vânt)
+        assert!(j.report.max_utilization > 0.0 && j.report.max_utilization.is_finite());
+        assert!(r.max_utilization >= j.report.max_utilization);
+    }
+
+    #[test]
+    fn second_collar_row_props_the_rafters() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        let base = analyze_purlin_roof(&inp).unwrap();
+        inp.geometry.collar2_height = Some(2.0);
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let c2 = r.collar2.as_ref().expect("rândul 2");
+        // sub greutatea proprie cleștele de sus e comprimat și reduce momentul din căprior
+        assert!(c2.n_per_action[0] < 0.0);
+        let m = |a: &RoofAnalysis| a.rafter.max_utilization;
+        assert!(m(&r) < m(&base));
+        assert!(r.max_utilization >= c2.max_utilization);
+        // prinderea rândului 2 de căprior se verifică și ea
+        let j: Vec<&str> = r.joints.iter().map(|j| j.name.as_str()).collect();
+        assert!(j.contains(&"Clește (rândul 2) – căprior"), "{j:?}");
+        assert!(j.contains(&"Clește – căprior"));
+    }
+
+    #[test]
+    fn collar_in_the_wall_studs() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        let base = analyze_purlin_roof(&inp).unwrap();
+        let h = base.collar.as_ref().unwrap().n_per_action[0];
+        let stud = member(100.0, 100.0);
+        let sc = |d: f64, l: f64| {
+            wc_connections::Fastener::new(wc_connections::FastenerKind::Screw, d, l, 800.0)
+        };
+        inp.collar_wall = Some(crate::collar_wall::CollarWall {
+            stud: stud.clone(),
+            stud_height: 1.2,
+            depth: 0.4,
+            top_plate: member(100.0, 50.0),
+            top_fastener: sc(6.0, 100.0),
+            top_count: 4,
+            collar_fastener: sc(8.0, 140.0),
+            collar_count: 4,
+            friction: 0.0,
+            second_plate: None,
+        });
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let cw = r.collar_wall.as_ref().unwrap();
+        // frecarea sub reazemul căpriorului descarcă tijele din capul montantului
+        let mut fr = inp.clone();
+        fr.collar_wall.as_mut().unwrap().friction = 0.25;
+        let rf = analyze_purlin_roof(&fr).unwrap();
+        let top = |r: &RoofAnalysis| {
+            r.collar_wall.as_ref().unwrap().joints[0]
+                .report
+                .max_utilization
+        };
+        assert!(top(&rf) < top(&r));
+        // talpa a doua cu tije lungi în montant: cale în paralel, H se împarte după Kser
+        let mut sp = inp.clone();
+        sp.collar_wall.as_mut().unwrap().second_plate = Some(crate::collar_wall::SecondPlate {
+            thickness: 50.0,
+            fastener: sc(6.0, 160.0),
+            count: 4,
+        });
+        let rs = analyze_purlin_roof(&sp).unwrap();
+        let j = &rs.collar_wall.as_ref().unwrap().joints;
+        assert_eq!(j.len(), 3);
+        assert!(j[0].report.max_utilization < top(&r));
+        assert!(j[0].description.contains("50%") && j[1].description.contains("50%"));
+        let d = &cw.displacement;
+        assert!(d.w_inst > 0.0 && d.w_fin > d.w_inst);
+        // încovoierea: H·e²·L/(3EI), montant 100×100 C24 (E 11000)
+        let ei = 11000.0 * 100.0f64.powi(4) / 12.0;
+        assert!((d.bending_per_kn - 400.0f64.powi(2) * 1200.0 / (3.0 * ei) * 1e3).abs() < 1e-9);
+        // R_c = H·L/(L−e) = 1,5·H; M = H·e
+        assert!((cw.collar_factor - 1.5).abs() < 1e-12);
+        assert!((r.collar.as_ref().unwrap().n_per_action[0] - 1.5 * h).abs() < 1e-9);
+        let m = wc_common::units::in_knm(cw.stud.forces.m_y).abs();
+        assert!(m > 0.0);
+        assert_eq!(cw.joints.len(), 2);
+        assert!(r.max_utilization >= cw.max_utilization);
+    }
+
+    #[test]
+    fn vierendeel_panel_roof_is_stiffer() {
+        let mut inp = arch(false, true);
+        inp.geometry.slope_deg = 45.0;
+        inp.geometry.collar_height = Some(0.0);
+        inp.geometry.rafter_spacing = 1.0;
+        inp.members.rafter.section = wc_materials::RectSection::mm(50.0, 100.0);
+        inp.panel = Some(RoofPanel {
+            per_face: 2,
+            girder: None,
+        });
+        let sep = analyze_purlin_roof(&inp).unwrap();
+        inp.panel.as_mut().unwrap().girder = Some(crate::panel::tests::girder(400.0));
+        let vr = analyze_purlin_roof(&inp).unwrap();
+        let p = vr.rafter.panel.as_ref().unwrap();
+        assert!(p.model.ei_eff > p.model.ei_separate);
+        let worst = |r: &RoofAnalysis| {
+            let uls = r
+                .rafter
+                .combos
+                .iter()
+                .map(|c| c.report.max_utilization)
+                .fold(0.0, f64::max);
+            let sls = r
+                .rafter
+                .sls
+                .iter()
+                .flat_map(|s| s.checks.iter())
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max);
+            (uls, sls)
+        };
+        let (a, b) = (worst(&sep), worst(&vr));
+        assert!(b.0 < a.0 && b.1 < a.1, "{a:?} {b:?}");
+        // cleștele la nivelul cosoroabelor preia împingerea
+        let c = vr.collar.as_ref().unwrap();
+        assert!(c.n_per_action[0] > 0.0);
     }
 
     #[test]
