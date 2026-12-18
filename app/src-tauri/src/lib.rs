@@ -82,6 +82,13 @@ fn analyze_floor(input: FloorInput) -> Result<FloorAnalysis, String> {
     floor::analyze_floor(&input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_building_seismic(
+    input: woodcalc_core::building_seismic::BuildingSeismicInput,
+) -> woodcalc_core::building_seismic::BuildingSeismic {
+    woodcalc_core::building_seismic::analyze_building_seismic(&input)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -106,7 +113,8 @@ pub fn run() {
             analyze_joint,
             analyze_connector,
             analyze_wall,
-            analyze_floor
+            analyze_floor,
+            analyze_building_seismic
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

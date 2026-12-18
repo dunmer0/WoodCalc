@@ -304,6 +304,10 @@ pub struct WallRacking {
     /// Forțe orizontale suplimentare la partea superioară, pe acțiuni [kN] (ex. seism, planșeu)
     #[serde(default)]
     pub forces: Vec<WallActionValue>,
+    /// Forța seismică de calcul la partea de sus (din seismul global al clădirii) [kN]; intră ca
+    /// acțiunile AE+ / AE− (combinația seismică CR 0)
+    #[serde(default)]
+    pub seismic_force: f64,
     /// Ancorele tălpii inferioare (bulon / tijă filetată în fundație) și distanța dintre ele [m]
     pub anchor: Fastener,
     pub anchor_spacing: f64,
@@ -1252,6 +1256,19 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         for f in &inp.racking.forces {
             if let Some(x) = loads.get_mut(f.action) {
                 x.h += f.value;
+            }
+        }
+        if inp.racking.seismic_force.abs() > 1e-9 {
+            for (name, sign) in [("AE+", 1.0), ("AE−", -1.0)] {
+                actions.push(Action::new(name, ActionKind::Seismic).in_group("seism global"));
+                loads.push(WallActionLoad {
+                    q_top: 0.0,
+                    q_top_uplift: 0.0,
+                    w: 0.0,
+                    h: sign * inp.racking.seismic_force.abs(),
+                    h_ot: 0.0,
+                    q_face: 0.0,
+                });
             }
         }
         let p = inp.wind.as_ref().map(facade_pressure).unwrap_or(0.0);
@@ -2562,6 +2579,7 @@ mod tests {
                 method: RackingMethod::A,
                 facade_area: 0.0,
                 forces: vec![],
+                seismic_force: 0.0,
                 anchor: Fastener::bolt(12.0, 400.0),
                 anchor_spacing: 1.0,
                 hold_down: Fastener::new(FastenerKind::NailRing, 4.0, 60.0, 600.0),
@@ -2705,6 +2723,19 @@ mod tests {
         assert_eq!(r.joints.len(), 2);
         // montantul de capăt
         assert!(r.members.iter().any(|m| m.name.contains("capăt")));
+    }
+
+    #[test]
+    fn global_seismic_force_on_the_wall() {
+        let mut w = wall();
+        w.length = 2.5;
+        w.height = 2.5;
+        w.racking.seismic_force = 4.0;
+        let r = analyze_wall(&w).unwrap();
+        // AE± în combinația seismică: F_v,Ed = 1,0 · 4 kN (fără γ)
+        let rk = r.racking.as_ref().unwrap();
+        assert!((rk.f_v_ed - 4.0).abs() < 1e-9, "{}", rk.f_v_ed);
+        assert!(r.actions.iter().any(|a| a.name == "AE+"));
     }
 
     fn racked(len: f64, h: f64) -> WallInput {

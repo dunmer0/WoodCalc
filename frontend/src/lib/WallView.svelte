@@ -154,6 +154,7 @@
 {#snippet rackingCommon()}
   <div class="grid">
     <label><span>Aria fațadei preluate (vânt ∥ perete) [m²]</span><input type="number" step="0.5" min="0" bind:value={w.racking.facade_area} /></label>
+    <label><span>Forța seismică la partea de sus, AE± [kN] (din „Seism global”)</span><input type="number" step="0.1" min="0" value={w.racking.seismic_force ?? 0} onchange={(e) => (w.racking.seismic_force = Number(e.currentTarget.value) || 0)} /></label>
     <label><span>Distanța dintre ancorele tălpii [m]</span><input type="number" step="0.1" min="0.2" bind:value={w.racking.anchor_spacing} /></label>
   </div>
   <h4>Forțe orizontale suplimentare la partea superioară [kN]</h4>

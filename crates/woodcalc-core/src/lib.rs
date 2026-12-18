@@ -13,6 +13,7 @@ pub use wc_statics as statics;
 pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
+pub mod building_seismic;
 pub mod catalog;
 pub mod collar_wall;
 pub mod floor;

@@ -529,7 +529,9 @@ export interface WallSheathing {
 }
 export type RackingMethod = "A" | "B";
 export interface WallRacking {
-  enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[]; anchor: Fastener; anchor_spacing: number;
+  enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[];
+  /** forța seismică de calcul la partea de sus, din seismul global [kN] */
+  seismic_force?: number; anchor: Fastener; anchor_spacing: number;
   hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
   /** contravântuire cu diagonale în locul plăcilor */
   bracing?: WallBracing | null;
@@ -595,7 +597,7 @@ export interface FloorSpec {
   loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
 }
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
-export interface FloorReaction { action: Action; left: number; right: number }
+export interface FloorReaction { action: Action; left: number; right: number; total?: number }
 export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
 export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; notes: string[]; max_utilization: number; ok: boolean }
 
@@ -669,3 +671,14 @@ export const CONNECTOR_PRODUCTS: ConnectorProduct[] = [
     directions: [{ direction: "F1 în lungul plăcii", shear_flanges: [0, 1] }],
   })),
 ];
+
+// ---------------- Seism global (metoda forțelor laterale echivalente) ----------------
+export type SeismicDirection = "X" | "Y";
+export interface MassSource { name: string; actions: Action[]; vertical: number[]; count: number }
+export interface SeismicWallIn { name: string; direction: SeismicDirection; weight: number }
+export interface BuildingSeismic {
+  masses: { name: string; weight_one: number; count: number; weight: number }[];
+  weight: number; mass: number; coefficient: number; base_shear: number;
+  walls: { name: string; direction: SeismicDirection; share: number; force: number }[];
+  notes: string[];
+}

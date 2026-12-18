@@ -81,6 +81,8 @@ export interface WallState {
   lastUtil: number | null;
   /** Planșeul care reazemă pe perete / e prins la fața lui */
   floor?: WallFloorRef | null;
+  /** Seismul global: direcția pe care peretele preia forța și ponderea (gol = lungimea plină) */
+  seismic?: { dir: "X" | "Y" | null; weight: number | null } | null;
   /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
   group?: "paeco";
 }
@@ -89,6 +91,8 @@ export interface FloorState {
   id: string;
   floor: FloorSpec & FloorKind;
   lastUtil: number | null;
+  /** Seismul global: lățimea planșeului (perpendicular pe deschidere) [m] */
+  seismic_width?: number | null;
 }
 
 export interface JointState {
@@ -146,6 +150,8 @@ export interface RoofState {
   id: string;
   roof: RoofSpec;
   lastUtil: number | null;
+  /** Seismul global: numărul de căpriori / module de-a lungul clădirii */
+  seismic_count?: number | null;
 }
 
 const KEY = "woodcalc.project.v1";
@@ -662,7 +668,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, seismicOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null });
 
 export function persist() {
   try {

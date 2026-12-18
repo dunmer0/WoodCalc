@@ -42,3 +42,7 @@ import type { ConnectorCase, ConnectorReport, ConnectorSpec } from "./types";
 
 export const analyzeConnector = (spec: ConnectorSpec, actions: Action[], forces: number[][], direct: ConnectorCase[]) =>
   invoke<ConnectorReport>("analyze_connector", { input: { spec, actions, forces, direct } });
+
+import type { BuildingSeismic, MassSource, SeismicWallIn } from "./types";
+export const analyzeBuildingSeismic = (site: SeismicSite, masses: MassSource[], walls: SeismicWallIn[]) =>
+  invoke<BuildingSeismic>("analyze_building_seismic", { input: { site, masses, walls } });

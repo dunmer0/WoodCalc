@@ -115,6 +115,9 @@ pub struct FloorReaction {
     pub action: Action,
     pub left: f64,
     pub right: f64,
+    /// Suma reacțiunilor de pe toate reazemele (greutatea pe metru de lățime a planșeului)
+    #[serde(default)]
+    pub total: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -356,6 +359,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                 rs.first().map_or(0.0, |x| in_kn(x.fz)),
                 rs.last().map_or(0.0, |x| in_kn(x.fz)),
             );
+            let t: f64 = rs.iter().map(|x| in_kn(x.fz)).sum();
             match reactions
                 .iter_mut()
                 .find(|x| x.action.name == act.name && x.action.kind == act.kind)
@@ -363,11 +367,13 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                 Some(x) => {
                     x.left += l / s;
                     x.right += r / s;
+                    x.total += t / s;
                 }
                 None => reactions.push(FloorReaction {
                     action: act.clone(),
                     left: l / s,
                     right: r / s,
+                    total: t / s,
                 }),
             }
         }
