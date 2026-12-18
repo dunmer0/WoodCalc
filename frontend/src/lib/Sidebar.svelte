@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { newNode } from "./nodes";
   import { newBeam, newConnector, newJoint, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
@@ -44,6 +45,11 @@
   }
   function addConnector() {
     p.joints.push(newConnector(`Conector C${p.joints.filter((j) => j.connector).length + 1}`));
+    store.selectedJoint = p.joints.length - 1;
+    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
+  }
+  function addNode() {
+    p.joints.push(newNode(`Nod N${p.joints.filter((j) => j.node).length + 1}`));
     store.selectedJoint = p.joints.length - 1;
     store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
   }
@@ -125,6 +131,9 @@
   <div class="side-actions">
     <button class="dashed" onclick={addJoint}>+ Îmbinare cu tije</button>
     <button class="dashed" onclick={addConnector}>+ Colțar / papuc (ETA)</button>
+  </div>
+  <div class="side-actions">
+    <button class="dashed" onclick={addNode}>+ Nod cu mai multe piese (placă, tije-arc)</button>
   </div>
 
   <div class="side-title spaced">Pereți timberframe</div>

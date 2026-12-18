@@ -1,6 +1,7 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { analyzeNode } from "../nodes";
 import type { ElementState, JointState, Project, RoofState, TrussState, WallState } from "../project.svelte";
 import { seismicSite } from "../project.svelte";
 import {
@@ -306,7 +307,37 @@ async function connectorSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+async function nodeSection(p: Project, js: JointState): Promise<Section> {
+  const ns = js.node!;
+  const s = empty(js.id, "joint", "Nod", js.name);
+  const spec = snap(ns.spec);
+  const actions = actionsOf(p);
+  const r = js.mode === "actions"
+    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [])
+    : await analyzeNode(spec, [], [], snap(ns.direct));
+  s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · placă ${spec.plate.t} mm` : ""}`;
+  for (const m of spec.members) {
+    const g = m.group;
+    s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm` : ""}`]);
+  }
+  if (spec.plate) s.data.push(["Placa", `${spec.plate.t} mm · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : "contur automat"}`]);
+  s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) {
+    s.tables.push({ title: `Forțele pe tije · ${g.name}`, head: ["Piesa", "F [kN]", "α [°]", "F_{v,Rd} [kN]", "Utilizare"], rows: g.bolts.map((b, i) => [spec.members[r.bolts[i].member]?.name ?? "", f2(b.f_abs), f2(b.alpha1, 0), f2(b.rd), `${Math.round(b.utilization * 100)}%${b.plastic ? " (plastic)" : ""}`]) });
+    s.blocks.push({
+      title: js.name, util: r.max_utilization, lines: [`Reazem: N = ${f2(g.reaction.n)} kN, V = ${f2(g.reaction.v)} kN, M = ${f2(g.reaction.m)} kNm`],
+      groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.members.filter((m) => m.checks.length).map((m) => ({ title: `${m.name} · ${g.name}`, checks: m.checks })), ...(g.plate.length ? [{ title: `Placa · ${g.name}`, checks: g.plate }] : [])],
+      figs: [],
+    });
+  }
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 async function jointSection(p: Project, js: JointState): Promise<Section> {
+  if (js.node) return nodeSection(p, js);
   if (js.connector) return connectorSection(p, js);
   const s = empty(js.id, "joint", "Îmbinare", js.name);
   const spec = snap(js.spec);
@@ -426,7 +457,11 @@ export function usedMaterials(p: Project): string[] {
   for (const r of p.roofs) if (!ex.has(r.id)) Object.values(r.roof.members).forEach(add);
   for (const t of p.trusses) if (!ex.has(t.id)) Object.values(t.truss.members).forEach(add);
   for (const w of p.walls) if (!ex.has(w.id)) Object.values(w.wall.members).forEach(add);
-  for (const j of p.joints) if (!ex.has(j.id) && !j.connector) { out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material); }
+  for (const j of p.joints) {
+    if (ex.has(j.id) || j.connector) continue;
+    if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
+    out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material);
+  }
   return [...out];
 }
 

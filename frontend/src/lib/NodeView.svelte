@@ -1,0 +1,351 @@
+<script lang="ts">
+  // Nod cu mai multe piese prinse cu tije: piesele la unghiuri oarecare, placă metalică de formă
+  // oarecare, forțele împărțite pe tije după rigiditate (cu redistribuire plastică).
+  import ChecksPanel from "./ChecksPanel.svelte";
+  import FastenerForm from "./FastenerForm.svelte";
+  import NodeDrawing from "./NodeDrawing.svelte";
+  import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
+  import { store } from "./project.svelte";
+  import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
+
+  let { materials }: { materials: MaterialEntry[] } = $props();
+  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const ns = $derived(js?.node);
+  let report = $state<NodeReport | null>(null);
+  let error = $state("");
+  let caseIdx = $state<number | null>(null);
+
+  // eforturile pe acțiuni urmăresc lista de acțiuni și piesele
+  $effect(() => {
+    if (!ns) return;
+    const nm = ns.spec.members.length;
+    while (ns.forces.length < store.project.actions.length) ns.forces.push([]);
+    for (const row of ns.forces) { while (row.length < nm) row.push(zeroForces()); if (row.length > nm) row.splice(nm); }
+    for (const c of ns.direct) { while (c.forces.length < nm) c.forces.push(zeroForces()); if (c.forces.length > nm) c.forces.splice(nm); }
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastKey = "";
+  $effect(() => {
+    if (!ns) return;
+    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, store.project.actions]);
+    if (key === lastKey) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => recalc(key), 200);
+  });
+  $effect(() => {
+    store.selectedJoint;
+    report = null;
+    lastKey = "";
+    caseIdx = null;
+  });
+
+  async function recalc(key: string) {
+    lastKey = key;
+    const cur = js;
+    if (!cur?.node) return;
+    try {
+      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const s = $state.snapshot(cur.node.spec);
+      const r = cur.mode === "actions"
+        ? await analyzeNode(s, actions, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
+        : await analyzeNode(s, [], [], $state.snapshot(cur.node.direct));
+      report = r;
+      error = "";
+      cur.lastUtil = r.max_utilization;
+      if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+    } catch (e) {
+      report = null;
+      error = String(e);
+    }
+  }
+
+  const shown = $derived(report ? (caseIdx ?? report.governing ?? 0) : 0);
+  const result = $derived(report?.cases[shown] ?? null);
+  const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (!report) return [];
+    const out = [{ title: "Alcătuire", checks: report.geometry }];
+    if (result) {
+      for (const m of result.members) if (m.checks.length) out.push({ title: `${m.name} · ${result.name}`, checks: m.checks });
+      if (result.plate.length) out.push({ title: `Placa · ${result.name}`, checks: result.plate });
+    }
+    return out;
+  });
+
+  // ---------------- editarea pieselor ----------------
+  function addMember() {
+    const s = ns!.spec;
+    s.members.push(newMember(s.members.length, 90));
+  }
+  function removeMember(i: number) {
+    const s = ns!.spec;
+    if (s.members.length <= 1) return;
+    s.members.splice(i, 1);
+    for (const m of s.members) {
+      const l = m.group?.link;
+      if (l?.kind === "timber") {
+        if (l.target === i) m.group!.link = { kind: "plate" };
+        else if (l.target > i) l.target -= 1;
+      }
+    }
+    if (s.bearing >= s.members.length) s.bearing = 0;
+    else if (s.bearing > i) s.bearing -= 1;
+    for (const row of ns!.forces) row.splice(i, 1);
+    for (const c of ns!.direct) c.forces.splice(i, 1);
+  }
+  function linkValue(l: Link): string {
+    return l.kind === "plate" ? "plate" : `${l.target}:${l.double ? (l.center ? "dc" : "d") : "s"}`;
+  }
+  function setLink(i: number, v: string) {
+    const g = ns!.spec.members[i].group!;
+    if (v === "plate") { g.link = { kind: "plate" }; return; }
+    const [t, mode] = v.split(":");
+    g.link = { kind: "timber", target: Number(t), double: mode !== "s", center: mode === "dc" };
+  }
+  function toggleGroup(i: number, on: boolean) {
+    const m = ns!.spec.members[i];
+    m.group = on ? defaultGroup(ns!.spec.plate ? { kind: "plate" } : { kind: "timber", target: ns!.spec.bearing === i ? 0 : ns!.spec.bearing, double: false, center: false }) : null;
+  }
+
+  // ---------------- placa ----------------
+  function setPlate(on: boolean) {
+    ns!.spec.plate = on ? { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0 } : null;
+  }
+  const steelLabel = $derived(PLATE_STEELS.find((s) => s.f_y === ns?.spec.plate?.f_y)?.label ?? "");
+  function setSteel(label: string) {
+    const s = PLATE_STEELS.find((x) => x.label === label);
+    if (s && ns?.spec.plate) { ns.spec.plate.f_y = s.f_y; ns.spec.plate.f_u = s.f_u; }
+  }
+  let outlineText = $state("");
+  $effect(() => {
+    const o = ns?.spec.plate?.outline;
+    outlineText = o && o.length ? o.map((p) => `${Math.round(p[0])} ${Math.round(p[1])}`).join("\n") : "";
+  });
+  function applyOutline(text: string) {
+    if (!ns?.spec.plate) return;
+    const pts: P2[] = text
+      .split(/\n|;/)
+      .map((l) => l.trim().split(/[\s,]+/).map(Number))
+      .filter((a) => a.length >= 2 && a.every((x) => Number.isFinite(x)))
+      .map((a) => [a[0], a[1]] as P2);
+    ns.spec.plate.outline = pts.length >= 3 ? pts : [];
+  }
+  function copyAutoOutline() {
+    if (ns?.spec.plate && report) ns.spec.plate.outline = report.outline.map((p) => [Math.round(p[0]), Math.round(p[1])] as P2);
+  }
+</script>
+
+{#if js && ns}
+  <main class="center">
+    <div class="title-row">
+      <h1>{js.name}</h1>
+      <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>
+    </div>
+    {#if error}<p class="bad">{error}</p>{/if}
+
+    <figure class="panel">
+      <figcaption class="muted small">Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
+      <NodeDrawing spec={ns.spec} {report} {result} />
+      {#if report && report.cases.length}
+        <div class="grid">
+          <label><span>Ipoteza afișată</span>
+            <select value={caseIdx ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); caseIdx = v < 0 ? null : v; }}>
+              <option value={-1}>Determinantă ({report.governing !== null ? report.cases[report.governing].name : "—"})</option>
+              {#each report.cases as c, i}<option value={i}>{c.name} · {pct(c.utilization)}</option>{/each}
+            </select>
+          </label>
+        </div>
+      {/if}
+    </figure>
+
+    {#if report && result}
+      <section class="panel">
+        <h3>Forțele pe tije · {result.name}</h3>
+        <p class="small muted">
+          Reazem ({ns.spec.members[ns.spec.bearing]?.name}): N = {fmtNum(result.reaction.n)} kN, V = {fmtNum(result.reaction.v)} kN, M = {fmtNum(result.reaction.m)} kNm
+          {#if result.plastic_bolts} · {result.plastic_bolts} tije plasticizate{/if}
+          {#if result.mechanism}<span class="bad"> · nodul e mecanism / colaps</span>{/if}
+        </p>
+        <table class="data">
+          <thead><tr><th>Piesa</th><th>Tija</th><th>F [kN]</th><th>α [°]</th><th>α țintă [°]</th><th>F<sub>v,Rd</sub> [kN]</th><th>Mod</th><th>Lunecare [mm]</th><th>Utilizare</th></tr></thead>
+          <tbody>
+            {#each result.bolts as b, i}
+              {@const info = report.bolts[i]}
+              <tr>
+                <td>{ns.spec.members[info.member]?.name}</td>
+                <td class="mono">{report.bolts.slice(0, i + 1).filter((x) => x.member === info.member).length}</td>
+                <td class="mono">{fmtNum(b.f_abs)}</td>
+                <td class="mono">{fmtNum(b.alpha1, 0)}</td>
+                <td class="mono">{ns.spec.members[info.member]?.group?.link.kind === "timber" ? fmtNum(b.alpha2, 0) : "—"}</td>
+                <td class="mono">{fmtNum(b.rd)}</td>
+                <td class="mono small">{b.mode}{b.ductile ? "" : " (fragil)"}</td>
+                <td class="mono">{fmtNum(b.slip, 2)}</td>
+                <td class="mono {utilClass(b.utilization)}">{pct(b.utilization)}{b.plastic ? " ◆" : ""}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="hint">◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit pe celelalte tije.</p>
+        {#each report.groups as g}<p class="small muted">{g.title} · K<sub>ser</sub> = {fmtNum(g.k_ser, 0)} N/mm pe tijă · K<sub>u</sub> = {fmtNum(g.k_u, 0)} N/mm</p>{/each}
+        {#each report.notes as n}<p class="hint">{n}</p>{/each}
+      </section>
+    {/if}
+
+    <div class="form-stack">
+      <fieldset>
+        <legend>Nod</legend>
+        <div class="grid">
+          <label><span>Nume</span><input bind:value={js.name} /></label>
+          <label><span>Clasa de exploatare</span>
+            <select bind:value={ns.spec.service_class}><option value="SC1">1</option><option value="SC2">2</option><option value="SC3">3</option></select>
+          </label>
+          <label><span>Piesa-reazem</span>
+            <select bind:value={ns.spec.bearing}>{#each ns.spec.members as m, i}<option value={i}>{m.name}</option>{/each}</select>
+          </label>
+          <label class="inline" title="Tijele cu mod de cedare ductil rămân la Fv,Rd și restul forței trece pe celelalte tije"><input type="checkbox" bind:checked={ns.spec.plastic} /> Redistribuire plastică între tije</label>
+          {#if ns.spec.plastic}
+            <label><span>Lunecarea ultimă δ<sub>u</sub> [mm]</span><input type="number" min="1" step="1" bind:value={ns.spec.slip_limit} /></label>
+          {/if}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Placa metalică</legend>
+        <label class="inline"><input type="checkbox" checked={!!ns.spec.plate} onchange={(e) => setPlate(e.currentTarget.checked)} /> Nodul are placă de oțel</label>
+        {#if ns.spec.plate}
+          <div class="grid">
+            <label><span>Poziția</span>
+              <select bind:value={ns.spec.plate.position}>{#each PLATE_POSITIONS as p}<option value={p.id}>{p.label}</option>{/each}</select>
+            </label>
+            <label><span>Grosimea unei plăci [mm]</span><input type="number" min="1" step="1" bind:value={ns.spec.plate.t} /></label>
+            <label><span>Oțel</span>
+              <select value={steelLabel} onchange={(e) => setSteel(e.currentTarget.value)}>
+                {#each PLATE_STEELS as s}<option value={s.label}>{s.label}</option>{/each}
+                {#if !steelLabel}<option value="">fy {ns.spec.plate.f_y} / fu {ns.spec.plate.f_u}</option>{/if}
+              </select>
+            </label>
+            {#if !ns.spec.plate.outline.length}
+              <label><span>Margine contur automat [mm] (0 = 2·d<sub>0</sub>)</span><input type="number" min="0" step="5" bind:value={ns.spec.plate.margin} /></label>
+            {/if}
+          </div>
+          <label><span>Conturul plăcii: colțurile x y [mm], câte unul pe rând (gol = contur automat în jurul găurilor)</span>
+            <textarea rows="5" class="mono" value={outlineText} onchange={(e) => applyOutline(e.currentTarget.value)}></textarea>
+          </label>
+          <div class="side-actions">
+            <button class="small" onclick={copyAutoOutline} disabled={!report?.outline.length}>Pornește de la conturul automat</button>
+            {#if ns.spec.plate.outline.length}<button class="small ghost" onclick={() => (ns!.spec.plate!.outline = [])}>Revino la contur automat</button>{/if}
+          </div>
+        {/if}
+      </fieldset>
+
+      {#each ns.spec.members as m, i}
+        <fieldset>
+          <legend>{m.name}{i === ns.spec.bearing ? " · reazem" : ""}</legend>
+          <div class="grid">
+            <label><span>Nume</span><input bind:value={m.name} /></label>
+            <label><span>Material</span><select bind:value={m.material}>{#each materials as mt}<option value={mt.id}>{mt.name}</option>{/each}</select></label>
+            <label><span>Grosime b [mm]</span><input type="number" min="1" bind:value={m.b} /></label>
+            <label><span>Înălțime h [mm]</span><input type="number" min="1" bind:value={m.h} /></label>
+            <label><span>Unghiul axei [°]</span><input type="number" step="1" bind:value={m.angle_deg} /></label>
+            <label class="inline" title="Piesa trece prin nod (talpă continuă)"><input type="checkbox" bind:checked={m.continuous} /> Continuă prin nod</label>
+            {#if !m.continuous}
+              <label><span>Capătul piesei, de la nod [mm]</span><input type="number" step="5" bind:value={m.end} /></label>
+            {/if}
+            <label class="inline"><input type="checkbox" checked={!!m.group} onchange={(e) => toggleGroup(i, e.currentTarget.checked)} /> Are tije</label>
+          </div>
+          {#if m.group}
+            <div class="grid">
+              <label><span>Tijele se prind de</span>
+                <select value={linkValue(m.group.link)} onchange={(e) => setLink(i, e.currentTarget.value)}>
+                  {#if ns.spec.plate}<option value="plate">placa de oțel</option>{/if}
+                  {#each ns.spec.members as o, k}
+                    {#if k !== i}
+                      <option value="{k}:s">{o.name} · o tăietură</option>
+                      <option value="{k}:d">{o.name} · două tăieri (piesa aceasta dublă, pe laterale)</option>
+                      <option value="{k}:dc">{o.name} · două tăieri (piesa aceasta la mijloc)</option>
+                    {/if}
+                  {/each}
+                </select>
+              </label>
+              <label><span>Rânduri (⊥ fibre)</span><input type="number" min="1" max="20" bind:value={m.group.rows} /></label>
+              <label><span>Tije pe rând</span><input type="number" min="1" max="40" bind:value={m.group.per_row} /></label>
+              <label><span>a<sub>1</sub> [mm]</span><input type="number" min="0" bind:value={m.group.a1} /></label>
+              <label><span>a<sub>2</sub> [mm]</span><input type="number" min="0" bind:value={m.group.a2} /></label>
+              <label><span>{m.continuous ? "Centrul grupului pe axă, de la nod [mm]" : "a3: capăt → prima tijă [mm]"}</span><input type="number" step="5" bind:value={m.group.a3} /></label>
+              <label><span>Excentricitate ⊥ axă [mm]</span><input type="number" step="5" bind:value={m.group.offset} /></label>
+            </div>
+            <details>
+              <summary class="small">Tija: {FASTENER_KINDS.find((k) => k.id === m.group!.fastener.kind)?.label ?? m.group.fastener.kind} Ø{m.group.fastener.d}</summary>
+              <FastenerForm bind:fastener={m.group.fastener} />
+            </details>
+          {/if}
+          {#if ns.spec.members.length > 1}<button class="small ghost" onclick={() => removeMember(i)}>Șterge piesa</button>{/if}
+        </fieldset>
+      {/each}
+      <button class="dashed" onclick={addMember}>+ Piesă</button>
+
+      <fieldset>
+        <legend>Eforturi pe piese, în nod</legend>
+        <div role="group" aria-label="Mod eforturi" class="segmented">
+          <button class:active={js.mode === "actions"} aria-pressed={js.mode === "actions"} onclick={() => (js.mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
+          <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
+        </div>
+        {#if js.mode === "actions"}
+          {#each store.project.actions as a, ai}
+            {#if ns.forces[ai]}
+              <h4>{a.name}</h4>
+              <table class="input">
+                <thead><tr><th>Piesa</th><th>N [kN]</th><th>V [kN]</th><th>M [kNm]</th></tr></thead>
+                <tbody>
+                  {#each ns.spec.members as m, i}
+                    {#if ns.forces[ai][i]}
+                      <tr>
+                        <td>{m.name}{i === ns.spec.bearing ? " (reazem, rezultă)" : ""}</td>
+                        <td><input type="number" step="0.1" disabled={i === ns.spec.bearing} aria-label="N {m.name}" bind:value={ns.forces[ai][i].n} /></td>
+                        <td><input type="number" step="0.1" disabled={i === ns.spec.bearing} aria-label="V {m.name}" bind:value={ns.forces[ai][i].v} /></td>
+                        <td><input type="number" step="0.01" disabled={i === ns.spec.bearing} aria-label="M {m.name}" bind:value={ns.forces[ai][i].m} /></td>
+                      </tr>
+                    {/if}
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
+          {/each}
+        {:else}
+          {#each ns.direct as c, ci}
+            <div class="grid">
+              <label><span>Ipoteza</span><input bind:value={c.name} /></label>
+              <label><span>Durata</span><select bind:value={c.duration}>{#each DURATIONS as d}<option value={d.id}>{d.label}</option>{/each}</select></label>
+              <button class="small ghost" aria-label="Șterge ipoteza" onclick={() => ns!.direct.splice(ci, 1)}>✕</button>
+            </div>
+            <table class="input">
+              <thead><tr><th>Piesa</th><th>N<sub>d</sub> [kN]</th><th>V<sub>d</sub> [kN]</th><th>M<sub>d</sub> [kNm]</th></tr></thead>
+              <tbody>
+                {#each ns.spec.members as m, i}
+                  {#if c.forces[i]}
+                    <tr>
+                      <td>{m.name}{i === ns.spec.bearing ? " (reazem, rezultă)" : ""}</td>
+                      <td><input type="number" step="0.1" disabled={i === ns.spec.bearing} aria-label="N {m.name}" bind:value={c.forces[i].n} /></td>
+                      <td><input type="number" step="0.1" disabled={i === ns.spec.bearing} aria-label="V {m.name}" bind:value={c.forces[i].v} /></td>
+                      <td><input type="number" step="0.01" disabled={i === ns.spec.bearing} aria-label="M {m.name}" bind:value={c.forces[i].m} /></td>
+                    </tr>
+                  {/if}
+                {/each}
+              </tbody>
+            </table>
+          {/each}
+          <button class="dashed" onclick={() => ns!.direct.push({ name: `Ipoteza ${ns!.direct.length + 1}`, duration: "short_term", forces: ns!.spec.members.map(() => zeroForces()) })}>+ Ipoteză</button>
+        {/if}
+        <p class="hint">Eforturile sunt forțele cu care restul structurii acționează asupra piesei, raportate la originea nodului: N &gt; 0 întindere (trage piesa dinspre nod), V perpendicular pe axă (spre stânga direcției piesei), M trigonometric. Piesa-reazem preia ce rămâne neechilibrat.</p>
+      </fieldset>
+    </div>
+  </main>
+  <ChecksPanel {groups} />
+{/if}
+
+<style>
+  textarea { width: 100%; font-size: 12px; }
+  table.data { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.data th, table.data td { padding: 3px 6px; border-bottom: 1px solid var(--soft); text-align: left; }
+  details { margin-top: 6px; }
+</style>

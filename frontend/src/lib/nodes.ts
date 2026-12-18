@@ -1,0 +1,91 @@
+// Noduri cu mai multe piese prinse cu tije (crate-ul Rust wc-nodes): tipuri, valori implicite, apel.
+import { invoke } from "@tauri-apps/api/core";
+import { newJoint, type JointState } from "./project.svelte";
+import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass, type Value } from "./types";
+
+export type P2 = [number, number];
+export type PlatePosition = "slot" | "outer_both" | "outer_one";
+export interface NodePlate { position: PlatePosition; t: number; f_y: number; f_u: number; outline: P2[]; margin: number }
+export type Link =
+  | { kind: "plate" }
+  | { kind: "timber"; target: number; double: boolean; center: boolean };
+export interface FastenerGroup {
+  fastener: Fastener; link: Link; rows: number; per_row: number; a1: number; a2: number; a3: number; offset: number;
+}
+export interface NodeMember {
+  name: string; material: string; b: number; h: number; angle_deg: number; continuous: boolean; end: number;
+  group: FastenerGroup | null;
+}
+export interface NodeSpec {
+  members: NodeMember[]; plate: NodePlate | null; bearing: number; service_class: ServiceClass; plastic: boolean; slip_limit: number;
+}
+export interface MemberForces { n: number; v: number; m: number }
+export interface NodeCase { name: string; duration: LoadDuration; forces: MemberForces[] }
+
+export interface BoltInfo { member: number; p: P2; d: number }
+export interface BoltResult {
+  f: P2; f_abs: number; alpha1: number; alpha2: number; rd: number; utilization: number; plastic: boolean; slip: number; mode: string; ductile: boolean;
+}
+export interface MemberChecks { member: number; name: string; checks: CheckResult[]; utilization: number }
+export interface NodeCaseResult {
+  name: string; duration: LoadDuration; bolts: BoltResult[]; reaction: MemberForces; members: MemberChecks[]; plate: CheckResult[];
+  displacements: [number, number, number][]; plastic_bolts: number; converged: boolean; mechanism: boolean; utilization: number;
+}
+export interface GroupInfo { member: number; title: string; fasteners: number; shear_planes: number; k_ser: number; k_u: number; values: Value[] }
+export interface NodeReport {
+  bolts: BoltInfo[]; outline: P2[]; groups: GroupInfo[]; geometry: CheckResult[]; cases: NodeCaseResult[];
+  governing: number | null; max_utilization: number; notes: string[];
+}
+
+export interface NodeState {
+  spec: NodeSpec;
+  /** pe acțiuni × piese, valori caracteristice */
+  forces: MemberForces[][];
+  direct: NodeCase[];
+}
+
+export const PLATE_POSITIONS: { id: PlatePosition; label: string }[] = [
+  { id: "slot", label: "În fanta pieselor (două tăieri)" },
+  { id: "outer_both", label: "Pe ambele fețe (două tăieri)" },
+  { id: "outer_one", label: "Pe o singură față (o tăietură)" },
+];
+export const PLATE_STEELS: { label: string; f_y: number; f_u: number }[] = [
+  { label: "S235", f_y: 235, f_u: 360 },
+  { label: "S275", f_y: 275, f_u: 430 },
+  { label: "S355", f_y: 355, f_u: 490 },
+];
+
+export const zeroForces = (): MemberForces => ({ n: 0, v: 0, m: 0 });
+
+export function defaultGroup(link: Link = { kind: "plate" }): FastenerGroup {
+  return { fastener: defaultFastener("bolt"), link, rows: 2, per_row: 2, a1: 84, a2: 60, a3: 100, offset: 0 };
+}
+
+export function newMember(i: number, angle: number): NodeMember {
+  return { name: `Piesa ${i + 1}`, material: "C24", b: 100, h: 160, angle_deg: angle, continuous: false, end: 60, group: defaultGroup() };
+}
+
+/** Nod de fermă: talpă continuă (reazem) + două diagonale, cu placă de oțel în fantă. */
+export function newNode(name: string): JointState {
+  const j = newJoint(name);
+  const chord: NodeMember = { ...newMember(0, 0), name: "Talpă", h: 200, continuous: true, end: 0, group: { ...defaultGroup(), a3: 0, per_row: 3 } };
+  // capetele diagonalelor deasupra tălpii: end·sin50° − h/2·cos50° ≥ h_talpă/2
+  const d1: NodeMember = { ...newMember(1, 50), name: "Diagonala stânga", angle_deg: 130, end: 210, group: { ...defaultGroup(), a3: 90 } };
+  const d2: NodeMember = { ...newMember(2, 50), name: "Diagonala dreapta", end: 210, group: { ...defaultGroup(), a3: 90 } };
+  j.node = {
+    spec: {
+      members: [chord, d1, d2],
+      plate: { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0 },
+      bearing: 0, service_class: "SC2", plastic: true, slip_limit: 10,
+    },
+    forces: [
+      [zeroForces(), { n: -6, v: 0, m: 0 }, { n: 6, v: 0, m: 0 }],
+      [zeroForces(), { n: -10, v: 0, m: 0 }, { n: 10, v: 0, m: 0 }],
+    ],
+    direct: [{ name: "Ipoteza 1", duration: "short_term", forces: [zeroForces(), { n: -20, v: 0, m: 0 }, { n: 20, v: 0, m: 0 }] }],
+  };
+  return j;
+}
+
+export const analyzeNode = (spec: NodeSpec, actions: Action[], forces: MemberForces[][], direct: NodeCase[]) =>
+  invoke<NodeReport>("analyze_node", { input: { spec, actions, forces, direct } });
