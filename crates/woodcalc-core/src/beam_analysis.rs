@@ -300,6 +300,8 @@ pub enum AnalysisError {
     Wind(WindError),
     /// Datele panoului Vierendeel nu sunt valide
     Panel(String),
+    /// Altă eroare de date (mesajul e gata de afișat)
+    Invalid(String),
 }
 
 impl std::fmt::Display for AnalysisError {
@@ -307,6 +309,7 @@ impl std::fmt::Display for AnalysisError {
         match self {
             AnalysisError::Beam(e) => write!(f, "{e}"),
             AnalysisError::Panel(e) => write!(f, "panou: {e}"),
+            AnalysisError::Invalid(e) => write!(f, "{e}"),
             AnalysisError::Statics(e) => write!(f, "{e}"),
             AnalysisError::BadAction { load } => {
                 write!(f, "încărcarea {} nu are o acțiune validă", load + 1)

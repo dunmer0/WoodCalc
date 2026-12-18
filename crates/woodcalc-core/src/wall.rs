@@ -48,7 +48,8 @@ use wc_materials::RectSection;
 
 use crate::floor::{floor_reaction, floor_support_reaction, FloorInput};
 use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
-use crate::roof::{analyze_purlin_roof, PurlinRoofInput};
+pub use crate::roof::PostLine;
+use crate::roof::{analyze_purlin_roof, post_line_loads, PurlinRoofInput};
 use crate::sill::{check_post_on_sill, SillResult};
 use crate::truss::{analyze_truss, TrussInput};
 use crate::vierendeel::{analyze_vierendeel, VierendeelResult, VierendeelSpec};
@@ -147,17 +148,6 @@ pub enum WallSource {
         #[serde(default)]
         purlin: PostLine,
     },
-}
-
-/// Pana ai cărei popi stau pe perete.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PostLine {
-    #[default]
-    Ridge,
-    Intermediate,
-    /// Pana intermediară de pe apa din dreapta (la ape diferite)
-    IntermediateRight,
 }
 
 /// Rigla de bordaj prinsă cu șuruburi de montanți, pe care reazemă grinzile planșeului.
@@ -655,68 +645,10 @@ fn weight_per_m(m: &MemberDesign) -> f64 {
 fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallError> {
     match src {
         WallSource::RoofPosts { roof, purlin } => {
-            let r = analyze_purlin_roof(roof).map_err(|e| WallError::Source(e.to_string()))?;
-            let want = match purlin {
-                PostLine::Ridge => "Pană de coamă",
-                PostLine::Intermediate => "Pană intermediară",
-                PostLine::IntermediateRight => "Pană intermediară dreapta",
-            };
-            // la ape diferite „intermediară” = cea din stânga
-            let pr = r
-                .purlins
-                .iter()
-                .find(|p| p.name == want)
-                .or_else(|| {
-                    (*purlin == PostLine::Intermediate)
-                        .then(|| {
-                            r.purlins
-                                .iter()
-                                .find(|p| p.name == "Pană intermediară stânga")
-                        })
-                        .flatten()
-                })
-                .ok_or_else(|| {
-                    WallError::Source(format!(
-                        "șarpanta „{}” nu are {}",
-                        roof.name,
-                        want.to_lowercase()
-                    ))
-                })?;
-            if pr.posts.is_empty() {
-                return Err(WallError::Source(format!("{} nu are popi", pr.name)));
-            }
-            // distanța dintre popi (la un singur pop: lungimea peretelui)
-            let mut xs: Vec<f64> = pr.posts.iter().map(|p| p.x).collect();
-            xs.sort_by(f64::total_cmp);
-            let a = xs
-                .windows(2)
-                .map(|w| w[1] - w[0])
-                .filter(|d| *d > 1e-6)
-                .fold(f64::INFINITY, f64::min);
-            let a = if a.is_finite() {
-                a
-            } else {
-                wall_length.max(0.1)
-            };
-            let actions = pr.analysis.actions.clone();
-            // pe fiecare acțiune: popul cel mai comprimat (sau, dacă toți sunt întinși, cel mai întins)
-            let p: Vec<f64> = (0..actions.len())
-                .map(|k| {
-                    let ns = pr
-                        .posts
-                        .iter()
-                        .map(|p| p.n_per_action.get(k).copied().unwrap_or(0.0));
-                    let min = ns.clone().fold(f64::INFINITY, f64::min);
-                    let n = if min < 0.0 {
-                        min
-                    } else {
-                        ns.fold(0.0, f64::max)
-                    };
-                    -n
-                })
-                .collect();
+            let pl = post_line_loads(roof, *purlin, wall_length).map_err(WallError::Source)?;
+            let (actions, p, a) = (pl.actions, pl.p, pl.spacing);
             Ok(SourceLoads {
-                label: format!("{} · popii penei „{}”", roof.name, pr.name.to_lowercase()),
+                label: pl.label,
                 actions,
                 q: p.iter().map(|v| v / a).collect(),
                 h: Vec::new(),
@@ -1702,8 +1634,21 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                 mr.name = format!("{} · {nm}", mr.name);
                 members.push(mr);
             }
-            // săgeata instantanee din toate acțiunile (acoperitor) ≤ L/300
-            let w: f64 = vr.deflection.iter().map(|x| x.max(0.0)).sum();
+            // săgeata instantanee din toate acțiunile (acoperitor) ≤ L/300; dintr-un grup de
+            // acțiuni exclusive (zonele de vânt) doar cea mai defavorabilă
+            let mut groups: Vec<(&str, f64)> = Vec::new();
+            let mut w = 0.0_f64;
+            for (k, d) in vr.deflection.iter().enumerate() {
+                let d = d.max(0.0);
+                match actions.get(k).and_then(|a| a.exclusive_group.as_deref()) {
+                    Some(gname) => match groups.iter_mut().find(|x| x.0 == gname) {
+                        Some(x) => x.1 = x.1.max(d),
+                        None => groups.push((gname, d)),
+                    },
+                    None => w += d,
+                }
+            }
+            w += groups.iter().map(|x| x.1).sum::<f64>();
             rules.push(rule(
                 "EC5 7.2 / NB Tabel 7.3",
                 &format!(
@@ -3347,6 +3292,8 @@ mod tests {
                 action: 1,
                 value: 1.5,
             }],
+            line_loads: vec![],
+            posts: None,
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
             actions: vec![
@@ -3389,6 +3336,8 @@ mod tests {
                 action: 1,
                 value: 1.5,
             }],
+            line_loads: vec![],
+            posts: None,
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
             actions: vec![

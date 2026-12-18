@@ -645,6 +645,8 @@ export interface FloorVibration { width: number; deck_ei: number; a: number; dam
 export interface FloorSpec {
   name: string; joist: MemberDesign; spans: number[]; spacing: number;
   loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
+  /** Încărcări liniare perpendiculare pe grinzi [kN/m] la x [m] */
+  line_loads?: { action: number; x: number; value: number }[];
 }
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
 export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }
