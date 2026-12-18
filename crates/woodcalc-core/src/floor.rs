@@ -118,6 +118,9 @@ pub struct FloorReaction {
     /// Suma reacțiunilor de pe toate reazemele (greutatea pe metru de lățime a planșeului)
     #[serde(default)]
     pub total: f64,
+    /// Reacțiunile pe fiecare reazem, de la stânga la dreapta (inclusiv cele intermediare)
+    #[serde(default)]
+    pub supports: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -360,6 +363,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                 rs.last().map_or(0.0, |x| in_kn(x.fz)),
             );
             let t: f64 = rs.iter().map(|x| in_kn(x.fz)).sum();
+            let each: Vec<f64> = rs.iter().map(|x| in_kn(x.fz) / s).collect();
             match reactions
                 .iter_mut()
                 .find(|x| x.action.name == act.name && x.action.kind == act.kind)
@@ -368,12 +372,16 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                     x.left += l / s;
                     x.right += r / s;
                     x.total += t / s;
+                    for (a, b) in x.supports.iter_mut().zip(&each) {
+                        *a += b;
+                    }
                 }
                 None => reactions.push(FloorReaction {
                     action: act.clone(),
                     left: l / s,
                     right: r / s,
                     total: t / s,
+                    supports: each,
                 }),
             }
         }
@@ -491,6 +499,21 @@ pub fn floor_reaction(inp: &FloorInput, right: bool) -> Result<Vec<(Action, f64)
     Ok(r.reactions
         .into_iter()
         .map(|x| (x.action, if right { x.right } else { x.left }))
+        .collect())
+}
+
+/// Reacțiunea pe reazemul `index` (0 = stânga, apoi reazemele intermediare, ultimul = dreapta).
+pub fn floor_support_reaction(
+    inp: &FloorInput,
+    index: usize,
+) -> Result<Vec<(Action, f64)>, AnalysisError> {
+    let r = analyze_floor(inp)?;
+    Ok(r.reactions
+        .into_iter()
+        .map(|x| {
+            let v = x.supports.get(index).copied().unwrap_or(0.0);
+            (x.action, v)
+        })
         .collect())
 }
 

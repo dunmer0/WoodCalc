@@ -549,7 +549,7 @@ export interface BracingResult {
 export interface WallMembers { stud: MemberDesign; top_plate: MemberDesign; bottom_plate: MemberDesign; lintel: MemberDesign }
 /** Legătura cu o șarpantă / fermă din proiect (după id) */
 /** Legătura cu un planșeu din proiect: reazemul lui și cum e prins */
-export interface WallFloorRef { id: string; side: "left" | "right"; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number; panel_fix?: { fastener: Fastener; per_row: number; end_t: number } | null } | null }
+export interface WallFloorRef { id: string; side: "left" | "right"; support?: number | null; on_face: boolean; ledger: { member: MemberDesign; fastener: Fastener; count: number; panel_fix?: { fastener: Fastener; per_row: number; end_t: number } | null } | null }
 export interface WallSourceRef { kind: "roof" | "truss" | "wall"; id: string; side: "left" | "right" }
 export interface WallSpec {
   name: string; height: number; length: number; stud_spacing: number; studs?: number[] | null; members: WallMembers; end_studs: number;
@@ -598,7 +598,7 @@ export interface FloorSpec {
   loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
 }
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
-export interface FloorReaction { action: Action; left: number; right: number; total?: number }
+export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }
 export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
 export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; notes: string[]; max_utilization: number; ok: boolean }
 

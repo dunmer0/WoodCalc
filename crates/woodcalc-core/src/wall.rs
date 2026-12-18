@@ -46,7 +46,7 @@ type SegCapacity = (Vec<f64>, Vec<(f64, f64)>, f64);
 type RackingBest = (f64, String, f64, f64, f64, Vec<f64>, Vec<(f64, f64)>);
 use wc_materials::RectSection;
 
-use crate::floor::{floor_reaction, FloorInput};
+use crate::floor::{floor_reaction, floor_support_reaction, FloorInput};
 use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
 use crate::roof::{analyze_purlin_roof, PurlinRoofInput};
 use crate::sill::{check_post_on_sill, SillResult};
@@ -174,11 +174,22 @@ pub struct WallFloor {
     /// Reazemul planșeului care cade pe acest perete
     #[serde(default)]
     pub side: WallSide,
+    /// Reazem intermediar al planșeului continuu (1 = primul reazem dintre deschideri, …):
+    /// peretele interior pe care trece planșeul; are prioritate față de `side`
+    #[serde(default)]
+    pub support: Option<usize>,
     /// Prins la fața (interioară a) peretelui; altfel rezemat pe talpa superioară
     #[serde(default)]
     pub on_face: bool,
     #[serde(default)]
     pub ledger: Option<FloorLedger>,
+}
+
+impl WallFloor {
+    /// Planșeul prins la fața peretelui (la un reazem intermediar planșeul trece peste perete)
+    pub fn at_face(&self) -> bool {
+        self.on_face && self.support.is_none()
+    }
 }
 
 /// Placarea colaborantă.
@@ -1198,8 +1209,17 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     // planșeul: reacțiunea pe acțiuni, pe talpa superioară sau la fața peretelui
     let mut floor_label: Option<String> = None;
     if let Some(fl) = &inp.floor {
-        let rs = floor_reaction(&fl.floor, fl.side == WallSide::Right)
-            .map_err(|e| WallError::Source(format!("planșeul: {e}")))?;
+        let rs = match fl.support {
+            Some(i) if i >= 1 && i < fl.floor.spans.len() => floor_support_reaction(&fl.floor, i),
+            Some(i) => {
+                return Err(WallError::Source(format!(
+                    "planșeul are {} deschideri, nu are reazemul intermediar {i}",
+                    fl.floor.spans.len()
+                )))
+            }
+            None => floor_reaction(&fl.floor, fl.side == WallSide::Right),
+        }
+        .map_err(|e| WallError::Source(format!("planșeul: {e}")))?;
         for (a, q) in rs {
             if q.abs() < 1e-12 {
                 continue;
@@ -1215,7 +1235,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     actions.len() - 1
                 }
             };
-            if fl.on_face {
+            if fl.at_face() {
                 loads[idx].q_face += q;
             } else {
                 loads[idx].q_top += q;
@@ -1729,7 +1749,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         })
         .collect();
     // planșeul prins la fața peretelui: rigla de bordaj (încovoiere între montanți) și șuruburile ei
-    if let Some(fl) = inp.floor.as_ref().filter(|f| f.on_face) {
+    if let Some(fl) = inp.floor.as_ref().filter(|f| f.at_face()) {
         let label = floor_label.clone().unwrap_or_default();
         match &fl.ledger {
             Some(lg) => {
@@ -1870,7 +1890,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         }
     }
     if let (Some(fl), Some(label)) = (&inp.floor, &floor_label) {
-        notes.push(if fl.on_face {
+        notes.push(if fl.at_face() {
             format!(
                 "Planșeul „{label}” e prins la fața interioară: reacțiunea lui intră doar pe fața \
                  aceea (fără împărțire între fețe), cu excentricitatea e = {:.0} mm față de axa \
@@ -3194,6 +3214,48 @@ mod tests {
     }
 
     #[test]
+    fn interior_wall_under_continuous_floor() {
+        use crate::floor::{FloorInput, FloorKind, FloorLoad};
+        let fl = FloorInput {
+            name: "PL1".into(),
+            kind: FloorKind::Joists,
+            joist: md(50.0, 200.0),
+            spans: vec![3.0, 3.0],
+            spacing: 0.6,
+            loads: vec![FloorLoad {
+                action: 1,
+                value: 1.5,
+            }],
+            sls: DeflectionCategory::FloorTimberFinish,
+            vibration: None,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("Q", ActionKind::ImposedResidential),
+            ],
+        };
+        let mut w = paeco();
+        w.top_loads.clear();
+        w.floor = Some(WallFloor {
+            floor: Box::new(fl),
+            side: WallSide::Left,
+            support: Some(1),
+            on_face: true,
+            ledger: None,
+        });
+        // grindă continuă pe 2 deschideri egale: reazemul din mijloc ≈ 1,25·q·l
+        // (puțin mai puțin, din deformația din forfecare a grinzii)
+        let r = analyze_wall(&w).unwrap();
+        let qi = r.actions.iter().position(|a| a.name == "Q").unwrap();
+        let q = r.loads[qi].q_top;
+        assert!((q / (1.25 * 1.5 * 3.0) - 1.0).abs() < 0.01, "{q}");
+        // reazem inexistent
+        if let Some(f) = &mut w.floor {
+            f.support = Some(2);
+        }
+        assert!(analyze_wall(&w).is_err());
+    }
+
+    #[test]
     fn floor_on_face_goes_to_inner_face() {
         use crate::floor::{FloorInput, FloorKind, FloorLoad};
         let fl = FloorInput {
@@ -3218,6 +3280,7 @@ mod tests {
         w.floor = Some(WallFloor {
             floor: Box::new(fl.clone()),
             side: WallSide::Left,
+            support: None,
             on_face: false,
             ledger: None,
         });
@@ -3229,6 +3292,7 @@ mod tests {
         w.floor = Some(WallFloor {
             floor: Box::new(fl),
             side: WallSide::Left,
+            support: None,
             on_face: true,
             ledger: Some(FloorLedger {
                 member: md(50.0, 200.0),

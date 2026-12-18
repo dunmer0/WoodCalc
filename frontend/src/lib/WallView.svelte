@@ -347,13 +347,20 @@
               </select>
             </label>
             {#if ws.floor}
+              {@const fspans = p.floors.find((x) => x.id === ws.floor?.id)?.floor.spans.length ?? 1}
               <label><span>Reazemul planșeului</span>
-                <select bind:value={ws.floor.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
+                <select value={ws.floor.support ? `s${ws.floor.support}` : ws.floor.side} onchange={(e) => { const v = e.currentTarget.value; if (!ws.floor) return; if (v.startsWith("s")) { ws.floor.support = Number(v.slice(1)); ws.floor.on_face = false; } else { ws.floor.support = null; ws.floor.side = v as "left" | "right"; } }}>
+                  <option value="left">stânga (capăt)</option>
+                  {#each Array.from({ length: Math.max(fspans - 1, 0) }, (_, i) => i + 1) as k}<option value="s{k}">reazem intermediar {k} (perete interior)</option>{/each}
+                  <option value="right">dreapta (capăt)</option>
+                </select>
               </label>
+              {#if !ws.floor.support}
               <label><span>Prinderea planșeului</span>
                 <select bind:value={ws.floor.on_face}><option value={true}>la fața panoului (riglă de bordaj)</option><option value={false}>rezemat pe panou (pe talpa superioară)</option></select>
               </label>
               {#if ws.floor.on_face && ws.floor.ledger}<label><span>Șuruburi în fiecare montant</span><input type="number" step="1" min="1" bind:value={ws.floor.ledger.count} /></label>{/if}
+              {/if}
             {/if}
             {#if ws.source && ws.source.kind !== "wall"}
               <label><span>Reazemul</span>

@@ -574,7 +574,7 @@ export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined)
   const fl = p.floors.find((x) => x.id === ref.id);
   if (!fl) return null;
   const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
+  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
 }
 
 /** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
