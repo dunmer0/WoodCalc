@@ -1,6 +1,7 @@
 <script lang="ts">
   // Șarpanta pe scaune: parametri, secțiunea transversală și rezultatele pe elemente (căprior → pane → popi/contrafișe).
   import { analyzeRoof } from "./api";
+  import NodeFromModel from "./NodeFromModel.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -42,6 +43,14 @@
     lastKey = "";
     sel = "rafter";
   });
+
+  // datele șarpantei pentru nodurile detaliate (aceleași ca la calcul)
+  function roofSource() {
+    const roof = $state.snapshot(rs.roof);
+    if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
+    const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+    return { kind: "roof" as const, input: { ...roof, actions, snow: $state.snapshot(store.project.snow), wind: $state.snapshot(store.project.wind), seismic: seismicSite(store.project) } };
+  }
 
   // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
   let reqSeq = 0;
@@ -245,6 +254,7 @@
         <RoofJointsPanel bind:joints={rs.roof.joints} results={analysis?.joints ?? []} bind:selected={selJoint} rafterJoint={joint} collar={!!(g.collar && !g.ridge_purlin && g.ridge_hinge)} ridgeHinge={!g.ridge_purlin && g.ridge_hinge}
           slope={g.slope_deg} rafterH={rs.roof.members.rafter.section.h} plate={rs.roof.members.wall_plate?.section} purlin={rs.roof.members.purlin.section} />
       {/if}
+      <NodeFromModel source={() => roofSource()} />
     {:else if tab === "scheme"}
       <figure class="panel">
         <figcaption class="muted small">Secțiune transversală (contrafișele sunt în lungul penei, nu apar în secțiune). Click pe un element pentru detalii.</figcaption>

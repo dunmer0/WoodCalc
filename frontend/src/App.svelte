@@ -16,6 +16,9 @@
   import TrussView from "./lib/TrussView.svelte";
   import JointView from "./lib/JointView.svelte";
   import ConnectorView from "./lib/ConnectorView.svelte";
+  import NodeView from "./lib/NodeView.svelte";
+  import ShoeView from "./lib/ShoeView.svelte";
+  import AssemblyView from "./lib/AssemblyView.svelte";
   import WallView from "./lib/WallView.svelte";
   import FloorView from "./lib/FloorView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -175,7 +178,7 @@
     {:else if store.selectedWall !== null}
       <WallView {materials} />
     {:else if store.selectedJoint !== null}
-      {#if store.project.joints[store.selectedJoint]?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if store.project.joints[store.selectedJoint]?.node}<NodeView {materials} />{:else if store.project.joints[store.selectedJoint]?.shoe}<ShoeView {materials} />{:else if store.project.joints[store.selectedJoint]?.assembly}<AssemblyView {materials} />{:else if store.project.joints[store.selectedJoint]?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.selectedTruss !== null}
       <TrussView {materials} />
     {:else if store.selectedRoof !== null}

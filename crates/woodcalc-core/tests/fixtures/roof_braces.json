@@ -1,0 +1,259 @@
+{
+ "name": "\u02181",
+ "geometry": {
+  "span": 8.0,
+  "slope_deg": 40.0,
+  "overhang": 0.0,
+  "rafter_spacing": 1.0,
+  "purlin_x": null,
+  "ridge_purlin": true,
+  "frame_spacing": 4.0,
+  "frame_bays": 1,
+  "brace_offset": 1.0,
+  "brace_angle_deg": 45.0,
+  "post_height_purlin": null,
+  "post_height_ridge": 3.0,
+  "rafter_joint": {
+   "kind": "continuous"
+  },
+  "posts": null,
+  "purlin_length": null,
+  "rafter_offset": 0.0,
+  "ridge_hinge": false,
+  "collar": false,
+  "collar_height": null,
+  "anchor_spacing": 1.0,
+  "eave_snow": false,
+  "batten_spacing": null,
+  "post_sills": true,
+  "rafters_fixed_on_purlins": false
+ },
+ "members": {
+  "rafter": {
+   "material": "C24",
+   "section": {
+    "b": 100.0,
+    "h": 160.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "purlin": {
+   "material": "C24",
+   "section": {
+    "b": 150.0,
+    "h": 200.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "post": {
+   "material": "C24",
+   "section": {
+    "b": 150.0,
+    "h": 150.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "brace": {
+   "material": "C24",
+   "section": {
+    "b": 100.0,
+    "h": 100.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "collar": {
+   "material": "C24",
+   "section": {
+    "b": 80.0,
+    "h": 160.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "wall_plate": {
+   "material": "C24",
+   "section": {
+    "b": 150.0,
+    "h": 150.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  },
+  "sill": {
+   "material": "C24",
+   "section": {
+    "b": 150.0,
+    "h": 150.0
+   },
+   "service_class": "SC2",
+   "k_sys": 1.0,
+   "stability": {
+    "l_ef_y": null,
+    "l_ef_z": null,
+    "l_ef_ltb": null
+   },
+   "bearing": null
+  }
+ },
+ "dead_load": 0.5,
+ "rafter_loads": [],
+ "auto_snow": false,
+ "wind_zone": null,
+ "wind_all_zones": false,
+ "actions": [
+  {
+   "name": "G",
+   "kind": "permanent",
+   "duration": null,
+   "exclusive_group": null
+  }
+ ],
+ "snow": null,
+ "wind": null,
+ "seismic": null,
+ "joints": {
+  "anchor": {
+   "fastener": {
+    "kind": "bolt",
+    "d": 12.0,
+    "length": 0.0,
+    "f_u": 400.0,
+    "predrilled": false,
+    "d_core": null,
+    "thread_length": null,
+    "head_d": null,
+    "f_ax_k": null,
+    "f_head_k": null,
+    "washer_d": 50.0
+   }
+  },
+  "collar": {
+   "fastener": {
+    "kind": "bolt",
+    "d": 12.0,
+    "length": 0.0,
+    "f_u": 400.0,
+    "predrilled": false,
+    "d_core": null,
+    "thread_length": null,
+    "head_d": null,
+    "f_ax_k": null,
+    "f_head_k": null,
+    "washer_d": null
+   },
+   "rows": 1,
+   "per_row": 2,
+   "a1": 84.0,
+   "a2": 48.0,
+   "a3": 100.0
+  },
+  "collar_double": true,
+  "splice": {
+   "fastener": {
+    "kind": "bolt",
+    "d": 12.0,
+    "length": 0.0,
+    "f_u": 400.0,
+    "predrilled": false,
+    "d_core": null,
+    "thread_length": null,
+    "head_d": null,
+    "f_ax_k": null,
+    "f_head_k": null,
+    "washer_d": null
+   },
+   "rows": 2,
+   "per_row": 2,
+   "a1": 84.0,
+   "a2": 60.0,
+   "a3": 100.0
+  },
+  "splice_side_t": 40.0,
+  "overlap": {
+   "fastener": {
+    "kind": "bolt",
+    "d": 16.0,
+    "length": 0.0,
+    "f_u": 400.0,
+    "predrilled": false,
+    "d_core": null,
+    "thread_length": null,
+    "head_d": null,
+    "f_ax_k": null,
+    "f_head_k": null,
+    "washer_d": null
+   },
+   "rows": 1,
+   "per_row": 3,
+   "a1": 250.0,
+   "a2": 64.0,
+   "a3": 120.0
+  },
+  "seismic": false,
+  "rafter_tie": {
+   "enabled": true,
+   "model": "LK2 32\u00d7170\u00d72",
+   "fastener": {
+    "kind": "nail_ring",
+    "d": 4.0,
+    "length": 40.0,
+    "f_u": 600.0,
+    "predrilled": false,
+    "d_core": null,
+    "thread_length": null,
+    "head_d": 8.0,
+    "f_ax_k": null,
+    "f_head_k": null,
+    "washer_d": null
+   },
+   "nails_rafter": 8,
+   "nails_support": 6,
+   "plate_t": 2.0,
+   "width": 32.0,
+   "hole_d": 5.0,
+   "f_u": 270.0,
+   "per_rafter": 1,
+   "at_purlins": true
+  }
+ }
+}

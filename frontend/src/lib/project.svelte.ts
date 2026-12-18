@@ -1,6 +1,9 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
+import type { NodeState } from "./nodes";
+import type { ShoeState } from "./shoe";
+import type { AssemblyState } from "./assembly";
 
 export type ElementMode = "loads" | "direct";
 
@@ -106,6 +109,12 @@ export interface JointState {
   lastUtil: number | null;
   /** Conector metalic gata făcut (colțar, papuc…) în loc de îmbinarea cu tije */
   connector?: ConnectorState;
+  /** Nod cu mai multe piese (wc-nodes) în loc de îmbinarea cu două piese */
+  node?: NodeState;
+  /** Papuc metalic sudat (aparat de reazem) */
+  shoe?: ShoeState;
+  /** Piesă metalică liberă (plăci în spațiu, editorul 3D) */
+  assembly?: AssemblyState;
 }
 
 export interface ConnectorState {
@@ -719,7 +728,7 @@ export function removeAction(i: number) {
   }
   const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
   for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
-  for (const j of p.joints) { j.forces.splice(i, 1); j.connector?.forces.splice(i, 1); }
+  for (const j of p.joints) { j.forces.splice(i, 1); j.connector?.forces.splice(i, 1); if (j.node && !j.node.actions) j.node.forces.splice(i, 1); if (j.shoe && !j.shoe.actions) j.shoe.forces.splice(i, 1); if (j.assembly && !j.assembly.actions) j.assembly.forces.splice(i, 1); }
   for (const w of p.walls) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;

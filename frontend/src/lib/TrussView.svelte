@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ferme de acoperiș și grinzi cu zăbrele: date, schemă cu eforturi, verificările fiecărei bare.
   import { analyzeTruss } from "./api";
+  import NodeFromModel from "./NodeFromModel.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
   import LoadsTable from "./LoadsTable.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -175,6 +176,7 @@
       {#if ts.truss.joints}
         <TrussJointsPanel bind:joints={ts.truss.joints} groups={analysis?.joints ?? []} bind:selected={selGroup} />
       {/if}
+      <NodeFromModel source={() => ({ kind: "truss", input: { ...$state.snapshot(ts.truss), actions: $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow: $state.snapshot(store.project.snow), wind: $state.snapshot(store.project.wind), seismic: seismicSite(store.project) } })} />
     {:else if tab === "scheme"}
       {#if !analysis}
         <p class="muted">Se calculează…</p>

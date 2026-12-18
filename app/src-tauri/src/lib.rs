@@ -68,6 +68,64 @@ fn analyze_connector(input: ConnectorAnalysisInput) -> ConnectorReport {
 }
 
 #[tauri::command]
+fn analyze_node(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> woodcalc_core::nodes_model::NodeReport {
+    woodcalc_core::nodes::analyze_node(&input)
+}
+
+#[tauri::command]
+fn analyze_shoe(
+    input: woodcalc_core::nodes::ShoeAnalysisInput,
+) -> woodcalc_core::nodes_model::shoe::ShoeReport {
+    woodcalc_core::nodes::analyze_shoe(&input)
+}
+
+#[tauri::command]
+fn analyze_assembly(
+    input: woodcalc_core::nodes::AssemblyAnalysisInput,
+) -> woodcalc_core::nodes_model::assembly::AssemblyReport {
+    woodcalc_core::nodes::analyze_assembly(&input)
+}
+
+#[tauri::command]
+fn shoe_to_assembly(
+    input: woodcalc_core::nodes::ShoeAnalysisInput,
+) -> woodcalc_core::nodes::ShoeAsAssembly {
+    woodcalc_core::nodes::shoe_to_assembly(&input)
+}
+
+#[tauri::command]
+fn node_to_assembly(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> Result<woodcalc_core::nodes::ShoeAsAssembly, String> {
+    woodcalc_core::nodes::node_to_assembly(&input)
+}
+
+#[tauri::command]
+fn model_node_candidates(
+    source: woodcalc_core::nodes::ModelSource,
+) -> Result<Vec<woodcalc_core::nodes::NodeCandidate>, String> {
+    woodcalc_core::nodes::model_node_candidates(&source)
+}
+
+#[tauri::command]
+fn node_from_model(
+    source: woodcalc_core::nodes::ModelSource,
+    id: String,
+) -> Result<woodcalc_core::nodes::NodeFromModel, String> {
+    woodcalc_core::nodes::node_from_model(&source, &id)
+}
+
+#[tauri::command]
+fn shoe_from_model(
+    source: woodcalc_core::nodes::ModelSource,
+    id: String,
+) -> Result<woodcalc_core::nodes::ShoeFromModel, String> {
+    woodcalc_core::nodes::shoe_from_model(&source, &id)
+}
+
+#[tauri::command]
 fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
     truss::analyze_truss(&input).map_err(|e| e.to_string())
 }
@@ -112,6 +170,14 @@ pub fn run() {
             analyze_truss,
             analyze_joint,
             analyze_connector,
+            analyze_node,
+            model_node_candidates,
+            analyze_shoe,
+            analyze_assembly,
+            shoe_to_assembly,
+            node_to_assembly,
+            node_from_model,
+            shoe_from_model,
             analyze_wall,
             analyze_floor,
             analyze_building_seismic

@@ -26,4 +26,7 @@ pub mod spacing;
 
 pub use connector::{check_connector, ConnectorCase, ConnectorReport, ConnectorSpec};
 pub use fastener::{Fastener, FastenerKind};
-pub use joint::{check_joint, JointCase, JointMember, JointReport, JointSpec, JointType};
+pub use joint::{
+    check_joint, fastener_shear, FastenerShear, JointCase, JointMember, JointReport, JointSpec,
+    JointType,
+};

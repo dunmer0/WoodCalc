@@ -64,6 +64,52 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: ConnectorAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(analyze_connector(&i)))
         }
+        "analyze_node" => {
+            let i: woodcalc_core::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::nodes::analyze_node(&i)))
+        }
+        "analyze_shoe" => {
+            let i: woodcalc_core::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::nodes::analyze_shoe(&i)))
+        }
+        "analyze_assembly" => {
+            let i: woodcalc_core::nodes::AssemblyAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::analyze_assembly(&i),
+            ))
+        }
+        "shoe_to_assembly" => {
+            let i: woodcalc_core::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::shoe_to_assembly(&i),
+            ))
+        }
+        "node_to_assembly" => {
+            let i: woodcalc_core::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::node_to_assembly(&i)?,
+            ))
+        }
+        "model_node_candidates" => {
+            let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::model_node_candidates(&src)?,
+            ))
+        }
+        "node_from_model" => {
+            let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
+            let id: String = arg(args, "id")?;
+            to(serde_json::to_value(woodcalc_core::nodes::node_from_model(
+                &src, &id,
+            )?))
+        }
+        "shoe_from_model" => {
+            let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
+            let id: String = arg(args, "id")?;
+            to(serde_json::to_value(woodcalc_core::nodes::shoe_from_model(
+                &src, &id,
+            )?))
+        }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;
             to(serde_json::to_value(

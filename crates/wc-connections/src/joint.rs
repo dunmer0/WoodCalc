@@ -291,6 +291,59 @@ impl Ctx<'_> {
     }
 }
 
+/// Capacitatea unei tije la unghiurile date față de fibre, pentru alcătuirea din `s` (folosită
+/// și de nodurile cu mai multe piese, unde fiecare tijă are unghiul ei).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FastenerShear {
+    /// Modurile Johansen pe un plan de forfecare [N]
+    pub cap: ShearCapacity,
+    pub fh1: f64,
+    pub fh2: f64,
+    /// Fax,Rk pentru efectul de frânghie [N]
+    pub f_ax_rk: f64,
+    pub planes: usize,
+    /// Grosimile folosite în formulele Johansen [mm]
+    pub t1: f64,
+    pub t2: f64,
+}
+
+/// Capacitatea Johansen a unei tije din îmbinarea `s`, la unghiurile α1 (piesa 1) și α2 (piesa 2).
+pub fn fastener_shear(s: &JointSpec, alpha1: f64, alpha2: f64) -> FastenerShear {
+    let f = &s.fastener;
+    let p1 = s.member1.material.props();
+    let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
+    let steel = s.joint.is_steel();
+    let rho2 = if steel { None } else { s.member2 }
+        .map(|m| wc_common::units::in_kg_m3(m.material.props().rho_k))
+        .unwrap_or(rho1);
+    let th = thicknesses(s);
+    let (rho_point, rho_head) = match s.joint {
+        JointType::TimberSingle => (rho2, rho1),
+        JointType::TimberDouble => (rho1, rho1),
+        _ => (rho1, 1e6),
+    };
+    let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
+    let axial = axial_capacity(f, rho_point, rho_head, th.t_pen, th.t_head, 90.0, fc90);
+    let (t1, t2) = (th.cfg_t1, th.cfg_t2);
+    let ctx = Ctx {
+        s,
+        th,
+        rho1,
+        rho2,
+        axial,
+    };
+    let (cap, fh1, fh2) = ctx.shear(alpha1, alpha2);
+    FastenerShear {
+        cap,
+        fh1,
+        fh2,
+        f_ax_rk: ctx.axial.f_ax_rk,
+        planes: s.joint.shear_planes(),
+        t1,
+        t2,
+    }
+}
+
 /// Unghiul (0…90°) dintre o direcție și fibrele unei piese.
 fn grain_angle(dir_rad: f64, grain_rad: f64) -> f64 {
     let mut a = (dir_rad - grain_rad).to_degrees().rem_euclid(180.0);

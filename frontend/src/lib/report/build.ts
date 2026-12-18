@@ -1,6 +1,9 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { analyzeNode } from "../nodes";
+import { analyzeShoe, type Anchors } from "../shoe";
+import { analyzeAssembly } from "../assembly";
 import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
@@ -331,7 +334,98 @@ async function connectorSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+async function nodeSection(p: Project, js: JointState): Promise<Section> {
+  const ns = js.node!;
+  const s = empty(js.id, "joint", "Nod", js.name);
+  const spec = snap(ns.spec);
+  const actions = ns.actions ? snap(ns.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const r = js.mode === "actions"
+    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [])
+    : await analyzeNode(spec, [], [], snap(ns.direct));
+  s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · placă ${spec.plate.t} mm` : ""}`;
+  for (const m of spec.members) {
+    const g = m.group;
+    s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm` : ""}`]);
+  }
+  if (spec.plate) s.data.push(["Placa", `${spec.plate.t} mm · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
+  s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) {
+    s.tables.push({ title: `Forțele pe tije · ${g.name}`, head: ["Piesa", "F [kN]", "α [°]", "F_{v,Rd} [kN]", "Utilizare"], rows: g.bolts.map((b, i) => [spec.members[r.bolts[i].member]?.name ?? "", f2(b.f_abs), f2(b.alpha1, 0), f2(b.rd), `${Math.round(b.utilization * 100)}%${b.plastic ? " (plastic)" : ""}`]) });
+    s.blocks.push({
+      title: js.name, util: r.max_utilization, lines: [`Reazem: N = ${f2(g.reaction.n)} kN, V = ${f2(g.reaction.v)} kN, M = ${f2(g.reaction.m)} kNm`],
+      groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.members.filter((m) => m.checks.length).map((m) => ({ title: `${m.name} · ${g.name}`, checks: m.checks })), ...(g.plate.length ? [{ title: `Placa · ${g.name}`, checks: g.plate }] : [])],
+      figs: [],
+    });
+  }
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
+function anchorsText(a: Anchors): string {
+  const d = a.design;
+  return d
+    ? `${a.label} · ${d.kind === "bonded" ? "chimică" : "mecanică"} · hef ${d.h_ef} mm · fuk ${d.f_uk} · ${d.cracked ? "beton fisurat" : "nefisurat"} · γinst ${d.gamma_inst} · fck ${a.f_ck} (calcul SR EN 1992-4)${a.concrete && (a.concrete.h > 0 || a.concrete.edges.some((e) => e > 0)) ? ` · beton h ${a.concrete.h || "masiv"}, margini x− ${a.concrete.edges[0] || "—"} / x+ ${a.concrete.edges[1] || "—"} / y− ${a.concrete.edges[2] || "—"} / y+ ${a.concrete.edges[3] || "—"} mm` : ""}`
+    : `${a.label} · NRd ${a.n_rd} kN, VRd ${a.v_rd} kN (ETA) · fck ${a.f_ck}`;
+}
+
+async function assemblySection(p: Project, js: JointState): Promise<Section> {
+  const as = js.assembly!;
+  const s = empty(js.id, "joint", "Piesă metalică", js.name);
+  const spec = snap(as.spec);
+  const actions = as.actions ? snap(as.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const r = js.mode === "actions"
+    ? await analyzeAssembly(spec, actions, snap(as.forces).slice(0, actions.length), [])
+    : await analyzeAssembly(spec, [], [], snap(as.direct));
+  s.subtitle = `${spec.plates.length} plăci · ${spec.groups.reduce((n, g) => n + g.points.length, 0)} tije${spec.anchors ? ` · ${spec.anchors.positions.length} × ${spec.anchors.label}` : ""} · ${f2(r.mass, 1)} kg oțel`;
+  for (const m of spec.members) s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · axa (${m.axis.join("; ")})`]);
+  s.data.push(["Oțel", `fy ${spec.f_y} / fu ${spec.f_u} N/mm²`]);
+  spec.groups.forEach((g, i) => s.data.push([`Tije ${i + 1}`, `${g.points.length} × Ø${g.fastener.d}×${g.fastener.length} prin ${spec.plates[g.plate]?.name ?? "?"} în ${spec.members[g.member]?.name ?? "?"} · ${g.layout.kind === "single" ? "o tăietură" : g.layout.kind === "through" ? `prin tot și prin ${spec.plates[g.layout.plate2]?.name ?? "?"}` : "placă în fantă"}`]));
+  s.data.push(["Clasa de serviciu", spec.service_class.slice(2)]);
+  if (spec.anchors) s.data.push(["Ancore", `${anchorsText(spec.anchors)} · sub ${spec.plates[spec.anchor_plate]?.name ?? "?"}`]);
+  s.tables.push({ title: "Plăci", head: ["Placa", "Sudată pe", "Sudura a [mm]"], rows: spec.plates.map((pl) => [r.items[spec.plates.indexOf(pl)]?.label ?? pl.name, pl.parent === null ? "—" : spec.plates[pl.parent]?.name ?? "?", pl.parent === null ? "—" : String(pl.weld_a)]) });
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) {
+    s.tables.push({ title: `Forțele pe tije · ${g.name}`, head: ["Tija", "Grupul", "F_{lat} [kN]", "F_{ax} [kN]", "α [°]", "F_{v,Rd} [kN]", "Utilizare"], rows: g.fasteners.map((f, i) => [String(i + 1), String(f.group + 1), f2(f.f_lat), f2(f.f_ax), f2(f.alpha, 0), f2(f.rd), `${Math.round(f.utilization * 100)}%${f.plastic ? " (plastic)" : ""}`]) });
+    s.blocks.push({ title: js.name, util: r.max_utilization, lines: [`Reacțiunea: F = (${g.reaction.slice(0, 3).map((x) => f2(x)).join("; ")}) kN, M = (${g.reaction.slice(3).map((x) => f2(x)).join("; ")}) kNm`], groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.groups.filter(([, c]) => c.length).map(([t, c]) => ({ title: `${t} · ${g.name}`, checks: c }))], figs: [] });
+  }
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
+async function shoeSection(p: Project, js: JointState): Promise<Section> {
+  const ss = js.shoe!;
+  const s = empty(js.id, "joint", "Papuc metalic", js.name);
+  const spec = snap(ss.spec);
+  const actions = ss.actions ? snap(ss.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const r = js.mode === "actions"
+    ? await analyzeShoe(spec, actions, snap(ss.forces).slice(0, actions.length), [])
+    : await analyzeShoe(spec, [], [], snap(ss.direct));
+  const m = spec.member;
+  s.subtitle = `plăci laterale ${spec.side.t} mm · placă de bază ${spec.base.t} mm${spec.anchors ? ` · ${spec.anchors.positions.length} × ${spec.anchors.label}` : ""}`;
+  s.data.push(
+    ["Piesa", `${m.material} ${m.b}×${m.h} mm · înclinată ${m.angle_deg}° față de verticală`],
+    ["Plăci laterale", `2 × ${spec.side.t} × ${spec.side.height} × ${spec.side.length} mm`],
+    ["Placa de bază", `${spec.base.t} × ${spec.base.length} × ${spec.base.width} mm`],
+    ["Oțel / sudură", `fy ${spec.f_y} / fu ${spec.f_u} N/mm² · a = ${spec.weld_a} mm`],
+    ...spec.groups.map((g, i) => [`Tije ${i + 1}`, `${g.rows}×${g.per_row} Ø${g.fastener.d}×${g.fastener.length} · ${g.plate_position === "outer_both" ? "prin tot" : "din fiecare față"} · a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`] as [string, string]),
+    ["Clasa de serviciu", spec.service_class.slice(2)],
+  );
+  if (spec.anchors) s.data.push(["Ancore", anchorsText(spec.anchors)]);
+  s.tables.push({ title: "Extras plăci", head: ["Piesa", "Buc."], rows: r.items.map((it) => [it.label, String(it.count)]) });
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) s.blocks.push({ title: js.name, util: r.max_utilization, lines: [`Contact pe placa de bază: ${f2(g.contact)} kN`], groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.groups.filter(([, c]) => c.length).map(([t, c]) => ({ title: `${t} · ${g.name}`, checks: c }))], figs: [] });
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 async function jointSection(p: Project, js: JointState): Promise<Section> {
+  if (js.node) return nodeSection(p, js);
+  if (js.shoe) return shoeSection(p, js);
+  if (js.assembly) return assemblySection(p, js);
   if (js.connector) return connectorSection(p, js);
   const s = empty(js.id, "joint", "Îmbinare", js.name);
   const spec = snap(js.spec);
@@ -516,7 +610,13 @@ export function usedMaterials(p: Project): string[] {
   for (const r of p.roofs) if (!ex.has(r.id)) Object.values(r.roof.members).forEach(add);
   for (const t of p.trusses) if (!ex.has(t.id)) Object.values(t.truss.members).forEach(add);
   for (const w of p.walls) if (!ex.has(w.id)) Object.values(w.wall.members).forEach(add);
-  for (const j of p.joints) if (!ex.has(j.id) && !j.connector) { out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material); }
+  for (const j of p.joints) {
+    if (ex.has(j.id) || j.connector) continue;
+    if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
+    if (j.shoe) { out.add(j.shoe.spec.member.material); continue; }
+    if (j.assembly) { for (const m of j.assembly.spec.members) out.add(m.material); continue; }
+    out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material);
+  }
   return [...out];
 }
 
