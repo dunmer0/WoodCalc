@@ -189,7 +189,22 @@ impl ShellModel {
         }
         for &i in &pr.order {
             let p = &sp.plates[i];
-            let mesh = mesh_polygon(&p.outline, mesh_h(p));
+            // ochiul: după aria plăcii, dar nu mai mare decât pasul minim al tijelor de pe ea
+            let pts: Vec<V3> = pr
+                .fx
+                .iter()
+                .flat_map(|f| f.points.iter().filter(|q| q.0 == i).map(|q| q.1))
+                .collect();
+            let mut pitch = f64::INFINITY;
+            for (a, pa) in pts.iter().enumerate() {
+                for pb in &pts[a + 1..] {
+                    let d = norm3(sub3(*pa, *pb));
+                    if d > 1.0 {
+                        pitch = pitch.min(d);
+                    }
+                }
+            }
+            let mesh = mesh_polygon(&p.outline, mesh_h(p).min(pitch.max(5.0)));
             if mesh.tris.is_empty() {
                 return Err(format!("{}: rețeaua nu se poate face", p.name));
             }
