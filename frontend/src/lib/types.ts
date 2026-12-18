@@ -344,10 +344,12 @@ export interface WallPlateResult {
   h_per_action: number[]; v_per_action: number[];
   press_d: number; uplift_d: number; horizontal_d: number;
   anchor_shear_d: number; anchor_tension_d: number;
+  /** căpriorul scaunului cu pop de coamă pe clește: forțele în plus pe acțiuni și totalul de calcul */
+  scaun?: { h_per_action: number[]; v_per_action: number[]; press_d: number; horizontal_d: number } | null;
   report: ElementReport; max_utilization: number;
 }
 export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null; hip?: HipResult | null; ridge_collar?: RidgeCollar | null; valley?: ValleyResult | null; generated?: GeneratedResult | null }
-export interface RidgeCollar { member: AxialMember; n_unit: number; m_unit: number; post_share: number; rafter_n_unit: number; span: number; post: number; rafter: ScaunRafter }
+export interface RidgeCollar { member: AxialMember; n_unit: number; m_unit: number; post_share: number; rafter_n_unit: number; span: number; post: number; wall_h_unit?: number; wall_v_unit?: number; wall_h_per_action?: number[]; wall_v_per_action?: number[]; rafter: ScaunRafter }
 export interface ScaunRafter { forces: DesignForces; p_d: number; combination: string; report: MemberReport; max_utilization: number }
 
 export const DIRECTIONS: { id: LoadDirection; label: string }[] = [

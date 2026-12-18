@@ -492,8 +492,12 @@
               <tr><td>Apăsare pe cosoroabă (strivire sub căprior)</td><td>{fmtNum(p.press_d)} kN</td><td class="muted">pe zid</td></tr>
               <tr><td>Forță orizontală (împingere, vânt)</td><td>{fmtNum(p.horizontal_d)} kN</td><td>{fmtNum(p.anchor_shear_d)} kN forfecare</td></tr>
               <tr><td>Ridicare (suctiune)</td><td>{fmtNum(p.uplift_d)} kN</td><td>{fmtNum(p.anchor_tension_d)} kN smulgere</td></tr>
+              {#if p.scaun}
+                <tr><td>La căpriorul scaunului (pop de coamă pe clește): apăsare / orizontal</td><td>{fmtNum(p.scaun.press_d)} / {fmtNum(p.scaun.horizontal_d)} kN</td><td class="muted">inclus mai sus</td></tr>
+              {/if}
             </tbody>
           </table>
+          {#if p.scaun}<p class="hint">Căpriorul scaunului duce în plus forța de la popul de coamă prin cadrul scaunului, cu căpriorii articulați pe ambele cosoroabe (acoperitor pentru împingere): {fmtNum(analysis.ridge_collar?.wall_h_unit ?? 0)} kN spre exterior și {fmtNum(analysis.ridge_collar?.wall_v_unit ?? 0)} kN în jos pe 1 kN la coamă. Forța în plus se pune în poziția cea mai defavorabilă pe cosoroabă și toată pe o ancoră.</p>{/if}
           <p class="hint">Cosoroaba reazemă continuu pe zid la apăsare. Forțele orizontale și ridicarea le preiau doar ancorele, așa că pe aceste direcții ea lucrează ca grindă continuă pe ancore (încovoiere oblică, EC5 6.1.6). Ancorele (buloane, conexpanduri) se verifică la etapa de îmbinări, cu forțele de mai sus.</p>
           <p class="hint">Forțe caracteristice de la un căprior, pe acțiuni:
             {#each p.h_per_action as h, a}{a ? " · " : ""}{(current.key === "plate:1" && analysis.rafter_right ? analysis.rafter_right : analysis.rafter).actions[a]?.name ?? `A${a + 1}`}: H = {fmtNum(h)}, V = {fmtNum(p.v_per_action[a])} kN{/each}

@@ -773,7 +773,10 @@ mod tests {
             z_e: 6.0,
             importance: ImportanceClass::II,
             internal_pressure: true,
-            building: Some(Building { length: 12.0, width: 9.0 }),
+            building: Some(Building {
+                length: 12.0,
+                width: 9.0,
+            }),
         });
         inp.actions = vec![
             Action::new("G", ActionKind::Permanent),
@@ -784,10 +787,17 @@ mod tests {
         let a = crate::roof::analyze_purlin_roof(&inp).unwrap();
         // apa lungă: F/G/IJ/JI la θ = 0° și K, M, N laterale (cu panta frontului)
         let codes: Vec<&str> = a.rafter_wind.iter().map(|c| c.code.as_str()).collect();
-        assert_eq!(codes, ["0°/F", "0°/G", "0°/IJ", "0°/JI", "90°/K", "90°/M", "90°/N"]);
+        assert_eq!(
+            codes,
+            ["0°/F", "0°/G", "0°/IJ", "0°/JI", "90°/K", "90°/M", "90°/N"]
+        );
         let k = &a.rafter_wind[4].strips[0];
         // K la 45° (panta frontului): −0,3, nu valoarea de la 35°
-        assert!((k.wind.cpe.cpe_neg - -0.3).abs() < 1e-9, "{}", k.wind.cpe.cpe_neg);
+        assert!(
+            (k.wind.cpe.cpe_neg - -0.3).abs() < 1e-9,
+            "{}",
+            k.wind.cpe.cpe_neg
+        );
         // ciungii au și zona L, pe lângă cele de mai sus
         let h = a.hip.unwrap();
         let jack = h.jack.expect("ciung");

@@ -253,6 +253,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.blocks.push(axialBlock(pl.name, mem.wall_plate ?? null, pl.report, pl.max_utilization, [
       `${f2(pl.length)} m, ${pl.anchors} ancore la ${f2(pl.anchor_spacing)} m`,
       `Pe căprior: apăsare ${f2(pl.press_d)} kN · orizontal ${f2(pl.horizontal_d)} kN · ridicare ${f2(pl.uplift_d)} kN; pe ancoră: forfecare ${f2(pl.anchor_shear_d)} kN, smulgere ${f2(pl.anchor_tension_d)} kN`,
+      ...(pl.scaun ? [`La căpriorul scaunului (pop de coamă pe clește, căpriori articulați pe ambele cosoroabe): apăsare ${f2(pl.scaun.press_d)} kN · orizontal ${f2(pl.scaun.horizontal_d)} kN; forța în plus pusă în poziția cea mai defavorabilă și toată pe o ancoră`] : []),
     ]));
   }
   const axUtil = (x: AxialMember) => Math.max(x.max_utilization, x.sill?.max_utilization ?? 0);
