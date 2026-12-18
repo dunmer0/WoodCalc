@@ -2,6 +2,8 @@
   // Papuc metalic sudat (plăci laterale + placă de bază + rigidizări + ancore): șabloane
   // parametrice, verificări EC5 pe tije și lemn, EN 1993-1-8 pe suduri / placă, ancore din ETA.
   import AnchorsForm from "./AnchorsForm.svelte";
+  import Asm3dPanel from "./Asm3dPanel.svelte";
+  import { analyzeConverted, asmCheckGroups, shoeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import ShoeDrawing from "./ShoeDrawing.svelte";
@@ -16,6 +18,12 @@
   let report = $state<ShoeReport | null>(null);
   let error = $state("");
   let caseIdx = $state<number | null>(null);
+  // motorul 3D (plăci shell, lemn FE, beton pe arcuri)
+  let asmSpec = $state<AssemblySpec | null>(null);
+  let asmReport = $state<AssemblyReport | null>(null);
+  let asmNote = $state("");
+  const want3d = $derived(!!ss && ss.engine3d !== false);
+  const use3d = $derived(want3d && !!asmReport && !!asmSpec);
 
   // acțiunile: ale papucului (preluat din model) sau ale proiectului
   const actionList = $derived(ss?.actions ?? store.project.actions);
@@ -28,7 +36,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ss) return;
-    const key = JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList]);
+    const key = JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList, ss.engine3d]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -36,6 +44,8 @@
   $effect(() => {
     store.selectedJoint;
     report = null;
+    asmReport = null;
+    asmSpec = null;
     lastKey = "";
     caseIdx = null;
   });
@@ -54,6 +64,28 @@
       error = "";
       cur.lastUtil = r.max_utilization;
       if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+      if (cur.shoe.engine3d !== false) {
+        try {
+          const conv = cur.mode === "actions"
+            ? await shoeToAssembly(s, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
+            : await shoeToAssembly(s, [], $state.snapshot(cur.shoe.direct));
+          conv.spec.fe = true;
+          conv.spec.fe_timber = true;
+          const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+          asmSpec = conv.spec;
+          asmReport = a;
+          asmNote = "";
+          cur.lastUtil = a.max_utilization;
+        } catch (e) {
+          asmSpec = null;
+          asmReport = null;
+          asmNote = `Papucul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul simplificat.`;
+        }
+      } else {
+        asmSpec = null;
+        asmReport = null;
+        asmNote = "";
+      }
     } catch (e) {
       report = null;
       error = String(e);
@@ -64,6 +96,7 @@
   const result = $derived(report?.cases[shown] ?? null);
   const nodeCase = $derived(report?.node.cases[shown] ?? null);
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (use3d) return asmCheckGroups(asmReport, asmReport!.cases[caseIdx ?? asmReport!.governing ?? 0] ?? null);
     if (!report) return [];
     const out = [{ title: "Alcătuire", checks: report.geometry }];
     if (result) for (const [t, c] of result.groups) if (c.length) out.push({ title: `${t} · ${result.name}`, checks: c });
@@ -100,7 +133,11 @@
       <span class="muted">papuc sudat · {ss.spec.groups.reduce((s, g) => s + g.rows * g.per_row, 0)} tije{ss.spec.anchors ? ` · ${ss.spec.anchors.positions.length} ancore` : ""}</span>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
+    {#if want3d && asmNote}<p class="hint">{asmNote}</p>{/if}
 
+    {#if use3d}
+      <Asm3dPanel spec={asmSpec!} report={asmReport!} bind:caseIdx notes={ss.notes ?? []} />
+    {:else}
     <figure class="panel">
       <figcaption class="muted small">Stânga: vedere izometrică (plăcile de oțel, piesa de lemn, tijele, ancorele). Dreapta: vedere în planul plăcilor laterale, cu tijele colorate după utilizare în ipoteza afișată.</figcaption>
       <ShoeDrawing spec={ss.spec} {report} />
@@ -116,7 +153,9 @@
       {/if}
     </figure>
 
-    {#if report && result && nodeCase}
+    {/if}
+
+    {#if report && result && nodeCase && !use3d}
       <section class="panel">
         <h3>Cum se împarte forța · {result.name}</h3>
         <p class="small muted">
@@ -164,6 +203,7 @@
           <label><span>Clasa de exploatare</span>
             <select bind:value={ss.spec.service_class}><option value="SC1">1</option><option value="SC2">2</option><option value="SC3">3</option></select>
           </label>
+          <label class="inline" title="Plăcile în element finit shell, lemnul din zona tijelor în element finit ortotrop, betonul pe arcuri, vedere 3D. Debifat = calculul simplificat (plăci rigide)."><input type="checkbox" checked={ss.engine3d !== false} onchange={(e) => (ss!.engine3d = e.currentTarget.checked)} /> Calcul 3D (plăci shell, lemn FE)</label>
         </div>
       </fieldset>
 

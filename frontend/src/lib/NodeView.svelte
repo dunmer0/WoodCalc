@@ -1,6 +1,8 @@
 <script lang="ts">
   // Nod cu mai multe piese prinse cu tije: piesele la unghiuri oarecare, placă metalică de formă
   // oarecare, forțele împărțite pe tije după rigiditate (cu redistribuire plastică).
+  import Asm3dPanel from "./Asm3dPanel.svelte";
+  import { analyzeConverted, asmCheckGroups, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
@@ -14,6 +16,11 @@
   let report = $state<NodeReport | null>(null);
   let error = $state("");
   let caseIdx = $state<number | null>(null);
+  // motorul 3D (plăci shell, lemn FE): pentru nodurile cu placă de oțel și fără prinderi lemn pe lemn
+  let asmSpec = $state<AssemblySpec | null>(null);
+  let asmReport = $state<AssemblyReport | null>(null);
+  let asmNote = $state("");
+  const want3d = $derived(!!ns && ns.engine3d !== false && !!ns.spec.plate);
 
   // acțiunile: ale nodului (preluat din fermă / șarpantă) sau ale proiectului
   const actionList = $derived(ns?.actions ?? store.project.actions);
@@ -30,7 +37,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ns) return;
-    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList]);
+    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList, ns.engine3d]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -38,6 +45,8 @@
   $effect(() => {
     store.selectedJoint;
     report = null;
+    asmReport = null;
+    asmSpec = null;
     lastKey = "";
     caseIdx = null;
   });
@@ -56,6 +65,26 @@
       error = "";
       cur.lastUtil = r.max_utilization;
       if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+      if (cur.node.engine3d !== false && s.plate) {
+        try {
+          const conv = cur.mode === "actions"
+            ? await nodeToAssembly(s, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
+            : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
+          const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+          asmSpec = conv.spec;
+          asmReport = a;
+          asmNote = "";
+          cur.lastUtil = a.max_utilization;
+        } catch (e) {
+          asmSpec = null;
+          asmReport = null;
+          asmNote = `Nodul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul în plan.`;
+        }
+      } else {
+        asmSpec = null;
+        asmReport = null;
+        asmNote = "";
+      }
     } catch (e) {
       report = null;
       error = String(e);
@@ -64,7 +93,9 @@
 
   const shown = $derived(report ? (caseIdx ?? report.governing ?? 0) : 0);
   const result = $derived(report?.cases[shown] ?? null);
+  const use3d = $derived(want3d && !!asmReport && !!asmSpec);
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (use3d) return asmCheckGroups(asmReport, asmReport!.cases[caseIdx ?? asmReport!.governing ?? 0] ?? null);
     if (!report) return [];
     const out = [{ title: "Alcătuire", checks: report.geometry }];
     if (result) {
@@ -144,11 +175,16 @@
       <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
+    {#if want3d && asmNote}<p class="hint">{asmNote}</p>{/if}
+
+    {#if use3d}
+      <Asm3dPanel spec={asmSpec!} report={asmReport!} bind:caseIdx notes={ns.notes ?? []} />
+    {/if}
 
     <figure class="panel">
-      <figcaption class="muted small">Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
+      <figcaption class="muted small">{use3d ? "Schema nodului în plan (datele de intrare). " : ""}Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
       <NodeDrawing spec={ns.spec} {report} {result} />
-      {#if report && report.cases.length}
+      {#if report && report.cases.length && !use3d}
         <div class="grid">
           <label><span>Ipoteza afișată</span>
             <select value={caseIdx ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); caseIdx = v < 0 ? null : v; }}>
@@ -160,7 +196,7 @@
       {/if}
     </figure>
 
-    {#if report && result}
+    {#if report && result && !use3d}
       <section class="panel">
         <h3>Forțele pe tije · {result.name}</h3>
         <p class="small muted">
@@ -204,6 +240,9 @@
           <label><span>Piesa-reazem</span>
             <select bind:value={ns.spec.bearing}>{#each ns.spec.members as m, i}<option value={i}>{m.name}</option>{/each}</select>
           </label>
+          {#if ns.spec.plate}
+            <label class="inline" title="Plăcile de oțel în element finit shell (încovoiere + membrană), lemnul din zona tijelor în element finit ortotrop, nodul văzut în 3D. Debifat = calculul în plan (placă membrană, lemn rigid)."><input type="checkbox" checked={ns.engine3d !== false} onchange={(e) => (ns!.engine3d = e.currentTarget.checked)} /> Calcul 3D (plăci shell, lemn FE)</label>
+          {/if}
           <label class="inline" title="Tijele cu mod de cedare ductil rămân la Fv,Rd și restul forței trece pe celelalte tije"><input type="checkbox" bind:checked={ns.spec.plastic} /> Redistribuire plastică între tije</label>
           {#if ns.spec.plastic}
             <label><span>Lunecarea ultimă δ<sub>u</sub> [mm]</span><input type="number" min="1" step="1" bind:value={ns.spec.slip_limit} /></label>

@@ -876,3 +876,25 @@ pub fn shoe_to_assembly(inp: &ShoeAnalysisInput) -> ShoeAsAssembly {
             .collect(),
     }
 }
+
+/// Nodul plan (fermă / șarpantă) ca piesă liberă, cu eforturile lui pe acțiuni.
+pub fn node_to_assembly(inp: &NodeAnalysisInput) -> Result<ShoeAsAssembly, String> {
+    use wc_nodes::assembly::{node_forces, node_to_assembly as conv};
+    Ok(ShoeAsAssembly {
+        spec: conv(&inp.spec)?,
+        forces: inp
+            .forces
+            .iter()
+            .map(|f| node_forces(&inp.spec, f))
+            .collect(),
+        direct: inp
+            .direct
+            .iter()
+            .map(|c| AsmCase {
+                name: c.name.clone(),
+                duration: c.duration,
+                forces: node_forces(&inp.spec, &c.forces),
+            })
+            .collect(),
+    })
+}

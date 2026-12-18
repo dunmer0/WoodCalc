@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { newJoint, type JointState } from "./project.svelte";
 import { catalogAnchor, type Anchors, type Hole3, type Plate3, type PlateItem, type ShoeCase, type ShoeForces, type ShoeSpec, type V3 } from "./shoe";
 import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass } from "./types";
-import type { P2, PlateMesh } from "./nodes";
+import type { MemberForces, NodeCase, NodeSpec, P2, PlateMesh } from "./nodes";
 
 export interface AsmPlate { name: string; t: number; origin: V3; u: V3; v: V3; outline: P2[]; parent: number | null; weld_a: number }
 export interface AsmMember { name: string; material: string; b: number; h: number; origin: V3; axis: V3; up: V3; length: number; continuous: boolean }
@@ -134,3 +134,19 @@ export const analyzeAssembly = (spec: AssemblySpec, actions: Action[], forces: A
 
 export const shoeToAssembly = (spec: ShoeSpec, forces: ShoeForces[], direct: ShoeCase[]) =>
   invoke<{ spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }>("shoe_to_assembly", { input: { spec, actions: [], forces, direct } });
+
+export const nodeToAssembly = (spec: NodeSpec, forces: MemberForces[][], direct: NodeCase[]) =>
+  invoke<{ spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }>("node_to_assembly", { input: { spec, actions: [], forces, direct } });
+
+/** Grupurile de verificări pentru panoul din dreapta (alcătuire + ipoteza afișată). */
+export function asmCheckGroups(report: AssemblyReport | null, result: AsmCaseResult | null): { title: string; checks: CheckResult[] }[] {
+  if (!report) return [];
+  const out = [{ title: "Alcătuire", checks: report.geometry }];
+  if (result) for (const [t, c] of result.groups) if (c.length) out.push({ title: `${t} · ${result.name}`, checks: c });
+  return out;
+}
+
+/** Calculul 3D al unei piese convertite (nod din model sau papuc): pe acțiuni sau pe ipoteze directe. */
+export async function analyzeConverted(conv: { spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }, actions: Action[] | null) {
+  return actions ? analyzeAssembly(conv.spec, actions, conv.forces, []) : analyzeAssembly(conv.spec, [], [], conv.direct);
+}

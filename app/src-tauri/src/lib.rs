@@ -95,6 +95,13 @@ fn shoe_to_assembly(
 }
 
 #[tauri::command]
+fn node_to_assembly(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> Result<woodcalc_core::nodes::ShoeAsAssembly, String> {
+    woodcalc_core::nodes::node_to_assembly(&input)
+}
+
+#[tauri::command]
 fn model_node_candidates(
     source: woodcalc_core::nodes::ModelSource,
 ) -> Result<Vec<woodcalc_core::nodes::NodeCandidate>, String> {
@@ -155,6 +162,7 @@ pub fn run() {
             analyze_shoe,
             analyze_assembly,
             shoe_to_assembly,
+            node_to_assembly,
             node_from_model,
             shoe_from_model,
             analyze_wall

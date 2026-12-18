@@ -193,7 +193,8 @@ impl ShellModel {
             if mesh.tris.is_empty() {
                 return Err(format!("{}: rețeaua nu se poate face", p.name));
             }
-            let fixed = p.parent.is_none() && anchored != Some(i);
+            let free = sp.support.is_some() && anchored.is_none();
+            let fixed = p.parent.is_none() && anchored != Some(i) && !free;
             if !fixed {
                 off[i] = nb;
                 nb += 6 * mesh.nodes.len();
@@ -297,6 +298,24 @@ impl ShellModel {
             })
             .collect();
         let anch: Vec<usize> = asp.iter().map(|&s| sp_if[s]).collect();
+        // piesa metalică liberă (nod cu piesă-reazem): o referință cu 6 grade pe interfață,
+        // legată de câteva noduri din mijlocul primei plăci-rădăcină
+        let reference: Option<(usize, usize, Vec<usize>, V3)> =
+            if sp.support.is_some() && anchored.is_none() {
+                let r = pr.order[0];
+                let mesh = &meshes[r];
+                let nn = mesh.nodes.len() as f64;
+                let c = [
+                    mesh.nodes.iter().map(|p| p[0]).sum::<f64>() / nn,
+                    mesh.nodes.iter().map(|p| p[1]).sum::<f64>() / nn,
+                ];
+                let ring = ring_of(r, c, 0.0);
+                let iface = m;
+                m += 6;
+                Some((r, iface, ring, pr.frames[r].to_global(c)))
+            } else {
+                None
+            };
         let mut contact = Vec::with_capacity(cps.len());
         for cp in cps {
             if off[cp.plate] == NONE {
@@ -405,6 +424,23 @@ impl ShellModel {
             }
             for k in 0..3 {
                 tr.add(rot + k, rot + k, 1e-6 * E_STEEL * t_ref.powi(3));
+            }
+        }
+        if let Some((r, iface, ring, c3)) = &reference {
+            let fr = &pr.frames[*r];
+            let rot = gi(iface + 3);
+            for &n in ring {
+                let rr = sub3(fr.to_global(meshes[*r].nodes[n]), *c3);
+                for k in 0..3 {
+                    let ct = cross_terms(rot, rr, k);
+                    let row = vec![
+                        (dof(*r, n, k), 1.0),
+                        (gi(*iface) + k, -1.0),
+                        (ct[0].0, -ct[0].1),
+                        (ct[1].0, -ct[1].1),
+                    ];
+                    add_row(&mut tr, &row, kp);
+                }
             }
         }
         // contactele: y − Σ N_i·dir·u_i = 0

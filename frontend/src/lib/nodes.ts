@@ -59,6 +59,8 @@ export interface NodeState {
    *  lipsă = acțiunile proiectului */
   actions?: Action[];
   notes?: string[];
+  /** Calculul cu motorul 3D (plăci shell, lemn FE); lipsă = da */
+  engine3d?: boolean;
 }
 
 export interface NodeCandidate { id: string; label: string; shoe?: boolean }

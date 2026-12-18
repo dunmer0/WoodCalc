@@ -84,6 +84,12 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 woodcalc_core::nodes::shoe_to_assembly(&i),
             ))
         }
+        "node_to_assembly" => {
+            let i: woodcalc_core::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::node_to_assembly(&i)?,
+            ))
+        }
         "model_node_candidates" => {
             let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
             to(serde_json::to_value(

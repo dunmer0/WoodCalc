@@ -364,7 +364,7 @@ impl Member {
 
 /// Pozițiile locale (x, y) ale tijelor unui grup, cu indicele coloanei (0 = cea mai apropiată de
 /// nod).
-fn group_local(m: &NodeMember, g: &FastenerGroup) -> Vec<(f64, f64, usize)> {
+pub(crate) fn group_local(m: &NodeMember, g: &FastenerGroup) -> Vec<(f64, f64, usize)> {
     let rows = g.rows.max(1);
     let per = g.per_row.max(1);
     let mut out = Vec::with_capacity(rows * per);
@@ -1537,7 +1537,7 @@ fn splitting(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn c24(name: &str, angle: f64, continuous: bool, group: Option<FastenerGroup>) -> NodeMember {
@@ -1583,7 +1583,7 @@ mod tests {
     }
 
     /// Talpă continuă (reazem) + diagonală la 45°, ambele prinse de placă.
-    fn truss_node() -> NodeSpec {
+    pub(crate) fn truss_node() -> NodeSpec {
         let mut chord_group = bolts(2, 2, Link::Plate);
         chord_group.a3 = 0.0;
         NodeSpec {
@@ -1599,7 +1599,7 @@ mod tests {
         }
     }
 
-    fn case(n: f64) -> NodeCase {
+    pub(crate) fn case(n: f64) -> NodeCase {
         NodeCase {
             name: "c".into(),
             duration: LoadDuration::ShortTerm,
