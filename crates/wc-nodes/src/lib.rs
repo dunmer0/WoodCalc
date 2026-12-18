@@ -16,7 +16,9 @@
 pub mod body;
 pub mod geometry;
 pub mod node;
+pub mod shoe;
 pub mod solver;
+pub mod steel;
 
 pub use node::{
     check_node, FastenerGroup, Link, MemberForces, NodeCase, NodeMember, NodePlate, NodeReport,

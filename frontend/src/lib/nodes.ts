@@ -4,17 +4,20 @@ import { newJoint, type JointState } from "./project.svelte";
 import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass, type Value } from "./types";
 
 export type P2 = [number, number];
-export type PlatePosition = "slot" | "outer_both" | "outer_one";
+export type PlatePosition = "slot" | "outer_both" | "outer_one" | "both_faces_single";
 export interface NodePlate { position: PlatePosition; t: number; f_y: number; f_u: number; outline: P2[]; margin: number }
 export type Link =
   | { kind: "plate" }
   | { kind: "timber"; target: number; double: boolean; center: boolean };
 export interface FastenerGroup {
   fastener: Fastener; link: Link; rows: number; per_row: number; a1: number; a2: number; a3: number; offset: number;
+  plate_position?: PlatePosition | null;
 }
 export interface NodeMember {
   name: string; material: string; b: number; h: number; angle_deg: number; continuous: boolean; end: number;
   group: FastenerGroup | null;
+  extra_groups?: FastenerGroup[];
+  end_cut_deg?: number;
 }
 export interface NodeSpec {
   members: NodeMember[]; plate: NodePlate | null; bearing: number; service_class: ServiceClass; plastic: boolean; slip_limit: number;
@@ -59,6 +62,7 @@ export const PLATE_POSITIONS: { id: PlatePosition; label: string }[] = [
   { id: "slot", label: "În fanta pieselor (două tăieri)" },
   { id: "outer_both", label: "Pe ambele fețe (două tăieri)" },
   { id: "outer_one", label: "Pe o singură față (o tăietură)" },
+  { id: "both_faces_single", label: "Pe ambele fețe, tije din fiecare parte (cuie, holzșuruburi)" },
 ];
 export const PLATE_STEELS: { label: string; f_y: number; f_u: number }[] = [
   { label: "S235", f_y: 235, f_u: 360 },

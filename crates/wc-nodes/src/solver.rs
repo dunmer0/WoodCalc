@@ -178,6 +178,13 @@ pub fn solve(
                     pl = true;
                 }
             }
+            // relaxare după primele iterații (metoda secantei poate oscila între tije)
+            let omega = if it < 10 { 1.0 } else { 0.5 };
+            let ks = if pl {
+                k_sec[si] + omega * (ks - k_sec[si])
+            } else {
+                ks
+            };
             if (ks - k_sec[si]).abs() > 1e-4 * s.k {
                 changed = true;
             }
@@ -206,8 +213,22 @@ pub fn solve(
                 }
             }
         }
-        let load = rhs.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-9);
-        sol.residual = r.iter().map(|x| x * x).sum::<f64>().sqrt() / load;
+        // rotațiile corpurilor rigide se scalează cu o lungime de referință (momente → forțe)
+        let l_ref = springs.iter().map(|s| norm(s.p)).fold(1.0, f64::max);
+        let mut scale = vec![1.0; n];
+        for (bi, b) in bodies.iter().enumerate() {
+            if let (Some(b0), Some(d)) = (base[bi], b.load_dofs()) {
+                scale[b0 + d[2]] = 1.0 / l_ref;
+            }
+        }
+        let nrm = |v: &[f64]| {
+            v.iter()
+                .zip(&scale)
+                .map(|(x, s)| (x * s).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        sol.residual = nrm(&r) / nrm(&rhs).max(1e-9);
     }
     // deplasări uriașe = mecanism (elastic) sau colaps plastic
     let max_slip = sol.slip.iter().map(|d| norm(*d)).fold(0.0, f64::max);

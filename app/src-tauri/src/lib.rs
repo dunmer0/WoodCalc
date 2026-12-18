@@ -74,6 +74,13 @@ fn analyze_node(
 }
 
 #[tauri::command]
+fn analyze_shoe(
+    input: woodcalc_core::nodes::ShoeAnalysisInput,
+) -> woodcalc_core::nodes_model::shoe::ShoeReport {
+    woodcalc_core::nodes::analyze_shoe(&input)
+}
+
+#[tauri::command]
 fn model_node_candidates(
     source: woodcalc_core::nodes::ModelSource,
 ) -> Result<Vec<woodcalc_core::nodes::NodeCandidate>, String> {
@@ -123,6 +130,7 @@ pub fn run() {
             analyze_connector,
             analyze_node,
             model_node_candidates,
+            analyze_shoe,
             node_from_model,
             analyze_wall
         ])

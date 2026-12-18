@@ -2,6 +2,7 @@
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
 import { analyzeNode } from "../nodes";
+import { analyzeShoe } from "../shoe";
 import type { ElementState, JointState, Project, RoofState, TrussState, WallState } from "../project.svelte";
 import { seismicSite } from "../project.svelte";
 import {
@@ -336,8 +337,36 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+async function shoeSection(p: Project, js: JointState): Promise<Section> {
+  const ss = js.shoe!;
+  const s = empty(js.id, "joint", "Papuc metalic", js.name);
+  const spec = snap(ss.spec);
+  const actions = actionsOf(p);
+  const r = js.mode === "actions"
+    ? await analyzeShoe(spec, actions, snap(ss.forces).slice(0, actions.length), [])
+    : await analyzeShoe(spec, [], [], snap(ss.direct));
+  const m = spec.member;
+  s.subtitle = `plăci laterale ${spec.side.t} mm · placă de bază ${spec.base.t} mm${spec.anchors ? ` · ${spec.anchors.positions.length} × ${spec.anchors.label}` : ""}`;
+  s.data.push(
+    ["Piesa", `${m.material} ${m.b}×${m.h} mm · înclinată ${m.angle_deg}° față de verticală`],
+    ["Plăci laterale", `2 × ${spec.side.t} × ${spec.side.height} × ${spec.side.length} mm`],
+    ["Placa de bază", `${spec.base.t} × ${spec.base.length} × ${spec.base.width} mm`],
+    ["Oțel / sudură", `fy ${spec.f_y} / fu ${spec.f_u} N/mm² · a = ${spec.weld_a} mm`],
+    ...spec.groups.map((g, i) => [`Tije ${i + 1}`, `${g.rows}×${g.per_row} Ø${g.fastener.d}×${g.fastener.length} · ${g.plate_position === "outer_both" ? "prin tot" : "din fiecare față"} · a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`] as [string, string]),
+    ["Clasa de serviciu", spec.service_class.slice(2)],
+  );
+  if (spec.anchors) s.data.push(["Ancore", `${spec.anchors.label} · NRd ${spec.anchors.n_rd} kN, VRd ${spec.anchors.v_rd} kN (ETA) · fck ${spec.anchors.f_ck}`]);
+  s.tables.push({ title: "Extras plăci", head: ["Piesa", "Buc."], rows: r.items.map((it) => [it.label, String(it.count)]) });
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) s.blocks.push({ title: js.name, util: r.max_utilization, lines: [`Contact pe placa de bază: ${f2(g.contact)} kN`], groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.groups.filter(([, c]) => c.length).map(([t, c]) => ({ title: `${t} · ${g.name}`, checks: c }))], figs: [] });
+  s.notes.push(...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 async function jointSection(p: Project, js: JointState): Promise<Section> {
   if (js.node) return nodeSection(p, js);
+  if (js.shoe) return shoeSection(p, js);
   if (js.connector) return connectorSection(p, js);
   const s = empty(js.id, "joint", "Îmbinare", js.name);
   const spec = snap(js.spec);
@@ -460,6 +489,7 @@ export function usedMaterials(p: Project): string[] {
   for (const j of p.joints) {
     if (ex.has(j.id) || j.connector) continue;
     if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
+    if (j.shoe) { out.add(j.shoe.spec.member.material); continue; }
     out.add(j.spec.member1.material); if (j.spec.member2) out.add(j.spec.member2.material);
   }
   return [...out];

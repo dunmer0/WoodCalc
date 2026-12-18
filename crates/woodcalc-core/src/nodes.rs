@@ -103,6 +103,8 @@ fn member(name: &str, d: &MemberDesign, angle: f64, b_override: Option<f64>) -> 
         continuous: false,
         end: 0.0,
         group: None,
+        extra_groups: vec![],
+        end_cut_deg: 0.0,
     }
 }
 
@@ -124,6 +126,7 @@ fn bolt_group(
         a2,
         a3,
         offset: 0.0,
+        plate_position: None,
     }
 }
 
@@ -665,4 +668,49 @@ mod tests {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Papuci metalici sudați
+// ---------------------------------------------------------------------------------------------
+
+use wc_nodes::shoe::{check_shoe, ShoeCase, ShoeForces, ShoeReport, ShoeSpec};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShoeAnalysisInput {
+    pub spec: ShoeSpec,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// Pe acțiuni, valori caracteristice
+    #[serde(default)]
+    pub forces: Vec<ShoeForces>,
+    #[serde(default)]
+    pub direct: Vec<ShoeCase>,
+}
+
+pub fn analyze_shoe(inp: &ShoeAnalysisInput) -> ShoeReport {
+    let n = inp.actions.len().min(inp.forces.len());
+    let mut cases: Vec<ShoeCase> = if n > 0 {
+        combinations::uls(&inp.actions[..n])
+            .into_iter()
+            .map(|c| {
+                let mut f = ShoeForces::default();
+                for (k, e) in c.factors.iter().zip(&inp.forces[..n]) {
+                    f.n += k * e.n;
+                    f.v += k * e.v;
+                    f.m += k * e.m;
+                    f.v_lat += k * e.v_lat;
+                }
+                ShoeCase {
+                    name: c.name,
+                    duration: c.duration,
+                    forces: f,
+                }
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    cases.extend(inp.direct.iter().cloned());
+    check_shoe(&inp.spec, &cases)
 }
