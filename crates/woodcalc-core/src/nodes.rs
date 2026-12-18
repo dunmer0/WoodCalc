@@ -804,3 +804,75 @@ pub fn analyze_shoe(inp: &ShoeAnalysisInput) -> ShoeReport {
     cases.extend(inp.direct.iter().cloned());
     check_shoe(&inp.spec, &cases)
 }
+
+// ---- piesa metalică liberă (editorul de plăci 3D) ----
+
+use wc_nodes::assembly::{check_assembly, AsmCase, AsmForces, AssemblyReport, AssemblySpec};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssemblyAnalysisInput {
+    pub spec: AssemblySpec,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// Pe acțiuni × piese, valori caracteristice
+    #[serde(default)]
+    pub forces: Vec<Vec<AsmForces>>,
+    #[serde(default)]
+    pub direct: Vec<AsmCase>,
+}
+
+pub fn analyze_assembly(inp: &AssemblyAnalysisInput) -> AssemblyReport {
+    let n = inp.actions.len().min(inp.forces.len());
+    let nm = inp.spec.members.len();
+    let mut cases: Vec<AsmCase> = if n > 0 {
+        combinations::uls(&inp.actions[..n])
+            .into_iter()
+            .map(|c| {
+                let mut f = vec![AsmForces::default(); nm];
+                for (k, row) in c.factors.iter().zip(&inp.forces[..n]) {
+                    for (fm, e) in f.iter_mut().zip(row) {
+                        fm.n += k * e.n;
+                        fm.v += k * e.v;
+                        fm.vb += k * e.vb;
+                        fm.m += k * e.m;
+                        fm.mb += k * e.mb;
+                    }
+                }
+                AsmCase {
+                    name: c.name,
+                    duration: c.duration,
+                    forces: f,
+                }
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    cases.extend(inp.direct.iter().cloned());
+    check_assembly(&inp.spec, &cases)
+}
+
+/// Papucul (șablon sau papuc existent) ca piesă liberă, cu eforturile lui pe acțiuni.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShoeAsAssembly {
+    pub spec: AssemblySpec,
+    pub forces: Vec<Vec<AsmForces>>,
+    pub direct: Vec<AsmCase>,
+}
+
+pub fn shoe_to_assembly(inp: &ShoeAnalysisInput) -> ShoeAsAssembly {
+    use wc_nodes::assembly::{shoe_forces, shoe_to_assembly as conv};
+    ShoeAsAssembly {
+        spec: conv(&inp.spec),
+        forces: inp.forces.iter().map(|f| vec![shoe_forces(f)]).collect(),
+        direct: inp
+            .direct
+            .iter()
+            .map(|c| AsmCase {
+                name: c.name.clone(),
+                duration: c.duration,
+                forces: vec![shoe_forces(&c.forces)],
+            })
+            .collect(),
+    }
+}

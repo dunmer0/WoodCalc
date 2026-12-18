@@ -255,7 +255,7 @@ fn xz(e: P2, n: P2, s: f64, u: f64) -> P2 {
 }
 
 /// Conturul plăcii laterale în planul x–z (fața de jos pe placa de bază).
-fn side_outline(sp: &ShoeSpec) -> Vec<P2> {
+pub(crate) fn side_outline(sp: &ShoeSpec) -> Vec<P2> {
     let (e, n) = axes(sp.member.angle_deg);
     let tan = sp.member.angle_deg.to_radians().tan();
     let h2 = sp.side.height / 2.0;
@@ -285,7 +285,7 @@ fn foot(sp: &ShoeSpec) -> (f64, f64) {
 }
 
 /// Pozițiile pe x ale rigidizărilor (aceleași pe ambele plăci laterale), pe talpa plăcii.
-fn gusset_xs(sp: &ShoeSpec) -> Vec<f64> {
+pub(crate) fn gusset_xs(sp: &ShoeSpec) -> Vec<f64> {
     let Some(g) = &sp.gussets else {
         return Vec::new();
     };
@@ -302,7 +302,7 @@ fn gusset_xs(sp: &ShoeSpec) -> Vec<f64> {
         .collect()
 }
 
-fn node_spec(sp: &ShoeSpec) -> NodeSpec {
+pub(crate) fn node_spec(sp: &ShoeSpec) -> NodeSpec {
     let phi = 90.0 - sp.member.angle_deg;
     let mut groups = sp.groups.clone();
     for g in &mut groups {
@@ -558,6 +558,19 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                 "Placa de bază iese cu {over:.0} mm peste marginea betonului: strivirea betonului se calculează pe toată amprenta, verifică rezemarea."
             ));
         }
+    }
+    let outside = node
+        .bolts
+        .iter()
+        .filter(|b| !crate::geometry::inside(&so, b.p))
+        .count();
+    if outside > 0 {
+        geometry.push(check(
+            "papuc",
+            "Tijele sunt pe plăcile laterale",
+            f64::INFINITY,
+            vec![v("în afară", outside as f64, "tije")],
+        ));
     }
     if sp.side.height + 1e-6 < sp.member.h * 0.5 {
         notes.push("Plăcile laterale acoperă mai puțin de jumătate din înălțimea piesei.".into());

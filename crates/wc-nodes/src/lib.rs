@@ -14,6 +14,7 @@
 //! Unități în interior: N, mm, Nmm. La granița JSON: kN, kNm, mm.
 
 pub mod anchors;
+pub mod assembly;
 pub mod body;
 pub mod fe;
 pub mod geometry;
@@ -21,6 +22,7 @@ pub mod node;
 pub mod shoe;
 pub mod solver;
 pub mod steel;
+pub mod v3;
 
 pub use node::{
     check_node, FastenerGroup, Link, MemberForces, NodeCase, NodeMember, NodePlate, NodeReport,

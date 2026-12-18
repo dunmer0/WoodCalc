@@ -95,7 +95,7 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
       side: { t: 8, height: 240, length: 430 }, base: { t: 10, length: 450, width: 250, offset_x: 0 },
       gussets: { count: 2, t: 6, width: 50, height: 100 },
       f_y: 235, f_u: 360, weld_a: 5,
-      groups: [grp(rod(), 2, 2, 112, 70, 112, "outer_both"), grp(screw(), 2, 4, 70, 40, 280, "both_faces_single")],
+      groups: [grp(rod(), 2, 2, 112, 70, 112, "outer_both"), grp(screw(), 2, 2, 70, 40, 300, "both_faces_single")],
       anchors: { ...catalogAnchor(0, 20), positions: [[-190, 0], [190, 0]], n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } },
       plastic: true, slip_limit: 10,
     }),

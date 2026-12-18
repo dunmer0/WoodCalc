@@ -1,6 +1,7 @@
 <script lang="ts">
   import { newNode } from "./nodes";
   import { newShoe } from "./shoe";
+  import { newAssembly } from "./assembly";
   import { newBeam, newConnector, newJoint, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
@@ -56,6 +57,11 @@
   }
   function addShoe() {
     p.joints.push(newShoe(`Papuc P${p.joints.filter((j) => j.shoe).length + 1}`));
+    store.selectedJoint = p.joints.length - 1;
+    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
+  }
+  function addAssembly() {
+    p.joints.push(newAssembly(`Piesă metalică M${p.joints.filter((j) => j.assembly).length + 1}`));
     store.selectedJoint = p.joints.length - 1;
     store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
   }
@@ -141,6 +147,9 @@
   <div class="side-actions">
     <button class="dashed" onclick={addNode}>+ Nod cu mai multe piese (placă, tije-arc)</button>
     <button class="dashed" onclick={addShoe}>+ Papuc metalic sudat (plăci, ancore)</button>
+  </div>
+  <div class="side-actions">
+    <button class="dashed" onclick={addAssembly}>+ Piesă metalică liberă (editor plăci 3D)</button>
   </div>
 
   <div class="side-title spaced">Pereți timberframe</div>
