@@ -65,6 +65,15 @@ pub struct Fastener {
     /// Buloane: diametrul exterior al șaibei [mm] (implicit 3·d, EC5 10.4.3)
     #[serde(default)]
     pub washer_d: Option<f64>,
+    /// Șuruburi din ETA: My,k declarat [Nm] (înlocuiește 0,3·fu·d_ef^2,6)
+    #[serde(default)]
+    pub m_y_k_nm: Option<f64>,
+    /// Șuruburi din ETA: capacitatea la întindere a tijei ftens,k [kN]
+    #[serde(default)]
+    pub f_tens_k_kn: Option<f64>,
+    /// Șuruburi din ETA: densitatea asociată ρa a lui fax,k / fhead,k [kg/m³]
+    #[serde(default)]
+    pub rho_a: Option<f64>,
 }
 
 impl Fastener {
@@ -82,6 +91,9 @@ impl Fastener {
             f_ax_k: None,
             f_head_k: None,
             washer_d: None,
+            m_y_k_nm: None,
+            f_tens_k_kn: None,
+            rho_a: None,
         }
     }
 
@@ -97,10 +109,19 @@ impl Fastener {
     /// Diametrul efectiv pentru capacitatea laterală.
     /// Șuruburi: d_ef = 1,1·d1 (EC5 8.7.1(3), filetul în planul de forfecare, acoperitor).
     pub fn d_ef(&self) -> f64 {
+        if self.is_eta_screw() {
+            // ETA-11/0030: Johansen, portanța și My,k se iau cu diametrul exterior d
+            return self.d;
+        }
         match self.kind {
             FastenerKind::Screw => (1.1 * self.d_core()).min(self.d),
             _ => self.d,
         }
+    }
+
+    /// Șurub cu parametri din ETA (My,k declarat): d_ef = d și portanța din ETA.
+    pub fn is_eta_screw(&self) -> bool {
+        self.kind == FastenerKind::Screw && self.m_y_k_nm.is_some()
     }
 
     /// Se aplică regulile de la cuie (fh fără efectul unghiului, Tabel 8.2, kef)?
@@ -116,6 +137,9 @@ impl Fastener {
     /// Momentul plastic caracteristic My,Rk [Nmm]: EC5 (8.14) cuie rotunde, (8.30) buloane și dorni,
     /// la șuruburi cu d_ef (8.7.1(3)).
     pub fn m_y_rk(&self) -> f64 {
+        if let Some(m) = self.m_y_k_nm {
+            return m * 1000.0;
+        }
         0.3 * self.f_u * self.d_ef().powf(2.6)
     }
 

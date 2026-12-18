@@ -1,5 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
+import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
 import type { NodeState } from "./nodes";
@@ -150,7 +151,10 @@ export function connectorFromProduct(p: ConnectorProduct, keep?: ConnectorState)
 /** Conector din ETA (capacitățile copiate din tabele, tijele din varianta aleasă). */
 export function connectorFromEta(c: EtaConnector, keep?: ConnectorState): ConnectorState {
   const fz = ETA_FASTENERS[c.fastener];
-  const fastener = { ...defaultFastener(fz.kind), d: fz.d, length: fz.length, ...(fz.kind === "nail_ring" ? { head_d: 2 * fz.d } : {}) };
+  const sc = etaScrew(fz.screw);
+  const fastener = sc
+    ? screwFromEta(sc, fz.length)
+    : { ...defaultFastener(fz.kind), d: fz.d, length: fz.length, ...(fz.kind === "nail_ring" ? { head_d: 2 * fz.d } : {}) };
   const member = { material: "C24", t: 100, h: 200 };
   return {
     spec: {

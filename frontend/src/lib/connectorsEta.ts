@@ -3,12 +3,12 @@
 import type { ConnectorKind } from "./types";
 
 export type EtaFastener = "LBA" | "LBS50" | "LBS70" | "HBSP8" | "HBSPL8";
-export const ETA_FASTENERS: Record<EtaFastener, { label: string; kind: "nail_ring" | "screw"; d: number; length: number }> = {
+export const ETA_FASTENERS: Record<EtaFastener, { label: string; kind: "nail_ring" | "screw"; d: number; length: number; screw?: string }> = {
   LBA: { label: "cuie LBA Ø4×60", kind: "nail_ring", d: 4, length: 60 },
-  LBS50: { label: "șuruburi LBS Ø5×50", kind: "screw", d: 5, length: 50 },
-  LBS70: { label: "șuruburi LBS Ø5×70", kind: "screw", d: 5, length: 70 },
-  HBSP8: { label: "șuruburi HBSP Ø8×80", kind: "screw", d: 8, length: 80 },
-  HBSPL8: { label: "șuruburi HBSPL Ø8×100", kind: "screw", d: 8, length: 100 },
+  LBS50: { label: "șuruburi LBS Ø5×50", kind: "screw", d: 5, length: 50, screw: "LBS Ø5" },
+  LBS70: { label: "șuruburi LBS Ø5×70", kind: "screw", d: 5, length: 70, screw: "LBS Ø5" },
+  HBSP8: { label: "șuruburi HBSP Ø8×80", kind: "screw", d: 8, length: 80, screw: "HBS Ø8" },
+  HBSPL8: { label: "șuruburi HBSPL Ø8×100", kind: "screw", d: 8, length: 100, screw: "HBS Ø8" },
 };
 
 /** R_k pe direcție: [lemn / tije, oțel] (null = nedat în ETA). */
