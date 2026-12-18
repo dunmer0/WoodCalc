@@ -355,7 +355,12 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
     ...spec.groups.map((g, i) => [`Tije ${i + 1}`, `${g.rows}×${g.per_row} Ø${g.fastener.d}×${g.fastener.length} · ${g.plate_position === "outer_both" ? "prin tot" : "din fiecare față"} · a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`] as [string, string]),
     ["Clasa de serviciu", spec.service_class.slice(2)],
   );
-  if (spec.anchors) s.data.push(["Ancore", `${spec.anchors.label} · NRd ${spec.anchors.n_rd} kN, VRd ${spec.anchors.v_rd} kN (ETA) · fck ${spec.anchors.f_ck}`]);
+  if (spec.anchors) {
+    const a = spec.anchors, d = a.design;
+    s.data.push(["Ancore", d
+      ? `${a.label} · ${d.kind === "bonded" ? "chimică" : "mecanică"} · hef ${d.h_ef} mm · fuk ${d.f_uk} · ${d.cracked ? "beton fisurat" : "nefisurat"} · γinst ${d.gamma_inst} · fck ${a.f_ck} (calcul SR EN 1992-4)`
+      : `${a.label} · NRd ${a.n_rd} kN, VRd ${a.v_rd} kN (ETA) · fck ${a.f_ck}`]);
+  }
   s.tables.push({ title: "Extras plăci", head: ["Piesa", "Buc."], rows: r.items.map((it) => [it.label, String(it.count)]) });
   const g = r.governing !== null ? r.cases[r.governing] : null;
   if (g) s.blocks.push({ title: js.name, util: r.max_utilization, lines: [`Contact pe placa de bază: ${f2(g.contact)} kN`], groups: [{ title: "Alcătuire", checks: r.geometry }, ...g.groups.filter(([, c]) => c.length).map(([t, c]) => ({ title: `${t} · ${g.name}`, checks: c }))], figs: [] });

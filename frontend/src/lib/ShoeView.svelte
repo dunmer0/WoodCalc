@@ -6,7 +6,7 @@
   import ShoeDrawing from "./ShoeDrawing.svelte";
   import { PLATE_STEELS, type FastenerGroup } from "./nodes";
   import { store } from "./project.svelte";
-  import { anchorGrid, analyzeShoe, SHOE_TEMPLATES, zeroShoe, type ShoeReport } from "./shoe";
+  import { ANCHOR_KINDS, ANCHOR_SIZES, ANCHOR_STEELS, anchorGrid, analyzeShoe, catalogAnchor, SHOE_TEMPLATES, zeroShoe, type ShoeReport } from "./shoe";
   import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -83,7 +83,27 @@
     ss!.spec.gussets = on ? { count: 2, t: 6, width: 50, height: 100 } : null;
   }
   function setAnchors(on: boolean) {
-    ss!.spec.anchors = on ? { label: "Conexpand M20", d: 20, positions: anchorGrid(2, 2, 200, 200), n_rd: 15, v_rd: 20, f_ck: 20 } : null;
+    ss!.spec.anchors = on ? { ...catalogAnchor(0, 16), positions: anchorGrid(2, 2, 200, 200), n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 } : null;
+  }
+  let catKind = $state(0);
+  let catSize = $state(16);
+  function applyCatalog() {
+    const a = ss?.spec.anchors;
+    if (!a) return;
+    const c = catalogAnchor(catKind, catSize);
+    a.label = c.label; a.d = c.d; a.design = c.design;
+  }
+  function setDesignMode(calc: boolean) {
+    const a = ss?.spec.anchors;
+    if (!a) return;
+    if (calc) a.design = catalogAnchor(0, a.d).design;
+    else { a.design = null; if (!a.n_rd) a.n_rd = 10; if (!a.v_rd) a.v_rd = 10; }
+  }
+  const anchorSteel = $derived(ANCHOR_STEELS.find((x) => x.f_uk === ss?.spec.anchors?.design?.f_uk && x.f_yk === ss?.spec.anchors?.design?.f_yk)?.label ?? "");
+  function setAnchorSteel(label: string) {
+    const st = ANCHOR_STEELS.find((x) => x.label === label);
+    const d = ss?.spec.anchors?.design;
+    if (st && d) { d.f_uk = st.f_uk; d.f_yk = st.f_yk; }
   }
   let grid = $state({ nx: 2, ny: 2, sx: 280, sy: 280 });
   function applyGrid() {
@@ -248,12 +268,53 @@
         <label class="inline"><input type="checkbox" checked={!!ss.spec.anchors} onchange={(e) => setAnchors(e.currentTarget.checked)} /> Placa de bază e ancorată în beton</label>
         {#if ss.spec.anchors}
           <div class="grid">
+            <label><span>Din catalog</span>
+              <select bind:value={catKind}>{#each ANCHOR_KINDS as k, i}<option value={i}>{k.label}</option>{/each}</select>
+            </label>
+            <label><span>Diametru</span>
+              <select bind:value={catSize}>{#each ANCHOR_SIZES as d}<option value={d}>M{d}</option>{/each}</select>
+            </label>
+            <button class="small" onclick={applyCatalog}>Pune ancora din catalog</button>
+          </div>
+          <div class="grid">
             <label><span>Denumire</span><input bind:value={ss.spec.anchors.label} /></label>
             <label><span>Diametru [mm]</span><input type="number" min="6" bind:value={ss.spec.anchors.d} /></label>
-            <label><span>N<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={ss.spec.anchors.n_rd} /></label>
-            <label><span>V<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={ss.spec.anchors.v_rd} /></label>
             <label><span>Betonul f<sub>ck</sub> [N/mm²]</span><input type="number" min="8" bind:value={ss.spec.anchors.f_ck} /></label>
+            <label><span>Distanța minimă la margine [mm] (0 = departe)</span><input type="number" min="0" step="5" bind:value={ss.spec.anchors.edge} /></label>
           </div>
+          <div role="group" aria-label="Rezistența ancorei" class="segmented">
+            <button class:active={!!ss.spec.anchors.design} aria-pressed={!!ss.spec.anchors.design} onclick={() => setDesignMode(true)}>Calculată (SR EN 1992-4)</button>
+            <button class:active={!ss.spec.anchors.design} aria-pressed={!ss.spec.anchors.design} onclick={() => setDesignMode(false)}>N<sub>Rd</sub> / V<sub>Rd</sub> direct din ETA</button>
+          </div>
+          {#if ss.spec.anchors.design}
+            {@const d = ss.spec.anchors.design}
+            <div class="grid">
+              <label><span>Tipul</span>
+                <select bind:value={d.kind}><option value="expansion">mecanică cu expansiune</option><option value="bonded">chimică (tijă în rășină)</option></select>
+              </label>
+              <label><span>h<sub>ef</sub> (din ETA) [mm]</span><input type="number" min="20" step="5" bind:value={d.h_ef} /></label>
+              <label><span>Oțel</span>
+                <select value={anchorSteel} onchange={(e) => setAnchorSteel(e.currentTarget.value)}>
+                  {#each ANCHOR_STEELS as st}<option value={st.label}>{st.label}</option>{/each}
+                  {#if !anchorSteel}<option value="">fuk {d.f_uk} / fyk {d.f_yk}</option>{/if}
+                </select>
+              </label>
+              <label class="inline"><input type="checkbox" bind:checked={d.cracked} /> Beton fisurat</label>
+              <label><span>γ<sub>inst</sub> (din ETA)</span><input type="number" min="1" max="1.4" step="0.1" bind:value={d.gamma_inst} /></label>
+              {#if d.kind === "expansion"}
+                <label><span>N<sub>Rk,p</sub> smulgere (din ETA) [kN]</span><input type="number" min="0" step="0.5" bind:value={d.n_rk_p} /></label>
+              {:else}
+                <label><span>τ<sub>Rk</sub> aderență (din ETA) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk} /></label>
+              {/if}
+              <label><span>k<sub>8</sub> pryout (din ETA)</span><input type="number" min="1" step="0.5" bind:value={d.k8} /></label>
+            </div>
+            <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pentru o ancoră singură. h<sub>ef</sub> implicit din catalog e orientativ: ia-l din ETA-ul produsului, la fel N<sub>Rk,p</sub> / τ<sub>Rk</sub>.</p>
+          {:else}
+            <div class="grid">
+              <label><span>N<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={ss.spec.anchors.n_rd} /></label>
+              <label><span>V<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={ss.spec.anchors.v_rd} /></label>
+            </div>
+          {/if}
           <div class="grid">
             <label><span>Grilă: pe x</span><input type="number" min="1" max="6" bind:value={grid.nx} /></label>
             <label><span>pe y</span><input type="number" min="1" max="6" bind:value={grid.ny} /></label>
@@ -264,7 +325,6 @@
           <label><span>Pozițiile ancorelor x y [mm], câte una pe rând</span>
             <textarea rows="4" class="mono" value={anchorText} onchange={(e) => applyAnchorText(e.currentTarget.value)}></textarea>
           </label>
-          <p class="hint">N<sub>Rd</sub> și V<sub>Rd</sub> se copiază din ETA-ul ancorei (pentru betonul, adâncimea și distanțele reale la margine). Interacțiunea N–V după EN 1992-4 (7.55).</p>
         {/if}
       </fieldset>
 

@@ -25,7 +25,8 @@ use crate::node::{
     NodeSpec, PlatePosition,
 };
 use crate::steel::{
-    anchor_interaction, bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, weld_line_force,
+    anchor_interaction, anchor_rd, bearing_c, f_jd, fillet_rd, group_cone_factor, l_eff_row,
+    psi_s_n, t_stub, AnchorDesign, AnchorRd,
 };
 
 fn default_fy() -> f64 {
@@ -97,6 +98,36 @@ pub struct Anchors {
     pub v_rd: f64,
     /// Rezistența caracteristică a betonului fck [N/mm²]
     pub f_ck: f64,
+    /// Dacă e dat, NRd / VRd se calculează (SR EN 1992-4, ancoră singură) în loc de n_rd / v_rd
+    #[serde(default)]
+    pub design: Option<AnchorDesign>,
+    /// Distanța minimă de la o ancoră la marginea betonului [mm] (0 = departe de margini)
+    #[serde(default)]
+    pub edge: f64,
+}
+
+impl Anchors {
+    /// NRd, VRd folosite (calculate din `design` sau date) [kN].
+    pub fn rd(&self) -> (f64, f64, Option<AnchorRd>) {
+        match &self.design {
+            Some(d) => {
+                let mut r = anchor_rd(self.d, d, self.f_ck);
+                // grupul și marginea reduc conul de beton (și pryout-ul, care vine din el)
+                let k = group_cone_factor(&self.positions, r.s_cr) * psi_s_n(self.edge, r.c_cr);
+                if k < 1.0 {
+                    let p_rd = r.n_rd_p.unwrap_or(f64::INFINITY);
+                    let cp_c = r.v_rd_cp / (r.n_rd_c.min(p_rd)).max(1e-12);
+                    r.n_rd_c *= k;
+                    r.n_rd = r.n_rd_s.min(r.n_rd_c).min(p_rd);
+                    r.v_rd_cp = cp_c * r.n_rd_c.min(p_rd);
+                    r.v_rd = r.v_rd_s.min(r.v_rd_cp);
+                }
+                r.cone_factor = k;
+                (r.n_rd, r.v_rd, Some(r))
+            }
+            None => (self.n_rd, self.v_rd, None),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -250,6 +281,37 @@ fn side_outline(sp: &ShoeSpec) -> Vec<P2> {
 }
 
 /// Nodul plan echivalent: piesa (unghiul axei față de x) legată de plăcile laterale fixe.
+/// Capetele tălpii plăcilor laterale (sudura pe placa de bază), pe x [mm].
+fn foot(sp: &ShoeSpec) -> (f64, f64) {
+    let xs: Vec<f64> = side_outline(sp)
+        .iter()
+        .filter(|p| p[1].abs() < 1e-6)
+        .map(|p| p[0])
+        .collect();
+    (
+        xs.iter().cloned().fold(f64::INFINITY, f64::min),
+        xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+/// Pozițiile pe x ale rigidizărilor (aceleași pe ambele plăci laterale), pe talpa plăcii.
+fn gusset_xs(sp: &ShoeSpec) -> Vec<f64> {
+    let Some(g) = &sp.gussets else {
+        return Vec::new();
+    };
+    let (f0, f1) = foot(sp);
+    let n = g.count;
+    (0..n)
+        .map(|i| {
+            if n == 1 {
+                (f0 + f1) / 2.0
+            } else {
+                f0 + g.t / 2.0 + (f1 - f0 - g.t) * i as f64 / (n as f64 - 1.0)
+            }
+        })
+        .collect()
+}
+
 fn node_spec(sp: &ShoeSpec) -> NodeSpec {
     let phi = 90.0 - sp.member.angle_deg;
     let mut groups = sp.groups.clone();
@@ -330,12 +392,7 @@ fn geometry3(
         length: bp.length,
     });
     let so = side_outline(sp);
-    let xs: Vec<f64> = so.iter().map(|p| p[0]).collect();
     let zs: Vec<f64> = so.iter().map(|p| p[1]).collect();
-    let (sx0, sx1) = (
-        xs.iter().cloned().fold(f64::INFINITY, f64::min),
-        xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-    );
     let sz1 = zs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     for (k, y) in [(1, -ys), (2, ys)] {
         plates.push(Plate3 {
@@ -360,13 +417,7 @@ fn geometry3(
     ];
     if let Some(g) = &sp.gussets {
         let yo = b2 + sp.side.t;
-        let n = g.count.max(1);
-        for i in 0..g.count {
-            let x = if n == 1 {
-                (sx0 + sx1) / 2.0
-            } else {
-                sx0 + g.t + (sx1 - sx0 - 2.0 * g.t) * i as f64 / (n as f64 - 1.0)
-            };
+        for x in gusset_xs(sp) {
             for s in [-1.0, 1.0] {
                 plates.push(Plate3 {
                     name: "Rigidizare".into(),
@@ -498,6 +549,17 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
             vec![v("b + 2t", 2.0 * y_out, "mm"), v("lățime", bp.width, "mm")],
         ));
     }
+    if let Some(a) = &sp.anchors {
+        let (_, _, rd) = a.rd();
+        if let Some(r) = rd {
+            if r.cone_factor < 1.0 {
+                notes.push(format!(
+                    "Ancorele sunt mai aproape decât s_cr,N = {:.0} mm între ele sau c_cr,N = {:.0} mm de margine: conul de beton e redus cu factorul A_c,N/(n·A0_c,N)·ψ_s,N = {:.2} (efectul de margine asupra ariei A_c,N nu e inclus).",
+                    r.s_cr, r.c_cr, r.cone_factor
+                ));
+            }
+        }
+    }
     if sp.side.height + 1e-6 < sp.member.h * 0.5 {
         notes.push("Plăcile laterale acoperă mai puțin de jumătate din înălțimea piesei.".into());
     }
@@ -550,39 +612,87 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         let xc = (fx0 + fx1) / 2.0;
         let m_w = (m_in * 1e6 - (0.0 - xc) * fr[1] * 1000.0) / 2.0;
         let fwr = fillet_rd(sp.weld_a, sp.f_u);
-        let fw = weld_line_force(2.0 * l_weld, half[0], half[1], m_w);
+        // grupul de suduri al unei plăci laterale: 2 cordoane pe talpă + 2 cordoane la baza
+        // fiecărei rigidizări (pe direcția y), distribuție elastică
+        let (gw, gt) = sp
+            .gussets
+            .as_ref()
+            .map(|g| (g.width.min(bp.width / 2.0 - y_out).max(0.0), g.t))
+            .unwrap_or((0.0, 0.0));
+        let gx = gusset_xs(sp);
+        let l_tot = 2.0 * l_weld + 2.0 * gw * gx.len() as f64;
+        let i_w = 2.0 * l_weld.powi(3) / 12.0
+            + gx.iter().map(|x| 2.0 * gw * (x - xc).powi(2)).sum::<f64>();
+        let fw = if l_tot > 0.0 && i_w > 0.0 {
+            (half[0] / l_tot).hypot(half[1].abs() / l_tot + m_w.abs() * (l_weld / 2.0) / i_w)
+        } else {
+            f64::INFINITY
+        };
         steel.push(check(
             "SR EN 1993-1-8 4.5.3.3",
-            "Sudura plăcii laterale pe placa de bază (2 cordoane)",
+            if gx.is_empty() {
+                "Sudura plăcii laterale pe placa de bază (2 cordoane)"
+            } else {
+                "Sudura plăcii laterale și a rigidizărilor pe placa de bază"
+            },
             ratio(fw, fwr),
             vec![
                 v("a", sp.weld_a, "mm"),
                 v("L", l_weld, "mm"),
+                v("ΣL", l_tot, "mm"),
                 v("F_w,Ed", fw, "N/mm"),
                 v("F_w,Rd", fwr, "N/mm"),
             ],
         ));
         if c.forces.v_lat.abs() > 0.0 {
             // forța transversală: împinge piesa într-o placă laterală, care lucrează în consolă din
-            // sudură, cu brațul până la centrul plăcii laterale
+            // sudură (cu rigidizările ca nervuri), cu brațul până la centrul plăcii laterale
             let z_arm = so.iter().map(|p| p[1]).fold(0.0, f64::max) / 2.0;
             let mm = c.forces.v_lat.abs() * 1000.0 * z_arm;
-            let w = l_weld * sp.side.t * sp.side.t / 6.0;
-            let sigma = mm / w.max(1e-9);
+            // secțiunea orizontală la bază: placa (y ∈ [yo − t, yo]) + rigidizările (y ∈ [yo, yo + w])
+            let t = sp.side.t;
+            let mut parts = vec![(l_weld * t, y_out - t / 2.0, l_weld * t.powi(3) / 12.0)];
+            for _ in &gx {
+                parts.push((gt * gw, y_out + gw / 2.0, gt * gw.powi(3) / 12.0));
+            }
+            let a_s: f64 = parts.iter().map(|p| p.0).sum();
+            let yc = parts.iter().map(|p| p.0 * p.1).sum::<f64>() / a_s.max(1e-9);
+            let i_s: f64 = parts.iter().map(|p| p.2 + p.0 * (p.1 - yc).powi(2)).sum();
+            let y_far = (yc - (y_out - t)).max(y_out + if gx.is_empty() { 0.0 } else { gw } - yc);
+            let sigma = mm * y_far / i_s.max(1e-9);
             steel.push(check(
                 "SR EN 1993-1-1 6.2.5",
-                "Încovoierea plăcii laterale din forța transversală",
+                if gx.is_empty() {
+                    "Încovoierea plăcii laterale din forța transversală"
+                } else {
+                    "Încovoierea plăcii laterale cu rigidizări din forța transversală"
+                },
                 ratio(sigma, sp.f_y),
                 vec![
                     v("V_lat", c.forces.v_lat, "kN"),
                     v("z", z_arm, "mm"),
+                    v("I", i_s, "mm⁴"),
                     v("σ", sigma, "N/mm²"),
                     v("fy", sp.f_y, "N/mm²"),
                 ],
             ));
-            // sudura: cuplu între cele două cordoane (brațul ≈ t + a) + forfecare
-            let fw2 = (c.forces.v_lat.abs() * 1000.0 / (2.0 * l_weld))
-                .hypot(mm / (l_weld * (sp.side.t + sp.weld_a)));
+            // sudura: grupul de cordoane încovoiat în jurul unei axe pe x + forfecare
+            let a = sp.weld_a;
+            let mut lines = vec![
+                (l_weld, y_out - t - a / 2.0, 0.0),
+                (l_weld, y_out + a / 2.0, 0.0),
+            ];
+            for _ in &gx {
+                lines.push((2.0 * gw, y_out + gw / 2.0, 2.0 * gw.powi(3) / 12.0));
+            }
+            let lw: f64 = lines.iter().map(|l| l.0).sum();
+            let ycw = lines.iter().map(|l| l.0 * l.1).sum::<f64>() / lw;
+            let iw: f64 = lines.iter().map(|l| l.2 + l.0 * (l.1 - ycw).powi(2)).sum();
+            let yfw = lines
+                .iter()
+                .map(|l| (l.1 - ycw).abs() + if l.2 > 0.0 { gw / 2.0 } else { 0.0 })
+                .fold(0.0, f64::max);
+            let fw2 = (c.forces.v_lat.abs() * 1000.0 / lw).hypot(mm * yfw / iw.max(1e-9));
             steel.push(check(
                 "SR EN 1993-1-8 4.5.3.3",
                 "Sudura plăcii laterale din forța transversală",
@@ -603,13 +713,18 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         if let Some(a) = &sp.anchors {
             let na = a.positions.len().max(1) as f64;
             let fjd = f_jd(a.f_ck);
+            let (n_rd, v_rd, rd) = a.rd();
             if fz < 0.0 {
                 let cc = bearing_c(bp.t, sp.f_y, fjd);
                 // amprenta: capătul piesei + plăcile laterale, lărgită cu c, în placa de bază
                 let fx0b = (fx0 - cc).max(bx0);
                 let fx1b = (fx1 + cc).min(bx1);
                 let wy = (2.0 * y_out + 2.0 * cc).min(bp.width);
-                let a_eff = (fx1b - fx0b).max(0.0) * wy;
+                // rigidizările lărgesc amprenta (fiecare cu ±c), dincolo de banda plăcilor laterale
+                let g_ext =
+                    (y_out + gw + cc).min(bp.width / 2.0) - (y_out + cc).min(bp.width / 2.0);
+                let a_g = 2.0 * gx.len() as f64 * (gt + 2.0 * cc) * g_ext.max(0.0);
+                let a_eff = (fx1b - fx0b).max(0.0) * wy + a_g;
                 let sigma = -fz / a_eff.max(1e-9);
                 base.push(check(
                     "SR EN 1993-1-8 6.2.5",
@@ -644,15 +759,15 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                     t += mx_g * (p[1] - cy) / iy;
                 }
                 let t = t.max(0.0) / 1000.0;
-                let u = anchor_interaction(t, a.n_rd, v_each, a.v_rd);
+                let u = anchor_interaction(t, n_rd, v_each, v_rd);
                 if worst.as_ref().is_none_or(|w| u > w.0) {
                     worst = Some((
                         u,
                         vec![
                             v("N_Ed", t, "kN"),
                             v("V_Ed", v_each, "kN"),
-                            v("N_Rd", a.n_rd, "kN"),
-                            v("V_Rd", a.v_rd, "kN"),
+                            v("N_Rd", n_rd, "kN"),
+                            v("V_Rd", v_rd, "kN"),
                         ],
                         t,
                         ai,
@@ -673,6 +788,19 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                     u,
                     vals,
                 ));
+                if let Some(r) = &rd {
+                    let mut vals = vec![v("N_Rd,s", r.n_rd_s, "kN"), v("N_Rd,c", r.n_rd_c, "kN")];
+                    if let Some(p) = r.n_rd_p {
+                        vals.push(v("N_Rd,p", p, "kN"));
+                    }
+                    vals.extend([v("V_Rd,s", r.v_rd_s, "kN"), v("V_Rd,cp", r.v_rd_cp, "kN")]);
+                    base.push(check(
+                        "SR EN 1992-4 7.2",
+                        "Rezistențele ancorei (oțel, con de beton, smulgere, pryout)",
+                        ratio(t, r.n_rd).max(ratio(v_each, r.v_rd)),
+                        vals,
+                    ));
+                }
                 // T-stub: placa de bază între ancoră și placa laterală
                 if t > 0.0 {
                     let p = a.positions[ai];
@@ -703,8 +831,23 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                         (dx, e, 2.0 * y_out + 2.0 * dx.min(bp.width))
                     };
                     let m = (m_raw - 0.8 * sp.weld_a * 2f64.sqrt()).max(1.0);
-                    let leff = l_eff_row(m, e_edge.max(0.0), trib);
-                    let ts = t_stub(leff, bp.t, sp.f_y, m, e_edge.max(0.0), 1, a.n_rd * 1000.0);
+                    // ancoră lângă o rigidizare (pe aceeași parte, rigidizarea ajunge până la
+                    // rândul ancorei): rând lângă rigidizare, l_eff,nc = α·m (Tabel 6.6), cu α
+                    // luat acoperitor 4,45 (minimul din Fig. 6.11)
+                    let near_gusset = dy > 0.0
+                        && dy <= dx
+                        && gw >= dy
+                        && gx
+                            .iter()
+                            .any(|x| (p[0] - x).abs() - gt / 2.0 < m_raw + e_edge.max(0.0));
+                    let leff = if near_gusset {
+                        (2.0 * std::f64::consts::PI * m)
+                            .min(4.45 * m)
+                            .max(l_eff_row(m, e_edge.max(0.0), trib))
+                    } else {
+                        l_eff_row(m, e_edge.max(0.0), trib)
+                    };
+                    let ts = t_stub(leff, bp.t, sp.f_y, m, e_edge.max(0.0), 1, n_rd * 1000.0);
                     base.push(check(
                         "SR EN 1993-1-8 6.2.4 (T-stub)",
                         "Placa de bază întinsă în dreptul ancorei",
@@ -756,14 +899,32 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
     );
     if sp.gussets.as_ref().is_some_and(|g| g.count > 0) {
         notes.push(
-            "Rigidizările nu sunt luate în calcul la placa de bază și la sudură (acoperitor)."
+            "Rigidizările: sudurile lor pe placa de bază intră în grupul de suduri, lucrează ca nervuri ale plăcii laterale la forța transversală, lărgesc amprenta pe beton, iar la o ancoră de lângă rigidizare l_eff = α·m cu α = 4,45 (acoperitor, minimul din Fig. 6.11). Sudura rigidizării pe placa laterală și flambajul rigidizării nu se verifică încă."
                 .into(),
         );
     }
-    notes.push(
-        "Ancorele: NRd și VRd de calcul din ETA, cu efectele de margine și distanțe incluse acolo; interacțiunea (7.55) din SR EN 1992-4."
-            .into(),
-    );
+    match sp.anchors.as_ref().and_then(|a| a.design.as_ref().map(|d| (a, d))) {
+        Some((_, d)) => {
+            notes.push(
+                "Ancorele: NRd / VRd calculate după SR EN 1992-4 pentru o ancoră singură (oțel, con de beton cu k1 = 7,7 fisurat / 11,0 nefisurat, pryout k8·NRk,c), cu γMc = 1,5·γinst; conul redus pentru grup (A_c,N/A0_c,N) și margine (ψ_s,N). Nu sunt incluse încă: efectul marginii asupra ariei A_c,N, despicarea și cedarea marginii la forfecare. Interacțiunea (7.55)."
+                    .into(),
+            );
+            let missing = match d.kind {
+                crate::steel::AnchorKind::Expansion => d.n_rk_p <= 0.0,
+                crate::steel::AnchorKind::Bonded => d.tau_rk <= 0.0,
+            };
+            if missing {
+                notes.push(
+                    "Lipsește rezistența la smulgere / aderență din ETA (NRk,p sau τRk): de obicei ea e determinantă, completeaz-o."
+                        .into(),
+                );
+            }
+        }
+        None => notes.push(
+            "Ancorele: NRd și VRd de calcul din ETA, cu efectele de margine și distanțe incluse acolo; interacțiunea (7.55) din SR EN 1992-4."
+                .into(),
+        ),
+    }
     notes.extend(node.notes.iter().cloned());
     ShoeReport {
         plates,
@@ -844,6 +1005,8 @@ pub fn template_inclined_post() -> ShoeSpec {
             n_rd: 15.0,
             v_rd: 20.0,
             f_ck: 20.0,
+            design: None,
+            edge: 0.0,
         }),
         plastic: true,
         slip_limit: 10.0,
@@ -929,5 +1092,37 @@ mod tests {
         assert!(c.utilization.is_finite() && c.utilization > 0.0);
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("Placa de bază"));
+    }
+
+    #[test]
+    fn gussets_stiffen_side_plates_and_welds() {
+        let mut sp = template_inclined_post();
+        sp.member.angle_deg = 0.0;
+        let mut c = case(-10.0, 0.0);
+        c.forces.v_lat = 3.0;
+        let find = |r: &ShoeReport, key: &str| -> f64 {
+            r.cases[0].groups[1]
+                .1
+                .iter()
+                .filter(|k| k.title.contains(key))
+                .map(|k| k.utilization)
+                .fold(0.0, f64::max)
+        };
+        let r0 = check_shoe(&sp, std::slice::from_ref(&c));
+        sp.gussets = Some(Gussets {
+            count: 2,
+            t: 6.0,
+            width: 65.0,
+            height: 100.0,
+        });
+        let r1 = check_shoe(&sp, std::slice::from_ref(&c));
+        let (b0, b1) = (find(&r0, "Încovoierea"), find(&r1, "Încovoierea"));
+        let (w0, w1) = (
+            find(&r0, "forța transversală"),
+            find(&r1, "forța transversală"),
+        );
+        assert!(b1 < 0.5 * b0, "{b0} {b1}");
+        assert!(w1 < w0, "{w0} {w1}");
+        assert!(r1.items.iter().any(|i| i.label.starts_with("PL6×65")));
     }
 }

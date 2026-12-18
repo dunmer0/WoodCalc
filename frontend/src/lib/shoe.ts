@@ -8,7 +8,37 @@ export interface ShoeMember { material: string; b: number; h: number; angle_deg:
 export interface SidePlates { t: number; height: number; length: number }
 export interface BasePlate { t: number; length: number; width: number; offset_x: number }
 export interface Gussets { count: number; t: number; width: number; height: number }
-export interface Anchors { label: string; d: number; positions: P2[]; n_rd: number; v_rd: number; f_ck: number }
+export type AnchorKind = "expansion" | "bonded";
+export interface AnchorDesign {
+  kind: AnchorKind; h_ef: number; f_uk: number; f_yk: number; cracked: boolean; gamma_inst: number;
+  n_rk_p: number; tau_rk: number; k8: number;
+}
+export interface Anchors {
+  label: string; d: number; positions: P2[]; n_rd: number; v_rd: number; f_ck: number;
+  design?: AnchorDesign | null; edge?: number;
+}
+
+export const ANCHOR_STEELS = [
+  { label: "5.8", f_uk: 500, f_yk: 400 },
+  { label: "8.8", f_uk: 800, f_yk: 640 },
+  { label: "A4-70", f_uk: 700, f_yk: 450 },
+];
+export const ANCHOR_SIZES = [12, 16, 20, 22];
+/** Catalogul de ancore M12–M22: tipul și diametrul; h_ef implicit e orientativ (de luat din ETA),
+ *  NRk,p / τRk se completează din ETA-ul produsului. */
+export const ANCHOR_KINDS: { id: AnchorKind; label: string; name: string; steel: string; h_ef: (d: number) => number }[] = [
+  { id: "expansion", label: "Mecanică cu expansiune (conexpand), 8.8", name: "Conexpand", steel: "8.8", h_ef: (d) => ({ 12: 80, 16: 100, 20: 125, 22: 135 } as Record<number, number>)[d] ?? 6 * d },
+  { id: "bonded", label: "Chimică, tijă filetată 5.8", name: "Ancoră chimică", steel: "5.8", h_ef: (d) => 8 * d },
+  { id: "bonded", label: "Chimică, tijă filetată 8.8", name: "Ancoră chimică", steel: "8.8", h_ef: (d) => 8 * d },
+];
+export function catalogAnchor(kindIdx: number, d: number): { label: string; d: number; design: AnchorDesign } {
+  const k = ANCHOR_KINDS[kindIdx] ?? ANCHOR_KINDS[0];
+  const st = ANCHOR_STEELS.find((x) => x.label === k.steel)!;
+  return {
+    label: `${k.name} M${d}${k.id === "bonded" ? ` ${k.steel}` : ""}`, d,
+    design: { kind: k.id, h_ef: k.h_ef(d), f_uk: st.f_uk, f_yk: st.f_yk, cracked: true, gamma_inst: 1.2, n_rk_p: 0, tau_rk: 0, k8: 2 },
+  };
+}
 export interface ShoeSpec {
   member: ShoeMember; service_class: ServiceClass; side: SidePlates; base: BasePlate; gussets: Gussets | null;
   f_y: number; f_u: number; weld_a: number; groups: FastenerGroup[]; anchors: Anchors | null; plastic: boolean; slip_limit: number;
@@ -50,8 +80,8 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
       member: { material: "C24", b: 150, h: 200, angle_deg: 30 }, service_class: "SC2",
       side: { t: 8, height: 250, length: 230 }, base: { t: 10, length: 410, width: 400, offset_x: 0 }, gussets: null,
       f_y: 235, f_u: 360, weld_a: 5,
-      groups: [grp(rod(), 1, 1, 112, 64, 120, "outer_both"), grp(screw(), 2, 2, 70, 120, 80, "both_faces_single")],
-      anchors: { label: "Conexpand M20", d: 20, positions: anchorGrid(2, 2, 280, 280), n_rd: 15, v_rd: 20, f_ck: 20 },
+      groups: [grp(rod(), 1, 1, 112, 64, 120, "outer_both"), grp(screw(), 2, 2, 70, 40, 100, "both_faces_single")],
+      anchors: { ...catalogAnchor(0, 20), positions: anchorGrid(2, 2, 280, 280), n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 },
       plastic: true, slip_limit: 10,
     }),
   },
@@ -63,8 +93,8 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
       side: { t: 8, height: 240, length: 430 }, base: { t: 10, length: 450, width: 250, offset_x: 0 },
       gussets: { count: 2, t: 6, width: 50, height: 100 },
       f_y: 235, f_u: 360, weld_a: 5,
-      groups: [grp(rod(), 2, 2, 112, 120, 112, "outer_both"), grp(screw(), 3, 3, 70, 70, 300, "both_faces_single")],
-      anchors: { label: "Conexpand M20", d: 20, positions: [[-190, 0], [190, 0]], n_rd: 15, v_rd: 20, f_ck: 20 },
+      groups: [grp(rod(), 2, 2, 112, 70, 112, "outer_both"), grp(screw(), 2, 4, 70, 40, 280, "both_faces_single")],
+      anchors: { ...catalogAnchor(0, 20), positions: [[-190, 0], [190, 0]], n_rd: 0, v_rd: 0, f_ck: 20, edge: 0 },
       plastic: true, slip_limit: 10,
     }),
   },
@@ -73,9 +103,9 @@ export const SHOE_TEMPLATES: { id: string; label: string; make: () => ShoeSpec }
     label: "Papuc U simplu, fără ancore (pe altă piesă / oțel)",
     make: () => ({
       member: { material: "C24", b: 100, h: 160, angle_deg: 0 }, service_class: "SC2",
-      side: { t: 8, height: 150, length: 230 }, base: { t: 8, length: 240, width: 140, offset_x: 0 }, gussets: null,
+      side: { t: 8, height: 150, length: 260 }, base: { t: 8, length: 270, width: 140, offset_x: 0 }, gussets: null,
       f_y: 235, f_u: 360, weld_a: 4,
-      groups: [grp(screw(), 2, 2, 70, 80, 70, "both_faces_single")],
+      groups: [grp(screw(), 1, 3, 70, 0, 100, "both_faces_single")],
       anchors: null, plastic: true, slip_limit: 10,
     }),
   },
@@ -86,7 +116,7 @@ export function newShoe(name: string, template = "inclined_post"): JointState {
   const t = SHOE_TEMPLATES.find((x) => x.id === template) ?? SHOE_TEMPLATES[0];
   j.shoe = {
     spec: t.make(),
-    forces: [{ n: -8, v: 1, m: 0, v_lat: 0 }, { n: -10, v: 1.5, m: 0, v_lat: 0 }],
+    forces: [{ n: -5, v: 0.5, m: 0, v_lat: 0 }, { n: -6, v: 0.5, m: 0, v_lat: 0 }],
     direct: [{ name: "Ipoteza 1", duration: "short_term", forces: { n: -25, v: 3, m: 0, v_lat: 1 } }],
   };
   return j;
