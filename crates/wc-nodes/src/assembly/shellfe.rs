@@ -111,6 +111,51 @@ fn locate(mesh: &PlateMesh, p: P2) -> ([usize; 3], [f64; 3]) {
     (mesh.tris[best.1], w)
 }
 
+/// Ordinea Cuthill–McKee inversă a unui graf (pe componente, fiecare pornind dintr-un nod
+/// aproape periferic).
+fn rcm(adj: &[Vec<usize>]) -> Vec<usize> {
+    let n = adj.len();
+    let mut seen = vec![false; n];
+    let mut out = Vec::with_capacity(n);
+    let bfs = |start: usize, seen: &mut Vec<bool>, mark: bool| -> Vec<usize> {
+        let mut local = vec![start];
+        let mut vis = vec![start];
+        seen[start] = true;
+        let mut i = 0;
+        while i < local.len() {
+            let u = local[i];
+            i += 1;
+            let mut nb: Vec<usize> = adj[u].iter().copied().filter(|&w| !seen[w]).collect();
+            nb.sort_by_key(|&w| adj[w].len());
+            for w in nb {
+                if !seen[w] {
+                    seen[w] = true;
+                    local.push(w);
+                    vis.push(w);
+                }
+            }
+        }
+        if !mark {
+            for v in vis {
+                seen[v] = false;
+            }
+        }
+        local
+    };
+    for s0 in 0..n {
+        if seen[s0] {
+            continue;
+        }
+        // nodul de pornire: capătul unei parcurgeri (aproape periferic)
+        let probe = bfs(s0, &mut seen, false);
+        let far = *probe.last().unwrap_or(&s0);
+        let comp = bfs(far, &mut seen, true);
+        out.extend(comp);
+    }
+    out.reverse();
+    out
+}
+
 /// Termenii lui (θ × r)[k] pe rotirile cu baza `rot` (coeficientul fiecărei rotiri).
 fn cross_terms(rot: usize, r: V3, k: usize) -> [(usize, f64); 2] {
     match k {
@@ -455,10 +500,57 @@ impl ShellModel {
             }
         }
 
+        // ---- renumerotarea (Cuthill–McKee invers) pe „unități” (nod de placă = 6 grade,
+        // rotirea unui păianjen = 3 grade), ca profilul matricei să rămână îngust ----
+        let unit_of = |d: usize| -> usize {
+            if d < rot0 {
+                d / 6
+            } else {
+                rot0 / 6 + (d - rot0) / 3
+            }
+        };
+        let nu = rot0 / 6 + spiders.len();
+        let unit_start = |u: usize| -> (usize, usize) {
+            if u < rot0 / 6 {
+                (6 * u, 6)
+            } else {
+                (rot0 + 3 * (u - rot0 / 6), 3)
+            }
+        };
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nu];
+        for &(i, j, _) in &tr.t {
+            if i < nb && j < nb {
+                let (a, b) = (unit_of(i), unit_of(j));
+                if a != b {
+                    adj[a].push(b);
+                    adj[b].push(a);
+                }
+            }
+        }
+        for a in adj.iter_mut() {
+            a.sort_unstable();
+            a.dedup();
+        }
+        let order = rcm(&adj);
+        let mut map = vec![0usize; nb];
+        let mut next = 0;
+        for &u in &order {
+            let (st, sz) = unit_start(u);
+            for k in 0..sz {
+                map[st + k] = next;
+                next += 1;
+            }
+        }
+        let remap = |d: usize| if d < nb { map[d] } else { d };
+
         // ---- condensarea ----
         let mut first: Vec<usize> = (0..nb).collect();
         let mut kib: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
         let mut kii = vec![vec![0.0; m]; m];
+        for t in tr.t.iter_mut() {
+            let (a, b) = (remap(t.0), remap(t.1));
+            *t = (a.max(b), a.min(b), t.2);
+        }
         for &(i, j, _) in &tr.t {
             if i < nb {
                 first[i] = first[i].min(j);
@@ -480,14 +572,41 @@ impl ShellModel {
         if !kbb.factor() {
             return Err("matricea plăcilor e singulară".into());
         }
-        let mut x: Vec<Vec<f64>> = Vec::with_capacity(m);
-        for col in &kib {
+        // coloanele K_BB⁻¹·K_BI, pe mai multe fire
+        let solve_col = |col: &Vec<(usize, f64)>| -> Vec<f64> {
             let mut b = vec![0.0; nb];
             for &(j, v) in col {
                 b[j] += v;
             }
             kbb.solve(&mut b);
-            x.push(b);
+            // înapoi în numerotarea inițială
+            (0..nb).map(|j| b[map[j]]).collect()
+        };
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16);
+        let chunk = m.div_ceil(threads).max(1);
+        let x: Vec<Vec<f64>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = kib
+                .chunks(chunk)
+                .map(|cs| sc.spawn(move || cs.iter().map(solve_col).collect::<Vec<_>>()))
+                .collect();
+            hs.into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        if x.len() != m {
+            return Err("calculul pe fire a eșuat".into());
+        }
+        let mut inv = vec![0usize; nb];
+        for (o, &n) in map.iter().enumerate() {
+            inv[n] = o;
+        }
+        for col in kib.iter_mut() {
+            for e in col.iter_mut() {
+                e.0 = inv[e.0];
+            }
         }
         let mut s = kii;
         for a in 0..m {

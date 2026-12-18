@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { newJoint, type JointState } from "./project.svelte";
 import { catalogAnchor, type Anchors, type Hole3, type Plate3, type PlateItem, type ShoeCase, type ShoeForces, type ShoeSpec, type V3 } from "./shoe";
 import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass } from "./types";
-import type { P2 } from "./nodes";
+import type { P2, PlateMesh } from "./nodes";
 
 export interface AsmPlate { name: string; t: number; origin: V3; u: V3; v: V3; outline: P2[]; parent: number | null; weld_a: number }
 export interface AsmMember { name: string; material: string; b: number; h: number; origin: V3; axis: V3; up: V3; length: number; continuous: boolean }
@@ -14,6 +14,8 @@ export interface AsmContact { member: number; plate: number }
 export interface AssemblySpec {
   plates: AsmPlate[]; members: AsmMember[]; groups: AsmGroup[]; contacts: AsmContact[];
   anchors: Anchors | null; anchor_plate: number; f_y: number; f_u: number; service_class: ServiceClass; plastic: boolean; slip_limit: number;
+  /** Plăcile în element finit shell (altfel piesa metalică e rigidă) */
+  fe?: boolean;
 }
 export interface AsmForces { n: number; v: number; vb: number; m: number; mb: number }
 export interface AsmCase { name: string; duration: LoadDuration; forces: AsmForces[] }
@@ -21,10 +23,14 @@ export interface AsmFastenerResult { group: number; f_lat: number; f_ax: number;
 export interface AsmCaseResult {
   name: string; duration: LoadDuration; groups: [string, CheckResult[]][]; fasteners: AsmFastenerResult[];
   reaction: [number, number, number, number, number, number]; bearing?: [P2, number][]; converged: boolean; mechanism: boolean; utilization: number;
+  /** von Mises pe triunghiurile fiecărei plăci (FE) [N/mm²] */
+  plate_vm?: number[][];
 }
 export interface AssemblyReport {
   plates: Plate3[]; holes: Hole3[]; members: V3[][]; welds: [V3, V3][]; items: PlateItem[]; mass: number;
   geometry: CheckResult[]; cases: AsmCaseResult[]; governing: number | null; max_utilization: number; notes: string[];
+  /** Rețelele FE ale plăcilor (goale pentru plăcile fixe) */
+  meshes?: PlateMesh[];
 }
 export interface AssemblyState { spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[]; actions?: Action[]; notes?: string[] }
 
@@ -65,7 +71,7 @@ export function defaultAssembly(): AssemblySpec {
     contacts: [{ member: 0, plate: 0 }],
     anchors: { ...anc, positions: [[-120, -80], [120, -80], [120, 80], [-120, 80]], n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } },
     anchor_plate: 0,
-    f_y: 235, f_u: 360, service_class: "SC2", plastic: true, slip_limit: 10,
+    f_y: 235, f_u: 360, service_class: "SC2", plastic: true, slip_limit: 10, fe: true,
   };
 }
 

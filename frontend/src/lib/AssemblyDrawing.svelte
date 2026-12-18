@@ -7,6 +7,13 @@
 
   let { spec, report, result, selected = null }: { spec: AssemblySpec; report: AssemblyReport | null; result: AsmCaseResult | null; selected?: number | null } = $props();
 
+  // harta tensiunilor von Mises (FE), pe fața plăcii dinspre privitor
+  let showStress = $state(true);
+  const fyd = $derived(spec.f_y / 1.0);
+  const hasStress = $derived(!!result?.plate_vm?.some((v) => v.length) && !!report?.meshes?.length);
+  const vmColor = (r: number) => (r >= 1 ? "hsl(0 80% 42%)" : `hsl(${Math.round(230 * (1 - Math.max(0, r)))} 75% 55%)`);
+  const vmMax = $derived(Math.max(0, ...(result?.plate_vm ?? []).flat()));
+
   const W = 760, H = 480;
   let yaw = $state(-35);
   let pitch = $state(28);
@@ -58,8 +65,31 @@
       const fill = sel ? "#f2b84b" : pl.kind === "base" ? "#7f8c99" : "#9fb3c8";
       const a = pl.outline.map((p) => off(p, pl.normal, -pl.t / 2));
       const b = pl.outline.map((p) => off(p, pl.normal, pl.t / 2));
-      out.push({ pts: a, fill, stroke: "#2c3e50", opacity: 0.9, d: depth(a), plate: i });
-      out.push({ pts: b, fill, stroke: "#2c3e50", opacity: 0.9, d: depth(b), plate: i });
+      const mesh = report.meshes?.[i];
+      const vm = result?.plate_vm?.[i];
+      const sp = spec.plates[i];
+      if (showStress && hasStress && mesh && vm && vm.length === mesh.tris.length && sp) {
+        // reperul plăcii: u unitar, v = n × u
+        const n = pl.normal;
+        const ul = Math.hypot(...sp.u) || 1;
+        const u: V3 = [sp.u[0] / ul, sp.u[1] / ul, sp.u[2] / ul];
+        const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+        // fața mai apropiată de privitor
+        const s = depth(a) < depth(b) ? -1 : 1;
+        const g = (q: [number, number]): V3 => [0, 1, 2].map((k) => sp.origin[k] + u[k] * q[0] + v[k] * q[1] + n[k] * s * pl.t / 2) as V3;
+        const far = s < 0 ? b : a;
+        out.push({ pts: far, fill, stroke: "#2c3e50", opacity: 0.9, d: depth(far), plate: i });
+        const dn = depth(s < 0 ? a : b);
+        mesh.tris.forEach((t, k) => {
+          const f = t.map((j) => g(mesh.nodes[j]));
+          const c = vmColor(vm[k] / fyd);
+          // ușor în fața conturului plăcii, ca să nu fie acoperite de muchii
+          out.push({ pts: f, fill: c, stroke: c, opacity: 1, d: dn - 1e-3, plate: i });
+        });
+      } else {
+        out.push({ pts: a, fill, stroke: "#2c3e50", opacity: 0.9, d: depth(a), plate: i });
+        out.push({ pts: b, fill, stroke: "#2c3e50", opacity: 0.9, d: depth(b), plate: i });
+      }
       for (let k = 0; k < a.length; k++) {
         const n = (k + 1) % a.length;
         const f = [a[k], a[n], b[n], b[k]];
@@ -104,12 +134,13 @@
 
 <div class="toolbar">
   {#each presets as p}<button class="small ghost" onclick={() => { yaw = p.yaw; pitch = p.pitch; }}>{p.label}</button>{/each}
+  {#if hasStress}<label class="small inline"><input type="checkbox" bind:checked={showStress} /> tensiuni von Mises</label>{/if}
   <span class="muted small">trage cu mausul pe desen ca să-l rotești</span>
 </div>
 <svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Piesa metalică în 3D" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} style="touch-action: none; cursor: grab">
   {#if report && view}
     {#each faces as f}
-      <polygon points={pts(f.pts)} fill={f.fill} fill-opacity={f.opacity} stroke={f.stroke} stroke-width="0.7" />
+      <polygon points={pts(f.pts)} fill={f.fill} fill-opacity={f.opacity} stroke={f.stroke} stroke-width={f.opacity === 1 ? 0.3 : 0.7} />
     {/each}
     {#each report.welds as w}
       {@const a = P(w[0])}
@@ -146,6 +177,17 @@
       <line x1="60" y1={H - 50} x2={e[0]} y2={e[1]} stroke={col as string} stroke-width="2" />
       <text x={e[0] + 3} y={e[1] - 3} font-size="11" fill={col as string}>{lab}</text>
     {/each}
+    {#if showStress && hasStress}
+      <g transform="translate({W - 215},18)">
+        <rect x="-6" y="-14" width="210" height="48" rx="4" fill="#fff" fill-opacity="0.9" stroke="#d5dbe1" />
+        <text x="0" y="0" font-size="11" fill="#1c2127">σ<tspan font-size="8" dy="2">vm</tspan><tspan dy="-2"> / f</tspan><tspan font-size="8" dy="2">y</tspan><tspan dy="-2"> (max {fmtNum(vmMax, 0)} N/mm²)</tspan></text>
+        {#each [0, 0.25, 0.5, 0.75, 1] as r, k}
+          <rect x={k * 34} y="6" width="34" height="10" fill={vmColor(r === 1 ? 0.999 : r)} />
+          <text x={k * 34} y="28" font-size="9" fill="#5b6570">{r}</text>
+        {/each}
+        <rect x="174" y="6" width="12" height="10" fill={vmColor(1)} /><text x="174" y="28" font-size="9" fill="#5b6570">≥1</text>
+      </g>
+    {/if}
     <text x="110" y={H - 10} font-size="11" fill="#5b6570">Portocaliu: suduri · tijele colorate după utilizare (verde / galben / roșu) · roșu: ancore{report ? ` · oțel ${fmtNum(report.mass, 1)} kg` : ""}</text>
   {/if}
 </svg>

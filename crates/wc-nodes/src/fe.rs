@@ -169,11 +169,10 @@ impl Skyline {
             for j in fi..i {
                 let fj = self.first[j];
                 let k0 = fi.max(fj);
-                let mut s = self.a[self.idx(i, j)];
-                for k in k0..j {
-                    s -= w[k - fi] * self.a[self.idx(j, k)];
-                }
-                w.push(s);
+                let sj = self.start[j];
+                let lj = &self.a[sj + k0 - fj..sj + j - fj];
+                let dot: f64 = w[k0 - fi..j - fi].iter().zip(lj).map(|(x, l)| x * l).sum();
+                w.push(self.a[self.start[i] + j - fi] - dot);
             }
             let mut dii = self.a[self.idx(i, i)];
             for j in fi..i {
@@ -194,11 +193,9 @@ impl Skyline {
         let n = self.first.len();
         for i in 0..n {
             let fi = self.first[i];
-            let mut s = b[i];
-            for j in fi..i {
-                s -= self.a[self.idx(i, j)] * b[j];
-            }
-            b[i] = s;
+            let row = &self.a[self.start[i]..self.start[i] + (i - fi)];
+            let s: f64 = row.iter().zip(&b[fi..i]).map(|(l, x)| l * x).sum();
+            b[i] -= s;
         }
         for i in 0..n {
             b[i] /= self.d[i];
@@ -206,9 +203,9 @@ impl Skyline {
         for i in (0..n).rev() {
             let fi = self.first[i];
             let bi = b[i];
-            for j in fi..i {
-                let l = self.a[self.idx(i, j)];
-                b[j] -= l * bi;
+            let row = &self.a[self.start[i]..self.start[i] + (i - fi)];
+            for (x, l) in b[fi..i].iter_mut().zip(row) {
+                *x -= l * bi;
             }
         }
     }
