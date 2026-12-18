@@ -1,18 +1,21 @@
 <script lang="ts">
   // Ancorele în beton ale unei plăci de bază: catalogul M12–M22, rezistența calculată după
   // SR EN 1992-4 sau dată din ETA, blocul de beton (margini), pozițiile.
-  import { ANCHOR_KINDS, ANCHOR_SIZES, ANCHOR_STEELS, anchorGrid, catalogAnchor, type Anchors } from "./shoe";
+  import { ANCHOR_PRODUCTS, ANCHOR_SIZES, ANCHOR_STEELS, anchorGrid, catalogAnchor, type Anchors } from "./shoe";
 
   let { anchors, origin = "axa piesei (originea plăcii de bază)", axes = "x y" }: { anchors: Anchors; origin?: string; axes?: string } = $props();
 
   let catKind = $state(0);
   let catSize = $state(16);
+  let catSteel = $state("8.8");
+  const product = $derived(ANCHOR_PRODUCTS[catKind] ?? ANCHOR_PRODUCTS[0]);
+  const range = $derived(product.h_ef_range?.[catSize]);
   function applyCatalog() {
-    const c = catalogAnchor(catKind, catSize);
+    const c = catalogAnchor(catKind, catSize, catSteel);
     anchors.label = c.label; anchors.d = c.d; anchors.design = c.design;
   }
   function setDesignMode(calc: boolean) {
-    if (calc) anchors.design = catalogAnchor(0, anchors.d).design;
+    if (calc) anchors.design = catalogAnchor(catKind, anchors.d, catSteel).design;
     else { anchors.design = null; if (!anchors.n_rd) anchors.n_rd = 10; if (!anchors.v_rd) anchors.v_rd = 10; }
   }
   const anchorSteel = $derived(ANCHOR_STEELS.find((x) => x.f_uk === anchors.design?.f_uk && x.f_yk === anchors.design?.f_yk)?.label ?? "");
@@ -37,13 +40,19 @@
 
 <div class="grid">
   <label><span>Din catalog</span>
-    <select bind:value={catKind}>{#each ANCHOR_KINDS as k, i}<option value={i}>{k.label}</option>{/each}</select>
+    <select bind:value={catKind}>{#each ANCHOR_PRODUCTS as k, i}<option value={i}>{k.label}</option>{/each}</select>
   </label>
   <label><span>Diametru</span>
-    <select bind:value={catSize}>{#each ANCHOR_SIZES as d}<option value={d}>M{d}</option>{/each}</select>
+    <select bind:value={catSize}>{#each ANCHOR_SIZES as d}<option value={d} disabled={!product.sizes[d]}>M{d}{product.sizes[d] ? "" : " (nu e în ETA)"}</option>{/each}</select>
   </label>
+  {#if product.kind === "bonded"}
+    <label><span>Tija</span>
+      <select bind:value={catSteel}>{#each ANCHOR_STEELS as st}<option value={st.label}>{st.label}</option>{/each}</select>
+    </label>
+  {/if}
   <button class="small" onclick={applyCatalog}>Pune ancora din catalog</button>
 </div>
+<p class="hint">Sursa: {product.source}.{#if range} h<sub>ef</sub> implicit 8·d; ETA admite {range[0]}–{range[1]} mm (h<sub>min</sub> se recalculează la „Pune ancora”).{/if}</p>
 <div class="grid">
   <label><span>Denumire</span><input bind:value={anchors.label} /></label>
   <label><span>Diametru [mm]</span><input type="number" min="6" bind:value={anchors.d} /></label>
@@ -82,15 +91,21 @@
     <label class="inline"><input type="checkbox" bind:checked={d.cracked} /> Beton fisurat</label>
     <label><span>γ<sub>inst</sub> (din ETA)</span><input type="number" min="1" max="1.4" step="0.1" bind:value={d.gamma_inst} /></label>
     {#if d.kind === "expansion"}
-      <label><span>N<sub>Rk,p</sub> smulgere (din ETA) [kN]</span><input type="number" min="0" step="0.5" bind:value={d.n_rk_p} /></label>
+      <label><span>N<sub>Rk,p</sub> smulgere, fisurat (ETA) [kN]</span><input type="number" min="0" step="0.5" bind:value={d.n_rk_p} /></label>
+      <label><span>N<sub>Rk,p</sub> nefisurat (ETA; 0 = idem) [kN]</span><input type="number" min="0" step="0.5" bind:value={d.n_rk_p_ucr} /></label>
     {:else}
-      <label><span>τ<sub>Rk</sub> aderență (din ETA) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk} /></label>
+      <label><span>τ<sub>Rk</sub> aderență, fisurat (ETA) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk} /></label>
+      <label><span>τ<sub>Rk</sub> nefisurat (ETA; 0 = idem) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk_ucr} /></label>
     {/if}
+    <label><span>ψ<sub>c</sub> = (f<sub>ck</sub>/20)^e, e (ETA)</span><input type="number" min="0" max="1" step="0.1" bind:value={d.psi_c_exp} /></label>
+    <label><span>N<sub>Rk,s</sub> (ETA; 0 = A<sub>s</sub>·f<sub>uk</sub>) [kN]</span><input type="number" min="0" step="0.1" bind:value={d.n_rk_s} /></label>
+    <label><span>V<sub>Rk,s</sub> (ETA; 0 = k<sub>6</sub>·A<sub>s</sub>·f<sub>uk</sub>) [kN]</span><input type="number" min="0" step="0.1" bind:value={d.v_rk_s} /></label>
     <label><span>k<sub>8</sub> pryout (din ETA)</span><input type="number" min="1" step="0.5" bind:value={d.k8} /></label>
-    <label><span>c<sub>cr,sp</sub> despicare (din ETA) [mm]</span><input type="number" min="0" step="5" bind:value={d.c_cr_sp} /></label>
+    <label><span>c<sub>cr,sp</sub> despicare (din ETA) [mm]</span><input type="number" min="0" step="5" bind:value={d.c_cr_sp} disabled={!!d.c_cr_sp_by_h} /></label>
+    <label class="inline"><input type="checkbox" bind:checked={d.c_cr_sp_by_h} /> c<sub>cr,sp</sub> după h (regula ETA a chimicelor)</label>
     <label><span>h<sub>min</sub> (din ETA) [mm]</span><input type="number" min="0" step="10" bind:value={d.h_min} /></label>
   </div>
-  <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pe tot grupul, cu marginile betonului: conul, despicarea (dacă dai c<sub>cr,sp</sub>), pryout-ul și cedarea marginii la forfecare. h<sub>ef</sub> implicit din catalog e orientativ: ia-l din ETA-ul produsului, la fel N<sub>Rk,p</sub> / τ<sub>Rk</sub>.</p>
+  <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pe tot grupul, cu marginile betonului: conul, despicarea (dacă dai c<sub>cr,sp</sub>), pryout-ul și cedarea marginii la forfecare. Valorile din catalog sunt cele din ETA-ul produsului (sursa e scrisă mai sus și în raport); la alt produs completează-le din ETA-ul lui.{#if d.source} <b>Sursa:</b> {d.source}.{/if}</p>
 {:else}
   <div class="grid">
     <label><span>N<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={anchors.n_rd} /></label>
