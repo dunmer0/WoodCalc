@@ -61,6 +61,8 @@ export interface NodeState {
   notes?: string[];
   /** Calculul cu motorul 3D (plăci shell, lemn FE); lipsă = da */
   engine3d?: boolean;
+  /** Distanțele minime în calculul 3D (lipsă = în toate ipotezele) */
+  spacing?: import("./assembly").SpacingCheck;
 }
 
 export interface NodeCandidate { id: string; label: string; shoe?: boolean }

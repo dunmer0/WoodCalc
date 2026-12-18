@@ -3,7 +3,7 @@
   // parametrice, verificări EC5 pe tije și lemn, EN 1993-1-8 pe suduri / placă, ancore din ETA.
   import AnchorsForm from "./AnchorsForm.svelte";
   import Asm3dPanel from "./Asm3dPanel.svelte";
-  import { analyzeConverted, asmCheckGroups, shoeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
+  import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, shoeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import ShoeDrawing from "./ShoeDrawing.svelte";
@@ -36,7 +36,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ss) return;
-    const key = JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList, ss.engine3d]);
+    const key = JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList, ss.engine3d, ss.spacing]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -50,8 +50,10 @@
     caseIdx = null;
   });
 
+  let seq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++seq;
     const cur = js;
     if (!cur?.shoe) return;
     try {
@@ -64,6 +66,7 @@
       error = "";
       cur.lastUtil = r.max_utilization;
       if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+      if (my !== seq) return; // a pornit între timp un calcul mai nou
       if (cur.shoe.engine3d !== false) {
         try {
           const conv = cur.mode === "actions"
@@ -71,7 +74,10 @@
             : await shoeToAssembly(s, [], $state.snapshot(cur.shoe.direct));
           conv.spec.fe = true;
           conv.spec.fe_timber = true;
+          if (my !== seq) return;
+          conv.spec.spacing = cur.shoe.spacing ?? "all";
           const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+          if (my !== seq) return; // a pornit între timp un calcul mai nou
           asmSpec = conv.spec;
           asmReport = a;
           asmNote = "";
@@ -204,6 +210,11 @@
             <select bind:value={ss.spec.service_class}><option value="SC1">1</option><option value="SC2">2</option><option value="SC3">3</option></select>
           </label>
           <label class="inline" title="Plăcile în element finit shell, lemnul din zona tijelor în element finit ortotrop, betonul pe arcuri, vedere 3D. Debifat = calculul simplificat (plăci rigide)."><input type="checkbox" checked={ss.engine3d !== false} onchange={(e) => (ss!.engine3d = e.currentTarget.checked)} /> Calcul 3D (plăci shell, lemn FE)</label>
+          {#if ss.engine3d !== false}
+            <label title="Distanțele minime EC5 depind de unghiul forței, deci se verifică pe fiecare ipoteză."><span>Distanțele minime ale tijelor</span>
+              <select value={ss.spacing ?? "all"} onchange={(e) => (ss!.spacing = e.currentTarget.value as typeof ss.spacing)}>{#each SPACING_CHECKS as o}<option value={o.id}>{o.label}</option>{/each}</select>
+            </label>
+          {/if}
         </div>
       </fieldset>
 

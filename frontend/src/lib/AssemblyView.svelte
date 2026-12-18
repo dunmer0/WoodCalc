@@ -5,7 +5,7 @@
   import AssemblyDrawing from "./AssemblyDrawing.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
-  import { analyzeAssembly, grid, mirrorY, PLANES, planeOf, rect, removeMember, removePlate, shoeToAssembly, zeroAsm, type AsmPlate, type AssemblyReport } from "./assembly";
+  import { analyzeAssembly, grid, mirrorY, PLANES, planeOf, rect, removeMember, removePlate, shoeToAssembly, SPACING_CHECKS, zeroAsm, type AsmPlate, type SpacingCheck, type AssemblyReport } from "./assembly";
   import { PLATE_STEELS, type P2 } from "./nodes";
   import { store } from "./project.svelte";
   import { catalogAnchor, SHOE_TEMPLATES, type V3 } from "./shoe";
@@ -239,6 +239,9 @@
           </label>
           <label class="inline"><input type="checkbox" checked={as.spec.fe ?? true} onchange={(e) => (as.spec.fe = (e.currentTarget as HTMLInputElement).checked)} /> Plăcile în element finit (shell: membrană + încovoiere)</label>
           <label class="inline"><input type="checkbox" checked={as.spec.fe_timber ?? true} onchange={(e) => (as.spec.fe_timber = (e.currentTarget as HTMLInputElement).checked)} /> Lemnul din zona tijelor în element finit (ortotrop)</label>
+          <label title="Distanțele minime EC5 depind de unghiul forței, deci se verifică pe fiecare ipoteză."><span>Distanțele minime ale tijelor</span>
+            <select value={as.spec.spacing ?? "all"} onchange={(e) => (as.spec.spacing = e.currentTarget.value as SpacingCheck)}>{#each SPACING_CHECKS as o}<option value={o.id}>{o.label}</option>{/each}</select>
+          </label>
           <label class="inline"><input type="checkbox" bind:checked={as.spec.plastic} /> Redistribuire plastică între tije</label>
           {#if as.spec.plastic}<label><span>Lunecarea ultimă δ<sub>u</sub> [mm]</span><input type="number" min="1" bind:value={as.spec.slip_limit} /></label>{/if}
         </div>

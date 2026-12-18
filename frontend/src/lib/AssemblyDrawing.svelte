@@ -370,7 +370,7 @@
       <div class="ticks"><span>0</span><span>0,25</span><span>0,5</span><span>0,75</span><span>1</span><span>≥1</span></div>
     </div>
   {/if}
-  <div class="foot">Portocaliu: suduri · tijele după utilizare (verde / galben / roșu) · roșu: ancore{report ? ` · oțel ${fmtNum(report.mass, 1)} kg` : ""}</div>
+  <div class="foot">Portocaliu: suduri · tijele după utilizare (verde / galben / roșu) · roșu: ancore{report ? ` · oțel ${fmtNum(report.mass, 1)} kg` : ""}{result && !hasStress && report?.meshes?.some((m) => m.tris.length) ? " · tensiunile pe elemente se arată doar pentru cele mai solicitate ipoteze" : ""}</div>
 </div>
 
 <style>

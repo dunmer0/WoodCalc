@@ -58,7 +58,7 @@ export interface ShoeReport {
   geometry: CheckResult[]; governing: number | null; max_utilization: number; notes: string[];
 }
 
-export interface ShoeState { spec: ShoeSpec; forces: ShoeForces[]; direct: ShoeCase[]; actions?: Action[]; notes?: string[]; /** motorul 3D (lipsă = da) */ engine3d?: boolean }
+export interface ShoeState { spec: ShoeSpec; forces: ShoeForces[]; direct: ShoeCase[]; actions?: Action[]; notes?: string[]; /** motorul 3D (lipsă = da) */ engine3d?: boolean; spacing?: import("./assembly").SpacingCheck }
 
 export const zeroShoe = (): ShoeForces => ({ n: 0, v: 0, m: 0, v_lat: 0 });
 

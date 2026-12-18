@@ -2,7 +2,7 @@
   // Nod cu mai multe piese prinse cu tije: piesele la unghiuri oarecare, placă metalică de formă
   // oarecare, forțele împărțite pe tije după rigiditate (cu redistribuire plastică).
   import Asm3dPanel from "./Asm3dPanel.svelte";
-  import { analyzeConverted, asmCheckGroups, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
+  import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
@@ -37,7 +37,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ns) return;
-    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList, ns.engine3d]);
+    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList, ns.engine3d, ns.spacing]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -51,34 +51,50 @@
     caseIdx = null;
   });
 
+  let seq = 0;
   async function recalc(key: string) {
     lastKey = key;
+    const my = ++seq;
     const cur = js;
     if (!cur?.node) return;
     try {
       const actions = $state.snapshot(cur.node.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const s = $state.snapshot(cur.node.spec);
-      const r = cur.mode === "actions"
-        ? await analyzeNode(s, actions, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
-        : await analyzeNode(s, [], [], $state.snapshot(cur.node.direct));
+      // cu motorul 3D, calculul în plan dă doar desenul (fără ipoteze, e rapid)
+      const try3d = cur.node.engine3d !== false && !!s.plate && !s.members.some((m) => m.group?.link.kind === "timber");
+      const forces = $state.snapshot(cur.node.forces).slice(0, actions.length);
+      const direct = $state.snapshot(cur.node.direct);
+      const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, []) : analyzeNode(s, [], [], direct);
+      let r = try3d ? await analyzeNode(s, [], [], []) : await full();
       report = r;
       error = "";
-      cur.lastUtil = r.max_utilization;
-      if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
-      if (cur.node.engine3d !== false && s.plate) {
+      if (!try3d) {
+        cur.lastUtil = r.max_utilization;
+        if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+      }
+      if (my !== seq) return; // a pornit între timp un calcul mai nou
+      if (try3d) {
         try {
           const conv = cur.mode === "actions"
             ? await nodeToAssembly(s, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
             : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
+          if (my !== seq) return;
+          conv.spec.spacing = cur.node.spacing ?? "all";
           const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+          if (my !== seq) return; // a pornit între timp un calcul mai nou
           asmSpec = conv.spec;
           asmReport = a;
           asmNote = "";
           cur.lastUtil = a.max_utilization;
+          if (caseIdx !== null && caseIdx >= a.cases.length) caseIdx = null;
         } catch (e) {
           asmSpec = null;
           asmReport = null;
           asmNote = `Nodul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul în plan.`;
+          r = await full();
+          if (my !== seq) return;
+          report = r;
+          cur.lastUtil = r.max_utilization;
         }
       } else {
         asmSpec = null;
@@ -242,6 +258,11 @@
           </label>
           {#if ns.spec.plate}
             <label class="inline" title="Plăcile de oțel în element finit shell (încovoiere + membrană), lemnul din zona tijelor în element finit ortotrop, nodul văzut în 3D. Debifat = calculul în plan (placă membrană, lemn rigid)."><input type="checkbox" checked={ns.engine3d !== false} onchange={(e) => (ns!.engine3d = e.currentTarget.checked)} /> Calcul 3D (plăci shell, lemn FE)</label>
+            {#if ns.engine3d !== false}
+              <label title="Distanțele minime EC5 depind de unghiul forței, deci se verifică pe fiecare ipoteză."><span>Distanțele minime ale tijelor</span>
+                <select value={ns.spacing ?? "all"} onchange={(e) => (ns!.spacing = e.currentTarget.value as typeof ns.spacing)}>{#each SPACING_CHECKS as o}<option value={o.id}>{o.label}</option>{/each}</select>
+              </label>
+            {/if}
           {/if}
           <label class="inline" title="Tijele cu mod de cedare ductil rămân la Fv,Rd și restul forței trece pe celelalte tije"><input type="checkbox" bind:checked={ns.spec.plastic} /> Redistribuire plastică între tije</label>
           {#if ns.spec.plastic}

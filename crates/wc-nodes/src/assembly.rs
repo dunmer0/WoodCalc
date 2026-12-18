@@ -153,6 +153,22 @@ pub struct AssemblySpec {
     /// liberă (nod de fermă / șarpantă). Lipsă = piesa metalică e fixă sau stă pe ancore.
     #[serde(default)]
     pub support: Option<usize>,
+    /// Când se verifică distanțele minime ale tijelor (EC5 Tabel 8.2–8.6)
+    #[serde(default)]
+    pub spacing: SpacingCheck,
+}
+
+/// Verificarea distanțelor minime: depinde de unghiul forței, deci se face pe fiecare ipoteză.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpacingCheck {
+    /// În toate ipotezele
+    #[default]
+    All,
+    /// Doar unde grupul e încărcat semnificativ (tija cea mai solicitată ≥ 10% din Fv,Rd)
+    Loaded,
+    /// Nu se verifică (le verifică inginerul)
+    Off,
 }
 
 /// Rețeaua FE a unei piese de lemn, pentru desen (nodurile în planul de mijloc).
@@ -250,6 +266,17 @@ pub struct AssemblyReport {
     /// Rețelele FE ale pieselor de lemn
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timber: Vec<TimberMesh3>,
+}
+
+/// Câte ipoteze își păstrează câmpurile FE în raport.
+const FIELD_CASES: usize = 12;
+
+fn round4(x: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let m = 10f64.powi(3 - x.abs().log10().floor() as i32);
+    (x * m).round() / m
 }
 
 fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
@@ -980,8 +1007,36 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         }
         max_u = max_u.max(r.utilization);
     }
+    // câmpurile (tensiuni, deplasări pe noduri) sunt mari: se păstrează doar pentru cele mai
+    // solicitate ipoteze, rotunjite la 4 cifre semnificative
+    let mut rank: Vec<usize> = (0..out.len()).collect();
+    rank.sort_by(|&a, &b| out[b].utilization.total_cmp(&out[a].utilization));
+    for (k, &i) in rank.iter().enumerate() {
+        let r = &mut out[i];
+        if k < FIELD_CASES {
+            for v in r.plate_vm.iter_mut().chain(r.timber_util.iter_mut()) {
+                v.iter_mut().for_each(|x| *x = round4(*x));
+            }
+            for v in r.plate_u.iter_mut() {
+                v.iter_mut()
+                    .for_each(|p| p.iter_mut().for_each(|x| *x = round4(*x)));
+            }
+        } else {
+            r.plate_vm.iter_mut().for_each(Vec::clear);
+            r.timber_util.iter_mut().for_each(Vec::clear);
+            r.plate_u.iter_mut().for_each(Vec::clear);
+        }
+    }
+    if out.len() > FIELD_CASES && (prep.shell.is_some() || !prep.timber.is_empty()) {
+        notes.push(format!("Tensiunile pe elemente finite se afișează pentru cele mai solicitate {FIELD_CASES} ipoteze; verificările se fac în toate."));
+    }
     notes.sort();
     notes.dedup();
+    match sp.spacing {
+        SpacingCheck::All => {}
+        SpacingCheck::Loaded => notes.push("Distanțele minime ale tijelor se verifică doar în ipotezele în care grupul e încărcat semnificativ (tija cea mai solicitată ≥ 10% din Fv,Rd).".into()),
+        SpacingCheck::Off => notes.push("Distanțele minime ale tijelor NU sunt verificate (alegerea utilizatorului): trebuie verificate separat (EC5 Tabel 8.2–8.6).".into()),
+    }
     if !prep.timber.is_empty() {
         notes.push("Lemnul din zona tijelor e în element finit: stare plană de tensiune ortotropă (E90 = E0/30, G), în planul feței străpunse, legat rigid de piesă la 2·lățimea feței după ultima tijă. σ0 și τ verificate elastic în afara zonei 1,5·d din jurul tijelor; întinderea ⟂ fibre e doar informativă (EC5 o acoperă prin distanțele minime și 8.1.4). Contactul pe capăt rămâne pe piesa rigidă.".into());
     }
@@ -1116,6 +1171,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         }
     }
     Ok(AssemblySpec {
+        spacing: SpacingCheck::All,
         plates,
         members,
         groups,
@@ -1235,6 +1291,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
         }
     }
     AssemblySpec {
+        spacing: SpacingCheck::All,
         plates,
         members: vec![AsmMember {
             name: "Piesa".into(),
@@ -1789,6 +1846,14 @@ fn run_case(
                 vals,
             ));
             // distanțele (EC5 Tabel 8.2 / 8.4 / 8.5), la unghiul și sensul forței din ipoteză
+            let spacing_on = match sp.spacing {
+                SpacingCheck::All => true,
+                SpacingCheck::Loaded => lat_u >= 0.10,
+                SpacingCheck::Off => false,
+            };
+            if !spacing_on {
+                continue;
+            }
             let steel = true;
             let mut req = [0.0f64; 4];
             let mut have = [f64::INFINITY; 4];
@@ -2544,6 +2609,7 @@ mod tests {
             weld_a: 5.0,
         };
         AssemblySpec {
+            spacing: SpacingCheck::All,
             plates: vec![
                 base,
                 side("Laterala 1", -(b / 2.0 + t / 2.0)),

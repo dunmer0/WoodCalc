@@ -18,7 +18,15 @@ export interface AssemblySpec {
   fe?: boolean;
   /** Lemnul din zona tijelor în element finit */
   fe_timber?: boolean;
+  /** Verificarea distanțelor minime ale tijelor */
+  spacing?: SpacingCheck;
 }
+export type SpacingCheck = "all" | "loaded" | "off";
+export const SPACING_CHECKS: { id: SpacingCheck; label: string }[] = [
+  { id: "all", label: "în toate ipotezele" },
+  { id: "loaded", label: "doar unde tijele sunt încărcate (≥ 10% Fv,Rd)" },
+  { id: "off", label: "nu se verifică" },
+];
 export interface AsmForces { n: number; v: number; vb: number; m: number; mb: number }
 export interface AsmCase { name: string; duration: LoadDuration; forces: AsmForces[] }
 export interface AsmFastenerResult { group: number; f_lat: number; f_ax: number; rd: number; alpha: number; utilization: number; plastic: boolean }
