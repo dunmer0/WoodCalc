@@ -52,8 +52,15 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
     let mut keep = vec![false; nx * ny];
     for j in 0..ny {
         for i in 0..nx {
+            // celula atinsă de contur (centrul sau un colț înăuntru): nodurile din afară se mută
+            // apoi pe contur, deci marginea iese dreaptă, nu în trepte
             let c = [x0 + (i as f64 + 0.5) * hx, y0 + (j as f64 + 0.5) * hy];
-            keep[j * nx + i] = inside(outline, c);
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+            keep[j * nx + i] = inside(outline, c)
+                || corners.iter().any(|&(a, b)| {
+                    let q = [x0 + (i as f64 + a) * hx, y0 + (j as f64 + b) * hy];
+                    inside(outline, q) && edge_gap(outline, q) > 0.05 * hx.min(hy)
+                });
         }
     }
     // numerotarea nodurilor pe rânduri (bandă îngustă)
@@ -92,6 +99,24 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
         tris,
         h: hx.max(hy),
     }
+}
+
+/// Distanța de la punct la cel mai apropiat segment al conturului.
+fn edge_gap(outline: &[P2], p: P2) -> f64 {
+    let n = outline.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = if l2 > 0.0 {
+                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (a[0] + t * d[0] - p[0]).hypot(a[1] + t * d[1] - p[1])
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Nodurile din afara conturului (rețeaua în trepte) se mută pe cel mai apropiat punct al
