@@ -139,6 +139,25 @@ pub enum WallSource {
     /// Peretele de la etaj care reazemă pe acest perete (prin planșeu): reacțiunea de la baza
     /// lui (încărcările de pe el + greutatea proprie) și forța orizontală din planul lui
     Wall { wall: Box<WallInput> },
+    /// Popii unei pene a șarpantei pe scaune care stau pe acest perete (peretele e sub pană):
+    /// forța din popul cel mai încărcat, pe fiecare acțiune, ca încărcări concentrate pe talpa
+    /// superioară la distanța dintre popi
+    RoofPosts {
+        roof: Box<PurlinRoofInput>,
+        #[serde(default)]
+        purlin: PostLine,
+    },
+}
+
+/// Pana ai cărei popi stau pe perete.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostLine {
+    #[default]
+    Ridge,
+    Intermediate,
+    /// Pana intermediară de pe apa din dreapta (la ape diferite)
+    IntermediateRight,
 }
 
 /// Rigla de bordaj prinsă cu șuruburi de montanți, pe care reazemă grinzile planșeului.
@@ -633,8 +652,79 @@ fn weight_per_m(m: &MemberDesign) -> f64 {
         / 1000.0
 }
 
-fn source_loads(src: &WallSource) -> Result<SourceLoads, WallError> {
+fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallError> {
     match src {
+        WallSource::RoofPosts { roof, purlin } => {
+            let r = analyze_purlin_roof(roof).map_err(|e| WallError::Source(e.to_string()))?;
+            let want = match purlin {
+                PostLine::Ridge => "Pană de coamă",
+                PostLine::Intermediate => "Pană intermediară",
+                PostLine::IntermediateRight => "Pană intermediară dreapta",
+            };
+            // la ape diferite „intermediară” = cea din stânga
+            let pr = r
+                .purlins
+                .iter()
+                .find(|p| p.name == want)
+                .or_else(|| {
+                    (*purlin == PostLine::Intermediate)
+                        .then(|| {
+                            r.purlins
+                                .iter()
+                                .find(|p| p.name == "Pană intermediară stânga")
+                        })
+                        .flatten()
+                })
+                .ok_or_else(|| {
+                    WallError::Source(format!(
+                        "șarpanta „{}” nu are {}",
+                        roof.name,
+                        want.to_lowercase()
+                    ))
+                })?;
+            if pr.posts.is_empty() {
+                return Err(WallError::Source(format!("{} nu are popi", pr.name)));
+            }
+            // distanța dintre popi (la un singur pop: lungimea peretelui)
+            let mut xs: Vec<f64> = pr.posts.iter().map(|p| p.x).collect();
+            xs.sort_by(f64::total_cmp);
+            let a = xs
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d > 1e-6)
+                .fold(f64::INFINITY, f64::min);
+            let a = if a.is_finite() {
+                a
+            } else {
+                wall_length.max(0.1)
+            };
+            let actions = pr.analysis.actions.clone();
+            // pe fiecare acțiune: popul cel mai comprimat (sau, dacă toți sunt întinși, cel mai întins)
+            let p: Vec<f64> = (0..actions.len())
+                .map(|k| {
+                    let ns = pr
+                        .posts
+                        .iter()
+                        .map(|p| p.n_per_action.get(k).copied().unwrap_or(0.0));
+                    let min = ns.clone().fold(f64::INFINITY, f64::min);
+                    let n = if min < 0.0 {
+                        min
+                    } else {
+                        ns.fold(0.0, f64::max)
+                    };
+                    -n
+                })
+                .collect();
+            Ok(SourceLoads {
+                label: format!("{} · popii penei „{}”", roof.name, pr.name.to_lowercase()),
+                actions,
+                q: p.iter().map(|v| v / a).collect(),
+                h: Vec::new(),
+                spacing: a,
+                racking: Vec::new(),
+                lever: 0.0,
+            })
+        }
         WallSource::Roof { roof, side } => {
             let r = analyze_purlin_roof(roof).map_err(|e| WallError::Source(e.to_string()))?;
             let right = *side == WallSide::Right && r.wall_plates.len() > 1;
@@ -1135,7 +1225,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     let mut src_wind_h = 0.0_f64;
     let mut src_lever = 0.0_f64;
     if let Some(src) = &inp.source {
-        let sl = source_loads(src)?;
+        let sl = source_loads(src, inp.length)?;
         src_lever = sl.lever / h;
         let mut mapped = Vec::new();
         let mut thrust = 0.0_f64;
@@ -3030,6 +3120,37 @@ mod tests {
         assert_eq!(r.load_spacing, Some(1.0));
         let n = 1.35 * (g_truss * 1.0 + stud_w() * 2.7);
         assert!((in_kn(r.members[0].forces.n) + n).abs() < 1e-9);
+    }
+
+    #[test]
+    fn posts_of_a_purlin_on_an_interior_wall() {
+        use crate::roof::tests::{geom, input};
+        let mut g = geom();
+        g.frame_bays = 2; // 3 popi la 4 m
+        let roof = input(g);
+        let rr = analyze_purlin_roof(&roof).unwrap();
+        let pmax = rr.purlins[0]
+            .posts
+            .iter()
+            .map(|p| -p.n_per_action[0])
+            .fold(0.0, f64::max);
+        let mut w = paeco();
+        w.top_loads.clear();
+        w.length = 8.0;
+        w.source = Some(WallSource::RoofPosts {
+            roof: Box::new(roof),
+            purlin: PostLine::Ridge,
+        });
+        let r = analyze_wall(&w).unwrap();
+        // popul cel mai încărcat, ca forță concentrată la 4 m
+        assert_eq!(r.load_spacing, Some(4.0));
+        assert!((r.loads[0].q_top - pmax / 4.0).abs() < 1e-9);
+        assert!(r.source.unwrap().label.contains("popii"));
+        // fără pană intermediară
+        if let Some(WallSource::RoofPosts { purlin, .. }) = &mut w.source {
+            *purlin = PostLine::Intermediate;
+        }
+        assert!(analyze_wall(&w).is_err());
     }
 
     fn paeco() -> WallInput {

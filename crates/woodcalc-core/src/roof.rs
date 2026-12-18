@@ -1738,7 +1738,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use wc_common::ServiceClass;
     use wc_materials::{RectSection, StrengthClass};
@@ -1754,7 +1754,7 @@ mod tests {
         }
     }
 
-    fn input(g: RoofGeometry) -> PurlinRoofInput {
+    pub(crate) fn input(g: RoofGeometry) -> PurlinRoofInput {
         PurlinRoofInput {
             name: "Ș1".into(),
             geometry: g,
@@ -1782,7 +1782,7 @@ mod tests {
         }
     }
 
-    fn geom() -> RoofGeometry {
+    pub(crate) fn geom() -> RoofGeometry {
         RoofGeometry {
             span: 8.0,
             slope_deg: 0.0,

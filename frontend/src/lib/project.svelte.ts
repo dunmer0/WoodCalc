@@ -555,6 +555,10 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
   if (!src || depth > 2) return null;
   const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
   const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+  if (src.kind === "posts") {
+    const r = p.roofs.find((x) => x.id === src.id);
+    return r ? { kind: "roof_posts", roof: { ...$state.snapshot(r.roof), ...site }, purlin: src.purlin ?? "ridge" } : null;
+  }
   if (src.kind === "roof") {
     const r = p.roofs.find((x) => x.id === src.id);
     return r ? { kind: "roof", roof: { ...$state.snapshot(r.roof), ...site }, side: src.side } : null;

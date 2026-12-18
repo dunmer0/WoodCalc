@@ -10,7 +10,7 @@
   import WallEditor from "./WallEditor.svelte";
   import {
     DEFLECTION_CATEGORIES, PANEL_KINDS, WALL_ZONES, fmtNum, pct, utilClass,
-    type BracingMember, type CheckResult, type Fastener, type MaterialEntry, type WallActionValue, type WallAnalysis, type WallMemberResult,
+    type BracingMember, type PostLine, type CheckResult, type Fastener, type MaterialEntry, type WallActionValue, type WallAnalysis, type WallMemberResult,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -129,6 +129,10 @@
 
   const roofOptions = $derived([
     ...p.roofs.map((r) => ({ kind: "roof" as const, id: r.id, label: `Șarpantă: ${r.roof.name}` })),
+    ...p.roofs.flatMap((r) => [
+      ...(r.roof.geometry.ridge_purlin ? [{ kind: "posts" as const, id: `${r.id}|ridge`, label: `Popii penei de coamă: ${r.roof.name}` }] : []),
+      ...(r.roof.geometry.purlin_x != null ? [{ kind: "posts" as const, id: `${r.id}|intermediate`, label: `Popii penei intermediare: ${r.roof.name}` }, { kind: "posts" as const, id: `${r.id}|intermediate_right`, label: `Popii penei intermediare din dreapta (ape diferite): ${r.roof.name}` }] : []),
+    ]),
     ...p.trusses.map((t) => ({ kind: "truss" as const, id: t.id, label: `Fermă: ${t.truss.name}` })),
     ...upperWallOptions(p, ws.id).map((x) => ({ kind: "wall" as const, id: x.id, label: `Perete de la etaj: ${x.wall.name}` })),
   ]);
@@ -137,8 +141,8 @@
       ws.source = null;
       return;
     }
-    const [kind, id] = v.split("|") as ["roof" | "truss" | "wall", string];
-    ws.source = { kind, id, side: ws.source?.side ?? "left" };
+    const [kind, id, purlin] = v.split("|") as ["roof" | "truss" | "wall" | "posts", string, PostLine | undefined];
+    ws.source = { kind, id, side: ws.source?.side ?? "left", ...(kind === "posts" ? { purlin: purlin ?? "ridge" } : {}) };
   }
   const defaultLedger = () => ({
     member: { ...$state.snapshot(w.members.top_plate), section: { b: 50, h: 200 } },
@@ -335,7 +339,7 @@
           <legend>Încărcări pe talpa superioară</legend>
           <div class="grid">
             <label><span>Ce reazemă pe perete</span>
-              <select value={ws.source ? `${ws.source.kind}|${ws.source.id}` : ""} onchange={(e) => setSource(e.currentTarget.value)}>
+              <select value={ws.source ? `${ws.source.kind}|${ws.source.id}${ws.source.kind === "posts" ? `|${ws.source.purlin ?? "ridge"}` : ""}` : ""} onchange={(e) => setSource(e.currentTarget.value)}>
                 <option value="">— nimic (doar ce introduc mai jos) —</option>
                 {#each roofOptions as o}<option value="{o.kind}|{o.id}">{o.label}</option>{/each}
               </select>
@@ -362,7 +366,7 @@
               {#if ws.floor.on_face && ws.floor.ledger}<label><span>Șuruburi în fiecare montant</span><input type="number" step="1" min="1" bind:value={ws.floor.ledger.count} /></label>{/if}
               {/if}
             {/if}
-            {#if ws.source && ws.source.kind !== "wall"}
+            {#if ws.source && ws.source.kind !== "wall" && ws.source.kind !== "posts"}
               <label><span>Reazemul</span>
                 <select bind:value={ws.source.side}><option value="left">stânga</option><option value="right">dreapta</option></select>
               </label>
