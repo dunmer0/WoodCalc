@@ -18,6 +18,7 @@ pub mod building_seismic;
 pub mod catalog;
 pub mod collar_wall;
 pub mod floor;
+pub mod generated_roof;
 pub mod hip_roof;
 pub mod joints;
 pub mod nodes;

@@ -290,7 +290,16 @@ export interface RoofSpec {
   hip?: HipRoof | null;
   /** Dolie: o aripă cu aceeași pantă intră în acoperiș (L sau T) */
   valley?: ValleyRoof | null;
+  /** Șarpantă generată pe conturul pereților */
+  outline?: RoofOutline | null;
 }
+export interface RoofOutline { points: [number, number][]; hip: MemberDesign }
+export type LineKind = "ridge" | "hip" | "valley";
+export interface GenRoofLine { kind: LineKind; a: [number, number, number]; b: [number, number, number]; plan_length: number; true_length: number; slope_deg: number; faces: [number, number]; from_corner: number | null }
+export interface GenRoofFace { wall: number; wall_length: number; polygon: [number, number, number][]; area_plan: number; area_true: number; depth: number }
+export interface GeneratedRoof { slope_deg: number; outline: [number, number][]; reflex: number[]; faces: GenRoofFace[]; lines: GenRoofLine[]; max_height: number; max_depth: number; purlin_rings: [number, number][][]; area_plan: number; area_true: number }
+export interface LineCheck { line: number; kind: LineKind; name: string; analysis: BeamAnalysis; supports: HipSupport[]; purlin_corner_post: AxialMember | null; top_post: AxialMember; jack: BeamAnalysis | null; jack_label: string; jacks: JackInfo[]; max_utilization: number }
+export interface GeneratedResult { roof: GeneratedRoof; checks: LineCheck[]; unchecked: number[]; max_utilization: number }
 export interface ValleyRoof { wing_span: number; valleys: number; valley: MemberDesign }
 export interface ValleyResult {
   wing_height: number; plan_length: number; true_length: number; slope_deg: number; valleys: number;
@@ -337,7 +346,7 @@ export interface WallPlateResult {
   anchor_shear_d: number; anchor_tension_d: number;
   report: ElementReport; max_utilization: number;
 }
-export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null; hip?: HipResult | null; ridge_collar?: RidgeCollar | null; valley?: ValleyResult | null }
+export interface RoofAnalysis { rafter: BeamAnalysis; purlins: PurlinResult[]; max_utilization: number; ok: boolean; rafter_wind: RafterWindCase[]; wind_e: { e0: number; e90: number } | null; layout: RoofLayout; rafter_right: BeamAnalysis | null; collar: AxialMember | null; collar2?: AxialMember | null; thrust: Thrust | null; wall_plates?: WallPlateResult[]; joints?: RoofJointResult[]; collar_wall?: CollarWallResult | null; hip?: HipResult | null; ridge_collar?: RidgeCollar | null; valley?: ValleyResult | null; generated?: GeneratedResult | null }
 export interface RidgeCollar { member: AxialMember; n_unit: number; m_unit: number; post_share: number; rafter_n_unit: number; span: number; post: number; rafter: ScaunRafter }
 export interface ScaunRafter { forces: DesignForces; p_d: number; combination: string; report: MemberReport; max_utilization: number }
 

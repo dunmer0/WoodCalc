@@ -82,6 +82,20 @@ pub fn analyze_valley(inp: &PurlinRoofInput, v: &ValleyRoof) -> Result<ValleyRes
         return Err(geo_err("la dolie panta trebuie să fie între 5° și 80°"));
     }
     let hw = bw / 2.0;
+    valley_line(inp, &v.valley, hw, hw, half, v.valleys)
+}
+
+/// O dolie la 45° care urcă până la distanța `hw` de pereți; ciungii de pe o apă urcă până la
+/// `ridge_wing`, cei de pe cealaltă până la `ridge_main` (proiecțiile, de la cosoroabă).
+pub(crate) fn valley_line(
+    inp: &PurlinRoofInput,
+    valley_member: &MemberDesign,
+    hw: f64,
+    ridge_wing: f64,
+    ridge_main: f64,
+    valleys: usize,
+) -> Result<ValleyResult, RoofError> {
+    let g = &inp.geometry;
     let tan = g.tan();
     let plan = hw * 2f64.sqrt();
     let slope = (hw * tan / plan).atan().to_degrees();
@@ -93,7 +107,7 @@ pub fn analyze_valley(inp: &PurlinRoofInput, v: &ValleyRoof) -> Result<ValleyRes
     let mut actions = Vec::new();
     let mut loads = Vec::new();
     // (apa aripii, proiecția apei până la coamă)
-    for (wing, ridge) in [(true, hw), (false, half)] {
+    for (wing, ridge) in [(true, ridge_wing), (false, ridge_main)] {
         let mut k = 1;
         loop {
             let u = k as f64 * s;
@@ -171,7 +185,7 @@ pub fn analyze_valley(inp: &PurlinRoofInput, v: &ValleyRoof) -> Result<ValleyRes
     };
     let cos_b = slope.to_radians().cos();
     let longest = xs.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max) / cos_b;
-    let mut member = v.valley.clone();
+    let mut member = valley_member.clone();
     let user = member.stability;
     member.stability = Stability {
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
@@ -269,7 +283,7 @@ pub fn analyze_valley(inp: &PurlinRoofInput, v: &ValleyRoof) -> Result<ValleyRes
         plan_length: plan,
         true_length: plan / cos_b,
         slope_deg: slope,
-        valleys: v.valleys.max(1),
+        valleys: valleys.max(1),
         valley,
         supports: sup,
         purlin_corner_post,

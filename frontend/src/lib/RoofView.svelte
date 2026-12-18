@@ -12,6 +12,7 @@
   import RoofElevation from "./RoofElevation.svelte";
   import HipPlan from "./HipPlan.svelte";
   import ValleyPlan from "./ValleyPlan.svelte";
+  import GeneratedPlan from "./GeneratedPlan.svelte";
   import RoofJointsPanel from "./RoofJointsPanel.svelte";
   import { defaultCollarWall, defaultHipMember, defaultRoofJoints } from "./project.svelte";
   import FastenerForm from "./FastenerForm.svelte";
@@ -29,6 +30,7 @@
   let tab: "scheme" | "data" | "joints" = $state("scheme");
   let selJoint = $state(0);
   let sel = $state("rafter");
+  let genView = $state<"plan" | "3d">("plan");
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
@@ -115,6 +117,12 @@
   // elementele acoperișului în patru ape
   function hipItems(a: RoofAnalysis): Item[] {
     const out: Item[] = [];
+    (a.generated?.checks ?? []).forEach((c, i) => {
+      out.push({ key: `gen:${i}`, label: `${c.name} · ${fmtNum(a.generated!.roof.lines[c.line].true_length)} m`, util: c.analysis.max_utilization, kind: "beam", beam: c.analysis });
+      if (c.jack) out.push({ key: `gen:${i}:jack`, label: `– ciungul cel mai solicitat (${c.jack_label}; ${c.jacks.length} calculați)`, util: c.jack.max_utilization, kind: "beam", beam: c.jack });
+      if (c.purlin_corner_post) out.push({ key: `gen:${i}:p1`, label: `– ${c.purlin_corner_post.name.toLowerCase()}`, util: c.purlin_corner_post.max_utilization, kind: "axial", axial: c.purlin_corner_post, actions: c.analysis.actions });
+      out.push({ key: `gen:${i}:p2`, label: `– ${c.top_post.name.toLowerCase()}`, util: c.top_post.max_utilization, kind: "axial", axial: c.top_post, actions: c.analysis.actions });
+    });
     const v = a.valley;
     if (v) {
       out.push({ key: "valley", label: `Căprior de dolie${v.valleys > 1 ? ` (${v.valleys} dolii la fel)` : ""}`, util: v.valley.max_utilization, kind: "beam", beam: v.valley });
@@ -271,6 +279,16 @@
     if (v !== "all") rs.roof.wind_zone = (v || null) as RoofZone | null;
     else rs.roof.wind_zone ??= "H";
   }
+  // contururi tip pentru șarpanta generată [m]
+  function preset(id: string): [number, number][] {
+    switch (id) {
+      case "rect": return [[0, 0], [12, 0], [12, 9], [0, 9]];
+      case "T": return [[4, 0], [10, 0], [10, 6], [14, 6], [14, 15], [0, 15], [0, 6], [4, 6]];
+      case "U": return [[0, 0], [6, 0], [6, 7], [10, 7], [10, 0], [16, 0], [16, 15], [0, 15]];
+      case "Z": return [[0, 0], [10, 0], [10, 8], [16, 8], [16, 16], [6, 16], [6, 8], [0, 8]];
+      default: return [[0, 0], [7, 0], [7, 6], [14, 6], [14, 15], [0, 15]];
+    }
+  }
   function setGerber(offset: number) {
     g.rafter_joint = { kind: "gerber", offset };
   }
@@ -296,7 +314,7 @@
       {/if}
       <NodeFromModel source={() => roofSource()} />
     {:else if tab === "scheme"}
-      {#if rs.roof.hip}
+      {#if rs.roof.hip && !rs.roof.outline}
         <figure class="panel">
           <figcaption class="muted small">Plan acoperiș în 4 ape: căpriorii de colț (gros), ciungii (cel mai solicitat colorat), căpriorul din mijlocul frontului, pana intermediară (linie întreruptă). Click pe un element pentru verificări.</figcaption>
           <HipPlan g={g} hip={rs.roof.hip} result={analysis?.hip ?? null} selected={sel} onselect={select} />
@@ -306,7 +324,16 @@
           {/if}
         </figure>
       {/if}
-      {#if rs.roof.valley}
+      {#if rs.roof.outline && analysis?.generated}
+        <figure class="panel">
+          <figcaption class="muted small">Șarpanta generată pe contur (pante egale, muchiile la bisectoare, 45° la colțuri drepte).
+            <button class="link" onclick={() => (genView = genView === "plan" ? "3d" : "plan")}>{genView === "plan" ? "Vedere 3D" : "Plan"}</button></figcaption>
+          <GeneratedPlan result={analysis.generated} selected={sel} onselect={select} view={genView} />
+          {#if analysis.generated.unchecked.length}<p class="hint">{analysis.generated.unchecked.length} muchii înclinate pornesc din interiorul acoperișului (nu dintr-un colț al pereților); nu se calculează separat aici.</p>{/if}
+          <p class="hint">Căpriorul curent, penele și popii de mai jos sunt pentru apa cea mai adâncă ({fmtNum(analysis.generated.roof.max_depth)} m, deschidere echivalentă {fmtNum(2 * analysis.generated.roof.max_depth)} m).</p>
+        </figure>
+      {/if}
+      {#if rs.roof.valley && !rs.roof.outline}
         <figure class="panel">
           <figcaption class="muted small">Plan dolie: căpriorul de dolie (gros, la 45°), ciungii de dolie (cel mai solicitat colorat), coamele. Click pe un element pentru verificări.</figcaption>
           <ValleyPlan g={g} v={rs.roof.valley} result={analysis?.valley ?? null} selected={sel} onselect={select} />
@@ -387,6 +414,23 @@
             </tbody>
           </table>
           <p class="hint">Căpriorul de colț primește reacțiunile verticale ale ciungilor de pe ambele ape (pe fiecare acțiune), ca forțe concentrate, plus greutatea proprie. Reazemă în colțul pereților, în colțul penelor intermediare și la capătul coamei. Din planul lui e ținut de ciungi; componentele orizontale ale ciungilor se neglijează (se echilibrează între cele două ape la încărcări gravitaționale).</p>
+        {/if}
+        {#if current?.key.startsWith("gen:") && current.key.split(":").length === 2 && analysis.generated}
+          {@const c = analysis.generated.checks[Number(current.key.split(":")[1])]}
+          {#if c}
+            <table class="input mono small">
+              <thead><tr><th>Reazem</th><th>x în plan [m]</th><th>Forțe verticale caracteristice pe acțiuni [kN]</th></tr></thead>
+              <tbody>
+                {#each c.supports as sp}<tr><td>{sp.name}</td><td>{fmtNum(sp.x)}</td><td>{#each sp.v_per_action as f, a}{a ? " · " : ""}{c.analysis.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(f)}{/each}</td></tr>{/each}
+              </tbody>
+            </table>
+            <table class="input mono small">
+              <thead><tr><th>Ciung</th><th>De la colț [m]</th><th>Lungime în plan [m]</th><th>Pe pană</th><th>Utilizare</th></tr></thead>
+              <tbody>
+                {#each c.jacks as j}<tr><td>apa {j.end_face ? "2" : "1"}</td><td>{fmtNum(j.pos)}</td><td>{fmtNum(j.run)}</td><td>{j.on_purlin ? "da" : "nu"}</td><td class={utilClass(j.max_utilization)}>{pct(j.max_utilization)}</td></tr>{/each}
+              </tbody>
+            </table>
+          {/if}
         {/if}
         {#if current?.key === "valley" && analysis.valley}
           {@const v = analysis.valley}
@@ -600,6 +644,35 @@
 
         {#if !rs.roof.panel}
           <fieldset>
+            <legend>Șarpantă generată pe conturul pereților</legend>
+            <label class="inline"><input type="checkbox" checked={!!rs.roof.outline} onchange={(e) => { rs.roof.outline = e.currentTarget.checked ? { points: preset("L"), hip: defaultHipMember() } : null; if (rs.roof.outline) { rs.roof.hip = null; rs.roof.valley = null; } }} /> Generează automat coamele, căpriorii de colț și doliile din conturul pereților (pante egale)</label>
+            {#if rs.roof.outline}
+              {@const o = rs.roof.outline}
+              <div class="presets">
+                <span class="muted small">Șabloane:</span>
+                {#each [["rect", "dreptunghi"], ["L", "L"], ["T", "T"], ["U", "U"], ["Z", "Z"]] as [id, lbl]}<button class="ghost small" onclick={() => (o.points = preset(id))}>{lbl}</button>{/each}
+              </div>
+              <table class="input posts-table">
+                <thead><tr><th>Colț</th><th>x [m]</th><th>y [m]</th><th>Latura până la următorul [m]</th><th></th></tr></thead>
+                <tbody>
+                  {#each o.points as p, i}
+                    {@const q = o.points[(i + 1) % o.points.length]}
+                    <tr>
+                      <td>{i + 1}</td>
+                      <td><input type="number" step="0.1" bind:value={p[0]} /></td>
+                      <td><input type="number" step="0.1" bind:value={p[1]} /></td>
+                      <td class="mono muted">{fmtNum(Math.hypot(q[0] - p[0], q[1] - p[1]))}</td>
+                      <td><button class="link" onclick={() => o.points.splice(i + 1, 0, [Math.round((p[0] + q[0]) / 2 * 100) / 100, Math.round((p[1] + q[1]) / 2 * 100) / 100])}>+ după</button>
+                        <button class="link" onclick={() => o.points.splice(i, 1)} disabled={o.points.length <= 3}>șterge</button></td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+              <p class="hint">Colțurile pereților (axele cosoroabelor), în ordine în jurul clădirii. Panta e cea de la „Geometrie”, aceeași pe toate apele; streașina, interaxul, pana intermediară (inel la aceeași distanță de pereți), popii, încărcările și secțiunile se iau tot de aici. Deschiderea de la „Geometrie” nu mai contează: căpriorul se calculează pe apa cea mai adâncă.</p>
+            {/if}
+          </fieldset>
+          {#if !rs.roof.outline}
+          <fieldset>
             <legend>Dolie (acoperiș în L sau T)</legend>
             <label class="inline"><input type="checkbox" checked={!!rs.roof.valley} onchange={(e) => (rs.roof.valley = e.currentTarget.checked ? { wing_span: Math.round(g.span * 0.8 * 10) / 10, valleys: 1, valley: defaultHipMember() } : null)} /> O aripă cu aceeași pantă intră în acoperiș (dolie la 45° în plan)</label>
             {#if rs.roof.valley}
@@ -630,6 +703,7 @@
               <p class="hint">Partea din mijloc se calculează ca șarpanta pe scaune. Frontul e o apă cu căpriorul din mijloc până la capătul coamei. Ciungii (căpriorii scurți) de pe ambele ape reazemă pe căpriorul de colț, care duce încărcările în colțul pereților, în colțul penelor și la capătul coamei (pop). Fără pană de coamă, capătul de sus al căpriorilor de colț trebuie oricum sprijinit (pop sau căpriorii întregi de la capăt).</p>
             {/if}
           </fieldset>
+          {/if}
         {/if}
 
         <fieldset>
@@ -658,9 +732,11 @@
 
         <MemberForm bind:member={rs.roof.members.rafter} {materials} legend={rs.roof.panel ? (rs.roof.panel.girder ? "O piesă a feței exterioare a panoului" : "O piesă a căpriorului panoului (pe o față)") : "Căprior"} bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
-        {#if rs.roof.valley}<MemberForm bind:member={rs.roof.valley.valley} {materials} legend="Căprior de dolie" bearing={false}
+        {#if rs.roof.outline}<MemberForm bind:member={rs.roof.outline.hip} {materials} legend="Căpriori de colț și de dolie (șarpanta generată)" bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor. Completează doar ca să suprascrii." />{/if}
-        {#if rs.roof.hip}<MemberForm bind:member={rs.roof.hip.hip} {materials} legend="Căprior de colț" bearing={false}
+        {#if rs.roof.valley && !rs.roof.outline}<MemberForm bind:member={rs.roof.valley.valley} {materials} legend="Căprior de dolie" bearing={false}
+          autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor. Completează doar ca să suprascrii." />{/if}
+        {#if rs.roof.hip && !rs.roof.outline}<MemberForm bind:member={rs.roof.hip.hip} {materials} legend="Căprior de colț" bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor pe căpriorul de colț. Completează doar ca să suprascrii." />{/if}
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
@@ -684,5 +760,6 @@
 <style>
   .roof-items tr.active td { background: #eef4fb; }
   .sub { font-size: 14px; margin: 14px 0 6px; }
+  .presets { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
   .reactions { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
 </style>

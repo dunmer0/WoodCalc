@@ -353,6 +353,10 @@ pub struct PurlinRoofInput {
     /// Dolie: o aripă cu aceeași pantă intră în acoperiș (L sau T)
     #[serde(default)]
     pub valley: Option<crate::valley_roof::ValleyRoof>,
+    /// Șarpantă generată pe conturul pereților (pante egale, coame / căpriori de colț / dolii
+    /// după regula de desen)
+    #[serde(default)]
+    pub outline: Option<crate::generated_roof::RoofOutline>,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -459,6 +463,9 @@ pub struct RoofAnalysis {
     /// Dolia (căpriorul de dolie și ciungii de dolie)
     #[serde(default)]
     pub valley: Option<crate::valley_roof::ValleyResult>,
+    /// Șarpanta generată pe contur: geometria și verificările muchiilor
+    #[serde(default)]
+    pub generated: Option<crate::generated_roof::GeneratedResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1159,6 +1166,9 @@ pub(crate) fn axial_member(
 }
 
 pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofError> {
+    if let Some(o) = &inp.outline {
+        return crate::generated_roof::analyze_generated(inp, o);
+    }
     if let Some(p) = inp.panel.as_ref().filter(|p| p.girder.is_none()) {
         return analyze_purlin_roof(&panel_face_input(inp, p));
     }
@@ -1805,6 +1815,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         hip,
         ridge_collar,
         valley,
+        generated: None,
     })
 }
 
@@ -2200,6 +2211,7 @@ pub(crate) mod tests {
             collar_wall: None,
             hip: None,
             valley: None,
+            outline: None,
         }
     }
 

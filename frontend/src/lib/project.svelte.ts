@@ -270,6 +270,13 @@ export function newHipRoof(name: string): RoofState {
   return rs;
 }
 
+/** Șarpantă generată pe conturul pereților (L implicit), pe scaune cu pană intermediară. */
+export function newOutlineRoof(name: string): RoofState {
+  const rs = newRoof(name);
+  rs.roof.outline = { points: [[0, 0], [7, 0], [7, 6], [14, 6], [14, 15], [0, 15]], hip: defaultHipMember() };
+  return rs;
+}
+
 export function defaultHipMember(): MemberDesign {
   return { ...defaultMember(), service_class: "SC2", section: { b: 120, h: 220 }, stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null } };
 }

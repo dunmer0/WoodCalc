@@ -69,7 +69,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       popii penelor intermediare
 - [ ] Acoperiș în patru ape / dolie: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), zăpada aglomerată
       în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
-- [ ] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen)
+- [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
+- [ ] Contur generat: pante diferite pe laturi (fronton / pantă proprie), muchiile înclinate din interior calculate separat, căpriorul curent pe fiecare apă (acum: apa cea mai adâncă)
 - [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme

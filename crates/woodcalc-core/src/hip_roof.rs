@@ -109,14 +109,31 @@ pub struct HipResult {
 }
 
 /// Geometria în plan a acoperișului în patru ape.
-struct Plan {
-    half: f64,
-    tan: f64,
-    height: f64,
-    end_run: f64,
-    ridge_length: f64,
-    hip_plan: f64,
-    hip_slope: f64,
+pub(crate) struct Plan {
+    pub half: f64,
+    pub tan: f64,
+    pub height: f64,
+    pub end_run: f64,
+    pub ridge_length: f64,
+    pub hip_plan: f64,
+    pub hip_slope: f64,
+}
+
+impl Plan {
+    /// Căprior de colț la un colț drept, cu pante egale, care urcă până la distanța `t` de pereți.
+    pub(crate) fn corner(t: f64, slope_deg: f64) -> Plan {
+        let tan = slope_deg.to_radians().tan();
+        let hip_plan = t * 2f64.sqrt();
+        Plan {
+            half: t,
+            tan,
+            height: t * tan,
+            end_run: t,
+            ridge_length: 1.0,
+            hip_plan,
+            hip_slope: (t * tan / hip_plan).atan().to_degrees(),
+        }
+    }
 }
 
 fn plan(inp: &PurlinRoofInput, h: &HipRoof) -> Result<Plan, RoofError> {
@@ -159,6 +176,7 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
     let mut e = inp.clone();
     e.hip = None;
     e.valley = None;
+    e.outline = None;
     e.panel = None;
     e.collar_wall = None;
     let eg = &mut e.geometry;
@@ -308,36 +326,32 @@ pub(crate) fn action_index(list: &mut Vec<Action>, a: &Action) -> usize {
     }
 }
 
-pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, RoofError> {
-    if inp.panel.is_some() {
-        return Err(geo_err(
-            "acoperișul în patru ape nu se poate face din panouri PAECO",
-        ));
-    }
+/// Un căprior de colț cu ciungii lui de pe cele două ape (apa lungă: proiecția `p.half`, latura
+/// până la colțul coamei `p.end_run`; frontul invers), rezemat în colț, în colțul penelor și sus.
+pub(crate) struct HipLine {
+    pub hip: BeamAnalysis,
+    pub hip_supports: Vec<HipSupport>,
+    pub purlin_corner_post: Option<AxialMember>,
+    pub ridge_end_post: AxialMember,
+    pub jack: Option<BeamAnalysis>,
+    pub jack_label: String,
+    pub jacks: Vec<JackInfo>,
+    pub hip_over: f64,
+    pub cos_b: f64,
+}
+
+pub(crate) fn hip_line(
+    inp: &PurlinRoofInput,
+    hip_member: &MemberDesign,
+    p: &Plan,
+    alpha_e: f64,
+    top_name: &str,
+    top_count: f64,
+) -> Result<HipLine, RoofError> {
     let g = &inp.geometry;
-    let p = plan(inp, h)?;
     let s = g.rafter_spacing;
-    // pana intermediară: proiecția de la cosoroabă pe apa lungă și pe front (aceeași cotă)
     let px = g.purlin_x;
     let px_e = px.map(|x| x * p.end_run / p.half);
-    let alpha_e = h.end_slope_deg.unwrap_or(g.slope_deg);
-
-    // ---------------- Apa frontului ----------------
-    let end = analyze_purlin_roof(&end_input(inp, h, &p))?;
-    let end_purlin = end
-        .purlins
-        .into_iter()
-        .find(|pr| pr.name.starts_with("Pană intermediară"))
-        .map(|mut pr| {
-            pr.name = "Pană intermediară front".into();
-            for a in pr.posts.iter_mut().chain(pr.braces.iter_mut()) {
-                a.name = a
-                    .name
-                    .replace("pană intermediară", "pană intermediară front");
-            }
-            pr
-        });
-
     // ---------------- Ciungii ----------------
     // poziția pe căpriorul de colț (proiecție, de la colț) = t · L_colț
     let mut jacks = Vec::new();
@@ -428,7 +442,7 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
     let longest = xs.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max) / cos_b;
     // ciungii se prind din ambele părți: din plan, căpriorul de colț e ținut la pasul lor
     let pitch = (s * p.hip_plan / p.end_run.max(p.half)) / cos_b;
-    let mut member = h.hip.clone();
+    let mut member = hip_member.clone();
     let user = member.stability;
     member.stability = Stability {
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
@@ -510,15 +524,10 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
             height,
         )
     });
-    let pyramid = p.ridge_length < 1e-3;
     let ridge_end_post = post(
-        if pyramid {
-            "Pop la vârf (din cei 4 căpriori de colț)"
-        } else {
-            "Pop la capătul coamei (din cei 2 căpriori de colț)"
-        },
+        top_name,
         last,
-        if pyramid { 4.0 } else { 2.0 },
+        top_count,
         g.post_height_ridge.unwrap_or(p.height).max(0.1),
     );
 
@@ -526,6 +535,71 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
         Some((_, a, l)) => (Some(a), l),
         None => (None, String::new()),
     };
+    Ok(HipLine {
+        hip,
+        hip_supports,
+        purlin_corner_post,
+        ridge_end_post,
+        jack,
+        jack_label,
+        jacks,
+        hip_over,
+        cos_b,
+    })
+}
+
+pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, RoofError> {
+    if inp.panel.is_some() {
+        return Err(geo_err(
+            "acoperișul în patru ape nu se poate face din panouri PAECO",
+        ));
+    }
+    let g = &inp.geometry;
+    let p = plan(inp, h)?;
+    // pana intermediară: proiecția de la cosoroabă pe apa lungă și pe front (aceeași cotă)
+    let px = g.purlin_x;
+    let px_e = px.map(|x| x * p.end_run / p.half);
+    let alpha_e = h.end_slope_deg.unwrap_or(g.slope_deg);
+
+    // ---------------- Apa frontului ----------------
+    let end = analyze_purlin_roof(&end_input(inp, h, &p))?;
+    let end_purlin = end
+        .purlins
+        .into_iter()
+        .find(|pr| pr.name.starts_with("Pană intermediară"))
+        .map(|mut pr| {
+            pr.name = "Pană intermediară front".into();
+            for a in pr.posts.iter_mut().chain(pr.braces.iter_mut()) {
+                a.name = a
+                    .name
+                    .replace("pană intermediară", "pană intermediară front");
+            }
+            pr
+        });
+
+    let pyramid = p.ridge_length < 1e-3;
+    let HipLine {
+        hip,
+        hip_supports,
+        purlin_corner_post,
+        ridge_end_post,
+        jack,
+        jack_label,
+        jacks,
+        hip_over,
+        cos_b,
+    } = hip_line(
+        inp,
+        &h.hip,
+        &p,
+        alpha_e,
+        if pyramid {
+            "Pop la vârf (din cei 4 căpriori de colț)"
+        } else {
+            "Pop la capătul coamei (din cei 2 căpriori de colț)"
+        },
+        if pyramid { 4.0 } else { 2.0 },
+    )?;
     let max_utilization = [
         hip.max_utilization,
         ridge_end_post.max_utilization,
