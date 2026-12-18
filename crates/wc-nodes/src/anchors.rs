@@ -155,6 +155,12 @@ pub fn check_group(
     if !des.source.is_empty() {
         notes.push(format!("Valorile ancorei din {}.", des.source));
     }
+    if des.psi_sus() < 1.0 {
+        notes.push(format!(
+            "Încărcare de lungă durată: αsus = {:.2} > ψ⁰sus = {:.2} → τRk redus cu ψsus = {:.2} (SR EN 1992-4 7.2.1.6).",
+            des.alpha_sus, des.psi0_sus, des.psi_sus()
+        ));
+    }
     let g_mc = 1.5 * des.gamma_inst.max(1.0);
     let n0_rk_c = des.k1() * f_ck.sqrt() * des.h_ef.powf(1.5) / 1000.0; // kN
     let a0 = r.s_cr * r.s_cr;

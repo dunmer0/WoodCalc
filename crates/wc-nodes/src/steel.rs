@@ -189,6 +189,17 @@ pub struct AnchorDesign {
     /// Sursa valorilor (ex. „ETA-98/0001 din 04.05.2021, tab. C2–C4”)
     #[serde(default)]
     pub source: String,
+    /// Ancore chimice: ψ⁰sus din ETA pentru încărcarea de lungă durată (0 = nu e dat, ψsus = 1)
+    #[serde(default)]
+    pub psi0_sus: f64,
+    /// αsus = N_Ed,sus / N_Ed: partea de lungă durată a întinderii (permanente + cvasipermanente).
+    /// Implicit 1 (acoperitor: toată întinderea e de lungă durată).
+    #[serde(default = "one")]
+    pub alpha_sus: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 impl Default for AnchorDesign {
@@ -216,6 +227,8 @@ impl Default for AnchorDesign {
             k_ucr_n: 0.0,
             c_cr_sp_by_h: false,
             source: String::new(),
+            psi0_sus: 0.0,
+            alpha_sus: 1.0,
         }
     }
 }
@@ -228,6 +241,20 @@ impl AnchorDesign {
             (true, false, _) => 7.7,
             (false, _, true) => self.k_ucr_n,
             (false, _, false) => 11.0,
+        }
+    }
+
+    /// ψsus după SR EN 1992-4 (7.14)–(7.15): 1 dacă αsus ≤ ψ⁰sus, altfel ψ⁰sus + 1 − αsus.
+    /// Doar la ancorele chimice cu ψ⁰sus dat în ETA.
+    pub fn psi_sus(&self) -> f64 {
+        if self.kind != AnchorKind::Bonded || self.psi0_sus <= 0.0 {
+            return 1.0;
+        }
+        let a = self.alpha_sus.clamp(0.0, 1.0);
+        if a <= self.psi0_sus {
+            1.0
+        } else {
+            self.psi0_sus + 1.0 - a
         }
     }
 
@@ -350,7 +377,8 @@ pub fn anchor_rd(d: f64, a: &AnchorDesign, f_ck: f64) -> AnchorRd {
             } else {
                 a.tau_rk
             };
-            (t > 0.0).then(|| t * psi_c * std::f64::consts::PI * d * a.h_ef / 1000.0)
+            let psi_sus = a.psi_sus();
+            (t > 0.0).then(|| psi_sus * t * psi_c * std::f64::consts::PI * d * a.h_ef / 1000.0)
         }
     };
     let n_rd_s = n_rk_s / g_ms_n;
@@ -415,6 +443,30 @@ mod tests {
         assert!((r.n_rd - r.n_rd_c).abs() < 1e-12);
         // forfecare oțel k6·As·fuk / γMs,V, k6 = 0,6 la fuk = 500 (SR EN 1992-4 (7.35))
         assert!((r.v_rd_s - 0.6 * 78.5 / 1.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn anchor_sustained_load() {
+        // HIT-HY 200-A V3: ψ⁰sus = 0,80 (ETA-19/0601, temperatura I)
+        let mut a = AnchorDesign {
+            kind: AnchorKind::Bonded,
+            h_ef: 128.0,
+            tau_rk: 9.5,
+            gamma_inst: 1.0,
+            psi0_sus: 0.8,
+            ..AnchorDesign::default()
+        };
+        assert_eq!(a.psi_sus(), 0.8); // αsus = 1 implicit
+        a.alpha_sus = 0.5;
+        assert_eq!(a.psi_sus(), 1.0);
+        a.alpha_sus = 0.9;
+        assert!((a.psi_sus() - 0.9).abs() < 1e-12);
+        let p = anchor_rd(16.0, &a, 20.0).n_rd_p.unwrap();
+        let exp = 0.9 * 9.5 * std::f64::consts::PI * 16.0 * 128.0 / 1000.0 / 1.5;
+        assert!((p - exp).abs() < 1e-9);
+        // mecanicele nu sunt afectate
+        a.kind = AnchorKind::Expansion;
+        assert_eq!(a.psi_sus(), 1.0);
     }
 
     #[test]

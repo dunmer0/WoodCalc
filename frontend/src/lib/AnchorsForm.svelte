@@ -96,6 +96,8 @@
     {:else}
       <label><span>τ<sub>Rk</sub> aderență, fisurat (ETA) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk} /></label>
       <label><span>τ<sub>Rk</sub> nefisurat (ETA; 0 = idem) [N/mm²]</span><input type="number" min="0" step="0.5" bind:value={d.tau_rk_ucr} /></label>
+      <label><span>ψ<sup>0</sup><sub>sus</sub> lungă durată (ETA; 0 = nu se aplică)</span><input type="number" min="0" max="1" step="0.01" bind:value={d.psi0_sus} /></label>
+      <label><span>α<sub>sus</sub> = N<sub>Ed,sus</sub> / N<sub>Ed</sub> (1 = toată întinderea e permanentă)</span><input type="number" min="0" max="1" step="0.05" value={d.alpha_sus ?? 1} oninput={(e) => (d.alpha_sus = Number(e.currentTarget.value))} /></label>
     {/if}
     <label><span>ψ<sub>c</sub> = (f<sub>ck</sub>/20)^e, e (ETA)</span><input type="number" min="0" max="1" step="0.1" bind:value={d.psi_c_exp} /></label>
     <label><span>N<sub>Rk,s</sub> (ETA; 0 = A<sub>s</sub>·f<sub>uk</sub>) [kN]</span><input type="number" min="0" step="0.1" bind:value={d.n_rk_s} /></label>
