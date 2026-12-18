@@ -1,6 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
 
 export type ElementMode = "loads" | "direct";
 
@@ -452,8 +452,15 @@ export function newPaecoWall(name: string): WallState {
     panels: 2, panel_width: 0.4, faces: 2, bays: 4,
     fastener: { kind: "screw", d: 6, length: 120, f_u: 800, predrilled: false },
     fastener_count: 4,
+    whole_wall: true,
+    module_joint: defaultModuleJoint(),
   };
   return ws;
+}
+
+/** Îmbinarea dintre două module PAECO: Ø8×100 la 40 cm, pe fiecare față. */
+export function defaultModuleJoint(): ModuleJoint {
+  return { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false }, spacing: 0.4 };
 }
 
 /**

@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallSourceInput } from "./project.svelte";
+  import { defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -491,6 +491,17 @@
             {/if}
             <h4>{br.member.kind === "timber" ? "Șuruburile de la capetele diagonalei" : "Cuiele benzii în montant"}</h4>
             <FastenerForm bind:fastener={br.fastener} kinds={br.member.kind === "timber" ? ["screw", "bolt"] : ["nail_ring", "nail_smooth", "screw"]} />
+            <h4>Legătura dintre module</h4>
+            <div class="grid">
+              <label class="check"><input type="checkbox" bind:checked={br.whole_wall} onchange={() => { if (br.whole_wall && !br.module_joint) br.module_joint = defaultModuleJoint(); }} /> <span>Modulele legate între ele: peretele lucrează ca o singură consolă (răsturnarea pe lungimea peretelui)</span></label>
+              {#if br.whole_wall && br.module_joint}
+                <label><span>Distanța dintre tije pe înălțime, pe o față [m]</span><input type="number" step="0.05" min="0.1" bind:value={br.module_joint.spacing} /></label>
+              {/if}
+            </div>
+            {#if br.whole_wall && br.module_joint}
+              <FastenerForm bind:fastener={br.module_joint.fastener} kinds={["screw", "bolt", "nail_ring"]} />
+              <p class="hint">Montanții de la capetele peretelui primesc ±F<sub>h</sub>·h/L (pe cele două fețe ale cadrului), iar îmbinarea dintre două module vecine preia lunecarea verticală F<sub>h</sub>·h/L, împărțită pe fețe. Frecarea dintre lemnul brut și tencuiala nu se iau în calcul.</p>
+            {/if}
             {@render rackingCommon()}
             <p class="hint">Panoul contravântuit lucrează ca o grindă cu zăbrele în consolă: montanții sunt tălpile, diagonalele (una pe fiecare travee dintre rigle, în zig-zag) zăbrelele. Forța orizontală se împarte egal pe panourile și fețele contravântuite: F<sub>d</sub> = F<sub>h</sub> / (n·cos α), cu α unghiul diagonalei dintr-o travee. Diagonala de lemn lucrează întinsă sau comprimată (flambaj pe toată lungimea), banda doar întinsă, de aceea se pune în X. Montanții panoului contravântuit primesc ±F<sub>h</sub>·h/b, preluat la capăt de ancorajul la răsturnare.</p>
           {:else}

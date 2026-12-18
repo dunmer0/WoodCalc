@@ -266,6 +266,23 @@ pub struct WallBracing {
     /// Tijele de la fiecare capăt al diagonalei (șuruburi pentru lemn / cuie pentru bandă)
     pub fastener: Fastener,
     pub fastener_count: usize,
+    /// Modulele sunt legate între ele (tije la fiecare îmbinare, pe ambele fețe): peretele
+    /// lucrează ca o singură consolă, răsturnarea se preia de montanții de la capetele
+    /// peretelui (brațul = lungimea peretelui), iar îmbinările dintre module duc lunecarea
+    /// verticală F·h/L. Altfel fiecare panou contravântuit se răstoarnă singur (brațul = b).
+    #[serde(default)]
+    pub whole_wall: bool,
+    /// Tijele de la îmbinarea dintre două module, pe fiecare față
+    #[serde(default)]
+    pub module_joint: Option<ModuleJoint>,
+}
+
+/// Prinderea a două module vecine: tije prin montantul unuia în montantul celuilalt, pe fiecare față.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModuleJoint {
+    pub fastener: Fastener,
+    /// Distanța dintre tije pe înălțime [m]
+    pub spacing: f64,
 }
 
 /// Rezultatul contravântuirii cu diagonale.
@@ -1895,7 +1912,14 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         // doar întinsă (câte una pe direcție, în X)
         let active = br.panels * n_faces;
         let k_d = 1.0 / (active as f64 * cos_a);
-        let k_t = h / (b * active as f64);
+        // fețele cadrului (la modulele cu cadru dublu, montanții de capăt sunt pe ambele fețe)
+        let frame_faces = if double { 2.0 } else { 1.0 };
+        let whole = br.whole_wall && inp.length > b;
+        let k_t = if whole {
+            h / (inp.length * frame_faces)
+        } else {
+            h / (b * active as f64)
+        };
         let mut best = (0.0_f64, String::new());
         for c in &combos {
             let fh: f64 = c
@@ -2071,10 +2095,65 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             &mut bearings,
             &mut joints,
         );
+        // îmbinările dintre module: lunecarea verticală F·h/L pe toată înălțimea, pe fețe
+        let mut module_u = 0.0_f64;
+        if let (true, Some(mj)) = (whole, br.module_joint) {
+            let n = ((h / mj.spacing.max(0.05)).floor() as usize).max(1);
+            let min = wc_connections::spacing::min_spacing(&mj.fastener, rho_k(st), 0.0, false);
+            let t1 = in_mm(st.section.b);
+            let spec = JointSpec {
+                joint: JointType::TimberSingle,
+                fastener: mj.fastener,
+                member1: JointMember {
+                    material: st.material,
+                    t: t1,
+                    h: in_mm(st.section.h),
+                },
+                member2: Some(JointMember {
+                    material: st.material,
+                    t: (mj.fastener.length - t1).max(0.0),
+                    h: in_mm(st.section.h),
+                }),
+                angle_deg: 0.0,
+                both_faces: false,
+                rows: 1,
+                per_row: n,
+                a1: mj.spacing * 1000.0,
+                a2: min.a2,
+                // prima tijă la jumătatea pasului de la capătul montantului
+                a3: (mj.spacing * 500.0).max(min.a3_t),
+                service_class: st.service_class,
+                seismic: false,
+                member2_end: false,
+                skip_spacing: false,
+                strap: None,
+            };
+            let forces: Vec<JointActionForces> = loads
+                .iter()
+                .map(|l| JointActionForces {
+                    n: (l.h.abs() + l.h_ot.abs()) * h / inp.length / frame_faces,
+                    ..Default::default()
+                })
+                .collect();
+            let mut cases = cases_from_actions(&actions, &forces);
+            cases.retain(|c| c.n.abs() > 1e-9);
+            let report = check_joint(&spec, &cases);
+            module_u = report.max_utilization;
+            joints.push(RoofJointResult {
+                name: "Îmbinarea dintre module".into(),
+                description: format!(
+                    "{n} tije pe înălțime la {:.2} m, pe fiecare față; lunecarea verticală F·h/L = F·{:.2}/{:.2} pe toată îmbinarea, împărțită pe {} fețe",
+                    mj.spacing, h, inp.length, frame_faces
+                ),
+                spec,
+                report,
+            });
+        }
         let max_u = diagonal
             .iter()
             .map(|d| d.max_utilization)
             .chain(std::iter::once(joint_u))
+            .chain(std::iter::once(module_u))
             .fold(0.0, f64::max);
         bracing = Some(BracingResult {
             facade_pressure: facade.0,
@@ -2998,6 +3077,8 @@ mod tests {
             bays: 1,
             fastener,
             fastener_count: count,
+            whole_wall: false,
+            module_joint: None,
         });
         w
     }
@@ -3024,6 +3105,39 @@ mod tests {
         assert!((in_kn(d.forces.n).abs() - b.f_d_ed).abs() < 1e-9);
         assert!(r.joints.iter().any(|j| j.name == "Prinderea diagonalei"));
         assert!(r.joints.iter().any(|j| j.name == "Ancoraj la răsturnare"));
+    }
+
+    #[test]
+    fn whole_wall_bracing_checks_module_joints() {
+        let mut w = braced(
+            BracingMember::Timber {
+                member: md(45.0, 100.0),
+            },
+            Fastener::new(FastenerKind::Screw, 6.0, 120.0, 800.0),
+            4,
+        );
+        w.length = 4.0;
+        let per_panel = analyze_wall(&w).unwrap().bracing.unwrap().f_vert_ed;
+        if let Some(b) = &mut w.racking.bracing {
+            b.whole_wall = true;
+            b.module_joint = Some(ModuleJoint {
+                fastener: Fastener::new(FastenerKind::Screw, 8.0, 100.0, 800.0),
+                spacing: 0.4,
+            });
+        }
+        let r = analyze_wall(&w).unwrap();
+        let b = r.bracing.unwrap();
+        // consola întreagă: Fh·h/(L·2 fețe)
+        assert!((b.f_vert_ed - 9.0 * 2.5 / (4.0 * 2.0)).abs() < 1e-9);
+        assert!(b.f_vert_ed < per_panel);
+        let j = r
+            .joints
+            .iter()
+            .find(|j| j.name == "Îmbinarea dintre module")
+            .unwrap();
+        assert_eq!(j.spec.per_row, 6);
+        assert!(j.report.max_utilization > 0.0);
+        assert!(b.max_utilization >= j.report.max_utilization);
     }
 
     #[test]

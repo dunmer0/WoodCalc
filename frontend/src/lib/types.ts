@@ -538,7 +538,8 @@ export interface WallRacking {
 }
 export interface Strap { width: number; t: number; hole_d: number; holes_across: number; f_u: number }
 export type BracingMember = { kind: "timber"; member: MemberDesign } | { kind: "strap"; strap: Strap };
-export interface WallBracing { member: BracingMember; panels: number; panel_width: number; faces: number; bays?: number; fastener: Fastener; fastener_count: number }
+export interface WallBracing { member: BracingMember; panels: number; panel_width: number; faces: number; bays?: number; fastener: Fastener; fastener_count: number; whole_wall?: boolean; module_joint?: ModuleJoint | null }
+export interface ModuleJoint { fastener: Fastener; spacing: number }
 /** Sistemul constructiv: timberframe sau module cu cadru dublu (PAECO) */
 export type WallFrame = { kind: "single" } | { kind: "double"; thickness: number; studs_per_face: number };
 export interface BracingResult {
