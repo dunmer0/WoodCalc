@@ -74,6 +74,21 @@ fn analyze_node(
 }
 
 #[tauri::command]
+fn model_node_candidates(
+    source: woodcalc_core::nodes::ModelSource,
+) -> Result<Vec<woodcalc_core::nodes::NodeCandidate>, String> {
+    woodcalc_core::nodes::model_node_candidates(&source)
+}
+
+#[tauri::command]
+fn node_from_model(
+    source: woodcalc_core::nodes::ModelSource,
+    id: String,
+) -> Result<woodcalc_core::nodes::NodeFromModel, String> {
+    woodcalc_core::nodes::node_from_model(&source, &id)
+}
+
+#[tauri::command]
 fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
     truss::analyze_truss(&input).map_err(|e| e.to_string())
 }
@@ -107,6 +122,8 @@ pub fn run() {
             analyze_joint,
             analyze_connector,
             analyze_node,
+            model_node_candidates,
+            node_from_model,
             analyze_wall
         ])
         .run(tauri::generate_context!())

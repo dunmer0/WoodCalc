@@ -42,7 +42,18 @@ export interface NodeState {
   /** pe acțiuni × piese, valori caracteristice */
   forces: MemberForces[][];
   direct: NodeCase[];
+  /** Acțiunile proprii (nod preluat dintr-o fermă / șarpantă, cu zăpada și vântul generate);
+   *  lipsă = acțiunile proiectului */
+  actions?: Action[];
+  notes?: string[];
 }
+
+export interface NodeCandidate { id: string; label: string }
+export type ModelSource = { kind: "truss" | "roof"; input: Record<string, unknown> };
+export interface NodeFromModel { name: string; input: { spec: NodeSpec; actions: Action[]; forces: MemberForces[][] }; notes: string[] }
+
+export const modelNodeCandidates = (source: ModelSource) => invoke<NodeCandidate[]>("model_node_candidates", { source });
+export const nodeFromModel = (source: ModelSource, id: string) => invoke<NodeFromModel>("node_from_model", { source, id });
 
 export const PLATE_POSITIONS: { id: PlatePosition; label: string }[] = [
   { id: "slot", label: "În fanta pieselor (două tăieri)" },

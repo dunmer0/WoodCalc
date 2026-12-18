@@ -38,7 +38,7 @@ pub struct Solution {
     pub converged: bool,
     /// Sistemul e mecanism (corp prins insuficient)
     pub mechanism: bool,
-    /// Dezechilibrul rămas, raportat la încărcare (> 1e-3: tijele plafonate nu pot echilibra
+    /// Dezechilibrul rămas, raportat la încărcare (> 1%: tijele plafonate nu pot echilibra
     /// încărcarea = colaps plastic)
     pub residual: f64,
 }

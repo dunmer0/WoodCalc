@@ -53,6 +53,9 @@ pub enum PlatePosition {
     OuterBoth,
     /// O singură placă pe o față (o tăietură)
     OuterOne,
+    /// Câte o placă pe fiecare față, cu tije separate din fiecare parte (cuie / șuruburi, o
+    /// tăietură pe față); fiecare poziție are două tije, una pe fiecare față
+    BothFacesSingle,
 }
 
 /// Placa metalică de formă oarecare.
@@ -345,6 +348,8 @@ struct Prepared {
     swapped: bool,
     k_u: f64,
     steel: bool,
+    /// Tije pe poziție (2 la plăci pe ambele fețe cu tije separate)
+    faces: f64,
     /// Indicii tijelor (în lista globală)
     bolts: Vec<usize>,
 }
@@ -363,7 +368,9 @@ fn joint_spec(spec: &NodeSpec, mi: usize, g: &FastenerGroup) -> (JointSpec, Opti
             let j = match p.map(|p| p.position).unwrap_or(PlatePosition::Slot) {
                 PlatePosition::Slot => JointType::SteelCenter { plate_t: t },
                 PlatePosition::OuterBoth => JointType::SteelOuter { plate_t: t },
-                PlatePosition::OuterOne => JointType::SteelSingle { plate_t: t },
+                PlatePosition::OuterOne | PlatePosition::BothFacesSingle => {
+                    JointType::SteelSingle { plate_t: t }
+                }
             };
             (j, jm(m), None, None, false)
         }
@@ -441,7 +448,7 @@ fn bolt_rd(
     let (a1, a2) = if pg.swapped { (at, am) } else { (am, at) };
     let fs = fastener_shear(&pg.spec, a1, a2);
     let kef = k_ef(&g.fastener, g.per_row.max(1), g.a1, am);
-    let rd = kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS;
+    let rd = pg.faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS;
     (rd, am, at, fs, kef)
 }
 
@@ -529,13 +536,18 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             }
         }
         let steel = js.joint.is_steel();
+        let faces = match (&spec.plate, steel) {
+            (Some(p), true) if p.position == PlatePosition::BothFacesSingle => 2.0,
+            _ => 1.0,
+        };
         let rho_m = |m: &NodeMember| wc_common::units::in_kg_m3(m.material.props().rho_mean);
         let planes = js.joint.shear_planes();
         let ks = k_ser(
             &g.fastener,
             rho_m(mm),
             target.map(|t| rho_m(&spec.members[t])),
-        ) * planes as f64;
+        ) * planes as f64
+            * faces;
         let start = bolts.len();
         for (x, y, col) in group_local(mm, g) {
             bolts.push(BoltInfo {
@@ -560,7 +572,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
                 g.rows.max(1),
                 g.per_row.max(1)
             ),
-            fasteners: bolts.len() - start,
+            fasteners: ((bolts.len() - start) as f64 * faces) as usize,
             shear_planes: planes,
             k_ser: ks,
             k_u: ks * 2.0 / 3.0,
@@ -578,6 +590,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             swapped,
             k_u: ks * 2.0 / 3.0,
             steel,
+            faces,
             bolts: (start..bolts.len()).collect(),
         });
     }
@@ -719,11 +732,24 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         );
         out_cases.push(r);
     }
+    // ipoteza determinantă după capacitate (distanțele minime depind doar de unghiuri)
     for (i, r) in out_cases.iter().enumerate() {
-        if gov.is_none_or(|(_, u)| r.utilization > u) {
-            gov = Some((i, r.utilization));
+        let cap = if r.mechanism || r.utilization.is_infinite() {
+            f64::INFINITY
+        } else {
+            r.members
+                .iter()
+                .flat_map(|m| m.checks.iter())
+                .chain(r.plate.iter())
+                .filter(|c| !c.title.starts_with("Distanțe"))
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max)
+        };
+        if gov.is_none_or(|(_, u)| cap > u) {
+            gov = Some((i, cap));
         }
     }
+    let case_max = out_cases.iter().map(|r| r.utilization).fold(0.0, f64::max);
     let geo_max = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
 
     if prepared.iter().any(|g| g.target.is_some()) {
@@ -754,7 +780,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         outline,
         groups: groups_info,
         geometry,
-        max_utilization: geo_max.max(gov.map(|g| g.1).unwrap_or(0.0)),
+        max_utilization: geo_max.max(case_max),
         governing: gov.map(|g| g.0),
         cases: out_cases,
         notes,
@@ -795,6 +821,7 @@ fn run_case(
                 let ang_m = spec.members[pg.member].angle_deg;
                 let ang_t = pg.target.map(|t| spec.members[t].angle_deg);
                 let swapped = pg.swapped;
+                let faces = pg.faces;
                 Some(Box::new(move |d: P2| {
                     let am = grain_angle(d, ang_m);
                     let at = ang_t.map(|a| grain_angle(d, a)).unwrap_or(0.0);
@@ -811,7 +838,7 @@ fn run_case(
                         return f64::INFINITY;
                     }
                     let kef = k_ef(&g.fastener, g.per_row.max(1), g.a1, am);
-                    kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS
+                    faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS
                 }))
             } else {
                 None
@@ -915,13 +942,19 @@ fn run_case(
             vec![],
         ));
     }
-    let collapse = !sol.mechanism && sol.residual > 1e-3;
+    // colaps: tijele plafonate nu echilibrează încărcarea, sau lunecările cresc nemărginit
+    let slip_max = sol.slip.iter().map(|d| norm(*d)).fold(0.0, f64::max);
+    let collapse = !sol.mechanism
+        && (sol.residual > 1e-2 || (spec.plastic && slip_max > 50.0 * spec.slip_limit.max(1.0)));
     if collapse {
         member_checks[bearing].checks.push(check(
             "nod (redistribuire plastică)",
             "Colaps plastic: tijele ajunse la Fv,Rd nu mai pot echilibra încărcarea",
             1.0 + sol.residual,
-            vec![v("dezechilibru", sol.residual * 100.0, "%")],
+            vec![
+                v("dezechilibru", sol.residual * 100.0, "%"),
+                v("δ_max", slip_max.min(1e4), "mm"),
+            ],
         ));
     }
     let mut plate_checks = Vec::new();
@@ -973,7 +1006,7 @@ fn run_case(
             wb.utilization,
             vals,
         ));
-        if spec.plastic && n_pl > 0 {
+        if spec.plastic && n_pl > 0 && !collapse {
             let s_max = range().map(|b| bolt_res[b].slip).fold(0.0, f64::max);
             member_checks[mi].checks.push(check(
                 "nod (redistribuire plastică)",
@@ -1137,11 +1170,10 @@ fn run_case(
         // 6. oțelul: forfecarea tijei și strivirea găurii în placă
         if let (true, Some(p)) = (pg.steel, &spec.plate) {
             let d0 = hole_steel(f);
-            let planes = pg.spec.joint.shear_planes() as f64;
-            let n_plates = if p.position == PlatePosition::OuterBoth {
-                2.0
-            } else {
-                1.0
+            let planes = pg.spec.joint.shear_planes() as f64 * pg.faces;
+            let n_plates = match p.position {
+                PlatePosition::OuterBoth | PlatePosition::BothFacesSingle => 2.0,
+                _ => 1.0,
             };
             if matches!(f.kind, FastenerKind::Bolt | FastenerKind::Dowel) {
                 let a = if f.kind == FastenerKind::Bolt {

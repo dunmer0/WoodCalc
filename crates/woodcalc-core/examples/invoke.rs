@@ -68,6 +68,19 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: woodcalc_core::nodes::NodeAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(woodcalc_core::nodes::analyze_node(&i)))
         }
+        "model_node_candidates" => {
+            let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
+            to(serde_json::to_value(
+                woodcalc_core::nodes::model_node_candidates(&src)?,
+            ))
+        }
+        "node_from_model" => {
+            let src: woodcalc_core::nodes::ModelSource = arg(args, "source")?;
+            let id: String = arg(args, "id")?;
+            to(serde_json::to_value(woodcalc_core::nodes::node_from_model(
+                &src, &id,
+            )?))
+        }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;
             to(serde_json::to_value(

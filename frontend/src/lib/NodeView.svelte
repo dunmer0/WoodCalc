@@ -15,11 +15,13 @@
   let error = $state("");
   let caseIdx = $state<number | null>(null);
 
+  // acțiunile: ale nodului (preluat din fermă / șarpantă) sau ale proiectului
+  const actionList = $derived(ns?.actions ?? store.project.actions);
   // eforturile pe acțiuni urmăresc lista de acțiuni și piesele
   $effect(() => {
     if (!ns) return;
     const nm = ns.spec.members.length;
-    while (ns.forces.length < store.project.actions.length) ns.forces.push([]);
+    while (ns.forces.length < actionList.length) ns.forces.push([]);
     for (const row of ns.forces) { while (row.length < nm) row.push(zeroForces()); if (row.length > nm) row.splice(nm); }
     for (const c of ns.direct) { while (c.forces.length < nm) c.forces.push(zeroForces()); if (c.forces.length > nm) c.forces.splice(nm); }
   });
@@ -28,7 +30,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ns) return;
-    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, store.project.actions]);
+    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -45,7 +47,7 @@
     const cur = js;
     if (!cur?.node) return;
     try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const actions = $state.snapshot(cur.node.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const s = $state.snapshot(cur.node.spec);
       const r = cur.mode === "actions"
         ? await analyzeNode(s, actions, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
@@ -187,7 +189,7 @@
         </table>
         <p class="hint">◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit pe celelalte tije.</p>
         {#each report.groups as g}<p class="small muted">{g.title} · K<sub>ser</sub> = {fmtNum(g.k_ser, 0)} N/mm pe tijă · K<sub>u</sub> = {fmtNum(g.k_u, 0)} N/mm</p>{/each}
-        {#each report.notes as n}<p class="hint">{n}</p>{/each}
+        {#each [...(ns.notes ?? []), ...report.notes] as n}<p class="hint">{n}</p>{/each}
       </section>
     {/if}
 
@@ -291,7 +293,8 @@
           <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
         </div>
         {#if js.mode === "actions"}
-          {#each store.project.actions as a, ai}
+          {#if ns.actions}<p class="hint">Acțiunile și eforturile vin din modelul din care a fost creat nodul (cu zăpada și vântul generate acolo). <button class="small ghost" onclick={() => { ns!.actions = undefined; ns!.forces = []; }}>Folosește acțiunile proiectului</button></p>{/if}
+          {#each actionList as a, ai}
             {#if ns.forces[ai]}
               <h4>{a.name}</h4>
               <table class="input">

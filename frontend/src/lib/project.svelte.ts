@@ -481,7 +481,7 @@ export function removeAction(i: number) {
   }
   const fix = (ls: { action: number }[]) => ls.filter((l) => l.action !== i).map((l) => ({ ...l, action: l.action > i ? l.action - 1 : l.action }));
   for (const r of p.roofs) r.roof.rafter_loads = fix(r.roof.rafter_loads) as typeof r.roof.rafter_loads;
-  for (const j of p.joints) { j.forces.splice(i, 1); j.connector?.forces.splice(i, 1); j.node?.forces.splice(i, 1); }
+  for (const j of p.joints) { j.forces.splice(i, 1); j.connector?.forces.splice(i, 1); if (j.node && !j.node.actions) j.node.forces.splice(i, 1); }
   for (const w of p.walls) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
