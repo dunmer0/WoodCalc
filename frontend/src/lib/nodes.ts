@@ -5,7 +5,14 @@ import { defaultFastener, type Action, type CheckResult, type Fastener, type Loa
 
 export type P2 = [number, number];
 export type PlatePosition = "slot" | "outer_both" | "outer_one" | "both_faces_single";
-export interface NodePlate { position: PlatePosition; t: number; f_y: number; f_u: number; outline: P2[]; margin: number }
+export interface NodePlate {
+  position: PlatePosition; t: number; f_y: number; f_u: number; outline: P2[]; margin: number;
+  /** placa în elemente finite (tensiuni von Mises); altfel corp rigid */
+  fe?: boolean;
+  /** latura ochiului rețelei [mm], 0 = automat */
+  mesh?: number;
+}
+export interface PlateMesh { nodes: P2[]; tris: [number, number, number][]; h: number }
 export type Link =
   | { kind: "plate" }
   | { kind: "timber"; target: number; double: boolean; center: boolean };
@@ -33,11 +40,14 @@ export interface MemberChecks { member: number; name: string; checks: CheckResul
 export interface NodeCaseResult {
   name: string; duration: LoadDuration; bolts: BoltResult[]; reaction: MemberForces; members: MemberChecks[]; plate: CheckResult[];
   displacements: [number, number, number][]; plastic_bolts: number; converged: boolean; mechanism: boolean; utilization: number;
+  /** tensiunea von Mises pe triunghiurile plăcii FE [N/mm²] */
+  plate_vm?: number[];
 }
 export interface GroupInfo { member: number; title: string; fasteners: number; shear_planes: number; k_ser: number; k_u: number; values: Value[] }
 export interface NodeReport {
   bolts: BoltInfo[]; outline: P2[]; groups: GroupInfo[]; geometry: CheckResult[]; cases: NodeCaseResult[];
   governing: number | null; max_utilization: number; notes: string[];
+  plate_mesh?: PlateMesh;
 }
 
 export interface NodeState {
@@ -90,7 +100,7 @@ export function newNode(name: string): JointState {
   j.node = {
     spec: {
       members: [chord, d1, d2],
-      plate: { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0 },
+      plate: { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0, fe: true, mesh: 0 },
       bearing: 0, service_class: "SC2", plastic: true, slip_limit: 10,
     },
     forces: [

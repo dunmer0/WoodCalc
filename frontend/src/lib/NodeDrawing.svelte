@@ -43,6 +43,14 @@
 
   const fmax = $derived(result ? Math.max(...result.bolts.map((b) => b.f_abs), 1e-9) : 1);
   const arrowLen = 70; // px pentru forța maximă
+  // harta von Mises a plăcii FE: raportul σ_vm / f_y, albastru → verde → galben → roșu (≥ 1)
+  const fe = $derived(
+    spec.plate && report?.plate_mesh && result?.plate_vm?.length === report.plate_mesh.tris.length
+      ? { mesh: report.plate_mesh, vm: result.plate_vm, fy: spec.plate.f_y }
+      : null,
+  );
+  const vmColor = (r: number) => (r >= 1 ? "hsl(0 80% 42%)" : `hsl(${Math.round(230 * (1 - Math.max(0, r)))} 75% 55%)`);
+  const vmMax = $derived(fe ? Math.max(...fe.vm) : 0);
   const colorOf = (u: number) => ({ ok: "var(--ok-bar)", warn: "var(--warn-bar)", bad: "var(--bad)" })[utilClass(u)];
 </script>
 
@@ -62,7 +70,24 @@
     <line x1={X(s.axis[0])} y1={Y(s.axis[0])} x2={X(s.axis[1])} y2={Y(s.axis[1])} stroke="#8a5a2b" stroke-dasharray="8 4 2 4" stroke-width="0.8" />
   {/each}
 
-  {#if spec.plate && report && report.outline.length >= 3}
+  {#if fe}
+    <g opacity="0.85">
+      {#each fe.mesh.tris as t, i}
+        {@const c = vmColor(fe.vm[i] / fe.fy)}
+        <polygon points={poly([fe.mesh.nodes[t[0]], fe.mesh.nodes[t[1]], fe.mesh.nodes[t[2]]])} fill={c} stroke={c} stroke-width="0.4" />
+      {/each}
+    </g>
+    {#if report && report.outline.length >= 3}<polygon points={poly(report.outline)} fill="none" stroke="#3d4650" stroke-width="1.4" />{/if}
+    <g transform="translate(10,18)">
+      <rect x="-6" y="-14" width="200" height="48" rx="4" fill="#fff" fill-opacity="0.9" stroke="#d5dbe1" />
+      <text x="0" y="0" font-size="11" fill="#1c2127">σ<tspan font-size="8" dy="2">vm</tspan><tspan dy="-2"> / f</tspan><tspan font-size="8" dy="2">y</tspan><tspan dy="-2"> (max {fmtNum(vmMax, 0)} N/mm²)</tspan></text>
+      {#each [0, 0.25, 0.5, 0.75, 1] as r, k}
+        <rect x={k * 34} y="6" width="34" height="10" fill={vmColor(r === 1 ? 0.999 : r)} />
+        <text x={k * 34} y="28" font-size="9" fill="#5b6570">{r}</text>
+      {/each}
+      <rect x="170" y="6" width="12" height="10" fill={vmColor(1)} /><text x="170" y="28" font-size="9" fill="#5b6570">≥1</text>
+    </g>
+  {:else if spec.plate && report && report.outline.length >= 3}
     <polygon points={poly(report.outline)} fill="#9aa6b2" fill-opacity={spec.plate.position === "slot" ? 0.35 : 0.55} stroke="#3d4650" stroke-width="1.4" stroke-dasharray={spec.plate.position === "slot" ? "6 3" : ""} />
   {/if}
 

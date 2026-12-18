@@ -111,7 +111,7 @@
 
   // ---------------- placa ----------------
   function setPlate(on: boolean) {
-    ns!.spec.plate = on ? { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0 } : null;
+    ns!.spec.plate = on ? { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0, fe: true, mesh: 0 } : null;
   }
   const steelLabel = $derived(PLATE_STEELS.find((s) => s.f_y === ns?.spec.plate?.f_y)?.label ?? "");
   function setSteel(label: string) {
@@ -228,6 +228,10 @@
             </label>
             {#if !ns.spec.plate.outline.length}
               <label><span>Margine contur automat [mm] (0 = 2·d<sub>0</sub>)</span><input type="number" min="0" step="5" bind:value={ns.spec.plate.margin} /></label>
+            {/if}
+            <label class="inline" title="Placa se împarte în triunghiuri (stare plană de tensiune); forțele pe tije țin cont de deformarea plăcii și se verifică tensiunea von Mises. Debifat = placă rigidă."><input type="checkbox" checked={!!ns.spec.plate.fe} onchange={(e) => (ns!.spec.plate!.fe = e.currentTarget.checked)} /> Placa în elemente finite</label>
+            {#if ns.spec.plate.fe}
+              <label><span>Latura ochiului rețelei [mm] (0 = automat)</span><input type="number" min="0" step="1" value={ns.spec.plate.mesh ?? 0} onchange={(e) => (ns!.spec.plate!.mesh = Math.max(0, +e.currentTarget.value || 0))} /></label>
             {/if}
           </div>
           <label><span>Conturul plăcii: colțurile x y [mm], câte unul pe rând (gol = contur automat în jurul găurilor)</span>

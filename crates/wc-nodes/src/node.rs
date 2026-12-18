@@ -22,6 +22,7 @@ use wc_materials::coefficients::{gamma_m, k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::StrengthClass;
 
 use crate::body::{Body, RigidBody};
+use crate::fe::{mesh_polygon, FePlate, PlateMesh};
 use crate::geometry::{
     add, chord_length, dir, dot, hull_with_margin, inside, norm, perp, ray_to_edge, scale, sub, P2,
 };
@@ -74,6 +75,12 @@ pub struct NodePlate {
     /// Distanța de la găuri la marginea conturului generat automat [mm] (0 = 2·d0)
     #[serde(default)]
     pub margin: f64,
+    /// Placa în elemente finite (tensiuni von Mises); altfel corp rigid
+    #[serde(default)]
+    pub fe: bool,
+    /// Latura ochiului rețelei [mm] (0 = automat)
+    #[serde(default)]
+    pub mesh: f64,
 }
 
 /// Cu ce se leagă tijele unei piese.
@@ -237,6 +244,9 @@ pub struct NodeCaseResult {
     pub converged: bool,
     pub mechanism: bool,
     pub utilization: f64,
+    /// Placa în elemente finite: tensiunea von Mises pe fiecare triunghi [N/mm²]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_vm: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,6 +272,9 @@ pub struct NodeReport {
     pub governing: Option<usize>,
     pub max_utilization: f64,
     pub notes: Vec<String>,
+    /// Rețeaua plăcii în elemente finite (pentru desen)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate_mesh: Option<PlateMesh>,
 }
 
 fn check(reference: &str, title: &str, utilization: f64, values: Vec<Value>) -> CheckResult {
@@ -298,6 +311,20 @@ fn grain_angle(d: P2, grain_deg: f64) -> f64 {
 }
 
 /// Diametrul găurii în placa de oțel (SR EN 1090-2: +1 mm până la M14, +2 până la M24, apoi +3).
+/// Raza zonei din jurul unei găuri în care tensiunile plăcii FE sunt doar informative (= d0).
+fn hole_zone(prepared: &[Prepared], bolts: &[BoltInfo], p: P2) -> f64 {
+    prepared
+        .iter()
+        .filter(|q| q.steel)
+        .filter(|q| {
+            q.bolts
+                .iter()
+                .any(|&b| (bolts[b].p[0] - p[0]).hypot(bolts[b].p[1] - p[1]) < 1e-6)
+        })
+        .map(|q| hole_steel(&q.group.fastener))
+        .fold(0.0, f64::max)
+}
+
 pub fn hole_steel(f: &Fastener) -> f64 {
     if f.kind == FastenerKind::Dowel {
         f.d
@@ -502,6 +529,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             governing: None,
             max_utilization: 0.0,
             notes: vec!["Nodul nu are piese.".into()],
+            plate_mesh: None,
         };
     }
     let has_plate = spec.plate.is_some();
@@ -755,11 +783,56 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
 
     // ---------------- ipotezele ----------------
-    let mut bodies: Vec<Box<dyn Body>> = (0..nm)
-        .map(|_| Box::new(RigidBody) as Box<dyn Body>)
-        .collect();
+    // placa în elemente finite: doar dacă nu e ea reazemul (altfel n-are de ce se ține)
+    let fe_plate: Option<FePlate> = match &spec.plate {
+        Some(p) if p.fe && !plate_fixed && outline.len() >= 3 => {
+            let mut pts: Vec<P2> = Vec::new();
+            let mut radii: Vec<f64> = Vec::new();
+            for pg in prepared.iter().filter(|q| q.steel) {
+                let r = hole_steel(&pg.group.fastener) / 2.0;
+                for &b in &pg.bolts {
+                    let bp = bolts[b].p;
+                    if !pts
+                        .iter()
+                        .any(|q| (q[0] - bp[0]).hypot(q[1] - bp[1]) < 1e-6)
+                    {
+                        pts.push(bp);
+                        radii.push(r);
+                    }
+                }
+            }
+            let n_plates = match p.position {
+                PlatePosition::OuterBoth | PlatePosition::BothFacesSingle => 2.0,
+                _ => 1.0,
+            };
+            let area = crate::geometry::area(&outline).abs();
+            let d_min = radii.iter().cloned().fold(f64::INFINITY, f64::min) * 2.0;
+            let h = if p.mesh > 0.0 {
+                p.mesh
+            } else {
+                (area / 2500.0)
+                    .sqrt()
+                    .clamp(3.0, 15.0)
+                    .min(d_min.max(6.0) / 1.5)
+            };
+            let fe = FePlate::new(mesh_polygon(&outline, h), p.t * n_plates, &pts, &radii);
+            if fe.is_none() {
+                notes.push(
+                    "Placa în elemente finite nu s-a putut construi (contur sau găuri nepotrivite): s-a folosit placa rigidă."
+                        .into(),
+                );
+            }
+            fe
+        }
+        _ => None,
+    };
+    let rigid = RigidBody;
+    let mut bodies: Vec<&dyn Body> = (0..nm).map(|_| &rigid as &dyn Body).collect();
     if has_plate {
-        bodies.push(Box::new(RigidBody));
+        match &fe_plate {
+            Some(f) => bodies.push(f),
+            None => bodies.push(&rigid),
+        }
     }
     let mut out_cases = Vec::with_capacity(cases.len());
     let mut gov: Option<(usize, f64)> = None;
@@ -775,6 +848,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             &bodies,
             bearing,
             c,
+            fe_plate.as_ref(),
         );
         out_cases.push(r);
     }
@@ -810,7 +884,12 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             spec.slip_limit
         ));
     }
-    if has_plate {
+    if fe_plate.is_some() {
+        notes.push(
+            "Placa în elemente finite: triunghiuri CST în stare plană de tensiune (E = 210 000 N/mm², ν = 0,3), rețea regulată în interiorul conturului (margine în trepte); fiecare tijă se prinde de nodurile din jurul găurii (păianjen rigid), găurile nu sunt decupate din rețea. Tensiunea von Mises se compară cu fy/γM0 în afara zonei găurilor (r < d0); la găuri decid strivirea și secțiunea netă."
+                .into(),
+        );
+    } else if has_plate {
         notes.push(
             "Placa e corp rigid în această etapă: se verifică strivirea găurilor, secțiunea netă în dreptul fiecărei piese și forfecarea tijelor; tensiunile din restul plăcii vin cu modelul în elemente finite."
                 .into(),
@@ -830,6 +909,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         governing: gov.map(|g| g.0),
         cases: out_cases,
         notes,
+        plate_mesh: fe_plate.map(|f| f.mesh),
     }
 }
 
@@ -842,9 +922,10 @@ fn run_case(
     bolt_local: &[(f64, f64, usize)],
     pieces: &[usize],
     outline: &[P2],
-    bodies: &[Box<dyn Body>],
+    bodies: &[&dyn Body],
     bearing: usize,
     c: &NodeCase,
+    fe: Option<&FePlate>,
 ) -> NodeCaseResult {
     let nm = members.len();
     let kmod_of = |mi: usize| {
@@ -1341,6 +1422,41 @@ fn run_case(
             }
         }
     }
+    // placa în elemente finite: tensiunile von Mises
+    let mut plate_vm = Vec::new();
+    if let (Some(fe), Some(p), false) = (fe, &spec.plate, sol.mechanism) {
+        let q = &sol.q[nm];
+        let u = fe.recover(q);
+        let vm = fe.von_mises(&u);
+        // zona găurilor (r < d0 de la centru) e informativă: acolo decid strivirea și secțiunea netă
+        let near_hole = |t: usize| {
+            let c = fe.centroid(t);
+            fe.points
+                .iter()
+                .any(|b| (c[0] - b[0]).hypot(c[1] - b[1]) < hole_zone(prepared, bolts, *b))
+        };
+        let (mut far, mut near) = (0.0f64, 0.0f64);
+        for (t, &s) in vm.iter().enumerate() {
+            if near_hole(t) {
+                near = near.max(s);
+            } else {
+                far = far.max(s);
+            }
+        }
+        let f_d = p.f_y / GAMMA_M0;
+        plate_checks.push(check(
+            "SR EN 1993-1-1 6.2.1 (6.1), MEF",
+            "Placa (elemente finite): tensiunea von Mises în afara găurilor",
+            ratio(far, f_d),
+            vec![
+                v("σ_vm,max", far, "N/mm²"),
+                v("σ_vm la găuri", near, "N/mm²"),
+                v("fy/γM0", f_d, "N/mm²"),
+                v("ochi", fe.mesh.h, "mm"),
+            ],
+        ));
+        plate_vm = vm.iter().map(|x| (x * 10.0).round() / 10.0).collect();
+    }
     for mc in &mut member_checks {
         mc.utilization = mc.checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
     }
@@ -1357,9 +1473,24 @@ fn run_case(
         reaction,
         members: member_checks,
         plate: plate_checks,
-        displacements: sol.q.iter().map(|q| [q[0], q[1], q[2] * 1000.0]).collect(),
+        displacements: sol
+            .q
+            .iter()
+            .map(|q| {
+                if q.len() == 3 {
+                    [q[0], q[1], q[2] * 1000.0]
+                } else {
+                    // placa FE: media punctelor de prindere
+                    let m = (q.len() / 2).max(1) as f64;
+                    let sx: f64 = q.iter().step_by(2).sum();
+                    let sy: f64 = q.iter().skip(1).step_by(2).sum();
+                    [sx / m, sy / m, 0.0]
+                }
+            })
+            .collect(),
         converged: sol.converged && !collapse,
         mechanism: sol.mechanism,
+        plate_vm,
         utilization: if sol.mechanism || collapse {
             f64::INFINITY
         } else {
@@ -1446,6 +1577,8 @@ mod tests {
             f_u: 360.0,
             outline: vec![],
             margin: 0.0,
+            fe: false,
+            mesh: 0.0,
         }
     }
 
@@ -1590,5 +1723,39 @@ mod tests {
         let r = check_node(&s, &[case(5.0)]);
         assert!(r.geometry.iter().any(|g| g.utilization.is_infinite()));
         assert!(r.cases[0].mechanism);
+    }
+
+    #[test]
+    fn fe_plate_matches_rigid_plate_forces_and_gives_stresses() {
+        let rigid = truss_node();
+        let mut fe = truss_node();
+        fe.plate.as_mut().unwrap().fe = true;
+        let cases = [case(-20.0)];
+        let rr = check_node(&rigid, &cases);
+        let rf = check_node(&fe, &cases);
+        assert!(rf.plate_mesh.is_some());
+        let c = &rf.cases[0];
+        assert!(!c.mechanism && c.converged, "{c:?}");
+        assert_eq!(c.plate_vm.len(), rf.plate_mesh.as_ref().unwrap().tris.len());
+        // forța totală pe tijele diagonalei rămâne 20 kN
+        let sum = |r: &NodeReport| -> f64 {
+            r.cases[0]
+                .bolts
+                .iter()
+                .zip(&r.bolts)
+                .filter(|(_, i)| i.member == 1)
+                .map(|(b, _)| {
+                    b.f[0] * (45f64.to_radians().cos()) + b.f[1] * (45f64.to_radians().sin())
+                })
+                .sum::<f64>()
+        };
+        assert!((sum(&rf).abs() - 20.0).abs() < 0.05, "{}", sum(&rf));
+        assert!((sum(&rr).abs() - 20.0).abs() < 0.05);
+        let vm = c
+            .plate
+            .iter()
+            .find(|k| k.title.contains("von Mises"))
+            .expect("FE check");
+        assert!(vm.utilization > 0.0 && vm.utilization.is_finite());
     }
 }

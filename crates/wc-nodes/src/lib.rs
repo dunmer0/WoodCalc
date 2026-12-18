@@ -15,6 +15,7 @@
 
 pub mod anchors;
 pub mod body;
+pub mod fe;
 pub mod geometry;
 pub mod node;
 pub mod shoe;

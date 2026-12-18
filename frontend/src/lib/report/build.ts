@@ -321,7 +321,7 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
     const g = m.group;
     s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm` : ""}`]);
   }
-  if (spec.plate) s.data.push(["Placa", `${spec.plate.t} mm · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : "contur automat"}`]);
+  if (spec.plate) s.data.push(["Placa", `${spec.plate.t} mm · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
   s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);
   const g = r.governing !== null ? r.cases[r.governing] : null;
   if (g) {

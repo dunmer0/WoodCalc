@@ -84,7 +84,7 @@ fn mapped(pm: &PointMap, base: usize) -> Terms {
 
 /// Rezolvă nodul. `fixed` = indicele corpului fix. `max_iter` > 1 activează plasticizarea.
 pub fn solve(
-    bodies: &[Box<dyn Body>],
+    bodies: &[&dyn Body],
     fixed: usize,
     springs: &[Spring],
     loads: &[Load],
@@ -213,6 +213,14 @@ pub fn solve(
                 }
             }
         }
+        // forțele interioare ale corpurilor deformabile (placa în elemente finite)
+        for (bi, b) in bodies.iter().enumerate() {
+            if let Some(b0) = base[bi] {
+                for (i, j, v) in b.stiffness() {
+                    r[b0 + i] -= v * q[b0 + j];
+                }
+            }
+        }
         // rotațiile corpurilor rigide se scalează cu o lungime de referință (momente → forțe)
         let l_ref = springs.iter().map(|s| norm(s.p)).fold(1.0, f64::max);
         let mut scale = vec![1.0; n];
@@ -251,10 +259,8 @@ mod tests {
     use super::*;
     use crate::body::RigidBody;
 
-    fn rigid(n: usize) -> Vec<Box<dyn Body>> {
-        (0..n)
-            .map(|_| Box::new(RigidBody) as Box<dyn Body>)
-            .collect()
+    fn rigid(n: usize) -> Vec<&'static dyn Body> {
+        (0..n).map(|_| &RigidBody as &dyn Body).collect()
     }
 
     #[test]

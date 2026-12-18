@@ -366,6 +366,8 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
                     f_u: 360.0,
                     outline: vec![],
                     margin: 0.0,
+                    fe: true,
+                    mesh: 0.0,
                 }),
                 bearing,
                 service_class: sc,

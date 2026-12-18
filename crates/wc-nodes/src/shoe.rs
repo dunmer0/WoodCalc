@@ -333,6 +333,8 @@ fn node_spec(sp: &ShoeSpec) -> NodeSpec {
             f_u: sp.f_u,
             outline: side_outline(sp),
             margin: 0.0,
+            fe: false,
+            mesh: 0.0,
         }),
         bearing: 1,
         service_class: sp.service_class,
