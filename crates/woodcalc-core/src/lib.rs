@@ -9,12 +9,14 @@ pub use wc_connections as connections;
 pub use wc_ec5 as ec5;
 pub use wc_loads as loads;
 pub use wc_materials as materials;
+pub use wc_nodes as nodes_model;
 pub use wc_statics as statics;
 pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
 pub mod catalog;
 pub mod joints;
+pub mod nodes;
 pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;

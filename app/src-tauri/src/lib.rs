@@ -67,6 +67,13 @@ fn analyze_connector(input: ConnectorAnalysisInput) -> ConnectorReport {
 }
 
 #[tauri::command]
+fn analyze_node(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> woodcalc_core::nodes_model::NodeReport {
+    woodcalc_core::nodes::analyze_node(&input)
+}
+
+#[tauri::command]
 fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
     truss::analyze_truss(&input).map_err(|e| e.to_string())
 }
@@ -99,6 +106,7 @@ pub fn run() {
             analyze_truss,
             analyze_joint,
             analyze_connector,
+            analyze_node,
             analyze_wall
         ])
         .run(tauri::generate_context!())

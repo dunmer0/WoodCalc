@@ -64,6 +64,10 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: ConnectorAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(analyze_connector(&i)))
         }
+        "analyze_node" => {
+            let i: woodcalc_core::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::nodes::analyze_node(&i)))
+        }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;
             to(serde_json::to_value(

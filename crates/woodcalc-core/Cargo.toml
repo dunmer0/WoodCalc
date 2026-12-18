@@ -15,6 +15,7 @@ wc-statics = { path = "../wc-statics" }
 wc-loads = { path = "../wc-loads" }
 wc-truss = { path = "../wc-truss" }
 wc-connections = { path = "../wc-connections" }
+wc-nodes = { path = "../wc-nodes" }
 
 [dev-dependencies]
 serde_json.workspace = true

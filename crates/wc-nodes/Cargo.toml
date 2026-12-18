@@ -1,0 +1,15 @@
+[package]
+name = "wc-nodes"
+description = "Noduri cu mai multe piese prinse cu tije: corpuri rigide legate prin tije-arc, plasticizare, verificări EC5 cap. 8"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+wc-materials = { path = "../wc-materials" }
+wc-connections = { path = "../wc-connections" }
+
+[dev-dependencies]
+serde_json.workspace = true
