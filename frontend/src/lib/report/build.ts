@@ -8,7 +8,7 @@ import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type F
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
-  type HipResult, type HipRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
+  type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
@@ -19,6 +19,7 @@ export type Fig =
   | { kind: "roof"; g: RoofGeometry; a: RoofAnalysis }
   | { kind: "roof_elevation"; layout: RoofLayout; purlin: PurlinResult; index: number }
   | { kind: "hip_plan"; g: RoofGeometry; hip: HipRoof; a: HipResult }
+  | { kind: "valley_plan"; g: RoofGeometry; v: ValleyRoof; a: ValleyResult }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis };
 
@@ -206,6 +207,11 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.data.push(["Acoperiș în 4 ape", `clădire ${f2(g.span)} × ${f2(roof.hip.length)} m · fronturi cu panta ${f2(h.end_slope_deg)}° (proiecție ${f2(h.end_run)} m) · coama ${f2(h.ridge_length)} m la ${f2(h.height)} m · căprior de colț ${f2(h.hip_true_length)} m, pantă ${f2(h.hip_slope_deg)}°`]);
     s.figs.push({ kind: "hip_plan", g, hip: roof.hip, a: h });
   }
+  if (roof.valley && a.valley) {
+    const v = a.valley;
+    s.data.push(["Dolie", `aripă de ${f2(roof.valley.wing_span)} m cu aceeași pantă, ${v.valleys > 1 ? "în T (două dolii)" : "în L (o dolie)"} · căprior de dolie ${f2(v.true_length)} m, pantă ${f2(v.slope_deg)}°, la 45° în plan`]);
+    s.figs.push({ kind: "valley_plan", g, v: roof.valley, a: v });
+  }
   s.figs.push({ kind: "roof", g, a });
   a.purlins.forEach((pu, i) => s.figs.push({ kind: "roof_elevation", layout: a.layout, purlin: pu, index: i }));
 
@@ -248,6 +254,24 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
       ]);
       if (w.sill) blk2.groups.push({ title: `Talpa de sub pop · ${w.sill.combination} · F = ${f2(w.sill.force_d)} kN`, checks: w.sill.report.checks, report: w.sill.report });
       s.blocks.push(blk2);
+    }
+  }
+  if (a.valley && roof.valley) {
+    const v = a.valley;
+    const vb = beamBlock("Căprior de dolie", roof.valley.valley, v.valley, o.diagrams);
+    vb.lines.push(`Încărcat cu reacțiunile de jos ale ciungilor de dolie de pe ambele ape (${v.jacks.length} ciungi, articulați pe pană pentru aceste reacțiuni), pe acțiuni`);
+    for (const sp of v.supports) vb.lines.push(`${sp.name}: ${sp.v_per_action.map((x, k) => `${actionName(v.valley.actions, k)} ${f2(x)} kN`).join(" · ")}`);
+    s.blocks.push(vb);
+    if (v.jack) {
+      const jb = beamBlock(`Ciung de dolie cel mai solicitat (${v.jack_label})`, mem.rafter, v.jack, o.diagrams);
+      jb.lines.push(`Ciungi calculați: ${v.jacks.map((j) => `${j.end_face ? "aripă" : "apa principală"} ${f2(j.pos)} m: ${Math.round(j.max_utilization * 100)}%`).join(" · ")}`);
+      s.blocks.push(jb);
+    }
+    for (const pp of [v.purlin_corner_post, v.top_post]) {
+      if (!pp) continue;
+      s.blocks.push(axialBlock(pp.name, mem.post, pp.report, pp.max_utilization, [
+        `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(v.valley.actions, k)} ${f2(n)} kN`).join(" · ")}`,
+      ]));
     }
   }
   if (a.hip && roof.hip) {

@@ -27,6 +27,7 @@ pub mod roof;
 pub mod roof_pair;
 pub mod sill;
 pub mod truss;
+pub mod valley_roof;
 pub mod vierendeel;
 pub mod wall;
 pub mod wall_plate;

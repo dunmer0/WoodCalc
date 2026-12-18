@@ -346,6 +346,9 @@ pub struct PurlinRoofInput {
     /// Acoperiș în patru ape: fronturi înclinate, căpriori de colț și ciungi
     #[serde(default)]
     pub hip: Option<crate::hip_roof::HipRoof>,
+    /// Dolie: o aripă cu aceeași pantă intră în acoperiș (L sau T)
+    #[serde(default)]
+    pub valley: Option<crate::valley_roof::ValleyRoof>,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -449,6 +452,9 @@ pub struct RoofAnalysis {
     /// Cleștele de sub popii de coamă (scaun dublu cu pop central pe clește)
     #[serde(default)]
     pub ridge_collar: Option<RidgeCollar>,
+    /// Dolia (căpriorul de dolie și ciungii de dolie)
+    #[serde(default)]
+    pub valley: Option<crate::valley_roof::ValleyResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1758,9 +1764,15 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         Some(h) => Some(crate::hip_roof::analyze_hip(inp, h)?),
         None => None,
     };
+    let valley = match &inp.valley {
+        Some(v) => Some(crate::valley_roof::analyze_valley(inp, v)?),
+        None => None,
+    };
     let max_utilization = hip
-        .as_ref()
-        .map_or(max_utilization, |h| max_utilization.max(h.max_utilization));
+        .iter()
+        .map(|h| h.max_utilization)
+        .chain(valley.iter().map(|v| v.max_utilization))
+        .fold(max_utilization, f64::max);
     Ok(RoofAnalysis {
         rafter,
         purlins,
@@ -1778,6 +1790,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         collar_wall,
         hip,
         ridge_collar,
+        valley,
     })
 }
 
@@ -1947,6 +1960,7 @@ pub(crate) mod tests {
             panel: None,
             collar_wall: None,
             hip: None,
+            valley: None,
         }
     }
 

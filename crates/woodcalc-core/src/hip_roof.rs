@@ -158,6 +158,7 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
     let g = &inp.geometry;
     let mut e = inp.clone();
     e.hip = None;
+    e.valley = None;
     e.panel = None;
     e.collar_wall = None;
     let eg = &mut e.geometry;
@@ -193,7 +194,7 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
 }
 
 /// Acțiunile proiectului, cu o acțiune permanentă (pentru învelitoare) dacă lipsește.
-fn base_actions(inp: &PurlinRoofInput) -> (Vec<Action>, usize) {
+pub(crate) fn base_actions(inp: &PurlinRoofInput) -> (Vec<Action>, usize) {
     let mut actions = inp.actions.clone();
     let g_idx = match first_permanent(&actions) {
         Some(i) => i,
@@ -206,16 +207,22 @@ fn base_actions(inp: &PurlinRoofInput) -> (Vec<Action>, usize) {
 }
 
 /// Calculul unui ciung cu proiecția `run` pe o apă cu panta `slope`.
-fn jack_analysis(
+/// `overhang` = streașina de la capătul de jos (`None` = cea a șarpantei); ciungii de dolie încep
+/// pe căpriorul de dolie, fără streașină. Întoarce și indexul reazemului de sus.
+pub(crate) fn jack_analysis(
     inp: &PurlinRoofInput,
     slope: f64,
     purlin_x: Option<f64>,
     run: f64,
     label: &str,
     hinge_at_purlin: bool,
+    overhang: Option<f64>,
 ) -> Result<(BeamAnalysis, usize, bool), RoofError> {
     let mut g = inp.geometry.clone();
     g.span = 2.0 * run;
+    if let Some(o) = overhang {
+        g.overhang = o;
+    }
     g.slope_deg = slope;
     let on_purlin = purlin_x.is_some_and(|px| px < run - 0.1);
     g.purlin_x = purlin_x.filter(|_| on_purlin);
@@ -291,7 +298,7 @@ fn jack_top(a: &BeamAnalysis) -> usize {
     a.support_x.len() - 1
 }
 
-fn action_index(list: &mut Vec<Action>, a: &Action) -> usize {
+pub(crate) fn action_index(list: &mut Vec<Action>, a: &Action) -> usize {
     match list.iter().position(|b| b.name == a.name) {
         Some(i) => i,
         None => {
@@ -362,12 +369,12 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
                 if end_face { "front" } else { "apa lungă" },
                 pos
             );
-            let (a, _, on_purlin) = jack_analysis(inp, slope, purlin, run, &label, false)?;
+            let (a, _, on_purlin) = jack_analysis(inp, slope, purlin, run, &label, false, None)?;
             // încărcarea pe căpriorul de colț: ciungul articulat pe pană (porțiunea de sus simplu
             // rezemată). Continuu, cu porțiunea de sus scurtă, capătul lui s-ar ridica și ar
             // descărca, nesigur, căpriorul de colț.
             let (ah, top, _) = if on_purlin {
-                jack_analysis(inp, slope, purlin, run, &label, true)?
+                jack_analysis(inp, slope, purlin, run, &label, true, None)?
             } else {
                 (a.clone(), jack_top(&a), on_purlin)
             };

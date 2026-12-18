@@ -63,8 +63,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       căpriori de colț încărcați cu reacțiunile ciungilor de pe ambele ape (pe acțiuni), ciungii calculați fiecare cu
       lungimea lui, căpriorul din mijlocul frontului, pana intermediară de pe front cu popii ei, popii din colțul penelor
       și de la capătul coamei; plan cu utilizarea elementelor, în breviar
-- [ ] Acoperiș în patru ape: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), dolii (acoperiș în L / T),
-      încovoierea oblică a căpriorului de colț din vânt pe o singură apă
+- [x] Dolie (acoperiș în L / T, aripă cu aceeași pantă, dolia la 45° în plan): căpriorul de dolie încărcat cu ciungii de dolie
+      de pe ambele ape, ciungii calculați fiecare, popii din colțul penelor și de la capătul coamei aripii; plan și breviar
+- [x] Popul de coamă pe clești la nivelul penelor intermediare (scaun dublu cu pop central): cleștele încovoiat, forța în
+      popii penelor intermediare
+- [ ] Acoperiș în patru ape / dolie: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), zăpada aglomerată
+      în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
+- [ ] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen)
 - [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme
