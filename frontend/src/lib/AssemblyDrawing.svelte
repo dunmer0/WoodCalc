@@ -13,6 +13,7 @@
 
   let showStress = $state(true);
   let showDef = $state(false);
+  let showBuckle = $state(false);
   let showMembers = $state(true);
   let host: HTMLDivElement;
   let tip = $state<{ x: number; y: number; text: string } | null>(null);
@@ -20,6 +21,7 @@
 
   const fyd = $derived(spec.f_y / 1.0);
   const hasStress = $derived((!!result?.plate_vm?.some((v) => v.length) && !!report?.meshes?.length) || !!result?.timber_util?.length);
+  const hasBuckle = $derived(!!result?.plate_buckle?.some((v) => v.length));
   const hasDef = $derived(!!result?.plate_u?.some((v) => v.length) || !!result?.member_q?.length);
   const vmMax = $derived(Math.max(0, ...(result?.plate_vm ?? []).flat()));
 
@@ -202,8 +204,10 @@
     spec.members.forEach((m, i) => {
       for (const p of report.members[i] ?? []) dmax = Math.max(dmax, Math.hypot(...memberDisp(i, p)));
     });
-    const k = showDef && hasDef && dmax > 1e-9 ? (0.06 * size) / dmax : 0;
+    const buckle = showBuckle && hasBuckle;
+    const k = !buckle && showDef && hasDef && dmax > 1e-9 ? (0.06 * size) / dmax : 0;
     defScale = k;
+    const kb = buckle ? 0.06 * size : 0;
 
     // plăcile
     report.plates.forEach((pl, i) => {
@@ -215,8 +219,10 @@
       if (sp && mesh && mesh.tris.length) {
         const u = unit(sp.u), n = pl.normal, v = cross(n, u);
         const du = result?.plate_u?.[i];
+        const db = result?.plate_buckle?.[i];
         const nodes = mesh.nodes.map((q, j) => {
           const p = add(add(sp.origin, u, q[0]), v, q[1]);
+          if (kb && db && db.length) return add(p, db[j], kb);
           return du && k ? add(p, du[j], k) : p;
         });
         const vm = result?.plate_vm?.[i];
@@ -288,7 +294,7 @@
       root.add(m);
     });
     // sudurile
-    if (!k) report.welds.forEach((w) => root.add(cylinder(w[0], w[1], 2.2, 0xe65100, "Sudură")));
+    if (!k && !kb) report.welds.forEach((w) => root.add(cylinder(w[0], w[1], 2.2, 0xe65100, "Sudură")));
     // ancorele
     if (spec.anchors && spec.plates[spec.anchor_plate]) {
       const pl = spec.plates[spec.anchor_plate];
@@ -344,7 +350,7 @@
 
   $effect(() => {
     // reconstruiește la orice schimbare a datelor sau a opțiunilor
-    void [spec, report, result, selected, showStress, showDef, showMembers, built];
+    void [spec, report, result, selected, showStress, showDef, showBuckle, showMembers, built];
     JSON.stringify(spec);
     if (built) rebuild();
   });
@@ -353,7 +359,8 @@
 <div class="toolbar">
   {#each presets as p}<button class="small ghost" onclick={() => preset(p)}>{p.label}</button>{/each}
   {#if hasStress}<label class="small inline"><input type="checkbox" bind:checked={showStress} /> tensiuni</label>{/if}
-  {#if hasDef}<label class="small inline"><input type="checkbox" bind:checked={showDef} /> deformata{showDef && defScale ? ` (×${fmtNum(defScale, 0)})` : ""}</label>{/if}
+  {#if hasDef}<label class="small inline"><input type="checkbox" bind:checked={showDef} onchange={() => { if (showDef) showBuckle = false; }} /> deformata{showDef && defScale ? ` (×${fmtNum(defScale, 0)})` : ""}</label>{/if}
+  {#if hasBuckle}<label class="small inline" title="Primul mod de flambaj local al plăcilor (amplitudine arbitrară)"><input type="checkbox" bind:checked={showBuckle} onchange={() => { if (showBuckle) showDef = false; }} /> forma de flambaj (α<sub>cr</sub> = {fmtNum(result?.alpha_cr ?? 0, 1)})</label>{/if}
   <label class="small inline"><input type="checkbox" bind:checked={showMembers} /> piesele de lemn</label>
   <span class="muted small">stânga: rotire · rotiță: zoom · dreapta: deplasare</span>
 </div>

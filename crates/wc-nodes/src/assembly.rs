@@ -159,6 +159,9 @@ pub struct AssemblySpec {
     /// Plăcile FE elastic-perfect plastice (altfel elastice)
     #[serde(default = "default_true")]
     pub plate_plastic: bool,
+    /// Flambajul local al plăcilor FE (analiză liniară de flambaj)
+    #[serde(default = "default_true")]
+    pub plate_buckling: bool,
 }
 
 /// Verificarea distanțelor minime: depinde de unghiul forței, deci se face pe fiecare ipoteză.
@@ -249,6 +252,15 @@ pub struct AsmCaseResult {
     /// Deplasările FE ale oțelului (interne, pentru iterația plastică)
     #[serde(skip)]
     pub(crate) fe_u: Vec<f64>,
+    /// Factorii secanți ai triunghiurilor după curgere (gol = elastic)
+    #[serde(skip)]
+    pub(crate) fe_ef: Vec<Vec<f64>>,
+    /// Multiplicatorul critic de flambaj local al plăcilor (LBA), dacă s-a calculat
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_cr: Option<f64>,
+    /// Forma de flambaj (deplasările nodurilor plăcilor, normalizate la 1)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_buckle: Vec<Vec<V3>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1046,6 +1058,11 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         notes.extend(s.1);
         out.push(s.0);
     }
+    if sp.plate_buckling {
+        if let Some(el) = prep.shell.as_ref() {
+            shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
+        }
+    }
     let mut governing = None;
     let mut max_u = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
     for (i, r) in out.iter().enumerate() {
@@ -1224,6 +1241,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
     Ok(AssemblySpec {
         spacing: SpacingCheck::All,
         plate_plastic: true,
+        plate_buckling: true,
         plates,
         members,
         groups,
@@ -1345,6 +1363,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
     AssemblySpec {
         spacing: SpacingCheck::All,
         plate_plastic: true,
+        plate_buckling: true,
         plates,
         members: vec![AsmMember {
             name: "Piesa".into(),
@@ -2350,6 +2369,9 @@ fn run_case_with(
             .map(|i| std::array::from_fn(|k| q[6 * i + k]))
             .collect(),
         fe_u,
+        fe_ef: Vec::new(),
+        alpha_cr: None,
+        plate_buckle: Vec::new(),
     }
 }
 
@@ -2677,6 +2699,7 @@ mod tests {
         AssemblySpec {
             spacing: SpacingCheck::All,
             plate_plastic: true,
+            plate_buckling: true,
             plates: vec![
                 base,
                 side("Laterala 1", -(b / 2.0 + t / 2.0)),
