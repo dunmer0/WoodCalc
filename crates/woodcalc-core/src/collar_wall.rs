@@ -41,6 +41,18 @@ pub struct CollarWall {
     /// montantului. 0 = fără frecare.
     #[serde(default)]
     pub friction: f64,
+    /// Talpa a doua (continuă, peste prima), cu tije lungi care trec prin ambele tălpi în montant
+    #[serde(default)]
+    pub second_plate: Option<SecondPlate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecondPlate {
+    /// Grosimea tălpii a doua [mm]
+    pub thickness: f64,
+    pub fastener: Fastener,
+    /// Tije pe grupul de montanți (ca la `top_count`)
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -130,43 +142,34 @@ pub fn analyze_collar_wall(
 
     let rho = |md: &MemberDesign| in_kg_m3(md.material.props().rho_k);
     let mut joints = Vec::new();
-    // 1) talpa de sus → capul montantului: H lateral pe tije în lemnul de capăt (×3 = capacitate 1/3)
+    // 1) tălpile de sus → capul montantului: H lateral pe tije în lemnul de capăt (×3 = capacitate 1/3).
+    // Căile în paralel (tijele prin talpa de jos, tijele lungi prin ambele tălpi) își împart H după n·Kser.
     let tp = &cw.top_plate;
-    let min = wc_connections::spacing::min_spacing(&cw.top_fastener, rho(&stud), 90.0, false);
-    let spec = JointSpec {
-        joint: JointType::TimberSingle,
-        fastener: cw.top_fastener,
-        member1: JointMember {
-            material: tp.material,
-            t: in_mm(tp.section.h),
-            h: in_mm(tp.section.b),
-        },
-        member2: Some(JointMember {
-            material: stud.material,
-            t: (cw.top_fastener.length - in_mm(tp.section.h)).max(0.0),
-            h: in_mm(stud.section.h),
-        }),
-        angle_deg: 90.0,
-        both_faces: false,
-        rows: rows_for(cw.top_count),
-        per_row: cw.top_count.max(1).div_ceil(rows_for(cw.top_count)),
-        a1: min.a1,
-        a2: min.a2,
-        a3: 100.0,
-        service_class: stud.service_class,
-        seismic: false,
-        member2_end: true,
-        skip_spacing: true,
-        strap: None,
-    };
-    let forces: Vec<JointActionForces> = thrust
+    let rho_m = |md: &MemberDesign| in_kg_m3(md.material.props().rho_mean);
+    let t1 = in_mm(tp.section.h);
+    let mut paths = vec![(
+        "Prinderea montantului de talpa de sus",
+        "prin talpă",
+        cw.top_fastener,
+        cw.top_count,
+        t1,
+    )];
+    if let Some(x) = &cw.second_plate {
+        paths.push((
+            "Prinderea montantului prin ambele tălpi",
+            "lungi, prin ambele tălpi,",
+            x.fastener,
+            x.count,
+            t1 + x.thickness,
+        ));
+    }
+    let k_path: Vec<f64> = paths
         .iter()
-        .map(|h| JointActionForces {
-            v: *h,
-            ..Default::default()
+        .map(|p| {
+            p.3.max(1) as f64 * wc_connections::slip::k_ser(&p.2, rho_m(tp), Some(rho_m(&stud)))
         })
         .collect();
-    let mut cases = cases_from_actions(actions, &forces);
+    let k_head: f64 = k_path.iter().sum();
     // frecarea din încărcarea permanentă (favorabilă, γ = 1,0)
     let v_g: f64 = actions
         .iter()
@@ -176,51 +179,91 @@ pub fn analyze_collar_wall(
         .sum::<f64>()
         .max(0.0);
     let f_mu = cw.friction.max(0.0) * v_g;
-    if f_mu > 0.0 {
-        for c in cases.iter_mut() {
-            c.v = c.v.signum() * (c.v.abs() - f_mu).max(0.0);
-        }
-    }
-    cases.retain(|c| c.v.abs() > 1e-9);
-    let mut report = check_joint(&spec, &cases);
-    // tije în lemnul de capăt al montantului: capacitatea laterală se ia 1/3
-    for c in report.cases.iter_mut() {
-        for ch in c
-            .checks
-            .iter_mut()
-            .filter(|ch| ch.title.starts_with("Capacitatea laterală"))
-        {
-            ch.utilization *= 3.0;
-            ch.reference = format!("{} · în lemn de capăt: 1/3 din capacitate", ch.reference);
-        }
-        c.utilization = c.checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
-    }
-    report.governing = report
-        .cases
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.utilization.total_cmp(&b.1.utilization))
-        .map(|(i, _)| i);
-    report.max_utilization = report
-        .cases
-        .iter()
-        .map(|c| c.utilization)
-        .chain(report.geometry.iter().map(|g| g.utilization))
-        .fold(0.0, f64::max);
-    joints.push(RoofJointResult {
-        name: "Prinderea montantului de talpa de sus".into(),
-        description: format!(
-            "{} tije prin talpă în capul montantului; H lateral, în lemn de capăt (capacitatea laterală 1/3){}",
-            cw.top_count,
-            if f_mu > 0.0 {
-                format!("; frecare μ·V_G,k = {:.2}·{v_g:.2} = {f_mu:.2} kN scăzută din H", cw.friction)
-            } else {
-                String::new()
+    for ((name, via, fst, cnt, t_plate), k) in paths.into_iter().zip(&k_path) {
+        let share = k / k_head;
+        // 1) talpa de sus → capul montantului: H lateral pe tije în lemnul de capăt (×3 = capacitate 1/3)
+        let min = wc_connections::spacing::min_spacing(&fst, rho(&stud), 90.0, false);
+        let spec = JointSpec {
+            joint: JointType::TimberSingle,
+            fastener: fst,
+            member1: JointMember {
+                material: tp.material,
+                t: t_plate,
+                h: in_mm(tp.section.b),
+            },
+            member2: Some(JointMember {
+                material: stud.material,
+                t: (fst.length - t_plate).max(0.0),
+                h: in_mm(stud.section.h),
+            }),
+            angle_deg: 90.0,
+            both_faces: false,
+            rows: rows_for(cnt),
+            per_row: cnt.max(1).div_ceil(rows_for(cnt)),
+            a1: min.a1,
+            a2: min.a2,
+            a3: 100.0,
+            service_class: stud.service_class,
+            seismic: false,
+            member2_end: true,
+            skip_spacing: true,
+            strap: None,
+        };
+        let forces: Vec<JointActionForces> = thrust
+            .iter()
+            .map(|h| JointActionForces {
+                v: h * share,
+                ..Default::default()
+            })
+            .collect();
+        let mut cases = cases_from_actions(actions, &forces);
+        if f_mu > 0.0 {
+            for c in cases.iter_mut() {
+                c.v = c.v.signum() * (c.v.abs() - f_mu * share).max(0.0);
             }
-        ),
-        report,
-        spec,
-    });
+        }
+        cases.retain(|c| c.v.abs() > 1e-9);
+        let mut report = check_joint(&spec, &cases);
+        // tije în lemnul de capăt al montantului: capacitatea laterală se ia 1/3
+        for c in report.cases.iter_mut() {
+            for ch in c
+                .checks
+                .iter_mut()
+                .filter(|ch| ch.title.starts_with("Capacitatea laterală"))
+            {
+                ch.utilization *= 3.0;
+                ch.reference = format!("{} · în lemn de capăt: 1/3 din capacitate", ch.reference);
+            }
+            c.utilization = c.checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
+        }
+        report.governing = report
+            .cases
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.utilization.total_cmp(&b.1.utilization))
+            .map(|(i, _)| i);
+        report.max_utilization = report
+            .cases
+            .iter()
+            .map(|c| c.utilization)
+            .chain(report.geometry.iter().map(|g| g.utilization))
+            .fold(0.0, f64::max);
+        joints.push(RoofJointResult {
+            name: name.into(),
+            description: format!(
+                "{} tije {via} în capul montantului; preiau {:.0}% din H (după K_ser), lateral, în lemn de capăt (capacitatea laterală 1/3){}",
+                cnt,
+                share * 100.0,
+                if f_mu > 0.0 {
+                    format!("; frecare μ·V_G,k = {:.2}·{v_g:.2} = {f_mu:.2} kN scăzută din H", cw.friction)
+                } else {
+                    String::new()
+                }
+            ),
+            report,
+            spec,
+        });
+    }
     // 2) cleștele → montantul: R_c = H·L/(L−e)
     let rows = rows_for(cw.collar_count);
     let min = wc_connections::spacing::min_spacing(&cw.collar_fastener, rho(collar), 0.0, false);
@@ -270,14 +313,12 @@ pub fn analyze_collar_wall(
     });
     // deplasarea capului peretelui
     let props = |md: &MemberDesign| md.material.props();
-    let rho_m = |md: &MemberDesign| in_kg_m3(props(md).rho_mean);
     let ei = in_n_mm2(props(&stud).e0_mean) * in_mm(stud.section.b) * in_mm(stud.section.h).powi(3)
         / 12.0;
     let (lm, em) = (l * 1e3, e * 1e3);
     let c_b = em * em * lm / (3.0 * ei) * 1e3; // mm/kN
-    let k_top = wc_connections::slip::k_ser(&cw.top_fastener, rho_m(tp), Some(rho_m(&stud)));
     let k_col = wc_connections::slip::k_ser(&cw.collar_fastener, rho_m(collar), Some(rho_m(&stud)));
-    let c_t = 1e3 / (cw.top_count.max(1) as f64 * k_top);
+    let c_t = 1e3 / k_head;
     let c_c = 1e3 * fc * fc / (collars.max(1.0) * cw.collar_count.max(1) as f64 * k_col);
     let kdef = wc_materials::coefficients::k_def(stud.material.kind(), stud.service_class);
     let w_of = |c: &wc_actions::Combination| -> f64 {

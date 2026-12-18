@@ -2089,6 +2089,7 @@ mod tests {
             collar_fastener: sc(8.0, 140.0),
             collar_count: 4,
             friction: 0.0,
+            second_plate: None,
         });
         let r = analyze_purlin_roof(&inp).unwrap();
         let cw = r.collar_wall.as_ref().unwrap();
@@ -2102,6 +2103,18 @@ mod tests {
                 .max_utilization
         };
         assert!(top(&rf) < top(&r));
+        // talpa a doua cu tije lungi în montant: cale în paralel, H se împarte după Kser
+        let mut sp = inp.clone();
+        sp.collar_wall.as_mut().unwrap().second_plate = Some(crate::collar_wall::SecondPlate {
+            thickness: 50.0,
+            fastener: sc(6.0, 160.0),
+            count: 4,
+        });
+        let rs = analyze_purlin_roof(&sp).unwrap();
+        let j = &rs.collar_wall.as_ref().unwrap().joints;
+        assert_eq!(j.len(), 3);
+        assert!(j[0].report.max_utilization < top(&r));
+        assert!(j[0].description.contains("50%") && j[1].description.contains("50%"));
         let d = &cw.displacement;
         assert!(d.w_inst > 0.0 && d.w_fin > d.w_inst);
         // încovoierea: H·e²·L/(3EI), montant 100×100 C24 (E 11000)

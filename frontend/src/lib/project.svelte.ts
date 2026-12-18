@@ -265,6 +265,7 @@ export function defaultCollarWall(): CollarWall {
     stud: m(100, 100), stud_height: 0.5, depth: 0.25, top_plate: m(100, 50),
     top_fastener: { ...defaultFastener("screw"), d: 6, length: 100 }, top_count: 4,
     collar_fastener: { ...defaultFastener("screw"), d: 8, length: 140 }, collar_count: 4, friction: 0.25,
+    second_plate: { thickness: 50, fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, count: 2 },
   };
 }
 

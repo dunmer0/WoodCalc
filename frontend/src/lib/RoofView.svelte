@@ -15,6 +15,7 @@
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
     type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
+    defaultFastener,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -414,6 +415,14 @@
                   <MemberForm bind:member={cw.stud} {materials} legend="Montantul (grupul de la un modul; h = pe grosimea peretelui)" stability={false} bearing={false} />
                   <MemberForm bind:member={cw.top_plate} {materials} legend="Talpa de sus (h = grosimea străpunsă de tije)" stability={false} bearing={false} />
                   <FastenerForm bind:fastener={cw.top_fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+                  <label class="inline"><input type="checkbox" checked={!!cw.second_plate} onchange={(e) => (cw.second_plate = e.currentTarget.checked ? { thickness: 50, fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, count: 2 } : null)} /> Talpa a doua, continuă, cu tije lungi prin ambele tălpi până în montant (cale în paralel; H se împarte după n·K<sub>ser</sub>)</label>
+                  {#if cw.second_plate}
+                    <div class="grid">
+                      <label><span>Grosimea tălpii a doua [mm]</span><input type="number" step="5" min="10" bind:value={cw.second_plate.thickness} /></label>
+                      <label><span>Tije lungi pe grupul de montanți</span><input type="number" step="1" min="1" bind:value={cw.second_plate.count} /></label>
+                    </div>
+                    <FastenerForm bind:fastener={cw.second_plate.fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+                  {/if}
                   <FastenerForm bind:fastener={cw.collar_fastener} kinds={["screw", "bolt", "nail_ring"]} />
                   <p class="hint">Montantul e articulat jos și primește împingerea H sus; cleștele îl ține la e sub talpa de sus. Rezultă M = H·e în montant, iar forța din clește crește la H·L/(L−e). Tijele din capul montantului lucrează în lemn de capăt (capacitate laterală 1/3); frecarea μ·V_G (doar permanentă, talpa dublată și căpriorul apasă peste prindere) se scade din H la aceste tije. Compresiunea din montant se verifică la perete.</p>
                 {/if}
