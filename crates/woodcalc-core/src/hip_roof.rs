@@ -795,16 +795,13 @@ mod tests {
         ];
         inp.wind_all_zones = true;
         let a = crate::roof::analyze_purlin_roof(&inp).unwrap();
-        // apa lungă: F/G/IJ/JI la θ = 0° și K, M, N laterale (cu panta frontului)
+        // apa lungă: F/G (+H) din vânt, I + K sub vânt, M, N laterale (cu panta frontului)
         let codes: Vec<&str> = a.rafter_wind.iter().map(|c| c.code.as_str()).collect();
-        assert_eq!(
-            codes,
-            ["0°/F", "0°/G", "0°/IJ", "0°/JI", "90°/K", "90°/M", "90°/N"]
-        );
+        assert_eq!(codes, ["0°/F", "0°/G", "0°/IK", "90°/M", "90°/N"]);
         let k = &a.rafter_wind[4].strips[0];
-        // K la 45° (panta frontului): −0,3, nu valoarea de la 35°
+        // N la 45° (panta frontului): −0,2, nu valoarea de la 35° (−0,27)
         assert!(
-            (k.wind.cpe.cpe_neg - -0.3).abs() < 1e-9,
+            (k.wind.cpe.cpe_neg - -0.2).abs() < 1e-9,
             "{}",
             k.wind.cpe.cpe_neg
         );
@@ -812,6 +809,7 @@ mod tests {
         let h = a.hip.unwrap();
         let jack = h.jack.expect("ciung");
         assert!(jack.actions.iter().any(|x| x.name.contains("90°/L")));
+        assert!(jack.actions.iter().any(|x| x.name.contains("0°/J")));
         assert!(h.hip.actions.iter().any(|x| x.name.contains("90°/L")));
     }
 }

@@ -203,7 +203,8 @@ const DUO_0: [[Cpe; 5]; 6] = [
         c(-1.7, 0.0, -2.5, 0.0),
         c(-1.2, 0.0, -2.0, 0.0),
         c(-0.6, 0.0, -1.2, 0.0),
-        c(-0.6, 0.2, -0.6, 0.2),
+        // CR 1-1-4 Tabel 4.4a: la 5° zona I are doar −0,6 (J are și +0,2)
+        c(-0.6, 0.0, -0.6, 0.0),
         c(-0.6, 0.2, -0.6, 0.2),
     ],
     [
@@ -442,10 +443,9 @@ pub fn duopitch_cpe_90(
     })
 }
 
-/// Acoperiș în patru ape, CR 1-1-4 Tabel 4.6 (= EN 1991-1-4 Tabel 7.5): [unghi][F … N], unghiul
-/// fiind panta apei din vânt (α0 la θ = 0°, α90 la θ = 90°). Rândurile 15° și 30° (cpe,10) sunt
-/// verificate pe un exemplu publicat; celelalte valori sunt din tabelul EN și trebuie confirmate pe
-/// textul CR. Zonele I … N nu au valori pozitive.
+/// Acoperiș în patru ape, CR 1-1-4/2012 Tabel 4.5 (Fig. 4.9; = EN 1991-1-4 Tabel 7.5):
+/// [unghi][F … N], unghiul fiind panta apei din vânt (α0 la θ = 0°, α90 la θ = 90°). Valorile au
+/// fost verificate pe textul CR. Zonele I … N nu au valori pozitive.
 const HIP: [[Cpe; 9]; 6] = [
     [
         c(-1.7, 0.0, -2.5, 0.0),
@@ -641,6 +641,15 @@ mod tests {
             duopitch_cpe_90(RoofZone::H, 30.0, 10.0).unwrap().cpe_pos,
             0.0
         );
+    }
+
+    #[test]
+    fn duopitch_5deg_i_has_no_pressure() {
+        // CR 1-1-4 Tabel 4.4a, α = 5°: I −0,6 (fără valoare pozitivă), J +0,2 / −0,6
+        let i = roof_cpe(WindRoof::Duopitch, RoofZone::I, 5.0, 10.0).unwrap();
+        assert_eq!((i.cpe_neg, i.cpe_pos), (-0.6, 0.0));
+        let j = roof_cpe(WindRoof::Duopitch, RoofZone::J, 5.0, 10.0).unwrap();
+        assert_eq!((j.cpe_neg, j.cpe_pos), (-0.6, 0.2));
     }
 
     #[test]

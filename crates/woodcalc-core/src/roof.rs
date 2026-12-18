@@ -359,7 +359,7 @@ pub struct PurlinRoofInput {
     /// după regula de desen)
     #[serde(default)]
     pub outline: Option<crate::generated_roof::RoofOutline>,
-    /// Apa face parte dintr-un acoperiș în patru ape: vântul pe zonele F … N (Tabel 4.6), nu
+    /// Apa face parte dintr-un acoperiș în patru ape: vântul pe zonele F … N (Tabel 4.5), nu
     /// pe cele ale acoperișului în două ape. Se completează în calcul, nu vine din interfață.
     #[serde(skip)]
     pub hipped_wind: Option<HippedFace>,
@@ -611,16 +611,10 @@ fn hipped_layouts(e: Option<(f64, f64)>, l: f64, near_hip: bool) -> Vec<Layout> 
                     vec![(G, 0.0, s0), (H, s0, l)],
                 ),
                 (
-                    "0°/IJ",
-                    "4 ape, apa sub vânt (I, apoi J pe e/10 la coamă)",
+                    "0°/IK",
+                    "4 ape, apa sub vânt (I, apoi K pe e/10 lângă coamă)",
                     0,
-                    vec![(I, 0.0, l - s0), (J, l - s0, l)],
-                ),
-                (
-                    "0°/JI",
-                    "4 ape, apa sub vânt (J pe e/10 la streașină, apoi I)",
-                    0,
-                    vec![(J, 0.0, s0), (I, s0, l)],
+                    vec![(I, 0.0, l - s0), (K, l - s0, l)],
                 ),
             ]
         }
@@ -629,7 +623,7 @@ fn hipped_layouts(e: Option<(f64, f64)>, l: f64, near_hip: bool) -> Vec<Layout> 
             (G, "0°/G"),
             (H, "0°/H"),
             (I, "0°/I"),
-            (J, "0°/J"),
+            (K, "0°/K"),
         ]
         .into_iter()
         .map(|(z, c)| -> Layout {
@@ -643,25 +637,38 @@ fn hipped_layouts(e: Option<(f64, f64)>, l: f64, near_hip: bool) -> Vec<Layout> 
         .collect(),
     };
     let side: &[(RoofZone, &'static str, &'static str)] = &[
-        (K, "90°/K", "4 ape, apă laterală, la colțul din vânt (K)"),
-        (M, "90°/M", "4 ape, apă laterală, curent (M)"),
-        (N, "90°/N", "4 ape, apă laterală, spre spatele clădirii (N)"),
+        (M, "90°/M", "4 ape, apă laterală, spre capătul din vânt (M)"),
+        (N, "90°/N", "4 ape, apă laterală, curent (N)"),
     ];
     for &(z, c, lbl) in side {
         v.push((c, lbl, 90, vec![(z, 0.0, l)]));
     }
+    // lângă căpriorii de colț: fâșiile de e/10 de lângă muchie (L din vânt, J sub vânt), cu panta
+    // apei proprii (apa sub vânt) sau a apei perpendiculare (apă laterală)
     if near_hip {
         v.push((
             "90°/L",
-            "4 ape, apă laterală, fâșia de lângă căpriorul de colț (L)",
+            "4 ape, apă laterală, fâșia de lângă căpriorul de colț din vânt (L)",
             90,
             vec![(L, 0.0, l)],
+        ));
+        v.push((
+            "0°/J",
+            "4 ape, apa sub vânt, fâșia de lângă căpriorul de colț (J)",
+            0,
+            vec![(J, 0.0, l)],
+        ));
+        v.push((
+            "90°/J",
+            "4 ape, apă laterală, fâșia de lângă căpriorul de colț de sub vânt (J)",
+            90,
+            vec![(J, 0.0, l)],
         ));
     }
     v
 }
 
-/// Vântul pe o zonă: în patru ape cu Tabel 4.6 (panta apei din vânt), altfel în două ape.
+/// Vântul pe o zonă: în patru ape cu Tabel 4.5 (panta apei din vânt), altfel în două ape.
 fn zone_wind(
     site: &WindSite,
     hipped: Option<HippedFace>,
@@ -880,18 +887,23 @@ pub(crate) fn pair_wind_cases(
             })
             .collect(),
     };
-    // în patru ape: aceleași poziții pe apa din vânt / sub vânt cu Tabel 4.6; la θ = 90° ambele
-    // ape sunt laterale (K, M, N pe tot căpriorul)
+    // în patru ape (Tabel 4.5, Fig. 4.9): pe apa sub vânt, I și fâșia K lângă coamă; la θ = 90°
+    // ambele ape sunt laterale (M, N pe tot căpriorul)
     let cases: Vec<(String, String, u16, Z, Z)> = if hipped.is_some() {
         let mut c: Vec<(String, String, u16, Z, Z)> = cases
             .into_iter()
             .filter(|c| c.2 == 0)
             .map(|mut c| {
-                c.1 = format!("4 ape, {}", c.1);
+                c.1 = format!("4 ape, {}", c.1.replace("I + J", "I + K"));
+                for z in c.4.iter_mut() {
+                    if z.0 == J {
+                        z.0 = K;
+                    }
+                }
                 c
             })
             .collect();
-        for z in [K, M, N] {
+        for z in [M, N] {
             c.push((
                 format!("90°/{z:?}"),
                 format!("4 ape, ambele ape laterale ({z:?})"),
