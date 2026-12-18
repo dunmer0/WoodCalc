@@ -1,0 +1,13 @@
+[package]
+name = "wc-roofgen"
+description = "Generarea acoperișului pe un contur oarecare: scheletul drept (pante egale), coame, căpriori de colț, dolii, pane-inel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+geo-straight-skeleton = "0.1"
+
+[dev-dependencies]
+serde_json.workspace = true

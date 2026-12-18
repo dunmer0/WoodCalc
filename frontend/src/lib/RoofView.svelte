@@ -10,12 +10,15 @@
   import { store, seismicSite } from "./project.svelte";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
+  import HipPlan from "./HipPlan.svelte";
+  import ValleyPlan from "./ValleyPlan.svelte";
+  import GeneratedPlan from "./GeneratedPlan.svelte";
   import RoofJointsPanel from "./RoofJointsPanel.svelte";
-  import { defaultCollarWall, defaultRoofJoints } from "./project.svelte";
+  import { defaultCollarWall, defaultHipMember, defaultRoofJoints } from "./project.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
+    type Action, type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
     defaultFastener,
   } from "./types";
 
@@ -27,6 +30,7 @@
   let tab: "scheme" | "data" | "joints" = $state("scheme");
   let selJoint = $state(0);
   let sel = $state("rafter");
+  let genView = $state<"plan" | "3d">("plan");
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
@@ -76,7 +80,7 @@
   }
 
   // Lista elementelor calculate
-  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud"; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult };
+  type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud" | "check"; check?: { title: string; checks: CheckResult[] }; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult; actions?: Action[] };
   // utilizarea unui pop include strivirea tălpii de sub el
   const axUtil = (a: AxialMember) => Math.max(a.max_utilization, a.sill?.max_utilization ?? 0);
   const items = $derived.by<Item[]>(() => {
@@ -89,6 +93,12 @@
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
     if (analysis.collar2) out.push({ key: "collar2", label: analysis.collar2.name, util: analysis.collar2.max_utilization, kind: "axial", axial: analysis.collar2 });
+    if (analysis.ridge_collar) out.push({ key: "ridge_collar", label: `Clește sub popul de coamă (cel mai solicitat: popul ${analysis.ridge_collar.post + 1})`, util: analysis.ridge_collar.member.max_utilization, kind: "axial", axial: analysis.ridge_collar.member, actions: analysis.purlins[analysis.purlins.length - 1]?.analysis.actions });
+    if (analysis.ridge_collar) {
+      const sr = analysis.ridge_collar.rafter;
+      out.push({ key: "scaun_rafter", label: "Căpriorul de la scaun (cu forța de la coamă)", util: sr.max_utilization, kind: "check",
+        check: { title: `Căpriorul de la scaun · combinația lui + forța de la coamă P_d = ${fmtNum(sr.p_d)} kN (${sr.combination}) · N = ${fmtNum(sr.forces.n)} kN, M = ${fmtNum(sr.forces.m_y)} kNm`, checks: sr.report.checks } });
+    }
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
     if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
@@ -101,8 +111,42 @@
         out.push({ key: `${kind}:${i}:${k}`, label: `${word} – ${p.name.toLowerCase()} (cel mai solicitat din ${list.length}${kind === "post" && a.sill ? ", cu talpa" : ""})`, util: axUtil(a), kind: "axial", axial: a });
       }
     });
+    out.push(...hipItems(analysis));
     return out;
   });
+  // elementele acoperișului în patru ape
+  function hipItems(a: RoofAnalysis): Item[] {
+    const out: Item[] = [];
+    (a.generated?.checks ?? []).forEach((c, i) => {
+      out.push({ key: `gen:${i}`, label: `${c.name} · ${fmtNum(a.generated!.roof.lines[c.line].true_length)} m`, util: c.analysis.max_utilization, kind: "beam", beam: c.analysis });
+      if (c.jack) out.push({ key: `gen:${i}:jack`, label: `– ciungul cel mai solicitat (${c.jack_label}; ${c.jacks.length} calculați)`, util: c.jack.max_utilization, kind: "beam", beam: c.jack });
+      if (c.purlin_corner_post) out.push({ key: `gen:${i}:p1`, label: `– ${c.purlin_corner_post.name.toLowerCase()}`, util: c.purlin_corner_post.max_utilization, kind: "axial", axial: c.purlin_corner_post, actions: c.analysis.actions });
+      out.push({ key: `gen:${i}:p2`, label: `– ${c.top_post.name.toLowerCase()}`, util: c.top_post.max_utilization, kind: "axial", axial: c.top_post, actions: c.analysis.actions });
+    });
+    const v = a.valley;
+    if (v) {
+      out.push({ key: "valley", label: `Căprior de dolie${v.valleys > 1 ? ` (${v.valleys} dolii la fel)` : ""}`, util: v.valley.max_utilization, kind: "beam", beam: v.valley });
+      if (v.jack) out.push({ key: "valley_jack", label: `Ciung de dolie cel mai solicitat (${v.jack_label}; ${v.jacks.length} calculați)`, util: v.jack.max_utilization, kind: "beam", beam: v.jack });
+      if (v.purlin_corner_post) out.push({ key: "valley_post1", label: v.purlin_corner_post.name, util: v.purlin_corner_post.max_utilization, kind: "axial", axial: v.purlin_corner_post, actions: v.valley.actions });
+      out.push({ key: "valley_post2", label: v.top_post.name, util: v.top_post.max_utilization, kind: "axial", axial: v.top_post, actions: v.valley.actions });
+    }
+    const h = a.hip;
+    if (!h) return out;
+    out.push({ key: "hip", label: "Căprior de colț", util: h.hip.max_utilization, kind: "beam", beam: h.hip });
+    if (h.jack) out.push({ key: "jack", label: `Ciung cel mai solicitat (${h.jack_label}; ${h.jacks.length} calculați)`, util: h.jack.max_utilization, kind: "beam", beam: h.jack });
+    out.push({ key: "end_rafter", label: "Căprior în mijlocul frontului", util: h.end_rafter.max_utilization, kind: "beam", beam: h.end_rafter });
+    if (h.end_purlin) {
+      const ep = h.end_purlin;
+      out.push({ key: "end_purlin", label: ep.name, util: ep.analysis.max_utilization, kind: "beam", beam: ep.analysis });
+      if (ep.posts.length) {
+        const k = ep.posts.reduce((best, x, j) => (axUtil(x) > axUtil(ep.posts[best]) ? j : best), 0);
+        out.push({ key: "end_post", label: `Pop – pană intermediară front (cel mai solicitat din ${ep.posts.length})`, util: axUtil(ep.posts[k]), kind: "axial", axial: ep.posts[k], actions: ep.analysis.actions });
+      }
+    }
+    if (h.purlin_corner_post) out.push({ key: "hip_post1", label: h.purlin_corner_post.name, util: h.purlin_corner_post.max_utilization, kind: "axial", axial: h.purlin_corner_post, actions: h.hip.actions });
+    out.push({ key: "hip_post2", label: h.ridge_end_post.name, util: h.ridge_end_post.max_utilization, kind: "axial", axial: h.ridge_end_post, actions: h.hip.actions });
+    return out;
+  }
   // orice pop / contrafișă poate fi selectat din vederea în lung
   const current = $derived.by<Item | undefined>(() => {
     const hit = items.find((i) => i.key === sel);
@@ -122,6 +166,9 @@
     if (analysis.collar2 && analysis.collar2.max_utilization > 1) out.push({ key: "collar2", name: analysis.collar2.name, util: analysis.collar2.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
+    if (analysis.ridge_collar && analysis.ridge_collar.rafter.max_utilization > 1) out.push({ key: "scaun_rafter", name: "Căpriorul de la scaun", util: analysis.ridge_collar.rafter.max_utilization });
+    if (analysis.ridge_collar && analysis.ridge_collar.member.max_utilization > 1) out.push({ key: "ridge_collar", name: "Clește sub popul de coamă", util: analysis.ridge_collar.member.max_utilization });
+    for (const it of hipItems(analysis)) if (it.util > 1) out.push({ key: it.key, name: it.label, util: it.util });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
       if (p.analysis.max_utilization > 1) out.push({ key: `purlin:${i}`, name: p.name, util: p.analysis.max_utilization });
@@ -147,6 +194,7 @@
       ];
     }
     if (!current) return [];
+    if (current.kind === "check" && current.check) return [current.check];
     if (current.kind === "stud" && current.stud) {
       const st = current.stud;
       const d = analysis?.collar_wall?.displacement;
@@ -231,6 +279,16 @@
     if (v !== "all") rs.roof.wind_zone = (v || null) as RoofZone | null;
     else rs.roof.wind_zone ??= "H";
   }
+  // contururi tip pentru șarpanta generată [m]
+  function preset(id: string): [number, number][] {
+    switch (id) {
+      case "rect": return [[0, 0], [12, 0], [12, 9], [0, 9]];
+      case "T": return [[4, 0], [10, 0], [10, 6], [14, 6], [14, 15], [0, 15], [0, 6], [4, 6]];
+      case "U": return [[0, 0], [6, 0], [6, 7], [10, 7], [10, 0], [16, 0], [16, 15], [0, 15]];
+      case "Z": return [[0, 0], [10, 0], [10, 8], [16, 8], [16, 16], [6, 16], [6, 8], [0, 8]];
+      default: return [[0, 0], [7, 0], [7, 6], [14, 6], [14, 15], [0, 15]];
+    }
+  }
   function setGerber(offset: number) {
     g.rafter_joint = { kind: "gerber", offset };
   }
@@ -240,7 +298,7 @@
   <main class="center">
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
-      <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`}</span>
+      <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : (rs.roof.valley ? `cu dolie (aripă de ${fmtNum(rs.roof.valley.wing_span)} m) · ` : "") + (rs.roof.hip ? `șarpantă în 4 ape · ${fmtNum(g.span)} × ${fmtNum(rs.roof.hip.length)} m · α = ${g.slope_deg}°${rs.roof.hip.end_slope_deg !== null ? `, fronturi ${rs.roof.hip.end_slope_deg}°` : ""} · interax căpriori ${fmtNum(g.rafter_spacing)} m` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`)}</span>
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
@@ -256,6 +314,35 @@
       {/if}
       <NodeFromModel source={() => roofSource()} />
     {:else if tab === "scheme"}
+      {#if rs.roof.hip && !rs.roof.outline}
+        <figure class="panel">
+          <figcaption class="muted small">Plan acoperiș în 4 ape: căpriorii de colț (gros), ciungii (cel mai solicitat colorat), căpriorul din mijlocul frontului, pana intermediară (linie întreruptă). Click pe un element pentru verificări.</figcaption>
+          <HipPlan g={g} hip={rs.roof.hip} result={analysis?.hip ?? null} selected={sel} onselect={select} />
+          {#if analysis?.hip}
+            {@const h = analysis.hip}
+            <p class="small muted">Coama la {fmtNum(h.height)} m peste cosoroabe, lungă de {fmtNum(h.ridge_length)} m · frontul: proiecție {fmtNum(h.end_run)} m, pantă {fmtNum(h.end_slope_deg)}° · căpriorul de colț: {fmtNum(h.hip_plan_length)} m în plan ({fmtNum(h.hip_plan_angle_deg)}° față de peretele lung), {fmtNum(h.hip_true_length)} m real cu streașina, pantă {fmtNum(h.hip_slope_deg)}°{#if h.purlin_length_long !== null} · pana intermediară între colțuri: {fmtNum(h.purlin_length_long)} m pe apa lungă, {fmtNum(h.purlin_length_end ?? 0)} m pe front{/if}.</p>
+          {/if}
+        </figure>
+      {/if}
+      {#if rs.roof.outline && analysis?.generated}
+        <figure class="panel">
+          <figcaption class="muted small">Șarpanta generată pe contur (pante egale, muchiile la bisectoare, 45° la colțuri drepte).
+            <button class="link" onclick={() => (genView = genView === "plan" ? "3d" : "plan")}>{genView === "plan" ? "Vedere 3D" : "Plan"}</button></figcaption>
+          <GeneratedPlan result={analysis.generated} selected={sel} onselect={select} view={genView} />
+          {#if analysis.generated.unchecked.length}<p class="hint">{analysis.generated.unchecked.length} muchii înclinate pornesc din interiorul acoperișului (nu dintr-un colț al pereților); nu se calculează separat aici.</p>{/if}
+          <p class="hint">Căpriorul curent, penele și popii de mai jos sunt pentru apa cea mai adâncă ({fmtNum(analysis.generated.roof.max_depth)} m, deschidere echivalentă {fmtNum(2 * analysis.generated.roof.max_depth)} m).</p>
+        </figure>
+      {/if}
+      {#if rs.roof.valley && !rs.roof.outline}
+        <figure class="panel">
+          <figcaption class="muted small">Plan dolie: căpriorul de dolie (gros, la 45°), ciungii de dolie (cel mai solicitat colorat), coamele. Click pe un element pentru verificări.</figcaption>
+          <ValleyPlan g={g} v={rs.roof.valley} result={analysis?.valley ?? null} selected={sel} onselect={select} />
+          {#if analysis?.valley}
+            {@const v = analysis.valley}
+            <p class="small muted">Coama aripii la {fmtNum(v.wing_height)} m peste cosoroabe · căpriorul de dolie: {fmtNum(v.plan_length)} m în plan (45°), {fmtNum(v.true_length)} m real, pantă {fmtNum(v.slope_deg)}°.</p>
+          {/if}
+        </figure>
+      {/if}
       <figure class="panel">
         <figcaption class="muted small">Secțiune transversală (contrafișele sunt în lungul penei, nu apar în secțiune). Click pe un element pentru detalii.</figcaption>
         <RoofDrawing g={g} {analysis} selected={sel} onselect={select} />
@@ -318,6 +405,60 @@
             <Diagram title="V" unit="kN" color="#b85c1a" fill="#fde7d6" {total} supports={current.beam.support_x}
               series={beamCombo.diagrams.map((d) => d.map((p) => ({ x: p.x, y: p.v })))} />
           </div>
+        {#if current?.key === "hip" && analysis.hip}
+          {@const h = analysis.hip}
+          <table class="input mono small">
+            <thead><tr><th>Reazemul căpriorului de colț</th><th>x în plan [m]</th><th>Forțe verticale caracteristice pe acțiuni [kN]</th></tr></thead>
+            <tbody>
+              {#each h.hip_supports as sp}<tr><td>{sp.name}</td><td>{fmtNum(sp.x)}</td><td>{#each sp.v_per_action as v, a}{a ? " · " : ""}{h.hip.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(v)}{/each}</td></tr>{/each}
+            </tbody>
+          </table>
+          <p class="hint">Căpriorul de colț primește reacțiunile verticale ale ciungilor de pe ambele ape (pe fiecare acțiune), ca forțe concentrate, plus greutatea proprie. Reazemă în colțul pereților, în colțul penelor intermediare și la capătul coamei. Din planul lui e ținut de ciungi; componentele orizontale ale ciungilor se neglijează (se echilibrează între cele două ape la încărcări gravitaționale).</p>
+        {/if}
+        {#if current?.key.startsWith("gen:") && current.key.split(":").length === 2 && analysis.generated}
+          {@const c = analysis.generated.checks[Number(current.key.split(":")[1])]}
+          {#if c}
+            <table class="input mono small">
+              <thead><tr><th>Reazem</th><th>x în plan [m]</th><th>Forțe verticale caracteristice pe acțiuni [kN]</th></tr></thead>
+              <tbody>
+                {#each c.supports as sp}<tr><td>{sp.name}</td><td>{fmtNum(sp.x)}</td><td>{#each sp.v_per_action as f, a}{a ? " · " : ""}{c.analysis.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(f)}{/each}</td></tr>{/each}
+              </tbody>
+            </table>
+            <table class="input mono small">
+              <thead><tr><th>Ciung</th><th>De la colț [m]</th><th>Lungime în plan [m]</th><th>Pe pană</th><th>Utilizare</th></tr></thead>
+              <tbody>
+                {#each c.jacks as j}<tr><td>apa {j.end_face ? "2" : "1"}</td><td>{fmtNum(j.pos)}</td><td>{fmtNum(j.run)}</td><td>{j.on_purlin ? "da" : "nu"}</td><td class={utilClass(j.max_utilization)}>{pct(j.max_utilization)}</td></tr>{/each}
+              </tbody>
+            </table>
+          {/if}
+        {/if}
+        {#if current?.key === "valley" && analysis.valley}
+          {@const v = analysis.valley}
+          <table class="input mono small">
+            <thead><tr><th>Reazemul căpriorului de dolie</th><th>x în plan [m]</th><th>Forțe verticale caracteristice pe acțiuni [kN]</th></tr></thead>
+            <tbody>
+              {#each v.supports as sp}<tr><td>{sp.name}</td><td>{fmtNum(sp.x)}</td><td>{#each sp.v_per_action as f, a}{a ? " · " : ""}{v.valley.actions[a]?.name ?? `A${a + 1}`}: {fmtNum(f)}{/each}</td></tr>{/each}
+            </tbody>
+          </table>
+          <p class="hint">Căpriorul de dolie primește capetele de jos ale ciungilor de dolie de pe ambele ape (aripa și acoperișul principal), pe fiecare acțiune, plus greutatea proprie. Pentru aceste reacțiuni ciungul se ia articulat pe pană (acoperitor pentru dolie). Reazemă în colțul interior al pereților, în colțul penelor și la capătul coamei aripii.</p>
+        {/if}
+        {#if current?.key === "valley_jack" && analysis.valley}
+          <table class="input mono small">
+            <thead><tr><th>Ciung de dolie</th><th>De la colț [m]</th><th>Dolie → coamă [m]</th><th>Pe pană</th><th>Utilizare</th></tr></thead>
+            <tbody>
+              {#each analysis.valley.jacks as j}<tr><td>{j.end_face ? "aripă" : "apa principală"}</td><td>{fmtNum(j.pos)}</td><td>{fmtNum(j.run)}</td><td>{j.on_purlin ? "da" : "nu"}</td><td class={utilClass(j.max_utilization)}>{pct(j.max_utilization)}</td></tr>{/each}
+            </tbody>
+          </table>
+        {/if}
+        {#if current?.key === "jack" && analysis.hip}
+          <table class="input mono small">
+            <thead><tr><th>Ciung</th><th>De la colț [m]</th><th>Proiecție [m]</th><th>Pe pană</th><th>Utilizare</th></tr></thead>
+            <tbody>
+              {#each analysis.hip.jacks as j}<tr><td>{j.end_face ? "front" : "apa lungă"}</td><td>{fmtNum(j.pos)}</td><td>{fmtNum(j.run)}</td><td>{j.on_purlin ? "da" : "nu"}</td><td class={utilClass(j.max_utilization)}>{pct(j.max_utilization)}</td></tr>{/each}
+            </tbody>
+          </table>
+          <p class="hint">Fiecare ciung e un căprior cu lungimea lui, pe cosoroabă, pe pana intermediară (dacă trece peste ea) și sus pe căpriorul de colț. Vântul pe ciungi se ia pe zona aleasă la „Încărcări” (implicit H).</p>
+        {/if}
         {#if current?.key.startsWith("purlin:") && analysis.purlins[Number(current.key.split(":")[1])]?.lateral}
           {@const lat = analysis.purlins[Number(current.key.split(":")[1])].lateral!}
           <p class="hint">Pana preia și forța orizontală de la căpriori: H<sub>d</sub> = {fmtNum(lat.h_d)} kN pe căprior, verificată la încovoiere oblică (pe orizontală pana reazemă doar pe popi).
@@ -359,8 +500,12 @@
           </p>
         {:else if current?.axial && axialRes}
           <h3 class="sub">{current.label} · N<sub>d</sub> = {fmtNum(axialRes.forces.n)} kN ({axialRes.combination.name}) · L = {fmtNum(current.axial.length)} m</h3>
+          {#if current.key === "ridge_collar" && analysis.ridge_collar}
+            {@const rc = analysis.ridge_collar}
+            <p class="hint">Cadrul scaunului (căpriorii perechii de la scaun, cleștele prins de ei la {fmtNum(rc.span)} m deschidere, popul de coamă pe mijlocul lui): din 1 kN pus la coamă, popul duce {fmtNum(rc.post_share * 100, 0)}% (încovoaie cleștele, M = {fmtNum(rc.m_unit, 3)} kNm), iar restul coboară prin căpriori, cu cleștele ca tirant (N = {fmtNum(rc.n_unit, 3)} kN întindere). Căpriorii scaunului primesc o compresiune în plus de {fmtNum(Math.abs(rc.rafter_n_unit), 3)} kN pe 1 kN; prinderea cleștelui de căpriori trebuie să ducă forța N. Cosoroaba din dreapta e luată liberă orizontal (împingerea o ia cleștele).</p>
+          {/if}
           <p class="hint">Forțe caracteristice pe acțiuni:
-            {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{(analysis.purlins[Number(current.key.split(":")[1])]?.analysis ?? analysis.rafter).actions[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
+            {#each current.axial.n_per_action as n, a}{a ? " · " : ""}{(current.actions ?? (analysis.purlins[Number(current.key.split(":")[1])]?.analysis ?? analysis.rafter).actions)[a]?.name ?? `A${a + 1}`}: {fmtNum(n)} kN{/each}
           </p>
         {/if}
       {/if}
@@ -473,7 +618,9 @@
               <label><span>Unghiul contrafișei [°]</span><input type="number" step="5" min="20" max="70" bind:value={g.brace_angle_deg} /></label>
             {/if}
             {#if g.purlin_x !== null}<label><span>Înălțime pop pană intermediară [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_purlin} /></label>{/if}
-            {#if g.ridge_purlin}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
+            {#if g.ridge_purlin && g.purlin_x !== null}<label class="inline" title="Scaun dublu cu pop central: cleștele orizontal leagă capetele popilor penelor intermediare, iar popul de coamă stă pe el, la mijloc"><input type="checkbox" bind:checked={g.ridge_post_on_collar} /> Popul de coamă stă pe clești (la nivelul penelor intermediare)</label>{/if}
+            {#if g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin}<label><span>Cleștele deasupra axei penei [m] (gol = automat)</span><input type="number" step="0.01" min="0.02" value={g.ridge_collar_offset ?? ""} onchange={(e) => (g.ridge_collar_offset = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label>{/if}
+            {#if g.ridge_purlin && !(g.ridge_post_on_collar && g.purlin_x !== null)}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
           </div>
           {#if g.posts}
             <table class="input posts-table">
@@ -494,6 +641,70 @@
             <p class="hint">Popii și contrafișele sunt aceiași pentru pana intermediară și pentru cea de coamă (un scaun = un cadru transversal). Fiecare căprior descarcă în pană ca forță concentrată, deci contează unde cad căpriorii față de popi. Ce depășește primul și ultimul pop lucrează în consolă.</p>
           {/if}
         </fieldset>
+
+        {#if !rs.roof.panel}
+          <fieldset>
+            <legend>Șarpantă generată pe conturul pereților</legend>
+            <label class="inline"><input type="checkbox" checked={!!rs.roof.outline} onchange={(e) => { rs.roof.outline = e.currentTarget.checked ? { points: preset("L"), hip: defaultHipMember() } : null; if (rs.roof.outline) { rs.roof.hip = null; rs.roof.valley = null; } }} /> Generează automat coamele, căpriorii de colț și doliile din conturul pereților (pante egale)</label>
+            {#if rs.roof.outline}
+              {@const o = rs.roof.outline}
+              <div class="presets">
+                <span class="muted small">Șabloane:</span>
+                {#each [["rect", "dreptunghi"], ["L", "L"], ["T", "T"], ["U", "U"], ["Z", "Z"]] as [id, lbl]}<button class="ghost small" onclick={() => (o.points = preset(id))}>{lbl}</button>{/each}
+              </div>
+              <table class="input posts-table">
+                <thead><tr><th>Colț</th><th>x [m]</th><th>y [m]</th><th>Latura până la următorul [m]</th><th></th></tr></thead>
+                <tbody>
+                  {#each o.points as p, i}
+                    {@const q = o.points[(i + 1) % o.points.length]}
+                    <tr>
+                      <td>{i + 1}</td>
+                      <td><input type="number" step="0.1" bind:value={p[0]} /></td>
+                      <td><input type="number" step="0.1" bind:value={p[1]} /></td>
+                      <td class="mono muted">{fmtNum(Math.hypot(q[0] - p[0], q[1] - p[1]))}</td>
+                      <td><button class="link" onclick={() => o.points.splice(i + 1, 0, [Math.round((p[0] + q[0]) / 2 * 100) / 100, Math.round((p[1] + q[1]) / 2 * 100) / 100])}>+ după</button>
+                        <button class="link" onclick={() => o.points.splice(i, 1)} disabled={o.points.length <= 3}>șterge</button></td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+              <p class="hint">Colțurile pereților (axele cosoroabelor), în ordine în jurul clădirii. Panta e cea de la „Geometrie”, aceeași pe toate apele; streașina, interaxul, pana intermediară (inel la aceeași distanță de pereți), popii, încărcările și secțiunile se iau tot de aici. Deschiderea de la „Geometrie” nu mai contează: căpriorul se calculează pe apa cea mai adâncă.</p>
+            {/if}
+          </fieldset>
+          {#if !rs.roof.outline}
+          <fieldset>
+            <legend>Dolie (acoperiș în L sau T)</legend>
+            <label class="inline"><input type="checkbox" checked={!!rs.roof.valley} onchange={(e) => (rs.roof.valley = e.currentTarget.checked ? { wing_span: Math.round(g.span * 0.8 * 10) / 10, valleys: 1, valley: defaultHipMember() } : null)} /> O aripă cu aceeași pantă intră în acoperiș (dolie la 45° în plan)</label>
+            {#if rs.roof.valley}
+              <div class="grid">
+                <label><span>Deschiderea aripii [m] (≤ {fmtNum(g.span)})</span><input type="number" step="0.1" min="1" max={g.span} bind:value={rs.roof.valley.wing_span} /></label>
+                <label><span>Forma</span>
+                  <select bind:value={rs.roof.valley.valleys}>
+                    <option value={1}>în L (o dolie)</option>
+                    <option value={2}>în T (două dolii)</option>
+                  </select>
+                </label>
+              </div>
+              <p class="hint">Aripa are aceeași pantă, deci dolia e la 45° în plan. Ciungii de dolie (de pe aripă și de pe apa principală) reazemă jos pe căpriorul de dolie și sus pe coame, iar căpriorul de dolie reazemă în colțul interior al pereților, în colțul penelor intermediare și la capătul coamei aripii. Aripa însăși (căpriorii ei întregi, penele) se calculează ca o șarpantă separată cu deschiderea ei.</p>
+            {/if}
+          </fieldset>
+          <fieldset>
+            <legend>Acoperiș în patru ape</legend>
+            <label class="inline"><input type="checkbox" checked={!!rs.roof.hip} onchange={(e) => (rs.roof.hip = e.currentTarget.checked ? { length: Math.round(g.span * 1.4 * 10) / 10, end_slope_deg: null, hip: defaultHipMember() } : null)} /> Fronturi înclinate (în 4 ape), cu căpriori de colț și ciungi</label>
+            {#if rs.roof.hip}
+              <div class="grid">
+                <label><span>Lungimea clădirii (între pereții de fronton) [m]</span><input type="number" step="0.1" min="1" bind:value={rs.roof.hip.length} /></label>
+                <label><span>Panta fronturilor [°] (gol = aceeași)</span><input type="number" step="1" min="5" max="75" value={rs.roof.hip.end_slope_deg ?? ""} onchange={(e) => (rs.roof.hip!.end_slope_deg = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label>
+              </div>
+              {#if analysis?.hip}
+                {@const h = analysis.hip}
+                <p class="hint">Rezultă: coama de {fmtNum(h.ridge_length)} m{#if h.purlin_length_long !== null}, pana intermediară de {fmtNum(h.purlin_length_long)} m pe apa lungă și {fmtNum(h.purlin_length_end ?? 0)} m pe front{/if}. Popii și lungimea penelor de pe apele lungi se dau mai sus, la „Scaune (popi)”: pentru apele lungi pune lungimea penei egală cu cea de aici (pana de coamă e mai scurtă, deci e acoperitor). Pana de pe front se calculează singură, cu popi în colțuri și la cel mult distanța dintre scaune.</p>
+              {/if}
+              <p class="hint">Partea din mijloc se calculează ca șarpanta pe scaune. Frontul e o apă cu căpriorul din mijloc până la capătul coamei. Ciungii (căpriorii scurți) de pe ambele ape reazemă pe căpriorul de colț, care duce încărcările în colțul pereților, în colțul penelor și la capătul coamei (pop). Fără pană de coamă, capătul de sus al căpriorilor de colț trebuie oricum sprijinit (pop sau căpriorii întregi de la capăt).</p>
+            {/if}
+          </fieldset>
+          {/if}
+        {/if}
 
         <fieldset>
           <legend>Încărcări</legend>
@@ -521,6 +732,12 @@
 
         <MemberForm bind:member={rs.roof.members.rafter} {materials} legend={rs.roof.panel ? (rs.roof.panel.girder ? "O piesă a feței exterioare a panoului" : "O piesă a căpriorului panoului (pe o față)") : "Căprior"} bearing={false}
           autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, distanța dintre șipci de la „Geometrie” (fără șipci = astereală, blocat). Completează doar ca să suprascrii." />
+        {#if rs.roof.outline}<MemberForm bind:member={rs.roof.outline.hip} {materials} legend="Căpriori de colț și de dolie (șarpanta generată)" bearing={false}
+          autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor. Completează doar ca să suprascrii." />{/if}
+        {#if rs.roof.valley && !rs.roof.outline}<MemberForm bind:member={rs.roof.valley.valley} {materials} legend="Căprior de dolie" bearing={false}
+          autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor. Completează doar ca să suprascrii." />{/if}
+        {#if rs.roof.hip && !rs.roof.outline}<MemberForm bind:member={rs.roof.hip.hip} {materials} legend="Căprior de colț" bearing={false}
+          autoStability="Automat: flambaj în plan și deversare pe cea mai lungă porțiune dintre reazeme (pe pantă); din plan, pasul ciungilor pe căpriorul de colț. Completează doar ca să suprascrii." />{/if}
         <MemberForm bind:member={rs.roof.members.purlin} {materials} legend="Pane" bearing={false} />
         <MemberForm bind:member={rs.roof.members.post} {materials} legend="Popi" stability={false} bearing={false} />
         <fieldset>
@@ -529,6 +746,8 @@
         </fieldset>
         {#if g.post_sills && rs.roof.members.sill}<MemberForm bind:member={rs.roof.members.sill} {materials} legend="Talpă sub popi (b = lățimea, h = înălțimea)" stability={false} bearing={false} />{/if}
         {#if rs.roof.members.wall_plate}<MemberForm bind:member={rs.roof.members.wall_plate} {materials} legend="Cosoroabă (b = lățimea pe zid, h = înălțimea)" stability={false} bearing={false} />{/if}
+        {#if g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clește sub popul de coamă (b = lățimea totală a scândurilor)" bearing={false}
+          autoStability="Automat: flambaj în plan pe toată deschiderea; din plan și deversare pe jumătate (cleștele dublu prinde popul la mijloc). Completează doar ca să suprascrii." />{/if}
         {#if g.collar && !g.ridge_purlin && g.ridge_hinge && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clești (b = lățimea totală a scândurilor)" stability={false} bearing={false} />{/if}
         {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}
       </div>
@@ -541,5 +760,6 @@
 <style>
   .roof-items tr.active td { background: #eef4fb; }
   .sub { font-size: 14px; margin: 14px 0 6px; }
+  .presets { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
   .reactions { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
 </style>

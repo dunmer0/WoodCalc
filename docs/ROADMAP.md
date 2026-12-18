@@ -59,7 +59,18 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Vânt pe căprior: toate zonele F–J (presiune și suctiune) ca ipoteze exclusive, înfășurătoare prin combinațiile CR 0, transmise pe pane și popi
 - [x] Vânt pe căprior cu zonele pe fâșii (F/G pe e/10 la streașină, J pe e/10 la coamă, e = min(b, 2h) din dimensiunile clădirii) și direcția θ = 90° (Tabel 4.4b)
 - [x] Zăpadă aglomerată pe o singură apă (cazurile ii/iii) și vânt diferit pe cele două ape, la căpriorii articulați la coamă (la căpriorii pe pane apele sunt independente și cazul (i) e determinant)
-- [ ] Alte tipuri: mansardă, acoperiș în patru ape
+- [x] Acoperiș în patru ape (bifă pe șarpanta pe scaune sau „+ Șarpantă în 4 ape”): fronturi cu pantă proprie,
+      căpriori de colț încărcați cu reacțiunile ciungilor de pe ambele ape (pe acțiuni), ciungii calculați fiecare cu
+      lungimea lui, căpriorul din mijlocul frontului, pana intermediară de pe front cu popii ei, popii din colțul penelor
+      și de la capătul coamei; plan cu utilizarea elementelor, în breviar
+- [x] Dolie (acoperiș în L / T, aripă cu aceeași pantă, dolia la 45° în plan): căpriorul de dolie încărcat cu ciungii de dolie
+      de pe ambele ape, ciungii calculați fiecare, popii din colțul penelor și de la capătul coamei aripii; plan și breviar
+- [x] Popul de coamă pe clești puțin deasupra penelor intermediare (scaun dublu cu pop central): cleștele prins de căpriori, cadru plan al scaunului (clește tirant N + M), popii intermediari și căpriorul scaunului reverificați, nodul clește–căprior verificat (EC5 cap. 8) cu forța din clește
+- [ ] Acoperiș în patru ape / dolie: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), zăpada aglomerată
+      în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
+- [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
+- [ ] Contur generat: pante diferite pe laturi (fronton / pantă proprie), muchiile înclinate din interior calculate separat, căpriorul curent pe fiecare apă (acum: apa cea mai adâncă)
+- [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme
 

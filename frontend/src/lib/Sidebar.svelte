@@ -2,7 +2,7 @@
   import { newNode } from "./nodes";
   import { newShoe } from "./shoe";
   import { newAssembly } from "./assembly";
-  import { newBeam, newConnector, newFloor, newJoint, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
+  import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
   import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
 
   let editingActions = $state(false);
@@ -20,8 +20,8 @@
     p.elements.splice(i, 1);
     store.selected = Math.max(0, Math.min(store.selected, p.elements.length - 1));
   }
-  function addRoof(paeco = false) {
-    p.roofs.push(paeco ? newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`) : newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
+  function addRoof(paeco = false, hip = false, outline = false) {
+    p.roofs.push(outline ? newOutlineRoof(`Șarpantă pe contur Ș${p.roofs.length + 1}`) : paeco ? newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`) : hip ? newHipRoof(`Șarpantă în 4 ape Ș${p.roofs.length + 1}`) : newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
     store.selectedRoof = p.roofs.length - 1;
     store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
   }
@@ -126,6 +126,8 @@
   {/each}
   <div class="side-actions">
     <button class="dashed" onclick={() => addRoof()}>+ Șarpantă pe scaune</button>
+    <button class="dashed" onclick={() => addRoof(false, true)}>+ Șarpantă în 4 ape</button>
+    <button class="dashed" onclick={() => addRoof(false, false, true)}>+ Șarpantă pe contur</button>
   </div>
 
   <div class="side-title spaced">Ferme</div>

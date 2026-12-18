@@ -8,7 +8,7 @@ import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type F
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
-  type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
+  type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
@@ -18,6 +18,9 @@ export type Fig =
   | { kind: "diagrams"; a: BeamAnalysis; combo: number; n: boolean }
   | { kind: "roof"; g: RoofGeometry; a: RoofAnalysis }
   | { kind: "roof_elevation"; layout: RoofLayout; purlin: PurlinResult; index: number }
+  | { kind: "hip_plan"; g: RoofGeometry; hip: HipRoof; a: HipResult }
+  | { kind: "valley_plan"; g: RoofGeometry; v: ValleyRoof; a: ValleyResult }
+  | { kind: "gen_plan"; a: GeneratedResult; view: "plan" | "3d" }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis };
 
@@ -175,13 +178,13 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   const actions = actionsOf(p);
   const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const g = roof.geometry;
-  s.subtitle = `${roof.panel ? "șarpantă din panouri PAECO" : "șarpantă pe scaune"} · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
+  s.subtitle = roof.outline && a.generated ? `șarpantă generată pe contur · ${roof.outline.points.length} colțuri · α = ${g.slope_deg}°` : roof.hip ? `șarpantă în 4 ape · ${f2(g.span)} × ${f2(roof.hip.length)} m · α = ${g.slope_deg}°` : `${roof.panel ? "șarpantă din panouri PAECO" : "șarpantă pe scaune"} · L = ${f2(g.span)} m · α = ${g.slope_deg}°`;
   if (roof.panel) s.data.push(["Alcătuire", `panouri cu cadru dublu, module de ${f2(g.rafter_spacing)} m, ${roof.panel.per_face} piese pe față la îmbinare; rezemate pe pereți și cap în cap la coamă (articulație), fără pană; ${roof.panel.girder ? girderText(roof.panel.girder) : "fețele identice, fără conlucrare: se calculează o față cu jumătate din fâșia modulului; miezul de paie nu se ia în calcul"}`]);
   const jk = g.rafter_joint?.kind ?? "continuous";
   s.data.push(
     ["Deschidere / pantă", `L = ${f2(g.span)} m · α = ${g.slope_deg}° · streașină ${f2(g.overhang)} m`],
     ["Căpriori", `la ${f2(g.rafter_spacing)} m · ${g.ridge_hinge && !g.ridge_purlin ? "articulați la coamă" : g.ridge_purlin ? "pe pană de coamă" : "fără pană de coamă"} · ${{ continuous: "continui", over_purlin: "înnădiți pe pană", gerber: "cu articulație Gerber", overlap: "petrecuți peste pană" }[jk]}`],
-    ["Pane", `${g.purlin_x !== null ? `intermediară la ${f2(g.purlin_x)} m de cosoroabă` : "fără pană intermediară"}${g.ridge_purlin ? " · pană de coamă" : ""} · popi la ${f2(g.frame_spacing)} m`],
+    ["Pane", `${g.purlin_x !== null ? `intermediară la ${f2(g.purlin_x)} m de cosoroabă` : "fără pană intermediară"}${g.ridge_purlin ? (g.ridge_post_on_collar && g.purlin_x !== null ? " · pană de coamă pe popi care stau pe clești" : " · pană de coamă") : ""} · popi la ${f2(g.frame_spacing)} m`],
   );
   if (g.collar) s.data.push(["Clești", g.collar_height ? `la ${f2(g.collar_height)} m peste cosoroabă` : g.collar_height === 0 ? "la nivelul cosoroabelor (tirant)" : "la nivelul penei intermediare"]);
   if (g.collar && g.collar2_height) s.data.push(["Al doilea rând de clești", `la ${f2(g.collar2_height)} m peste cosoroabă`]);
@@ -189,7 +192,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   s.data.push(["Învelitoare (G)", `${f2(roof.dead_load)} kN/m² pe pantă`]);
   s.data.push(["Zăpadă / vânt", `${roof.auto_snow ? "zăpada din proiect" : "fără zăpadă automată"} · ${roof.wind_all_zones ? "vânt pe toate zonele F–J (înfășurătoare)" : roof.wind_zone ? `vânt zona ${roof.wind_zone}` : "fără vânt"}`]);
   const mem = roof.members;
-  const rows: [string, MemberDesign | undefined][] = [["Căprior", mem.rafter], ["Pană", mem.purlin], ["Pop", mem.post], ["Contrafișă", mem.brace], ["Clește", g.collar ? mem.collar : undefined], ["Cosoroabă", mem.wall_plate], ["Talpă sub pop", g.post_sills ? mem.sill : undefined]];
+  const rows: [string, MemberDesign | undefined][] = [["Căprior", mem.rafter], ["Pană", mem.purlin], ["Pop", mem.post], ["Contrafișă", mem.brace], ["Clește", g.collar || (g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin) ? mem.collar : undefined], ["Cosoroabă", mem.wall_plate], ["Talpă sub pop", g.post_sills ? mem.sill : undefined]];
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu", "Flambaj / deversare"], rows: rows.filter((r) => r[1]).map(([n, m]) => [n, m!.material, `${m!.section.b} × ${m!.section.h}`, m!.service_class.slice(2), stabilityText(m!)]) });
   const lt = loadsTable("Încărcări suplimentare pe căprior", roof.rafter_loads, actions);
   if (lt) s.tables.push(lt);
@@ -200,12 +203,41 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
       rows: a.rafter_wind.map((c) => [c.label, c.strips.map((x) => `${x.zone} ${f2(x.x1)}–${f2(x.x2)} m`).join(" · "), c.strips.map((x) => f2(x.q_suction)).join(" / "), c.action_pressure === null ? "–" : c.strips.map((x) => f2(x.q_pressure)).join(" / ")]),
     });
   }
+  if (roof.hip && a.hip) {
+    const h = a.hip;
+    s.data.push(["Acoperiș în 4 ape", `clădire ${f2(g.span)} × ${f2(roof.hip.length)} m · fronturi cu panta ${f2(h.end_slope_deg)}° (proiecție ${f2(h.end_run)} m) · coama ${f2(h.ridge_length)} m la ${f2(h.height)} m · căprior de colț ${f2(h.hip_true_length)} m, pantă ${f2(h.hip_slope_deg)}°`]);
+    s.figs.push({ kind: "hip_plan", g, hip: roof.hip, a: h });
+  }
+  if (roof.valley && a.valley) {
+    const v = a.valley;
+    s.data.push(["Dolie", `aripă de ${f2(roof.valley.wing_span)} m cu aceeași pantă, ${v.valleys > 1 ? "în T (două dolii)" : "în L (o dolie)"} · căprior de dolie ${f2(v.true_length)} m, pantă ${f2(v.slope_deg)}°, la 45° în plan`]);
+    s.figs.push({ kind: "valley_plan", g, v: roof.valley, a: v });
+  }
+  if (roof.outline && a.generated) {
+    const r = a.generated.roof;
+    const n = (k: string) => r.lines.filter((l) => l.kind === k).length;
+    s.data.push(["Contur", r.outline.map((q, i) => `${i + 1}(${f2(q[0])}; ${f2(q[1])})`).join(" · ")]);
+    s.data.push(["Acoperiș generat", `pante egale ${f2(r.slope_deg)}°, muchiile pe bisectoare (45° în plan la colțuri drepte) · ${n("ridge")} coame, ${n("hip")} căpriori de colț, ${n("valley")} dolii · coama cea mai înaltă ${f2(r.max_height)} m · apa cea mai adâncă ${f2(r.max_depth)} m · ${f2(r.area_plan)} m² în plan, ${f2(r.area_true)} m² pe pantă`]);
+    s.data.push(["Ipoteze", `căpriorul curent, penele și popii se calculează pentru apa cea mai adâncă (deschidere echivalentă ${f2(2 * r.max_depth)} m); căpriorii de colț și doliile care pornesc din colțuri se calculează ca la un colț drept, încărcați cu ciungii de pe ambele ape${a.generated.unchecked.length ? `; ${a.generated.unchecked.length} muchii înclinate din interiorul acoperișului nu se calculează separat` : ""}`]);
+    s.figs.push({ kind: "gen_plan", a: a.generated, view: "plan" }, { kind: "gen_plan", a: a.generated, view: "3d" });
+  }
   s.figs.push({ kind: "roof", g, a });
   a.purlins.forEach((pu, i) => s.figs.push({ kind: "roof_elevation", layout: a.layout, purlin: pu, index: i }));
 
   s.blocks.push(beamBlock(a.rafter_right ? "Căprior stânga (apa expusă la vânt)" : "Căprior", mem.rafter, a.rafter, o.diagrams));
   if (a.rafter_right) s.blocks.push(beamBlock("Căprior dreapta", mem.rafter, a.rafter_right, o.diagrams));
   if (a.thrust) s.notes.push(`Împingerea la cosoroabe (SLU): H_d = ${f2(Math.abs(a.thrust.design_max))} kN pe căprior = ${f2(Math.abs(a.thrust.design_per_m))} kN/m (${a.thrust.combination}).`);
+  if (a.ridge_collar) {
+    const rc = a.ridge_collar;
+    s.blocks.push(axialBlock(`Clește sub popul de coamă (cel mai solicitat: popul ${rc.post + 1})`, mem.collar ?? null, rc.member.report, rc.member.max_utilization, [
+      `Cadrul scaunului: căpriorii perechii, cleștele prins de ei deasupra penei (deschidere ${f2(rc.span)} m), popul de coamă pe mijloc. Din 1 kN la coamă: popul ${Math.round(rc.post_share * 100)}%, cleștele N = ${f2(rc.n_unit)} kN (întindere), M = ${f2(rc.m_unit)} kNm; căpriorii scaunului +${f2(Math.abs(rc.rafter_n_unit))} kN compresiune.`,
+    ]));
+    s.blocks.push({
+      title: "Căpriorul de la scaun (cu forța de la coamă)", util: rc.rafter.max_utilization,
+      lines: [`Eforturile căpriorului din combinația lui determinantă + cele din forța de calcul de la coamă P_d = ${f2(rc.rafter.p_d)} kN (${rc.rafter.combination}), prin cadrul scaunului (acoperitor: combinații diferite însumate)`],
+      groups: [{ title: `SLU · ${forcesText(rc.rafter.forces)}`, checks: rc.rafter.report.checks, report: rc.rafter.report }], figs: [],
+    });
+  }
   if (a.collar) s.blocks.push(axialBlock(a.collar.name, mem.collar ?? null, a.collar.report, a.collar.max_utilization, [`L = ${f2(a.collar.length)} m`]));
   if (a.collar2) s.blocks.push(axialBlock(a.collar2.name, mem.collar ?? null, a.collar2.report, a.collar2.max_utilization, [`L = ${f2(a.collar2.length)} m`]));
   if (a.collar_wall) {
@@ -237,6 +269,68 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
       ]);
       if (w.sill) blk2.groups.push({ title: `Talpa de sub pop · ${w.sill.combination} · F = ${f2(w.sill.force_d)} kN`, checks: w.sill.report.checks, report: w.sill.report });
       s.blocks.push(blk2);
+    }
+  }
+  if (a.generated && roof.outline) {
+    const gm = roof.outline.hip;
+    a.generated.checks.forEach((c, i) => {
+      const valley = c.kind === "valley";
+      const b = beamBlock(`${valley ? "D" : "C"}${i + 1} · ${c.name}`, gm, c.analysis, o.diagrams);
+      b.lines.push(`Încărcat cu reacțiunile ciungilor de pe ambele ape (${c.jacks.length} ciungi), pe acțiuni`);
+      for (const sp of c.supports) b.lines.push(`${sp.name}: ${sp.v_per_action.map((x, k) => `${actionName(c.analysis.actions, k)} ${f2(x)} kN`).join(" · ")}`);
+      s.blocks.push(b);
+      if (c.jack) s.blocks.push(beamBlock(`Ciung cel mai solicitat la ${valley ? "D" : "C"}${i + 1} (${c.jack_label})`, mem.rafter, c.jack, o.diagrams));
+      for (const pp of [c.purlin_corner_post, c.top_post]) {
+        if (!pp) continue;
+        s.blocks.push(axialBlock(`${pp.name} (${valley ? "D" : "C"}${i + 1})`, mem.post, pp.report, pp.max_utilization, [
+          `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(c.analysis.actions, k)} ${f2(n)} kN`).join(" · ")}`,
+        ]));
+      }
+    });
+  }
+  if (a.valley && roof.valley) {
+    const v = a.valley;
+    const vb = beamBlock("Căprior de dolie", roof.valley.valley, v.valley, o.diagrams);
+    vb.lines.push(`Încărcat cu reacțiunile de jos ale ciungilor de dolie de pe ambele ape (${v.jacks.length} ciungi, articulați pe pană pentru aceste reacțiuni), pe acțiuni`);
+    for (const sp of v.supports) vb.lines.push(`${sp.name}: ${sp.v_per_action.map((x, k) => `${actionName(v.valley.actions, k)} ${f2(x)} kN`).join(" · ")}`);
+    s.blocks.push(vb);
+    if (v.jack) {
+      const jb = beamBlock(`Ciung de dolie cel mai solicitat (${v.jack_label})`, mem.rafter, v.jack, o.diagrams);
+      jb.lines.push(`Ciungi calculați: ${v.jacks.map((j) => `${j.end_face ? "aripă" : "apa principală"} ${f2(j.pos)} m: ${Math.round(j.max_utilization * 100)}%`).join(" · ")}`);
+      s.blocks.push(jb);
+    }
+    for (const pp of [v.purlin_corner_post, v.top_post]) {
+      if (!pp) continue;
+      s.blocks.push(axialBlock(pp.name, mem.post, pp.report, pp.max_utilization, [
+        `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(v.valley.actions, k)} ${f2(n)} kN`).join(" · ")}`,
+      ]));
+    }
+  }
+  if (a.hip && roof.hip) {
+    const h = a.hip;
+    const hb = beamBlock("Căprior de colț", roof.hip.hip, h.hip, o.diagrams);
+    hb.lines.push(`Încărcat cu reacțiunile verticale ale ciungilor de pe ambele ape (${h.jacks.length} ciungi), pe acțiuni; reazemă în colțul pereților${h.purlin_corner_post ? ", în colțul penelor intermediare" : ""} și la capătul coamei`);
+    for (const sp of h.hip_supports) hb.lines.push(`${sp.name}: ${sp.v_per_action.map((v, k) => `${actionName(h.hip.actions, k)} ${f2(v)} kN`).join(" · ")}`);
+    s.blocks.push(hb);
+    if (h.jack) {
+      const jb = beamBlock(`Ciung cel mai solicitat (${h.jack_label})`, mem.rafter, h.jack, o.diagrams);
+      jb.lines.push(`Ciungi calculați: ${h.jacks.map((j) => `${j.end_face ? "front" : "apa lungă"} ${f2(j.pos)} m: ${Math.round(j.max_utilization * 100)}%`).join(" · ")}`);
+      s.blocks.push(jb);
+    }
+    s.blocks.push(beamBlock("Căprior în mijlocul frontului", mem.rafter, h.end_rafter, o.diagrams));
+    if (h.end_purlin) {
+      const ep = h.end_purlin;
+      s.blocks.push(beamBlock(ep.name, mem.purlin, ep.analysis, o.diagrams, false));
+      if (ep.posts.length) {
+        const w = ep.posts.reduce((best, x) => (axUtil(x) > axUtil(best) ? x : best), ep.posts[0]);
+        s.blocks.push(axialBlock(`Pop – pană intermediară front (cel mai solicitat din ${ep.posts.length}: ${w.name})`, mem.post, w.report, axUtil(w), [`L = ${f2(w.length)} m`]));
+      }
+    }
+    for (const pp of [h.purlin_corner_post, h.ridge_end_post]) {
+      if (!pp) continue;
+      s.blocks.push(axialBlock(pp.name, mem.post, pp.report, pp.max_utilization, [
+        `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(h.hip.actions, k)} ${f2(n)} kN`).join(" · ")}`,
+      ]));
     }
   }
   for (const j of a.joints ?? []) s.joints.push({ title: j.name, description: j.description, spec: j.spec, report: j.report });

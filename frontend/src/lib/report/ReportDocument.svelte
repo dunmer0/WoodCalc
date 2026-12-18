@@ -5,6 +5,9 @@
   import Diagram from "../Diagram.svelte";
   import RoofDrawing from "../RoofDrawing.svelte";
   import RoofElevation from "../RoofElevation.svelte";
+  import HipPlan from "../HipPlan.svelte";
+  import ValleyPlan from "../ValleyPlan.svelte";
+  import GeneratedPlan from "../GeneratedPlan.svelte";
   import TrussDrawing from "../TrussDrawing.svelte";
   import WallDrawing from "../WallDrawing.svelte";
   import type { Project } from "../project.svelte";
@@ -216,6 +219,12 @@
     <figure class="fig"><RoofDrawing g={f.g} analysis={f.a} /><figcaption>Secțiune transversală, cu utilizarea elementelor</figcaption></figure>
   {:else if f.kind === "roof_elevation"}
     <figure class="fig"><RoofElevation layout={f.layout} purlin={f.purlin} index={f.index} height={f.purlin.posts[0]?.length ?? 2} /><figcaption>Vedere în lung · {f.purlin.name.toLowerCase()}</figcaption></figure>
+  {:else if f.kind === "hip_plan"}
+    <figure class="fig"><HipPlan g={f.g} hip={f.hip} result={f.a} /><figcaption>Planul acoperișului în 4 ape, cu utilizarea căpriorilor de colț și a ciungilor</figcaption></figure>
+  {:else if f.kind === "valley_plan"}
+    <figure class="fig"><ValleyPlan g={f.g} v={f.v} result={f.a} /><figcaption>Planul doliei, cu utilizarea căpriorului de dolie și a ciungilor</figcaption></figure>
+  {:else if f.kind === "gen_plan"}
+    <figure class="fig"><GeneratedPlan result={f.a} view={f.view} /><figcaption>{f.view === "plan" ? "Planul acoperișului generat pe contur, cu utilizarea căpriorilor de colț și a doliilor" : "Vedere axonometrică a acoperișului generat"}</figcaption></figure>
   {:else if f.kind === "truss"}
     <figure class="fig"><TrussDrawing layout={f.layout} analysis={f.a} view="util" /><figcaption>Geometria fermei și utilizarea barelor</figcaption></figure>
     {#if detailed}
