@@ -174,6 +174,7 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
         eg.rafter_joint = RafterJoint::Continuous;
     }
     eg.brace_offset = None;
+    eg.ridge_post_on_collar = false;
     eg.eave_snow = g.eave_snow;
     let len = g.purlin_x.map_or(1.0, |px| (2.0 * (p.half - px)).max(0.2));
     let bays = (len / g.frame_spacing.max(0.5)).ceil().max(1.0) as usize;

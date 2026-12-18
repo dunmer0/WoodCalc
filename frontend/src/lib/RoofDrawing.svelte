@@ -17,12 +17,14 @@
     if (g.collar_height) return tan > 1e-9 ? g.collar_height / tan : null;
     return g.purlin_x;
   });
+  // popul de coamă pe clește, la nivelul penelor intermediare
+  const onCollar = $derived(!!g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin);
   const collar2X = $derived<number | null>(g.collar && g.collar2_height && tan > 1e-9 ? g.collar2_height / tan : null);
   const rise = $derived(half * tan);
   // cota cea mai joasă: talpa popilor (sub cosoroabă dacă popii sunt mai înalți decât cota penei)
   const purlins = $derived([
     ...(g.purlin_x !== null ? [{ key: "purlin:0", x: g.purlin_x, h: g.post_height_purlin }, { key: `purlin:${pair ? 1 : 0}`, x: g.span - g.purlin_x, h: g.post_height_purlin }] : []),
-    ...(g.ridge_purlin ? [{ key: `purlin:${g.purlin_x !== null ? 1 : 0}`, x: half, h: g.post_height_ridge }] : []),
+    ...(g.ridge_purlin ? [{ key: `purlin:${g.purlin_x !== null ? 1 : 0}`, x: half, h: onCollar && g.purlin_x !== null ? (half - g.purlin_x) * tan + 0.2 : g.post_height_ridge }] : []),
   ]);
   const yOf = (x: number) => Math.min(x, g.span - x) * tan; // cota căpriorului
   const bottoms = $derived(purlins.map((p) => yOf(p.x) - (p.h ?? yOf(p.x))));
@@ -45,6 +47,7 @@
     if (key === "rafter_right") return analysis.rafter_right?.max_utilization ?? analysis.rafter.max_utilization;
     if (key === "collar") return analysis.collar?.max_utilization ?? null;
     if (key === "collar2") return analysis.collar2?.max_utilization ?? null;
+    if (key === "ridge_collar") return analysis.ridge_collar?.analysis.max_utilization ?? null;
     const [kind, i] = key.split(":");
     if (kind === "plate") return analysis.wall_plates?.[Number(i)]?.max_utilization ?? null;
     const p = analysis.purlins[Number(i)];
@@ -99,6 +102,12 @@
     <text x={X(g.span - half / 2) + 10} y={Y(yOf(half / 2)) - 14} class="lbl">căprior {label("rafter_right")}</text>
   {/if}
 
+  {#if onCollar && g.purlin_x !== null}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <line x1={X(g.purlin_x) - 10} y1={Y(yOf(g.purlin_x)) + 12} x2={X(g.span - g.purlin_x) + 10} y2={Y(yOf(g.purlin_x)) + 12} class="member collar {cls('ridge_collar')}"
+      role="button" tabindex="-1" onclick={() => onselect?.("ridge_collar")} />
+    <text x={X(half) + 8} y={Y(yOf(g.purlin_x)) + 30} class="lbl">clește {label("ridge_collar")}</text>
+  {/if}
   <!-- popi, contrafișe (schematic), pane -->
   {#each purlins as p, k}
     {@const idx = p.key.split(":")[1]}

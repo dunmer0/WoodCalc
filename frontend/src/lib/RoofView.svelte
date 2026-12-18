@@ -90,6 +90,7 @@
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
     if (analysis.collar2) out.push({ key: "collar2", label: analysis.collar2.name, util: analysis.collar2.max_utilization, kind: "axial", axial: analysis.collar2 });
+    if (analysis.ridge_collar) out.push({ key: "ridge_collar", label: `Clește sub popul de coamă (cel mai solicitat: popul ${analysis.ridge_collar.post + 1})`, util: analysis.ridge_collar.analysis.max_utilization, kind: "beam", beam: analysis.ridge_collar.analysis });
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
     if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
@@ -143,6 +144,7 @@
     if (analysis.collar2 && analysis.collar2.max_utilization > 1) out.push({ key: "collar2", name: analysis.collar2.name, util: analysis.collar2.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
+    if (analysis.ridge_collar && analysis.ridge_collar.analysis.max_utilization > 1) out.push({ key: "ridge_collar", name: "Clește sub popul de coamă", util: analysis.ridge_collar.analysis.max_utilization });
     for (const it of hipItems(analysis)) if (it.util > 1) out.push({ key: it.key, name: it.label, util: it.util });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
     analysis.purlins.forEach((p, i) => {
@@ -524,7 +526,8 @@
               <label><span>Unghiul contrafișei [°]</span><input type="number" step="5" min="20" max="70" bind:value={g.brace_angle_deg} /></label>
             {/if}
             {#if g.purlin_x !== null}<label><span>Înălțime pop pană intermediară [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_purlin} /></label>{/if}
-            {#if g.ridge_purlin}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
+            {#if g.ridge_purlin && g.purlin_x !== null}<label class="inline" title="Scaun dublu cu pop central: cleștele orizontal leagă capetele popilor penelor intermediare, iar popul de coamă stă pe el, la mijloc"><input type="checkbox" bind:checked={g.ridge_post_on_collar} /> Popul de coamă stă pe clești (la nivelul penelor intermediare)</label>{/if}
+            {#if g.ridge_purlin && !(g.ridge_post_on_collar && g.purlin_x !== null)}<label><span>Înălțime pop coamă [m] (gol = din pantă)</span><input type="number" step="0.1" bind:value={g.post_height_ridge} /></label>{/if}
           </div>
           {#if g.posts}
             <table class="input posts-table">
@@ -600,6 +603,8 @@
         </fieldset>
         {#if g.post_sills && rs.roof.members.sill}<MemberForm bind:member={rs.roof.members.sill} {materials} legend="Talpă sub popi (b = lățimea, h = înălțimea)" stability={false} bearing={false} />{/if}
         {#if rs.roof.members.wall_plate}<MemberForm bind:member={rs.roof.members.wall_plate} {materials} legend="Cosoroabă (b = lățimea pe zid, h = înălțimea)" stability={false} bearing={false} />{/if}
+        {#if g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clește sub popul de coamă (b = lățimea totală a scândurilor)" bearing={false}
+          autoStability="Automat: flambaj în plan pe toată deschiderea; din plan și deversare pe jumătate (cleștele dublu prinde popul la mijloc). Completează doar ca să suprascrii." />{/if}
         {#if g.collar && !g.ridge_purlin && g.ridge_hinge && rs.roof.members.collar}<MemberForm bind:member={rs.roof.members.collar} {materials} legend="Clești (b = lățimea totală a scândurilor)" stability={false} bearing={false} />{/if}
         {#if g.brace_offset !== null}<MemberForm bind:member={rs.roof.members.brace} {materials} legend="Contrafișe" stability={false} bearing={false} />{/if}
       </div>

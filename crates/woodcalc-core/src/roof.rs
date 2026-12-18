@@ -120,6 +120,11 @@ pub struct RoofGeometry {
     /// componenta orizontală, iar capetele popilor se țin transversal (clești / contrafișe)
     #[serde(default)]
     pub rafters_fixed_on_purlins: bool,
+    /// Popii penei de coamă stau pe clești orizontali la nivelul penelor intermediare (scaun
+    /// dublu cu pop central): popul e scurt, cleștele se încovoaie sub el și descarcă în popii
+    /// penelor intermediare
+    #[serde(default)]
+    pub ridge_post_on_collar: bool,
 }
 
 fn default_batten_spacing() -> Option<f64> {
@@ -441,6 +446,9 @@ pub struct RoofAnalysis {
     /// Acoperișul în patru ape (căpriori de colț, ciungi, apa frontului)
     #[serde(default)]
     pub hip: Option<crate::hip_roof::HipResult>,
+    /// Cleștele de sub popii de coamă (scaun dublu cu pop central pe clește)
+    #[serde(default)]
+    pub ridge_collar: Option<RidgeCollar>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1441,6 +1449,12 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         ));
     }
 
+    let ridge_on_collar = g.ridge_post_on_collar;
+    if ridge_on_collar && (g.purlin_x.is_none() || !g.ridge_purlin) {
+        return Err(geo_err(
+            "popul de coamă pe clești cere pană intermediară și pană de coamă",
+        ));
+    }
     let mut purlins = Vec::new();
     for (name, src, idx, count, x, post_h) in purlin_defs {
         // fiecare căprior descarcă în pană, pe fiecare acțiune: R_căprior · nr. căpriori (1 sau 2 ape)
@@ -1512,7 +1526,14 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let pa = &analysis.actions;
 
         // Popi și contrafișe
-        let height = post_h.unwrap_or_else(|| g.rise_at(x)).max(0.1);
+        let on_collar = ridge_on_collar && Some(idx) == ridge_idx;
+        let height = if on_collar {
+            // de la clește (la cota penei intermediare) până sub pana de coamă
+            g.rise_at(x) - g.rise_at(g.purlin_x.unwrap_or(0.0))
+        } else {
+            post_h.unwrap_or_else(|| g.rise_at(x))
+        }
+        .max(0.1);
         let beta = g.brace_angle_deg.to_radians();
         let brace_len = g.brace_offset.map(|b| b / beta.cos());
         let mut posts = Vec::new();
@@ -1551,7 +1572,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 n,
             );
             am.x = post.x;
-            if g.post_sills {
+            if g.post_sills && !on_collar {
                 let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
                 am.sill = Some(check_post_on_sill(
                     &inp.members.sill,
@@ -1600,6 +1621,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             lateral,
         });
     }
+
+    // ---------------- Cleștii de sub popii de coamă ----------------
+    let ridge_collar = if ridge_on_collar && purlins.len() >= 2 {
+        Some(ridge_collars(inp, &mut purlins, &layout)?)
+    } else {
+        None
+    };
 
     // ---------------- Cosoroabele ----------------
     let plate = |name: &str, src: &BeamAnalysis| {
@@ -1724,6 +1752,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         .chain(wall_plates.iter().map(|c| c.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
         .chain(collar_wall.iter().map(|c| c.max_utilization))
+        .chain(ridge_collar.iter().map(|c| c.analysis.max_utilization))
         .fold(rafter.max_utilization, f64::max);
     let hip = match &inp.hip {
         Some(h) => Some(crate::hip_roof::analyze_hip(inp, h)?),
@@ -1748,7 +1777,131 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         joints,
         collar_wall,
         hip,
+        ridge_collar,
     })
+}
+
+/// Cleștele orizontal de sub un pop de coamă (scaun dublu cu pop central).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RidgeCollar {
+    /// Cleștele cel mai solicitat (sub popul de coamă cu forța cea mai mare)
+    pub analysis: BeamAnalysis,
+    /// Deschiderea cleștelui, între popii penelor intermediare [m]
+    pub span: f64,
+    /// Popul de coamă de deasupra lui (indexul în lungul penei)
+    pub post: usize,
+}
+
+/// Fiecare pop de coamă reazemă la mijlocul unui clește simplu rezemat pe capetele popilor penelor
+/// intermediare; reacțiunile cleștelui (pe acțiuni) se adaugă popilor intermediari, care se
+/// reverifică (cu talpa de sub ei).
+fn ridge_collars(
+    inp: &PurlinRoofInput,
+    purlins: &mut [PurlinResult],
+    layout: &RoofLayout,
+) -> Result<RidgeCollar, RoofError> {
+    let g = &inp.geometry;
+    let px = g.purlin_x.unwrap_or(0.0);
+    let span = g.span - 2.0 * px;
+    if span < 0.3 {
+        return Err(geo_err(
+            "penele intermediare sunt prea apropiate pentru clește",
+        ));
+    }
+    let ridge = purlins.len() - 1;
+    let ridge_actions = purlins[ridge].analysis.actions.clone();
+    let mut member = inp.members.collar.clone();
+    let user = member.stability;
+    // cleștele dublu prinde popul la mijloc: din plan și la deversare e ținut acolo
+    member.stability = Stability {
+        l_ef_y: user.l_ef_y.or(Some(m(span))),
+        l_ef_z: user.l_ef_z.or(Some(m(span / 2.0))),
+        l_ef_ltb: user.l_ef_ltb.or(Some(m(span / 2.0))),
+    };
+    let mut best: Option<RidgeCollar> = None;
+    for pi in 0..purlins[ridge].posts.len() {
+        let n = purlins[ridge].posts[pi].n_per_action.clone();
+        let loads: Vec<ElementLoad> = n
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.abs() > 1e-12)
+            .map(|(a, v)| ElementLoad {
+                action: a,
+                load: LoadSpec::Point {
+                    value: -v,
+                    x: span / 2.0,
+                    direction: LoadDirection::GravityLength,
+                },
+            })
+            .collect();
+        let analysis = analyze_beam(&BeamAnalysisInput {
+            element: BeamElement {
+                name: format!("{} · clește sub popul de coamă {}", inp.name, pi + 1),
+                member: member.clone(),
+                beam: BeamModel {
+                    spans: vec![m(span)],
+                    supports: vec![SupportKind::Pinned, SupportKind::Roller],
+                    cantilever_left: None,
+                    cantilever_right: None,
+                    slope_deg: 0.0,
+                    hinges: vec![],
+                },
+                tributary_width: None,
+                self_weight: true,
+                auto_snow: false,
+                auto_wind: None,
+                auto_seismic: false,
+                loads,
+                sls: SlsOptions {
+                    category: DeflectionCategory::RaftersAndPurlins,
+                    provisional: false,
+                    precamber: m(0.0),
+                },
+                panel: None,
+            },
+            actions: ridge_actions.clone(),
+            snow: None,
+            wind: None,
+            seismic: None,
+        })?;
+        // popul intermediar de sub capătul cleștelui primește reacțiunea (aceeași pe ambele părți)
+        for pr in purlins[..ridge].iter_mut() {
+            let pa = pr.analysis.actions.clone();
+            let Some(post) = pr.posts.get_mut(pi) else {
+                continue;
+            };
+            let mut nn = post.n_per_action.clone();
+            for (k, a) in analysis.actions.iter().enumerate() {
+                if let Some(j) = pa.iter().position(|b| b.name == a.name) {
+                    nn[j] -= in_kn(analysis.action_reactions[k][0].fz);
+                }
+            }
+            let mut am = axial_member(post.name.clone(), &inp.members.post, post.length, &pa, nn);
+            am.x = post.x;
+            if post.sill.is_some() {
+                let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
+                am.sill = Some(check_post_on_sill(
+                    &inp.members.sill,
+                    inp.members.post.section,
+                    &pa,
+                    &am.n_per_action,
+                    at_end,
+                ));
+            }
+            *post = am;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|b| analysis.max_utilization > b.analysis.max_utilization)
+        {
+            best = Some(RidgeCollar {
+                analysis,
+                span,
+                post: pi,
+            });
+        }
+    }
+    best.ok_or_else(|| geo_err("pana de coamă nu are popi"))
 }
 
 #[cfg(test)]
@@ -1824,6 +1977,7 @@ pub(crate) mod tests {
             batten_spacing: None,
             post_sills: true,
             rafters_fixed_on_purlins: false,
+            ridge_post_on_collar: false,
         }
     }
 
@@ -2705,5 +2859,37 @@ pub(crate) mod tests {
             assert!(strap > 0.0, "{}", t.name);
             assert!(rep.max_utilization > 0.0 && rep.max_utilization.is_finite());
         }
+    }
+
+    #[test]
+    fn ridge_post_on_collar() {
+        let mut g = geom();
+        g.slope_deg = 35.0;
+        g.purlin_x = Some(2.0);
+        g.post_height_ridge = None;
+        let base = analyze_purlin_roof(&input(g.clone())).unwrap();
+        g.ridge_post_on_collar = true;
+        let a = analyze_purlin_roof(&input(g.clone())).unwrap();
+        let c = a
+            .ridge_collar
+            .as_ref()
+            .expect("cleștele de sub popul de coamă");
+        assert!((c.span - 4.0).abs() < 1e-9);
+        // popul de coamă: de la clește (cota penei) la pana de coamă
+        let ridge = a.purlins.last().unwrap();
+        let h = (g.half() - 2.0) * g.tan();
+        assert!((ridge.posts[0].length - h).abs() < 1e-9);
+        assert!(ridge.posts[0].sill.is_none());
+        // popul intermediar preia jumătate din forța popului de coamă (+ cleștele)
+        let gi = 0;
+        let n_ridge = -ridge.posts[0].n_per_action[gi];
+        let before = -base.purlins[0].posts[0].n_per_action[gi];
+        let after = -a.purlins[0].posts[0].n_per_action[gi];
+        assert!(
+            after - before > 0.5 * n_ridge - 1e-6,
+            "{before} → {after}, pop coamă {n_ridge}"
+        );
+        assert!(after - before < 0.5 * n_ridge + 0.2);
+        assert!(c.analysis.max_utilization > 0.0);
     }
 }

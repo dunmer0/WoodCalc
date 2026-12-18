@@ -182,7 +182,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   s.data.push(
     ["Deschidere / pantă", `L = ${f2(g.span)} m · α = ${g.slope_deg}° · streașină ${f2(g.overhang)} m`],
     ["Căpriori", `la ${f2(g.rafter_spacing)} m · ${g.ridge_hinge && !g.ridge_purlin ? "articulați la coamă" : g.ridge_purlin ? "pe pană de coamă" : "fără pană de coamă"} · ${{ continuous: "continui", over_purlin: "înnădiți pe pană", gerber: "cu articulație Gerber", overlap: "petrecuți peste pană" }[jk]}`],
-    ["Pane", `${g.purlin_x !== null ? `intermediară la ${f2(g.purlin_x)} m de cosoroabă` : "fără pană intermediară"}${g.ridge_purlin ? " · pană de coamă" : ""} · popi la ${f2(g.frame_spacing)} m`],
+    ["Pane", `${g.purlin_x !== null ? `intermediară la ${f2(g.purlin_x)} m de cosoroabă` : "fără pană intermediară"}${g.ridge_purlin ? (g.ridge_post_on_collar && g.purlin_x !== null ? " · pană de coamă pe popi care stau pe clești" : " · pană de coamă") : ""} · popi la ${f2(g.frame_spacing)} m`],
   );
   if (g.collar) s.data.push(["Clești", g.collar_height ? `la ${f2(g.collar_height)} m peste cosoroabă` : g.collar_height === 0 ? "la nivelul cosoroabelor (tirant)" : "la nivelul penei intermediare"]);
   if (g.collar && g.collar2_height) s.data.push(["Al doilea rând de clești", `la ${f2(g.collar2_height)} m peste cosoroabă`]);
@@ -190,7 +190,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   s.data.push(["Învelitoare (G)", `${f2(roof.dead_load)} kN/m² pe pantă`]);
   s.data.push(["Zăpadă / vânt", `${roof.auto_snow ? "zăpada din proiect" : "fără zăpadă automată"} · ${roof.wind_all_zones ? "vânt pe toate zonele F–J (înfășurătoare)" : roof.wind_zone ? `vânt zona ${roof.wind_zone}` : "fără vânt"}`]);
   const mem = roof.members;
-  const rows: [string, MemberDesign | undefined][] = [["Căprior", mem.rafter], ["Pană", mem.purlin], ["Pop", mem.post], ["Contrafișă", mem.brace], ["Clește", g.collar ? mem.collar : undefined], ["Cosoroabă", mem.wall_plate], ["Talpă sub pop", g.post_sills ? mem.sill : undefined]];
+  const rows: [string, MemberDesign | undefined][] = [["Căprior", mem.rafter], ["Pană", mem.purlin], ["Pop", mem.post], ["Contrafișă", mem.brace], ["Clește", g.collar || (g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin) ? mem.collar : undefined], ["Cosoroabă", mem.wall_plate], ["Talpă sub pop", g.post_sills ? mem.sill : undefined]];
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu", "Flambaj / deversare"], rows: rows.filter((r) => r[1]).map(([n, m]) => [n, m!.material, `${m!.section.b} × ${m!.section.h}`, m!.service_class.slice(2), stabilityText(m!)]) });
   const lt = loadsTable("Încărcări suplimentare pe căprior", roof.rafter_loads, actions);
   if (lt) s.tables.push(lt);
@@ -212,6 +212,11 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   s.blocks.push(beamBlock(a.rafter_right ? "Căprior stânga (apa expusă la vânt)" : "Căprior", mem.rafter, a.rafter, o.diagrams));
   if (a.rafter_right) s.blocks.push(beamBlock("Căprior dreapta", mem.rafter, a.rafter_right, o.diagrams));
   if (a.thrust) s.notes.push(`Împingerea la cosoroabe (SLU): H_d = ${f2(Math.abs(a.thrust.design_max))} kN pe căprior = ${f2(Math.abs(a.thrust.design_per_m))} kN/m (${a.thrust.combination}).`);
+  if (a.ridge_collar) {
+    const rc = beamBlock(`Clește sub popul de coamă (cel mai solicitat: popul ${a.ridge_collar.post + 1})`, mem.collar ?? null, a.ridge_collar.analysis, o.diagrams);
+    rc.lines.push(`Simplu rezemat pe capetele popilor penelor intermediare, deschiderea ${f2(a.ridge_collar.span)} m; popul de coamă la mijloc. Reacțiunile lui se adaugă popilor penelor intermediare.`);
+    s.blocks.push(rc);
+  }
   if (a.collar) s.blocks.push(axialBlock(a.collar.name, mem.collar ?? null, a.collar.report, a.collar.max_utilization, [`L = ${f2(a.collar.length)} m`]));
   if (a.collar2) s.blocks.push(axialBlock(a.collar2.name, mem.collar ?? null, a.collar2.report, a.collar2.max_utilization, [`L = ${f2(a.collar2.length)} m`]));
   if (a.collar_wall) {
