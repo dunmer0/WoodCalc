@@ -20,6 +20,10 @@ export interface AssemblySpec {
   fe_timber?: boolean;
   /** Verificarea distanțelor minime ale tijelor */
   spacing?: SpacingCheck;
+  /** Oțelul plăcilor FE elastic-perfect plastic (lipsă = da) */
+  plate_plastic?: boolean;
+  /** Flambajul local al plăcilor FE (lipsă = da) */
+  plate_buckling?: boolean;
 }
 export type SpacingCheck = "all" | "loaded" | "off";
 export const SPACING_CHECKS: { id: SpacingCheck; label: string }[] = [
@@ -39,6 +43,10 @@ export interface AsmCaseResult {
   timber_util?: number[][];
   /** Deplasările nodurilor plăcilor FE [mm] */
   plate_u?: V3[][];
+  /** Multiplicatorul critic de flambaj local al plăcilor (LBA) */
+  alpha_cr?: number;
+  /** Forma de flambaj: deplasările nodurilor plăcilor, normalizate la 1 */
+  plate_buckle?: V3[][];
   /** Mișcarea pieselor de lemn: translație [mm], rotire [rad] */
   member_q?: [number, number, number, number, number, number][];
 }

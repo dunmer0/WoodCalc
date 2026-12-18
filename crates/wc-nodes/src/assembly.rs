@@ -156,6 +156,12 @@ pub struct AssemblySpec {
     /// Când se verifică distanțele minime ale tijelor (EC5 Tabel 8.2–8.6)
     #[serde(default)]
     pub spacing: SpacingCheck,
+    /// Plăcile FE elastic-perfect plastice (altfel elastice)
+    #[serde(default = "default_true")]
+    pub plate_plastic: bool,
+    /// Flambajul local al plăcilor FE (analiză liniară de flambaj)
+    #[serde(default = "default_true")]
+    pub plate_buckling: bool,
 }
 
 /// Verificarea distanțelor minime: depinde de unghiul forței, deci se face pe fiecare ipoteză.
@@ -243,6 +249,18 @@ pub struct AsmCaseResult {
     /// Mișcarea fiecărei piese de lemn: translația [mm] și rotirea [rad] în capătul ei
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub member_q: Vec<[f64; 6]>,
+    /// Deplasările FE ale oțelului (interne, pentru iterația plastică)
+    #[serde(skip)]
+    pub(crate) fe_u: Vec<f64>,
+    /// Factorii secanți ai triunghiurilor după curgere (gol = elastic)
+    #[serde(skip)]
+    pub(crate) fe_ef: Vec<Vec<f64>>,
+    /// Multiplicatorul critic de flambaj local al plăcilor (LBA), dacă s-a calculat
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_cr: Option<f64>,
+    /// Forma de flambaj (deplasările nodurilor plăcilor, normalizate la 1)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_buckle: Vec<Vec<V3>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -995,9 +1013,55 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
     }
 
     // ---- ipotezele ----
+    // ipotezele sunt independente: se calculează în paralel
+    let nth = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 16)
+        .min(cases.len().max(1));
+    let one = |c: &AsmCase, notes: &mut Vec<String>| {
+        let r = run_case(sp, &prep, c, notes);
+        if sp.plate_plastic && prep.shell.is_some() {
+            shellfe::plastic_case(sp, &prep, c, r, notes)
+        } else {
+            r
+        }
+    };
+    let mut slots: Vec<Option<(AsmCaseResult, Vec<String>)>> = vec![None; cases.len()];
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..nth)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= cases.len() {
+                            break;
+                        }
+                        let mut n = Vec::new();
+                        let r = one(&cases[i], &mut n);
+                        got.push((i, r, n));
+                    }
+                    got
+                })
+            })
+            .collect();
+        for h in handles {
+            for (i, r, n) in h.join().expect("fir de calcul") {
+                slots[i] = Some((r, n));
+            }
+        }
+    });
     let mut out = Vec::with_capacity(cases.len());
-    for c in cases {
-        out.push(run_case(sp, &prep, c, &mut notes));
+    for s in slots.into_iter().flatten() {
+        notes.extend(s.1);
+        out.push(s.0);
+    }
+    if sp.plate_buckling {
+        if let Some(el) = prep.shell.as_ref() {
+            shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
+        }
     }
     let mut governing = None;
     let mut max_u = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
@@ -1041,7 +1105,11 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         notes.push("Lemnul din zona tijelor e în element finit: stare plană de tensiune ortotropă (E90 = E0/30, G), în planul feței străpunse, legat rigid de piesă la 2·lățimea feței după ultima tijă. σ0 și τ verificate elastic în afara zonei 1,5·d din jurul tijelor; întinderea ⟂ fibre e doar informativă (EC5 o acoperă prin distanțele minime și 8.1.4). Contactul pe capăt rămâne pe piesa rigidă.".into());
     }
     if prep.shell.is_some() {
-        notes.push("Plăcile sunt elemente finite shell (membrană CST + încovoiere DKT, elastic), sudate rigid pe muchii; tijele și ancorele se prind prin inele rigide care se pot roti. Tensiunea von Mises e verificată elastic (acoperitor față de calculul plastic), în afara zonei găurilor; sudurile din forțele de pe muchie.".into());
+        notes.push(if sp.plate_plastic {
+            "Plăcile sunt elemente finite shell (membrană CST + încovoiere DKT), sudate rigid pe muchii; tijele și ancorele se prind prin inele rigide care se pot roti. Oțelul e elastic-perfect plastic (metoda secantei pe fiecare triunghi, criteriul Ilyushin n² + |m| ≤ 1); unde placa curge se verifică deformația plastică ≤ 5% (EN 1993-1-5 C.8), în afara zonei găurilor. Sudurile din forțele de pe muchie.".into()
+        } else {
+            "Plăcile sunt elemente finite shell (membrană CST + încovoiere DKT, elastic), sudate rigid pe muchii; tijele și ancorele se prind prin inele rigide care se pot roti. Tensiunea von Mises e verificată elastic (acoperitor față de calculul plastic), în afara zonei găurilor; sudurile din forțele de pe muchie.".into()
+        });
     }
     notes.push(format!(
         "{}; piesele de lemn sunt corpuri rigide legate de plăci prin tije-arc (Ku = 2/3·Kser{}).",
@@ -1172,6 +1240,8 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
     }
     Ok(AssemblySpec {
         spacing: SpacingCheck::All,
+        plate_plastic: true,
+        plate_buckling: true,
         plates,
         members,
         groups,
@@ -1292,6 +1362,8 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
     }
     AssemblySpec {
         spacing: SpacingCheck::All,
+        plate_plastic: true,
+        plate_buckling: true,
         plates,
         members: vec![AsmMember {
             name: "Piesa".into(),
@@ -1454,6 +1526,17 @@ fn run_case(
     c: &AsmCase,
     notes: &mut Vec<String>,
 ) -> AsmCaseResult {
+    run_case_with(sp, pr, pr.shell.as_ref(), c, notes)
+}
+
+/// Ipoteza cu un model FE al oțelului dat (cel elastic sau unul plastificat).
+fn run_case_with(
+    sp: &AssemblySpec,
+    pr: &Prepared,
+    sh: Option<&shellfe::ShellModel>,
+    c: &AsmCase,
+    notes: &mut Vec<String>,
+) -> AsmCaseResult {
     let nm = sp.members.len();
     let ndof = 6 * nm + pr.nd;
     let mut groups: Vec<(String, Vec<CheckResult>)> = Vec::new();
@@ -1477,7 +1560,6 @@ fn run_case(
         .collect();
 
     let cps = contact_points(sp, pr);
-    let sh = pr.shell.as_ref();
     let support = sp.support.filter(|&s| s < nm);
     // piesa metalică liberă și rigidă: 6 grade de libertate proprii (referința în origine)
     let rigid_steel = (sh.is_none() && support.is_some()).then_some(ndof);
@@ -2196,12 +2278,14 @@ fn run_case(
     }
     let mut plate_vm = Vec::new();
     let mut plate_u = Vec::new();
+    let mut fe_u = Vec::new();
     if let Some(s) = sh {
         let u_fe = s.recover(&q[ndof..]);
         plate_u = s.node_disp(&u_fe);
         let (ch, vm) = s.steel_checks(sp, pr, &u_fe);
         steel_checks.extend(ch);
         plate_vm = vm;
+        fe_u = u_fe;
     }
     if !steel_checks.is_empty() {
         groups.push(("Plăcile și sudurile".into(), steel_checks));
@@ -2284,6 +2368,10 @@ fn run_case(
         member_q: (0..nm)
             .map(|i| std::array::from_fn(|k| q[6 * i + k]))
             .collect(),
+        fe_u,
+        fe_ef: Vec::new(),
+        alpha_cr: None,
+        plate_buckle: Vec::new(),
     }
 }
 
@@ -2610,6 +2698,8 @@ mod tests {
         };
         AssemblySpec {
             spacing: SpacingCheck::All,
+            plate_plastic: true,
+            plate_buckling: true,
             plates: vec![
                 base,
                 side("Laterala 1", -(b / 2.0 + t / 2.0)),
