@@ -180,7 +180,8 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     ["Căpriori", `la ${f2(g.rafter_spacing)} m · ${g.ridge_hinge && !g.ridge_purlin ? "articulați la coamă" : g.ridge_purlin ? "pe pană de coamă" : "fără pană de coamă"} · ${{ continuous: "continui", over_purlin: "înnădiți pe pană", gerber: "cu articulație Gerber", overlap: "petrecuți peste pană" }[jk]}`],
     ["Pane", `${g.purlin_x !== null ? `intermediară la ${f2(g.purlin_x)} m de cosoroabă` : "fără pană intermediară"}${g.ridge_purlin ? " · pană de coamă" : ""} · popi la ${f2(g.frame_spacing)} m`],
   );
-  if (g.collar) s.data.push(["Clești", g.collar_height ? `la ${f2(g.collar_height)} m peste cosoroabă` : "la nivelul penei intermediare"]);
+  if (g.collar) s.data.push(["Clești", g.collar_height ? `la ${f2(g.collar_height)} m peste cosoroabă` : g.collar_height === 0 ? "la nivelul cosoroabelor (tirant)" : "la nivelul penei intermediare"]);
+  if (g.collar && g.collar2_height) s.data.push(["Al doilea rând de clești", `la ${f2(g.collar2_height)} m peste cosoroabă`]);
   s.data.push(["Contrafișe", g.brace_offset !== null ? `la ${f2(g.brace_offset)} m de pop, ${g.brace_angle_deg}°` : "fără"]);
   s.data.push(["Învelitoare (G)", `${f2(roof.dead_load)} kN/m² pe pantă`]);
   s.data.push(["Zăpadă / vânt", `${roof.auto_snow ? "zăpada din proiect" : "fără zăpadă automată"} · ${roof.wind_all_zones ? "vânt pe toate zonele F–J (înfășurătoare)" : roof.wind_zone ? `vânt zona ${roof.wind_zone}` : "fără vânt"}`]);
@@ -203,6 +204,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   if (a.rafter_right) s.blocks.push(beamBlock("Căprior dreapta", mem.rafter, a.rafter_right, o.diagrams));
   if (a.thrust) s.notes.push(`Împingerea la cosoroabe (SLU): H_d = ${f2(Math.abs(a.thrust.design_max))} kN pe căprior = ${f2(Math.abs(a.thrust.design_per_m))} kN/m (${a.thrust.combination}).`);
   if (a.collar) s.blocks.push(axialBlock(a.collar.name, mem.collar ?? null, a.collar.report, a.collar.max_utilization, [`L = ${f2(a.collar.length)} m`]));
+  if (a.collar2) s.blocks.push(axialBlock(a.collar2.name, mem.collar ?? null, a.collar2.report, a.collar2.max_utilization, [`L = ${f2(a.collar2.length)} m`]));
   if (a.collar_wall) {
     const st = a.collar_wall.stud;
     s.blocks.push({

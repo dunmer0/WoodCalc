@@ -74,6 +74,7 @@
         ]
       : [{ key: "rafter", label: "Căprior", util: analysis.rafter.max_utilization, kind: "beam", beam: analysis.rafter }];
     if (analysis.collar) out.push({ key: "collar", label: analysis.collar.name, util: analysis.collar.max_utilization, kind: "axial", axial: analysis.collar });
+    if (analysis.collar2) out.push({ key: "collar2", label: analysis.collar2.name, util: analysis.collar2.max_utilization, kind: "axial", axial: analysis.collar2 });
     (analysis.wall_plates ?? []).forEach((p, i) => out.push({ key: `plate:${i}`, label: p.name, util: p.max_utilization, kind: "plate", plate: p }));
     if (analysis.collar_wall) out.push({ key: "stud", label: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization, kind: "stud", stud: analysis.collar_wall.stud });
     analysis.purlins.forEach((p, i) => {
@@ -104,6 +105,7 @@
     if (analysis.rafter.max_utilization > 1) out.push({ key: "rafter", name: analysis.rafter_right ? "Căprior stânga" : "Căprior", util: analysis.rafter.max_utilization });
     if (analysis.rafter_right && analysis.rafter_right.max_utilization > 1) out.push({ key: "rafter_right", name: "Căprior dreapta", util: analysis.rafter_right.max_utilization });
     if (analysis.collar && analysis.collar.max_utilization > 1) out.push({ key: "collar", name: analysis.collar.name, util: analysis.collar.max_utilization });
+    if (analysis.collar2 && analysis.collar2.max_utilization > 1) out.push({ key: "collar2", name: analysis.collar2.name, util: analysis.collar2.max_utilization });
     (analysis.wall_plates ?? []).forEach((p, i) => p.max_utilization > 1 && out.push({ key: `plate:${i}`, name: p.name, util: p.max_utilization }));
     if (analysis.collar_wall && analysis.collar_wall.stud.max_utilization > 1) out.push({ key: "stud", name: analysis.collar_wall.stud.name, util: analysis.collar_wall.stud.max_utilization });
     (analysis.joints ?? []).forEach((j, i) => j.report.max_utilization > 1 + 1e-9 && out.push({ key: `joint:${i}`, name: j.name, util: j.report.max_utilization }));
@@ -396,6 +398,7 @@
                 <label class="inline"><input type="checkbox" bind:checked={g.collar} onchange={() => { if (g.collar && g.purlin_x === null && g.collar_height == null) g.collar_height = Math.round(g.span / 2 * Math.tan(g.slope_deg * Math.PI / 180) * 0.5 * 10) / 10; }} /> Clești</label>
                 {#if g.collar}
                   <label><span>Cota cleștilor față de cosoroabă [m]{g.purlin_x !== null ? " (gol = la pană)" : ""}; 0 = din perete în perete</span><input type="number" step="0.1" min="0" bind:value={g.collar_height} /></label>
+                  <label><span>Al doilea rând de clești: cota față de cosoroabă [m] (gol = fără)</span><input type="number" step="0.1" min="0" value={g.collar2_height ?? ""} onchange={(e) => (g.collar2_height = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label>
                 {/if}
               {/if}
             </div>

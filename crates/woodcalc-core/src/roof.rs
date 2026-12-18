@@ -98,6 +98,10 @@ pub struct RoofGeometry {
     /// `None` = la nivelul penei intermediare
     #[serde(default)]
     pub collar_height: Option<f64>,
+    /// Al doilea rând de clești (de ex. la mijlocul căpriorului, peste tirantul de la cosoroabe):
+    /// cota față de cosoroabă [m]; `None` = fără
+    #[serde(default)]
+    pub collar2_height: Option<f64>,
     /// Distanța maximă dintre ancorele cosoroabei [m]
     #[serde(default = "default_anchor_spacing")]
     pub anchor_spacing: f64,
@@ -186,6 +190,16 @@ impl RoofGeometry {
             }),
             None => self.purlin_x,
         }
+    }
+
+    /// Abscisa (în plan, de la cosoroabă) celui de-al doilea rând de clești
+    pub fn collar2_x(&self) -> Option<f64> {
+        if !self.collar || self.tan() <= 1e-9 {
+            return None;
+        }
+        self.collar2_height
+            .filter(|h| *h > 0.05)
+            .map(|h| h / self.tan())
     }
 }
 
@@ -407,6 +421,9 @@ pub struct RoofAnalysis {
     pub rafter_right: Option<BeamAnalysis>,
     #[serde(default)]
     pub collar: Option<AxialMember>,
+    /// Al doilea rând de clești (de obicei comprimat)
+    #[serde(default)]
+    pub collar2: Option<AxialMember>,
     #[serde(default)]
     pub thrust: Option<Thrust>,
     /// Cosoroabele (una dacă apele sunt identice, altfel stânga și dreapta)
@@ -902,6 +919,22 @@ pub fn rafter_model(
             ));
         }
     }
+    if let Some(x2) = g.collar2_x() {
+        let x1 = g.collar_x().unwrap_or(0.0);
+        if !(x2 > x1 + 0.05 && x2 < half - 0.05) {
+            return Err(geo_err(
+                "al doilea rând de clești trebuie să fie între primul rând și coamă",
+            ));
+        }
+        if x1 > 0.0
+            && g.purlin_x
+                .is_some_and(|p| (p - x1).abs() > 1e-6 && (p - x2).abs() > 1e-6)
+        {
+            return Err(geo_err(
+                "cu pană intermediară, un rând de clești trebuie să fie la pană",
+            ));
+        }
+    }
     if xs.len() < 2 {
         return Err(geo_err(
             "căpriorul are nevoie de cel puțin un reazem în afară de cosoroabă (pană intermediară sau de coamă)",
@@ -1181,6 +1214,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     };
     let mut rafter_right = None;
     let mut collar = None;
+    let mut collar2: Option<AxialMember> = None;
     let mut thrust = None;
     let (rafter, mut rafter_wind, wind_e) = if pair {
         let mut loads_r = loads.clone();
@@ -1221,11 +1255,25 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let out = crate::roof_pair::analyze_pair(
             input(rafter_el("căprior stânga", loads.clone(), false)),
             input(rafter_el("căprior dreapta", loads_r, false)),
-            g.collar_x()
-                .map(|xc| (&collar_member, g.overhang.max(0.0) + xc)),
+            &g.collar_x()
+                .iter()
+                .chain(g.collar2_x().iter())
+                .map(|xc| (&collar_member, g.overhang.max(0.0) + xc))
+                .collect::<Vec<_>>(),
         )?;
         let ra = out.left.actions.clone();
-        if let Some(n) = out.collar_n {
+        if let (Some(n), Some(xc2)) = (out.collar_n.get(1), g.collar2_x()) {
+            let mut am = axial_member(
+                "Clește (rândul 2)".into(),
+                &collar_member,
+                out.collar_length[1],
+                &ra,
+                n.clone(),
+            );
+            am.x = xc2;
+            collar2 = Some(am);
+        }
+        if let Some(n) = out.collar_n.first().cloned() {
             // cleștele prins în montanții pereților, sub talpa de sus: forța din el crește cu
             // L/(L−e) (montantul e o pârghie cu reazemul la clește)
             let n = match &inp.collar_wall {
@@ -1235,7 +1283,13 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 }
                 _ => n,
             };
-            let mut am = axial_member("Clește".into(), &collar_member, out.collar_length, &ra, n);
+            let mut am = axial_member(
+                "Clește".into(),
+                &collar_member,
+                out.collar_length[0],
+                &ra,
+                n,
+            );
             am.x = g.collar_x().unwrap_or(0.0);
             collar = Some(am);
         }
@@ -1642,6 +1696,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         })
         .chain(rafter_right.iter().map(|r| r.max_utilization))
         .chain(collar.iter().map(|c| c.max_utilization))
+        .chain(collar2.iter().map(|c| c.max_utilization))
         .chain(wall_plates.iter().map(|c| c.max_utilization))
         .chain(joints.iter().map(|j| j.report.max_utilization))
         .chain(collar_wall.iter().map(|c| c.max_utilization))
@@ -1656,6 +1711,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         layout,
         rafter_right,
         collar,
+        collar2,
         thrust,
         wall_plates,
         joints,
@@ -1729,6 +1785,7 @@ mod tests {
             ridge_hinge: false,
             collar: false,
             collar_height: None,
+            collar2_height: None,
             anchor_spacing: 1.0,
             eave_snow: false,
             batten_spacing: None,
@@ -2067,6 +2124,21 @@ mod tests {
         let e = analyze_purlin_roof(&eq).unwrap();
         assert!((p.max_utilization - e.max_utilization).abs() < 1e-12);
         assert!(p.collar.is_some());
+    }
+
+    #[test]
+    fn second_collar_row_props_the_rafters() {
+        let mut inp = arch(false, true);
+        inp.geometry.collar_height = Some(0.0);
+        let base = analyze_purlin_roof(&inp).unwrap();
+        inp.geometry.collar2_height = Some(2.0);
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let c2 = r.collar2.as_ref().expect("rândul 2");
+        // sub greutatea proprie cleștele de sus e comprimat și reduce momentul din căprior
+        assert!(c2.n_per_action[0] < 0.0);
+        let m = |a: &RoofAnalysis| a.rafter.max_utilization;
+        assert!(m(&r) < m(&base));
+        assert!(r.max_utilization >= c2.max_utilization);
     }
 
     #[test]
