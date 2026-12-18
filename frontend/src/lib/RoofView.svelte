@@ -18,7 +18,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
-    type Action, type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofZone, type WallPlateResult, type WallMemberResult,
+    type Action, type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofOutline, type RoofZone, type WallPlateResult, type WallMemberResult,
     defaultFastener,
   } from "./types";
 
@@ -122,6 +122,7 @@
       if (c.jack) out.push({ key: `gen:${i}:jack`, label: `– ciungul cel mai solicitat (${c.jack_label}; ${c.jacks.length} calculați)`, util: c.jack.max_utilization, kind: "beam", beam: c.jack });
       if (c.purlin_corner_post) out.push({ key: `gen:${i}:p1`, label: `– ${c.purlin_corner_post.name.toLowerCase()}`, util: c.purlin_corner_post.max_utilization, kind: "axial", axial: c.purlin_corner_post, actions: c.analysis.actions });
       out.push({ key: `gen:${i}:p2`, label: `– ${c.top_post.name.toLowerCase()}`, util: c.top_post.max_utilization, kind: "axial", axial: c.top_post, actions: c.analysis.actions });
+      if (c.bottom_post) out.push({ key: `gen:${i}:p3`, label: `– ${c.bottom_post.name.toLowerCase()}`, util: c.bottom_post.max_utilization, kind: "axial", axial: c.bottom_post, actions: c.analysis.actions });
     });
     const v = a.valley;
     if (v) {
@@ -280,6 +281,12 @@
     else rs.roof.wind_zone ??= "H";
   }
   // contururi tip pentru șarpanta generată [m]
+  function setSlope(o: RoofOutline, i: number, v: number | null) {
+    const sl = [...(o.slopes ?? [])];
+    while (sl.length < o.points.length) sl.push(null);
+    sl[i] = v;
+    o.slopes = sl;
+  }
   function preset(id: string): [number, number][] {
     switch (id) {
       case "rect": return [[0, 0], [12, 0], [12, 9], [0, 9]];
@@ -326,11 +333,12 @@
       {/if}
       {#if rs.roof.outline && analysis?.generated}
         <figure class="panel">
-          <figcaption class="muted small">Șarpanta generată pe contur (pante egale, muchiile la bisectoare, 45° la colțuri drepte).
+          <figcaption class="muted small">Șarpanta generată pe contur (fiecare perete cu panta lui; la pante egale muchiile sunt la 45° la colțuri drepte).
             <button class="link" onclick={() => (genView = genView === "plan" ? "3d" : "plan")}>{genView === "plan" ? "Vedere 3D" : "Plan"}</button></figcaption>
           <GeneratedPlan result={analysis.generated} selected={sel} onselect={select} view={genView} />
-          {#if analysis.generated.unchecked.length}<p class="hint">{analysis.generated.unchecked.length} muchii înclinate pornesc din interiorul acoperișului (nu dintr-un colț al pereților); nu se calculează separat aici.</p>{/if}
-          <p class="hint">Căpriorul curent, penele și popii de mai jos sunt pentru apa cea mai adâncă ({fmtNum(analysis.generated.roof.max_depth)} m, deschidere echivalentă {fmtNum(2 * analysis.generated.roof.max_depth)} m).</p>
+          {#if analysis.generated.unchecked.length}<p class="hint">{analysis.generated.unchecked.length} muchii înclinate sunt prea scurte ca să fie calculate separat.</p>{/if}
+          {#if analysis.generated.checks.some((c) => c.bottom_post)}<p class="hint">Muchiile care pornesc din interiorul acoperișului se calculează pe porțiunea lor reală, cu ciungii luați lungi până la pereți (acoperitor) și cu un pop sub capătul de jos; dacă acolo reazemă pe altă muchie, forța din pop trebuie adăugată ei.</p>{/if}
+          <p class="hint">Căpriorul curent, penele și popii de mai jos sunt pentru apa cea mai solicitată dintre cele mai adânci de fiecare pantă ({fmtNum(analysis.generated.rafter_depth ?? analysis.generated.roof.max_depth)} m la {fmtNum(analysis.generated.rafter_slope_deg ?? analysis.generated.roof.slope_deg)}°, deschidere echivalentă {fmtNum(2 * (analysis.generated.rafter_depth ?? analysis.generated.roof.max_depth))} m).</p>
         </figure>
       {/if}
       {#if rs.roof.valley && !rs.roof.outline}
@@ -649,15 +657,15 @@
         {#if !rs.roof.panel}
           <fieldset>
             <legend>Șarpantă generată pe conturul pereților</legend>
-            <label class="inline"><input type="checkbox" checked={!!rs.roof.outline} onchange={(e) => { rs.roof.outline = e.currentTarget.checked ? { points: preset("L"), hip: defaultHipMember() } : null; if (rs.roof.outline) { rs.roof.hip = null; rs.roof.valley = null; } }} /> Generează automat coamele, căpriorii de colț și doliile din conturul pereților (pante egale)</label>
+            <label class="inline"><input type="checkbox" checked={!!rs.roof.outline} onchange={(e) => { rs.roof.outline = e.currentTarget.checked ? { points: preset("L"), hip: defaultHipMember() } : null; if (rs.roof.outline) { rs.roof.hip = null; rs.roof.valley = null; } }} /> Generează automat coamele, căpriorii de colț și doliile din conturul pereților</label>
             {#if rs.roof.outline}
               {@const o = rs.roof.outline}
               <div class="presets">
                 <span class="muted small">Șabloane:</span>
-                {#each [["rect", "dreptunghi"], ["L", "L"], ["T", "T"], ["U", "U"], ["Z", "Z"]] as [id, lbl]}<button class="ghost small" onclick={() => (o.points = preset(id))}>{lbl}</button>{/each}
+                {#each [["rect", "dreptunghi"], ["L", "L"], ["T", "T"], ["U", "U"], ["Z", "Z"]] as [id, lbl]}<button class="ghost small" onclick={() => { o.points = preset(id); o.slopes = []; }}>{lbl}</button>{/each}
               </div>
               <table class="input posts-table">
-                <thead><tr><th>Colț</th><th>x [m]</th><th>y [m]</th><th>Latura până la următorul [m]</th><th></th></tr></thead>
+                <thead><tr><th>Colț</th><th>x [m]</th><th>y [m]</th><th>Latura până la următorul [m]</th><th>Panta peretelui [°]</th><th></th></tr></thead>
                 <tbody>
                   {#each o.points as p, i}
                     {@const q = o.points[(i + 1) % o.points.length]}
@@ -666,13 +674,18 @@
                       <td><input type="number" step="0.1" bind:value={p[0]} /></td>
                       <td><input type="number" step="0.1" bind:value={p[1]} /></td>
                       <td class="mono muted">{fmtNum(Math.hypot(q[0] - p[0], q[1] - p[1]))}</td>
-                      <td><button class="link" onclick={() => o.points.splice(i + 1, 0, [Math.round((p[0] + q[0]) / 2 * 100) / 100, Math.round((p[1] + q[1]) / 2 * 100) / 100])}>+ după</button>
-                        <button class="link" onclick={() => o.points.splice(i, 1)} disabled={o.points.length <= 3}>șterge</button></td>
+                      <td class="slope-cell">
+                        <input type="number" step="1" min="5" max="80" placeholder={String(rs.roof.geometry.slope_deg)} disabled={o.slopes?.[i] === 90}
+                          value={o.slopes?.[i] != null && o.slopes[i] !== 90 ? o.slopes[i] : ""} onchange={(e) => setSlope(o, i, e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} />
+                        <label class="inline small"><input type="checkbox" checked={o.slopes?.[i] === 90} onchange={(e) => setSlope(o, i, e.currentTarget.checked ? 90 : null)} /> fronton</label>
+                      </td>
+                      <td><button class="link" onclick={() => { o.points.splice(i + 1, 0, [Math.round((p[0] + q[0]) / 2 * 100) / 100, Math.round((p[1] + q[1]) / 2 * 100) / 100]); if (o.slopes) o.slopes.splice(i + 1, 0, o.slopes[i] ?? null); }}>+ după</button>
+                        <button class="link" onclick={() => { o.points.splice(i, 1); o.slopes?.splice(i, 1); }} disabled={o.points.length <= 3}>șterge</button></td>
                     </tr>
                   {/each}
                 </tbody>
               </table>
-              <p class="hint">Colțurile pereților (axele cosoroabelor), în ordine în jurul clădirii. Panta e cea de la „Geometrie”, aceeași pe toate apele; streașina, interaxul, pana intermediară (inel la aceeași distanță de pereți), popii, încărcările și secțiunile se iau tot de aici. Deschiderea de la „Geometrie” nu mai contează: căpriorul se calculează pe apa cea mai adâncă.</p>
+              <p class="hint">Colțurile pereților (axele cosoroabelor), în ordine în jurul clădirii. Panta fiecărui perete (de la colțul lui la următorul) e implicit cea de la „Geometrie”; poți da alta (5°–80°) sau „fronton” (peretele urcă până sub acoperiș, apele vecine se termină pe el). Pana intermediară stă la aceeași cotă pe toate apele; streașina, interaxul, pana intermediară (inel la aceeași distanță de pereți), popii, încărcările și secțiunile se iau tot de aici. Deschiderea de la „Geometrie” nu mai contează: căpriorul se calculează pe apa cea mai adâncă.</p>
             {/if}
           </fieldset>
           {#if !rs.roof.outline}

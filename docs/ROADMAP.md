@@ -70,7 +70,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [ ] Acoperiș în patru ape / dolie: zăpada aglomerată
       în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
 - [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
-- [ ] Contur generat: pante diferite pe laturi (fronton / pantă proprie), muchiile înclinate din interior calculate separat, căpriorul curent pe fiecare apă (acum: apa cea mai adâncă)
+- [x] Contur generat: pantă pe fiecare perete și frontoane (schelet drept ponderat), muchiile înclinate din interior calculate (porțiunea reală, ciungi acoperitori, pop la capătul de jos), căpriorul curent pe apa cea mai adâncă a fiecărei pante
+- [ ] Contur generat: colțuri care nu sunt drepte (căpriorii de colț se calculează acum ca la colț drept), ciungii dintre dolie și muchia din interior cu lungimea lor reală
 - [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme

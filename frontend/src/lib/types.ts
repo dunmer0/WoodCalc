@@ -293,13 +293,14 @@ export interface RoofSpec {
   /** Șarpantă generată pe conturul pereților */
   outline?: RoofOutline | null;
 }
-export interface RoofOutline { points: [number, number][]; hip: MemberDesign }
+/** slopes[i]: panta peretelui de la punctul i la i+1; null = panta șarpantei, 90 = fronton */
+export interface RoofOutline { points: [number, number][]; slopes?: (number | null)[]; hip: MemberDesign }
 export type LineKind = "ridge" | "hip" | "valley";
 export interface GenRoofLine { kind: LineKind; a: [number, number, number]; b: [number, number, number]; plan_length: number; true_length: number; slope_deg: number; faces: [number, number]; from_corner: number | null }
-export interface GenRoofFace { wall: number; wall_length: number; polygon: [number, number, number][]; area_plan: number; area_true: number; depth: number }
-export interface GeneratedRoof { slope_deg: number; outline: [number, number][]; reflex: number[]; faces: GenRoofFace[]; lines: GenRoofLine[]; max_height: number; max_depth: number; purlin_rings: [number, number][][]; area_plan: number; area_true: number }
-export interface LineCheck { line: number; kind: LineKind; name: string; analysis: BeamAnalysis; supports: HipSupport[]; purlin_corner_post: AxialMember | null; top_post: AxialMember; jack: BeamAnalysis | null; jack_label: string; jacks: JackInfo[]; max_utilization: number }
-export interface GeneratedResult { roof: GeneratedRoof; checks: LineCheck[]; unchecked: number[]; max_utilization: number }
+export interface GenRoofFace { wall: number; wall_length: number; slope_deg?: number; polygon: [number, number, number][]; area_plan: number; area_true: number; depth: number }
+export interface GeneratedRoof { slope_deg: number; slopes?: number[]; outline: [number, number][]; reflex: number[]; faces: GenRoofFace[]; lines: GenRoofLine[]; max_height: number; max_depth: number; purlin_rings: [number, number][][]; area_plan: number; area_true: number }
+export interface LineCheck { line: number; kind: LineKind; name: string; analysis: BeamAnalysis; supports: HipSupport[]; purlin_corner_post: AxialMember | null; top_post: AxialMember; bottom_post?: AxialMember | null; jack: BeamAnalysis | null; jack_label: string; jacks: JackInfo[]; max_utilization: number }
+export interface GeneratedResult { roof: GeneratedRoof; checks: LineCheck[]; unchecked: number[]; max_utilization: number; rafter_slope_deg?: number; rafter_depth?: number }
 export interface ValleyRoof { wing_span: number; valleys: number; valley: MemberDesign }
 export interface ValleyResult {
   wing_height: number; plan_length: number; true_length: number; slope_deg: number; valleys: number;
