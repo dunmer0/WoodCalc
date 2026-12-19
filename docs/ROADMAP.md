@@ -218,5 +218,5 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Elemente finite: netezirea tensiunilor (proiecție L2) și estimatorul de eroare ZZ la placa 2D din nod
 - [ ] Elemente finite: triunghiuri pătratice T6, rafinare adaptivă după ZZ, netezire și ZZ și la plăcile shell 3D
 - [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
-- [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
+- [x] Newton în loc de iterația secantă la lunecarea tijelor din nod (tangenta tijelor plafonate + căutare liniară, secanta rămâne rezervă); contactul și betonul sunt deja set activ; plasticitatea plăcii rămâne secantă (tangenta perfect plastică e singulară)
 - [ ] Teste de convergență în norma energetică pentru elementele finite
