@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { MaterialEntry, MemberDesign } from "./types";
+  import NotchSketch from "./NotchSketch.svelte";
 
   let { member = $bindable(), materials, legend = "Material, secțiune, stabilitate", stability = true, bearing = true, autoStability = "" }: {
     member: MemberDesign; materials: MaterialEntry[]; legend?: string; stability?: boolean; bearing?: boolean;
@@ -75,8 +76,9 @@
         <label><span>h<sub>ef</sub> rămas în dreptul reazemului [mm]</span><input type="number" min="10" max={member.section.h} bind:value={member.bearing.notch.h_ef} /></label>
         <label><span>x, de la axa reazemului la colțul crestăturii [mm]</span><input type="number" min="0" bind:value={member.bearing.notch.x} /></label>
         <label><span>teșitură 1:i (0 = dreaptă)</span><input type="number" min="0" step="1" bind:value={member.bearing.notch.i} /></label>
-        <label class="inline"><input type="checkbox" bind:checked={member.bearing.notch.opposite} /> crestătura e sus (pe fața opusă reazemului, k<sub>v</sub> = 1)</label>
       </div>
+      <label class="inline"><input type="checkbox" bind:checked={member.bearing.notch.opposite} /> crestătura e sus (pe fața opusă reazemului, k<sub>v</sub> = 1)</label>
+      <NotchSketch notch={member.bearing.notch} h={member.section.h} support={member.bearing.length} />
     {/if}
   {/if}
   {/if}
