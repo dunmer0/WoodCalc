@@ -930,6 +930,7 @@ fn with_stability(member: &MemberDesign, l_y: f64, l_z: Option<f64>) -> MemberDe
         l_ef_y: Some(m(l_y)),
         l_ef_z: l_z.map(m),
         l_ef_ltb: None,
+        ..Default::default()
     };
     m2.bearing = None;
     m2

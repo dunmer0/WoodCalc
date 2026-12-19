@@ -459,6 +459,7 @@ pub(crate) fn hip_line(
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
         l_ef_z: user.l_ef_z.or(Some(m(pitch))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+        ..user
     };
     if first_permanent(&hip_actions).is_none() {
         let (a, _) = base_actions(inp);

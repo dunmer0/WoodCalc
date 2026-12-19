@@ -6,7 +6,7 @@ import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
 import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
-  ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
+  ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
@@ -48,9 +48,13 @@ export const memberText = (m: MemberDesign) =>
 const stabilityText = (m: MemberDesign) => {
   const s = m.stability;
   const parts = [
-    s.l_ef_y !== null ? `L_{f,y} = ${f2(s.l_ef_y)} m` : "",
-    s.l_ef_z !== null ? `L_{f,z} = ${f2(s.l_ef_z)} m` : "",
-    s.l_ef_ltb !== null ? `L_{ef} (deversare) = ${f2(s.l_ef_ltb)} m` : "",
+    s.l_ef_y !== null ? (s.beta_y && s.beta_y !== 1 ? `L_{f,y} = β_y·L_y = ${f2(s.beta_y)}·${f2(s.l_ef_y)} = ${f2(s.beta_y * s.l_ef_y)} m` : `L_{f,y} = ${f2(s.l_ef_y)} m`) : "",
+    s.l_ef_z !== null ? (s.beta_z && s.beta_z !== 1 ? `L_{f,z} = β_z·L_z = ${f2(s.beta_z)}·${f2(s.l_ef_z)} = ${f2(s.beta_z * s.l_ef_z)} m` : `L_{f,z} = ${f2(s.l_ef_z)} m`) : "",
+    s.l_ef_ltb !== null
+      ? (s.ltb_case
+        ? `L_{ef} (deversare, EC5 Tabel 6.1: ${LTB_SUPPORTS.find((c) => c.id === s.ltb_case!.support)?.label}, încărcare ${LOAD_LEVELS.find((c) => c.id === s.ltb_case!.level)?.label}) = ${f2(ltbEffective(s.l_ef_ltb, m.section.h, s.ltb_case))} m, din ℓ = ${f2(s.l_ef_ltb)} m`
+        : `L_{ef} (deversare) = ${f2(s.l_ef_ltb)} m`)
+      : "",
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "automat / fără";
 };

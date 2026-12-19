@@ -89,9 +89,129 @@ pub struct Stability {
     /// Lungimea de flambaj pentru flambajul față de axa z-z (în planul lui b)
     #[serde(with = "serde_opt_m", default)]
     pub l_ef_z: Option<Length>,
-    /// Lungimea efectivă pentru deversare (EC5 Tabel 6.1)
+    /// Lungimea efectivă pentru deversare (EC5 Tabel 6.1). Cu `ltb_case`, este distanța dintre
+    /// legăturile laterale ℓ, iar lungimea efectivă rezultă din tabel.
     #[serde(with = "serde_opt_m", default)]
     pub l_ef_ltb: Option<Length>,
+    /// Coeficientul lungimii de flambaj β pe y-y: L_f = β·L (`l_ef_y` devine lungimea barei L)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beta_y: Option<f64>,
+    /// Coeficientul lungimii de flambaj β pe z-z
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beta_z: Option<f64>,
+    /// Rezemarea și încărcarea pentru deversare (EC5 Tabel 6.1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ltb_case: Option<LtbCase>,
+}
+
+/// Condițiile de capăt la flambaj (lungimea de flambaj Euler L_f = β·L).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndConditions {
+    /// articulat – articulat, β = 1,0
+    PinnedPinned,
+    /// încastrat – articulat, β = 0,7
+    FixedPinned,
+    /// încastrat – încastrat, β = 0,5
+    FixedFixed,
+    /// încastrat – liber (consolă), β = 2,0
+    FixedFree,
+    /// încastrat – încastrat cu deplasare laterală liberă, β = 1,0
+    FixedSway,
+    /// încastrat – articulat cu deplasare laterală liberă, β = 2,0
+    PinnedSway,
+}
+
+impl EndConditions {
+    /// β teoretic (Euler), pentru încastrări perfecte
+    pub fn beta(self) -> f64 {
+        match self {
+            EndConditions::PinnedPinned | EndConditions::FixedSway => 1.0,
+            EndConditions::FixedPinned => 0.7,
+            EndConditions::FixedFixed => 0.5,
+            EndConditions::FixedFree | EndConditions::PinnedSway => 2.0,
+        }
+    }
+}
+
+/// Schema de rezemare și încărcare din EC5 Tabel 6.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LtbSupport {
+    /// simplu rezemată, moment constant: ℓef/ℓ = 1,0
+    SimpleConstantMoment,
+    /// simplu rezemată, încărcare uniform distribuită: 0,9
+    SimpleUniform,
+    /// simplu rezemată, forță concentrată la mijloc: 0,8
+    SimpleMidPoint,
+    /// consolă, încărcare uniform distribuită: 0,5
+    CantileverUniform,
+    /// consolă, forță concentrată la capătul liber: 0,8
+    CantileverEndPoint,
+}
+
+impl LtbSupport {
+    pub fn ratio(self) -> f64 {
+        match self {
+            LtbSupport::SimpleConstantMoment => 1.0,
+            LtbSupport::SimpleUniform => 0.9,
+            LtbSupport::SimpleMidPoint | LtbSupport::CantileverEndPoint => 0.8,
+            LtbSupport::CantileverUniform => 0.5,
+        }
+    }
+}
+
+/// Unde e aplicată încărcarea pe înălțimea secțiunii (nota din EC5 Tabel 6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadLevel {
+    /// în centrul de greutate
+    #[default]
+    Centroid,
+    /// pe fața comprimată: ℓef + 2h
+    Compressed,
+    /// pe fața întinsă: ℓef − 0,5h
+    Tensioned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LtbCase {
+    pub support: LtbSupport,
+    #[serde(default)]
+    pub level: LoadLevel,
+}
+
+impl LtbCase {
+    /// ℓef din ℓ (distanța dintre legăturile laterale) și înălțimea secțiunii h
+    pub fn effective(self, l: Length, h: Length) -> Length {
+        let add = match self.level {
+            LoadLevel::Centroid => 0.0,
+            LoadLevel::Compressed => 2.0,
+            LoadLevel::Tensioned => -0.5,
+        };
+        let le = l * self.support.ratio() + h * add;
+        if le < l * 0.1 {
+            l * 0.1
+        } else {
+            le
+        }
+    }
+}
+
+impl Stability {
+    /// Lungimile efective, cu β și Tabelul 6.1 aplicate (fără coeficienți rămași).
+    pub fn effective(&self, h: Length) -> Stability {
+        Stability {
+            l_ef_y: self.l_ef_y.map(|l| l * self.beta_y.unwrap_or(1.0)),
+            l_ef_z: self.l_ef_z.map(|l| l * self.beta_z.unwrap_or(1.0)),
+            l_ef_ltb: self
+                .l_ef_ltb
+                .map(|l| self.ltb_case.map_or(l, |c| c.effective(l, h))),
+            beta_y: None,
+            beta_z: None,
+            ltb_case: None,
+        }
+    }
 }
 
 /// Rezemare pentru verificarea la compresiune perpendiculară pe fibre (EC5 6.1.5).
@@ -310,6 +430,12 @@ fn stress(symbol: &str, x: Pressure) -> wc_common::Value {
 
 /// Verifică o bară pentru un set de eforturi de calcul și clasa de durată a combinației.
 pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) -> MemberReport {
+    let given = m.stability;
+    let resolved = MemberDesign {
+        stability: given.effective(m.section.h),
+        ..m.clone()
+    };
+    let m = &resolved;
     let kind = m.material.kind();
     let p = m.material.props();
     let s = m.section;
@@ -391,6 +517,7 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             if let Some(b) = by {
                 vals.extend([
                     v("Lf,y", in_m(m.stability.l_ef_y.unwrap()), "m"),
+                    v("βy", given.beta_y.unwrap_or(1.0), "-"),
                     v("λy", b.lambda, "-"),
                     v("λrel,y", b.lambda_rel, "-"),
                     v("kc,y", b.k_c, "-"),
@@ -399,6 +526,7 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             if let Some(b) = bz {
                 vals.extend([
                     v("Lf,z", in_m(m.stability.l_ef_z.unwrap()), "m"),
+                    v("βz", given.beta_z.unwrap_or(1.0), "-"),
                     v("λz", b.lambda, "-"),
                     v("λrel,z", b.lambda_rel, "-"),
                     v("kc,z", b.k_c, "-"),
@@ -795,5 +923,58 @@ mod tests {
         close(wc_common::units::in_knm(f.m_y), 2.5);
         let out = serde_json::to_value(check_member(&m, &f, LoadDuration::MediumTerm)).unwrap();
         close(out["strengths"]["f_m_y_d"].as_f64().unwrap(), 14.7692);
+    }
+
+    #[test]
+    fn beta_scales_buckling_length() {
+        let mut a = beam(100.0, 100.0);
+        a.stability.l_ef_y = Some(meters(1.5));
+        a.stability.l_ef_z = Some(meters(1.5));
+        a.stability.beta_y = Some(EndConditions::FixedFree.beta());
+        a.stability.beta_z = Some(2.0);
+        let mut b = beam(100.0, 100.0);
+        b.stability.l_ef_y = Some(meters(3.0));
+        b.stability.l_ef_z = Some(meters(3.0));
+        let f = DesignForces {
+            n: kn(-20.0),
+            ..Default::default()
+        };
+        let ra = check_member(&a, &f, LoadDuration::MediumTerm);
+        let rb = check_member(&b, &f, LoadDuration::MediumTerm);
+        let u = |r: &MemberReport| find(r, "6.23").utilization;
+        assert!((u(&ra) - u(&rb)).abs() < 1e-12);
+        let c = find(&ra, "6.23");
+        assert!(c
+            .values
+            .iter()
+            .any(|v| v.symbol == "βy" && (v.value - 2.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn ltb_table_6_1() {
+        let h = mm(200.0);
+        let l = meters(4.0);
+        let c = |support, level| LtbCase { support, level }.effective(l, h);
+        assert!((in_m(c(LtbSupport::SimpleUniform, LoadLevel::Centroid)) - 3.6).abs() < 1e-12);
+        assert!((in_m(c(LtbSupport::SimpleUniform, LoadLevel::Compressed)) - 4.0).abs() < 1e-12);
+        assert!((in_m(c(LtbSupport::SimpleMidPoint, LoadLevel::Tensioned)) - 3.1).abs() < 1e-12);
+        assert!((in_m(c(LtbSupport::CantileverUniform, LoadLevel::Centroid)) - 2.0).abs() < 1e-12);
+        // în verificare: ℓef din tabel = verificare cu ℓef dat direct
+        let mut a = beam(60.0, 240.0);
+        a.stability.l_ef_ltb = Some(l);
+        a.stability.ltb_case = Some(LtbCase {
+            support: LtbSupport::SimpleUniform,
+            level: LoadLevel::Compressed,
+        });
+        let mut b = beam(60.0, 240.0);
+        b.stability.l_ef_ltb = Some(meters(4.0 * 0.9 + 0.48));
+        let f = DesignForces {
+            m_y: knm(4.0),
+            ..Default::default()
+        };
+        let u = |m: &MemberDesign| {
+            find(&check_member(m, &f, LoadDuration::MediumTerm), "6.33").utilization
+        };
+        assert!((u(&a) - u(&b)).abs() < 1e-12);
     }
 }
