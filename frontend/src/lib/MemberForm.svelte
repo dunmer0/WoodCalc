@@ -69,6 +69,15 @@
       <label><span>majorare l [mm, max 60]</span><input type="number" min="0" max="60" bind:value={member.bearing.extension} /></label>
       <label><span>k<sub>c,90</sub></span><input type="number" step="0.25" min="1" max="1.75" bind:value={member.bearing.k_c90} /></label>
     </div>
+    <label class="inline"><input type="checkbox" checked={!!member.bearing.notch} onchange={(e) => { if (member.bearing) member.bearing.notch = e.currentTarget.checked ? { h_ef: Math.round(member.section.h * 0.75), x: 50, i: 0, opposite: false } : null; }} /> Grindă crestată la reazem (EC5 6.5.2)</label>
+    {#if member.bearing.notch}
+      <div class="grid">
+        <label><span>h<sub>ef</sub> rămas în dreptul reazemului [mm]</span><input type="number" min="10" max={member.section.h} bind:value={member.bearing.notch.h_ef} /></label>
+        <label><span>x, de la axa reazemului la colțul crestăturii [mm]</span><input type="number" min="0" bind:value={member.bearing.notch.x} /></label>
+        <label><span>teșitură 1:i (0 = dreaptă)</span><input type="number" min="0" step="1" bind:value={member.bearing.notch.i} /></label>
+        <label class="inline"><input type="checkbox" bind:checked={member.bearing.notch.opposite} /> crestătura e sus (pe fața opusă reazemului, k<sub>v</sub> = 1)</label>
+      </div>
+    {/if}
   {/if}
   {/if}
 </fieldset>

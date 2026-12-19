@@ -1377,6 +1377,7 @@ mod tests {
             length: mm(100.0),
             extension: mm(30.0),
             k_c90: 1.0,
+            notch: None,
         });
         let r = analyze_beam(&BeamAnalysisInput {
             element: e,

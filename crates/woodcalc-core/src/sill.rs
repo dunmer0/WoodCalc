@@ -62,6 +62,7 @@ pub fn check_post_on_sill(
             length: post.h,
             extension: mm(if at_end { 30.0 } else { 60.0 }),
             k_c90,
+            notch: None,
         });
         let rep = check_member(&mem, &DesignForces::default(), c.duration);
         if best

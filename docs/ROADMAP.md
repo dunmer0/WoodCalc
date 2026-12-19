@@ -212,7 +212,7 @@ Applications* (Larson & Bengzon, 2013).
       lățimea activă a plăcii (9.1.2, Tabel 9.1); OSB/3 după EN 12369-1
 - [x] Planșeu din dulapi cu placă OSB prinsă cu tije, lucrând compus: SLU (placă, dulap, forfecare, tijă), săgeți cu
       fluaj pe materiale, vibrații cu (EI)_ef
-- [ ] Rezemare crestată (EC5 6.5.2, k_v) și torsiune (6.1.8)
+- [x] Rezemare crestată (EC5 6.5.2, k_v) și torsiune (6.1.8), cu interacțiunea torsiune + forfecare (DIN EN 1995-1-1/NA)
 - [ ] Diagrama de interacțiune N–M (EC5 6.3.2) în interfață și în breviar
 - [ ] Lungimea de flambaj din condițiile de capăt (β)
 - [ ] Elemente finite: netezirea tensiunilor (proiecție L2), triunghiuri pătratice T6, estimarea erorii și rafinare

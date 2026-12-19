@@ -1755,6 +1755,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     length: mm(in_mm(st.section.b) * o.jack_studs.max(1) as f64),
                     extension: mm(30.0),
                     k_c90: 1.0,
+                    notch: None,
                 });
                 let rep = check_member(&bm, &DesignForces::default(), c.duration);
                 if best
