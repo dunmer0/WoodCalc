@@ -384,7 +384,7 @@ mod tests {
         )]);
         let p = s.props().unwrap();
         close(p.i_y, p.i_z, 1e-12);
-        assert!(p.i_yz < 0.0 || p.i_yz > 0.0);
+        assert!(p.i_yz.abs() > 1e-9);
         close(p.angle_deg.abs(), 45.0, 1e-9);
         close(p.i_1 + p.i_2, p.i_y + p.i_z, 1e-12);
     }

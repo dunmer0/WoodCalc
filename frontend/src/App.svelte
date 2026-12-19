@@ -5,6 +5,7 @@
   import ChecksPanel from "./lib/ChecksPanel.svelte";
   import CombosTable from "./lib/CombosTable.svelte";
   import Diagram from "./lib/Diagram.svelte";
+  import NmPanel from "./lib/NmPanel.svelte";
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store, seismicSite } from "./lib/project.svelte";
@@ -30,7 +31,7 @@
   let analysis = $state<BeamAnalysis | null>(null);
   let analysisError = $state("");
   let selectedCombo = $state<number | null>(null);
-  let tab: "diagrams" | "data" | "combos" = $state("diagrams");
+  let tab: "diagrams" | "data" | "combos" | "nm" = $state("diagrams");
   let directChecks: CheckResult[] = $state([]);
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -102,6 +103,19 @@
       { title: combo ? `SLU · ${combo.combination.name} · x = ${fmtNum(combo.governing_x)} m` : "SLU", checks: uls },
       { title: "SLS · săgeți", checks: sls },
     ];
+  });
+
+  // punctele N–M: stația determinantă a fiecărei combinații cu aceeași durată ca cea afișată
+  const nmData = $derived.by(() => {
+    if (!analysis || !combo) return null;
+    const dur = combo.combination.duration;
+    const same = analysis.combos.map((c, i) => ({ c, i })).filter(({ c }) => c.combination.duration === dur);
+    return {
+      duration: dur,
+      points: same.map(({ c, i }) => ({ n: c.governing_n, m: c.governing_m, label: c.combination.name, main: i === selectedCombo })),
+      trajectory: combo.diagrams.flat().map((p) => ({ n: p.n, m: p.m })),
+      note: same.length < analysis.combos.length ? `Sunt arătate combinațiile cu aceeași durată ca cea afișată (${same.length} din ${analysis.combos.length}); alege altă combinație ca să vezi celelalte durate.` : "",
+    };
   });
 
   const sectionText = $derived(
@@ -197,6 +211,7 @@
           <div role="tablist" class="tabs">
             <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Schemă și diagrame</button>
             <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date element</button>
+            <button role="tab" aria-selected={tab === "nm"} class:active={tab === "nm"} onclick={() => (tab = "nm")}>Interacțiune N–M</button>
             <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
           </div>
 
@@ -235,6 +250,17 @@
                 <Diagram title="w_net,fin" unit="mm" invert color="#2e7d4f" fill="#dcefe3" {total} supports={analysis.support_x}
                   series={analysis.sls.map((s) => s.curve.map((p) => ({ x: p.x, y: p.w_fin })))} />
               </div>
+            {/if}
+          {:else if tab === "nm"}
+            {#if nmData}
+              <div class="combo-pick">
+                <label><span>Combinația afișată</span>
+                  <select bind:value={selectedCombo}>
+                    {#each analysis.combos as c, i}<option value={i}>{c.combination.name}{i === analysis.governing ? " ★ determinantă" : ""}</option>{/each}
+                  </select>
+                </label>
+              </div>
+              <NmPanel member={el.beam.member} duration={nmData.duration} points={nmData.points} trajectory={nmData.trajectory} note={nmData.note} />
             {/if}
           {:else}
             <CombosTable combos={analysis.combos} governing={analysis.governing} bind:selected={selectedCombo} />

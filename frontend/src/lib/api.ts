@@ -46,3 +46,7 @@ export const analyzeConnector = (spec: ConnectorSpec, actions: Action[], forces:
 import type { BuildingSeismic, MassSource, SeismicWallIn } from "./types";
 export const analyzeBuildingSeismic = (site: SeismicSite, masses: MassSource[], walls: SeismicWallIn[]) =>
   invoke<BuildingSeismic>("analyze_building_seismic", { input: { site, masses, walls } });
+
+import type { NmAxis, NmDiagram } from "./types";
+export const nmDiagram = (member: MemberDesign, duration: LoadDuration, axis: NmAxis, otherMoment = 0) =>
+  invoke<NmDiagram>("nm_diagram", { member, duration, axis, otherMoment });
