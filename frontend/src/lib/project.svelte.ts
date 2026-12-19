@@ -2,7 +2,7 @@
 // și se poate exporta / importa ca fișier JSON.
 import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type PostLine } from "./types";
 import type { NodeState } from "./nodes";
 import type { ShoeState } from "./shoe";
 import type { AssemblyState } from "./assembly";
@@ -96,6 +96,8 @@ export interface FloorState {
   id: string;
   floor: FloorSpec & FloorKind;
   lastUtil: number | null;
+  /** Popii unei șarpante pe scaune care stau pe planșeu (pe o talpă), la x [m] de la reazemul din stânga */
+  posts?: { id: string; purlin: PostLine; x: number } | null;
   /** Seismul global: lățimea planșeului (perpendicular pe deschidere) [m] */
   seismic_width?: number | null;
 }
@@ -299,7 +301,7 @@ export function newPaecoRoof(name: string): RoofState {
   rs.roof.members.wall_plate = m(100, 50);
   // învelitoarea + șipci; greutatea panoului (lemn + paie) se adaugă automat
   rs.roof.dead_load = 0.6;
-  // după DWG-ul casei din Sânpetru Almașului: fața exterioară 50×100, cea interioară 50×150,
+  // după o casă PAECO executată: fața exterioară 50×100, cea interioară 50×150,
   // panou de 400 mm, traverse la ~0,775 m; nodul ca la buiandrug: 4 Ø6 axiale 2×2, prin talpa
   // interioară de 150 → Ø6×200
   rs.roof.panel = {
@@ -630,14 +632,23 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
   return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
 }
 
+/** Intrarea pentru calculul planșeului: acțiunile proiectului și popii șarpantei care stau pe el. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function floorInput(p: Project, fs: FloorState): any {
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+  const r = fs.posts ? p.roofs.find((x) => x.id === fs.posts!.id) : null;
+  const posts = r && fs.posts ? { roof: { ...$state.snapshot(r.roof), ...site }, purlin: fs.posts.purlin, x: fs.posts.x } : null;
+  return { ...$state.snapshot(fs.floor), actions, posts };
+}
+
 /** Intrarea `floor` pentru calculul unui perete (planșeul legat, cu acțiunile proiectului). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined): any {
   if (!ref) return null;
   const fl = p.floors.find((x) => x.id === ref.id);
   if (!fl) return null;
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
+  return { floor: floorInput(p, fl), side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
 }
 
 /** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */

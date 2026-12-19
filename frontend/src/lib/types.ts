@@ -562,6 +562,10 @@ export interface VierendeelSpec {
   screws: { fastener: Fastener; per_row: number; lever: number } | null;
   /** diagonale în câmpuri (null = Vierendeel pur) */
   diagonals?: VierendeelDiagonals | null;
+  /** talpa de jos, dacă diferă de cea de sus */
+  bottom_chord?: MemberDesign | null;
+  /** tălpile continuă peste modulele vecine și reazemă pe montanții lor [m] */
+  over_modules?: { left: number; right: number } | null;
 }
 export type DiagonalPattern = "pratt" | "howe";
 export interface VierendeelDiagonals { member: MemberDesign; pattern: DiagonalPattern; fastener: Fastener; count: number }
@@ -648,6 +652,8 @@ export interface FloorVibration { width: number; deck_ei: number; a: number; dam
 export interface FloorSpec {
   name: string; joist: MemberDesign; spans: number[]; spacing: number;
   loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;
+  /** Încărcări liniare perpendiculare pe grinzi [kN/m] la x [m] */
+  line_loads?: { action: number; x: number; value: number }[];
 }
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
 export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }

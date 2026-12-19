@@ -97,6 +97,31 @@ pub struct FloorInput {
     #[serde(default)]
     pub vibration: Option<FloorVibration>,
     pub actions: Vec<Action>,
+    /// Încărcări liniare perpendiculare pe grinzi (pereți, tălpi de popi) [kN/m], la abscisa x
+    #[serde(default)]
+    pub line_loads: Vec<FloorLineLoad>,
+    /// Popii unei șarpante pe scaune care stau pe planșeu (pe o talpă, perpendicular pe grinzi)
+    #[serde(default)]
+    pub posts: Option<FloorPosts>,
+}
+
+/// Încărcare liniară perpendiculară pe grinzi [kN/m], la x [m] de la reazemul din stânga.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FloorLineLoad {
+    pub action: usize,
+    pub x: f64,
+    pub value: f64,
+}
+
+/// Linia de popi a unei șarpante care reazemă pe planșeu prin talpa popilor, la x [m] de la
+/// reazemul din stânga: forța popului / distanța dintre popi, ca încărcare liniară (talpa o
+/// repartizează pe grinzi).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorPosts {
+    pub roof: Box<crate::roof::PurlinRoofInput>,
+    #[serde(default)]
+    pub purlin: crate::roof::PostLine,
+    pub x: f64,
 }
 
 /// Rezultatul pe un grup de grinzi (o față).
@@ -227,7 +252,59 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         slope_deg: 0.0,
         hinges: vec![],
     };
-    let g_action = inp.actions.iter().position(|a| a.kind.is_permanent());
+    // acțiunile planșeului + cele din șarpanta ai cărei popi stau pe el
+    let mut actions = inp.actions.clone();
+    let mut lines: Vec<FloorLineLoad> = inp.line_loads.clone();
+    if let Some(fp) = &inp.posts {
+        let total: f64 = inp.spans.iter().sum();
+        if fp.x <= 0.0 || fp.x >= total {
+            return Err(AnalysisError::Invalid(format!(
+                "popii trebuie să stea în deschidere (0 < x < {total:.2} m)"
+            )));
+        }
+        let pl = crate::roof::post_line_loads(&fp.roof, fp.purlin, 1.0)
+            .map_err(AnalysisError::Invalid)?;
+        for (k, a) in pl.actions.iter().enumerate() {
+            let v = pl.p.get(k).copied().unwrap_or(0.0) / pl.spacing;
+            if v.abs() < 1e-12 {
+                continue;
+            }
+            let idx = match actions
+                .iter()
+                .position(|x| x.name == a.name && x.kind == a.kind)
+            {
+                Some(i) => i,
+                None => {
+                    actions.push(a.clone());
+                    actions.len() - 1
+                }
+            };
+            lines.push(FloorLineLoad {
+                action: idx,
+                x: fp.x,
+                value: v,
+            });
+        }
+        notes.push(format!(
+            "{}: forța popului cel mai încărcat / lățimea lui aferentă {:.2} m, pe talpă la x = {:.2} m.",
+            pl.label, pl.spacing, fp.x
+        ));
+    }
+    // forța pe o grindă dintr-o încărcare liniară: q·interax·partea grupului
+    let point_loads = |w: f64| -> Vec<ElementLoad> {
+        lines
+            .iter()
+            .map(|l| ElementLoad {
+                action: l.action,
+                load: LoadSpec::Point {
+                    value: l.value * w,
+                    x: l.x,
+                    direction: LoadDirection::GravityLength,
+                },
+            })
+            .collect()
+    };
+    let g_action = actions.iter().position(|a| a.kind.is_permanent());
     let area_loads: Vec<ElementLoad> = inp
         .loads
         .iter()
@@ -270,13 +347,13 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             auto_snow: false,
             auto_wind: None,
             auto_seismic: false,
-            loads: area_loads.clone(),
+            loads: area_loads.iter().cloned().chain(point_loads(s)).collect(),
             sls: sls_opt.clone(),
             panel: Some(gd),
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,
-            actions: inp.actions.clone(),
+            actions: actions.clone(),
             snow: None,
             wind: None,
             seismic: None,
@@ -312,6 +389,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
             let share = if ei_sum > 0.0 { e / ei_sum } else { 1.0 };
             let mut loads = area_loads.clone();
+            loads.extend(point_loads(s * share));
             if let Some(g) = g_action {
                 loads.push(ElementLoad {
                     action: g,
@@ -336,7 +414,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             };
             let analysis = analyze_beam(&BeamAnalysisInput {
                 element: el,
-                actions: inp.actions.clone(),
+                actions: actions.clone(),
                 snow: None,
                 wind: None,
                 seismic: None,
@@ -536,6 +614,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn roof_posts_on_the_floor() {
+        use crate::roof::tests::{geom, input};
+        let mut g = geom();
+        g.frame_bays = 2;
+        let roof = input(g);
+        let pl = crate::roof::post_line_loads(&roof, crate::roof::PostLine::Ridge, 1.0).unwrap();
+        let q = pl.p[0] / pl.spacing;
+        let mut f = floor(FloorKind::Joists, md(50.0, 200.0));
+        f.spans = vec![5.0];
+        f.vibration = None;
+        let base = analyze_floor(&f).unwrap();
+        f.posts = Some(FloorPosts {
+            roof: Box::new(roof),
+            purlin: crate::roof::PostLine::Ridge,
+            x: 3.5,
+        });
+        let r = analyze_floor(&f).unwrap();
+        let g0 = |a: &FloorAnalysis| {
+            a.reactions
+                .iter()
+                .find(|x| x.action.name == "G")
+                .unwrap()
+                .clone()
+        };
+        // talpa popilor la 3,5 m din 5 m: 70% pe reazemul din dreapta
+        assert!((g0(&r).right - g0(&base).right - 0.7 * q).abs() < 1e-6);
+        assert!((g0(&r).left - g0(&base).left - 0.3 * q).abs() < 1e-6);
+        assert!(r.notes.iter().any(|n| n.contains("popii")));
+        // popii în afara deschiderii
+        if let Some(p) = &mut f.posts {
+            p.x = 6.0;
+        }
+        assert!(analyze_floor(&f).is_err());
+    }
+
     fn floor(kind: FloorKind, joist: MemberDesign) -> FloorInput {
         FloorInput {
             name: "PL1".into(),
@@ -553,6 +667,8 @@ mod tests {
                     value: 1.5,
                 },
             ],
+            line_loads: vec![],
+            posts: None,
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: Some(FloorVibration {
                 width: 5.0,

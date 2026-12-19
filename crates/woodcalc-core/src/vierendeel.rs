@@ -123,6 +123,20 @@ pub struct VierendeelSpec {
     /// Talpa de jos, dacă diferă de cea de sus (`None` = aceeași secțiune)
     #[serde(default)]
     pub bottom_chord: Option<MemberDesign>,
+    /// Tălpile continuă peste modulele vecine și reazemă și pe montanții lor de la capăt
+    /// (`None` = buiandrug simplu rezemat între montanții golului)
+    #[serde(default)]
+    pub over_modules: Option<OverModules>,
+}
+
+/// Prelungirea tălpilor peste modulele de lângă gol: lungimea peste modulul din stânga /
+/// dreapta [m], între axa montantului de lângă gol și axa montantului de la capătul modulului.
+/// Buiandrugul devine o grindă continuă pe patru reazeme (montanții modulelor), cu montanți și
+/// la capete; încărcarea de pe talpa de sus e pe toată lungimea.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OverModules {
+    pub left: f64,
+    pub right: f64,
 }
 
 fn one() -> usize {
@@ -243,17 +257,34 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         hinge_j: hinges.1,
         hinges: vec![],
     };
-    let mut nodes = Vec::new();
-    for k in 0..=n {
-        nodes.push(Node::new(m(k as f64 * a), m(0.0)));
+    // abscisele nodurilor: (capătul modulului din stânga), nodurile golului, (capătul din dreapta)
+    let (left, right) = spec
+        .over_modules
+        .map_or((0.0, 0.0), |o| (o.left.max(0.0), o.right.max(0.0)));
+    let mut xs = Vec::new();
+    if left > 1e-6 {
+        xs.push(-left);
     }
+    let off = xs.len();
     for k in 0..=n {
-        nodes.push(Node::new(m(k as f64 * a), m(d)));
+        xs.push(k as f64 * a);
+    }
+    if right > 1e-6 {
+        xs.push(span + right);
+    }
+    let nx = xs.len();
+    let nb = nx - 1;
+    let mut nodes = Vec::new();
+    for &x in &xs {
+        nodes.push(Node::new(m(x), m(0.0)));
+    }
+    for &x in &xs {
+        nodes.push(Node::new(m(x), m(d)));
     }
     let bot = |k: usize| k;
-    let top = |k: usize| n + 1 + k;
+    let top = |k: usize| nx + k;
     let mut members = Vec::new();
-    for k in 0..n {
+    for k in 0..nb {
         members.push(mem(
             bot(k),
             bot(k + 1),
@@ -265,7 +296,7 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
             (false, false),
         ));
     }
-    for k in 0..n {
+    for k in 0..nb {
         members.push(mem(
             top(k),
             top(k + 1),
@@ -287,13 +318,12 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         ),
         _ => None,
     };
-    for k in 0..=n {
+    for (k, &x) in xs.iter().enumerate() {
         match k_spring {
             Some(k_r) => {
                 if k_r <= 0.0 {
                     return Err("rigiditatea nodurilor k_r trebuie să fie pozitivă".into());
                 }
-                let x = k as f64 * a;
                 let b1 = nodes.len();
                 nodes.push(Node::new(m(x), m(SPRING_LEN)));
                 let t1 = nodes.len();
@@ -327,8 +357,8 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         for (xb, xt) in diagonal_ends(n, dg.pattern) {
             diag_idx.push(members.len());
             members.push(mem(
-                bot(xb),
-                top(xt),
+                bot(off + xb),
+                top(off + xt),
                 ed,
                 gd,
                 ad,
@@ -338,7 +368,13 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
             ));
         }
     }
-    let mut supports = vec![Support::pinned(bot(0)), Support::roller(bot(n))];
+    let mut supports = vec![Support::pinned(bot(off)), Support::roller(bot(off + n))];
+    if off > 0 {
+        supports.push(Support::roller(bot(0)));
+    }
+    if off + n < nb {
+        supports.push(Support::roller(bot(nb)));
+    }
     if pinned && diag_idx.is_empty() {
         // fără rigiditate în noduri talpa de sus ar putea luneca: o blocăm orizontal la un capăt
         supports.push(Support {
@@ -355,10 +391,10 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         segments: 10,
     };
     let lc = LoadCase {
-        member_loads: (0..n)
+        member_loads: (0..nb)
             .map(|k| {
                 (
-                    n + k,
+                    nb + k,
                     MemberLoad::uniform(kn_per_m(1.0), LoadDirection::GravityLength),
                 )
             })
@@ -376,10 +412,10 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
     let mid_k = n / 2;
     // săgeata la mijloc: din talpa de jos (stația de la mijlocul barei sau capătul ei)
     let deflection = if n.is_multiple_of(2) {
-        let s = &r.members[mid_k.saturating_sub(1)].stations;
+        let s = &r.members[off + mid_k.saturating_sub(1)].stations;
         s.last().map_or(0.0, |x| -in_mm(x.w))
     } else {
-        let s = &r.members[mid_k].stations;
+        let s = &r.members[off + mid_k].stations;
         let mid = s.len() / 2;
         -in_mm(s[mid].w)
     };
@@ -391,8 +427,8 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         }
     }
     Ok(UnitFrame {
-        bottom: (0..n).map(st).collect(),
-        top: (n..2 * n).map(st).collect(),
+        bottom: (0..nb).map(st).collect(),
+        top: (nb..2 * nb).map(st).collect(),
         posts: post_idx.iter().map(|&i| st(i)).collect(),
         post_ends,
         diagonals: diag_idx.iter().map(|&i| st(i)).collect(),
@@ -483,19 +519,34 @@ pub fn analyze_vierendeel(
     } else {
         String::new()
     };
+    let (ext_l, ext_r) = spec
+        .over_modules
+        .map_or((0.0, 0.0), |o| (o.left.max(0.0), o.right.max(0.0)));
+    let l_field = a.max(ext_l).max(ext_r);
+    let over = if ext_l > 1e-6 || ext_r > 1e-6 {
+        format!(
+            "; continuă peste module ({ext_l:.2} m stânga, {ext_r:.2} m dreapta), reazemă pe montanții lor"
+        )
+    } else {
+        String::new()
+    };
     let top_chord = envelope(
         "Talpa de sus a buiandrugului Vierendeel".into(),
         format!(
-            "continuă pe {span:.2} m, {n} câmpuri de {a:.2} m, flambaj pe câmp{lay}; {joint_desc}"
+            "continuă pe {span:.2} m, {n} câmpuri de {a:.2} m, flambaj pe câmp{lay}; {joint_desc}{over}"
         ),
-        &chord_member(a),
+        &chord_member(l_field),
         combos,
         &group_stations(&u.top, q, layers, false),
     );
     let bottom_chord = envelope(
         "Talpa de jos a buiandrugului Vierendeel".into(),
-        format!("continuă, simplu rezemată la capete pe {span:.2} m{lay}"),
-        &chord_member(a),
+        if over.is_empty() {
+            format!("continuă, simplu rezemată la capete pe {span:.2} m{lay}")
+        } else {
+            format!("continuă pe {span:.2} m{lay}{over}")
+        },
+        &chord_member(l_field),
         combos,
         &group_stations(&u.bottom, q, layers, false),
     );
@@ -503,7 +554,7 @@ pub fn analyze_vierendeel(
         "Montanții buiandrugului Vierendeel".into(),
         format!(
             "{} montanți la {a:.2} m, h = {:.2} m; încovoiere în planul peretelui din cadrul Vierendeel",
-            n + 1,
+            u.posts.len(),
             spec.depth
         ),
         &post_m,
@@ -681,7 +732,29 @@ fn diagonal_checks(
         })
         .filter(|c| c.n.abs() > 1e-9)
         .collect();
-    let report = check_joint(&js, &cases);
+    let mut report = check_joint(&js, &cases);
+    // distanțele la margini în lățimea montantului (în planul peretelui): cel puțin un șir de
+    // tije trebuie să încapă între marginea solicitată și cea nesolicitată
+    let post_b = in_mm(spec.post.section.b);
+    let rho_p = wc_common::units::in_kg_m3(spec.post.material.props().rho_k);
+    let mp = wc_connections::spacing::min_spacing(&dg.fastener, rho_p, 90.0 - alpha, false);
+    let need = mp.a4_t + mp.a4_c;
+    let u_edge = if post_b > 0.0 {
+        need / post_b
+    } else {
+        f64::INFINITY
+    };
+    report.geometry.push(CheckResult {
+        reference: format!("{} · montantul (piesa 2)", mp.table),
+        title: "Distanțele la margini în lățimea montantului: a4,t + a4,c ≤ b".into(),
+        utilization: u_edge,
+        values: vec![
+            v("a4,t", mp.a4_t, "mm"),
+            v("a4,c", mp.a4_c, "mm"),
+            v("b montant", post_b, "mm"),
+        ],
+    });
+    report.max_utilization = report.max_utilization.max(u_edge);
     (
         member,
         RoofJointResult {
@@ -784,6 +857,7 @@ mod tests {
             }),
             diagonals: None,
             bottom_chord: None,
+            over_modules: None,
         }
     }
 
@@ -872,5 +946,66 @@ mod tests {
             diagonal_ends(3, DiagonalPattern::Pratt),
             vec![(1, 0), (2, 3)]
         );
+    }
+
+    #[test]
+    fn chords_over_the_modules() {
+        let actions = vec![wc_actions::Action::new("G", ActionKind::Permanent)];
+        let combos = combinations::uls_fundamental(&actions);
+        let mut sp = spec(VierendeelJoint::Rigid);
+        let plain = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        sp.over_modules = Some(OverModules {
+            left: 0.8,
+            right: 0.6,
+        });
+        let r = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        // continuitatea peste reazemele de lângă gol scade săgeata din mijloc
+        assert!(
+            r.deflection[0] < plain.deflection[0],
+            "{} {}",
+            r.deflection[0],
+            plain.deflection[0]
+        );
+        assert!(r.deflection[0] > 0.0);
+        // montanți și la capetele modulelor
+        assert!(
+            r.posts.description.starts_with("7 montanți"),
+            "{}",
+            r.posts.description
+        );
+        assert!(r.top_chord.description.contains("peste module"));
+    }
+
+    #[test]
+    fn diagonal_screws_must_fit_in_the_post_width() {
+        let actions = vec![wc_actions::Action::new("G", ActionKind::Permanent)];
+        let combos = combinations::uls_fundamental(&actions);
+        let mut sp = spec(VierendeelJoint::Screwed);
+        sp.diagonals = Some(VierendeelDiagonals {
+            member: md(50.0, 150.0),
+            pattern: DiagonalPattern::Howe,
+            fastener: Fastener::new(FastenerKind::Screw, 8.0, 160.0, 800.0),
+            count: 4,
+        });
+        sp.post = md(50.0, 150.0);
+        let thin = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        let edge = |r: &VierendeelResult| {
+            r.diagonal_joint
+                .as_ref()
+                .unwrap()
+                .report
+                .geometry
+                .iter()
+                .find(|c| c.title.contains("lățimea montantului"))
+                .unwrap()
+                .utilization
+        };
+        assert!(edge(&thin) > 1.0, "{}", edge(&thin));
+        sp.post = md(100.0, 150.0);
+        if let Some(dg) = &mut sp.diagonals {
+            dg.fastener.predrilled = true;
+        }
+        let wide = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        assert!(edge(&wide) <= 1.0, "{}", edge(&wide));
     }
 }

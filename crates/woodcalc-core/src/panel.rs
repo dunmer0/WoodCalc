@@ -222,6 +222,7 @@ pub fn panel_model(
         screws: None,
         diagonals: None,
         bottom_chord: Some(b.clone()),
+        over_modules: None,
     };
     let u = unit_frame(&spec, span)?;
     let l_mm = span * 1000.0;
@@ -455,6 +456,7 @@ pub fn check_posts(
         }),
         diagonals: None,
         bottom_chord: None,
+        over_modules: None,
     };
     for (c, v_max) in combos {
         let s = v_max / lines / model.v_unit.max(1e-9);
