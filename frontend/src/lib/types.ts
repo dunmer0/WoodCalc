@@ -22,9 +22,11 @@ export interface MaterialProps {
 }
 export interface MaterialEntry { id: string; name: string; kind: MaterialKind; props: MaterialProps }
 
-export interface DesignForces { n: number; m_y: number; m_z: number; v_z: number; v_y: number }
+export interface DesignForces { n: number; m_y: number; m_z: number; v_z: number; v_y: number; m_x?: number }
 export interface Stability { l_ef_y: number | null; l_ef_z: number | null; l_ef_ltb: number | null }
-export interface Bearing { force: number; length: number; extension: number; k_c90: number }
+/** Crestătura de la reazem (EC5 6.5.2), mm */
+export interface Notch { h_ef: number; x: number; i: number; opposite: boolean }
+export interface Bearing { force: number; length: number; extension: number; k_c90: number; notch?: Notch | null }
 export interface MemberDesign {
   material: string;
   section: { b: number; h: number };

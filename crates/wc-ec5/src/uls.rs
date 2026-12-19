@@ -7,11 +7,12 @@
 //! - `m_y`: moment față de axa tare (încovoiere în planul lui `h`)
 //! - `m_z`: moment față de axa slabă
 //! - `v_z`, `v_y`: forțe tăietoare pe direcția lui `h`, respectiv `b`
+//! - `m_x`: moment de torsiune (în jurul axei barei)
 
 use serde::{Deserialize, Serialize};
 
 use wc_common::units::{
-    in_m, in_mm2, in_n_mm2, kn, knm, mm, ratio, serde_kn, serde_knm, serde_mm, serde_n_mm2,
+    in_m, in_mm, in_mm2, in_n_mm2, kn, knm, mm, ratio, serde_kn, serde_knm, serde_mm, serde_n_mm2,
     serde_opt_m, Force, Length, Moment, Pressure,
 };
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
@@ -30,6 +31,9 @@ pub struct DesignForces {
     pub v_z: Force,
     #[serde(with = "serde_kn", default = "zero_force")]
     pub v_y: Force,
+    /// Moment de torsiune [kNm]
+    #[serde(with = "serde_knm", default = "zero_moment")]
+    pub m_x: Moment,
 }
 
 fn zero_force() -> Force {
@@ -47,6 +51,7 @@ impl Default for DesignForces {
             m_z: knm(0.0),
             v_z: kn(0.0),
             v_y: kn(0.0),
+            m_x: knm(0.0),
         }
     }
 }
@@ -59,6 +64,7 @@ impl DesignForces {
             m_z: self.m_z * f,
             v_z: self.v_z * f,
             v_y: self.v_y * f,
+            m_x: self.m_x * f,
         }
     }
     pub fn add(&self, o: &Self) -> Self {
@@ -68,6 +74,7 @@ impl DesignForces {
             m_z: self.m_z + o.m_z,
             v_z: self.v_z + o.v_z,
             v_y: self.v_y + o.v_y,
+            m_x: self.m_x + o.m_x,
         }
     }
 }
@@ -102,6 +109,61 @@ pub struct Bearing {
     /// kc,90 (1.0 implicit; 1.5 / 1.75 pentru reazeme discrete conform 6.1.5(4))
     #[serde(default = "one")]
     pub k_c90: f64,
+    /// Crestătura grinzii în dreptul reazemului (EC5 6.5.2)
+    #[serde(default)]
+    pub notch: Option<Notch>,
+}
+
+/// Crestătură dreptunghiulară sau teșită la capătul grinzii, în dreptul reazemului (EC5 6.5.2,
+/// Figura 6.11). Dimensiunile în mm.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Notch {
+    /// Înălțimea rămasă în dreptul reazemului h_ef [mm]
+    pub h_ef: f64,
+    /// Distanța de la axa reacțiunii până la colțul crestăturii x [mm]
+    #[serde(default)]
+    pub x: f64,
+    /// Panta teșiturii 1:i (0 = crestătură dreaptă)
+    #[serde(default)]
+    pub i: f64,
+    /// Crestătura e pe fața opusă reazemului (sus, la o grindă rezemată jos): k_v = 1 (6.61)
+    #[serde(default)]
+    pub opposite: bool,
+}
+
+/// k_v, EC5 (6.62)–(6.63). `h` [mm] înălțimea grinzii.
+pub fn notch_k_v(n: &Notch, h: f64, kind: MaterialKind) -> f64 {
+    if n.opposite {
+        return 1.0;
+    }
+    let k_n = match kind {
+        MaterialKind::Solid => 5.0,
+        MaterialKind::Glulam => 6.5,
+    };
+    let alpha = (n.h_ef / h).clamp(1e-6, 1.0);
+    if alpha >= 1.0 - 1e-12 {
+        return 1.0;
+    }
+    let num = k_n * (1.0 + 1.1 * n.i.max(0.0).powf(1.5) / h.sqrt());
+    let den = h.sqrt()
+        * ((alpha * (1.0 - alpha)).sqrt()
+            + 0.8 * n.x.max(0.0) / h * (1.0 / alpha - alpha * alpha).sqrt());
+    (num / den).min(1.0)
+}
+
+/// k_shape la torsiune, EC5 (6.15), secțiune dreptunghiulară.
+pub fn k_shape_rect(s: &RectSection) -> f64 {
+    let (a, b) = (in_mm(s.b), in_mm(s.h));
+    let (small, big) = if a <= b { (a, b) } else { (b, a) };
+    (1.0 + 0.15 * big / small).min(2.0)
+}
+
+/// Tensiunea maximă din torsiune pe secțiunea dreptunghiulară [N/mm²]:
+/// τ = T·(3 + 1,8·b/h)/(h·b²), b latura mică (Roark, eroare < 5%). `t` [N·mm].
+pub fn torsion_stress_rect(s: &RectSection, t: f64) -> f64 {
+    let (a, b) = (in_mm(s.b), in_mm(s.h));
+    let (small, big) = if a <= b { (a, b) } else { (b, a) };
+    t.abs() * (3.0 + 1.8 * small / big) / (big * small * small)
 }
 
 fn one() -> f64 {
@@ -428,6 +490,70 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
         }
     }
 
+    // Crestătura de la reazem (6.5.2): τ = 1,5·V/(b_ef·h_ef) ≤ k_v·f_v,d, b_ef = k_cr·b
+    if let Some(n) = m.bearing.and_then(|b| b.notch) {
+        let vz = wc_common::units::in_kn(f.v_z).abs() * 1e3;
+        if vz > EPS && n.h_ef > 0.0 {
+            let h = in_mm(s.h);
+            let kv = notch_k_v(&n, h, kind);
+            let tau = 1.5 * vz / (kcr * in_mm(s.b) * n.h_ef);
+            let fv = in_n_mm2(d.f_v_d);
+            checks.push(CheckResult {
+                reference: if n.opposite {
+                    "EC5 6.5.2 (6.60), (6.61)".into()
+                } else {
+                    "EC5 6.5.2 (6.60), (6.62)".into()
+                },
+                title: "Forfecare la crestătura de la reazem".into(),
+                utilization: tau / (kv * fv),
+                values: vec![
+                    v("h_ef", n.h_ef, "mm"),
+                    v("α", n.h_ef / h, "-"),
+                    v("x", n.x, "mm"),
+                    v("i", n.i, "-"),
+                    v("k_v", kv, "-"),
+                    v("kcr", kcr, "-"),
+                    v("τd", tau, "N/mm²"),
+                    v("k_v·fv,d", kv * fv, "N/mm²"),
+                ],
+            });
+        }
+    }
+
+    // Torsiune (6.1.8) și interacțiunea cu forfecarea
+    let tq = wc_common::units::in_knm(f.m_x).abs() * 1e6;
+    if tq > EPS {
+        let tau_t = torsion_stress_rect(&s, tq);
+        let ks = k_shape_rect(&s);
+        let fv = in_n_mm2(d.f_v_d);
+        checks.push(CheckResult {
+            reference: "EC5 6.1.8 (6.14), (6.15)".into(),
+            title: "Torsiune".into(),
+            utilization: tau_t / (ks * fv),
+            values: vec![
+                v("T", tq / 1e6, "kNm"),
+                v("τtor,d", tau_t, "N/mm²"),
+                v("kshape", ks, "-"),
+                stress("fv,d", d.f_v_d),
+            ],
+        });
+        // EC5 nu dă interacțiunea; se folosește forma din DIN EN 1995-1-1/NA (NCI la 6.1.8)
+        let ty = (wc_common::units::in_kn(f.v_y).abs() * 1e3 * 1.5 / in_mm2(a_ef)) / fv;
+        let tz = (wc_common::units::in_kn(f.v_z).abs() * 1e3 * 1.5 / in_mm2(a_ef)) / fv;
+        if ty + tz > EPS {
+            checks.push(CheckResult {
+                reference: "EC5 6.1.7 + 6.1.8 (interacțiune după DIN EN 1995-1-1/NA)".into(),
+                title: "Torsiune + forfecare".into(),
+                utilization: tau_t / (ks * fv) + ty * ty + tz * tz,
+                values: vec![
+                    v("τtor/(kshape·fv)", tau_t / (ks * fv), "-"),
+                    v("τy/fv", ty, "-"),
+                    v("τz/fv", tz, "-"),
+                ],
+            });
+        }
+    }
+
     // Compresiune perpendiculară pe fibre
     if let Some(bg) = m.bearing {
         let ext = bg.extension.max(mm(0.0)).min(mm(60.0));
@@ -481,6 +607,83 @@ mod tests {
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-3, "{a} != {b}");
+    }
+
+    #[test]
+    fn notch_k_v_hand_calculation() {
+        // h = 200, h_ef = 150 (α = 0,75), x = 50, crestătură dreaptă, lemn masiv
+        let n = Notch {
+            h_ef: 150.0,
+            x: 50.0,
+            i: 0.0,
+            opposite: false,
+        };
+        let kv = notch_k_v(&n, 200.0, MaterialKind::Solid);
+        let den = 200f64.sqrt()
+            * ((0.75f64 * 0.25).sqrt() + 0.8 * 50.0 / 200.0 * (1.0 / 0.75 - 0.5625f64).sqrt());
+        assert!(
+            (kv - 5.0 / den).abs() < 1e-12 && (kv - 0.5809).abs() < 1e-3,
+            "{kv}"
+        );
+        // teșitura mărește k_v; crestătura sus (opusă reazemului) → 1
+        assert!(notch_k_v(&Notch { i: 4.0, ..n }, 200.0, MaterialKind::Solid) > kv);
+        assert_eq!(
+            notch_k_v(
+                &Notch {
+                    opposite: true,
+                    ..n
+                },
+                200.0,
+                MaterialKind::Solid
+            ),
+            1.0
+        );
+
+        let mut m = beam(100.0, 200.0);
+        m.bearing = Some(Bearing {
+            force: kn(10.0),
+            length: mm(100.0),
+            extension: mm(0.0),
+            k_c90: 1.0,
+            notch: Some(n),
+        });
+        let f = DesignForces {
+            v_z: kn(10.0),
+            ..Default::default()
+        };
+        let r = check_member(&m, &f, LoadDuration::MediumTerm);
+        let c = r
+            .checks
+            .iter()
+            .find(|c| c.reference.starts_with("EC5 6.5.2"))
+            .unwrap();
+        let fv = in_n_mm2(r.strengths.f_v_d);
+        let tau = 1.5 * 10e3 / (0.67 * 100.0 * 150.0);
+        assert!((c.utilization - tau / (kv * fv)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn torsion_rectangle() {
+        let s = RectSection::mm(100.0, 200.0);
+        assert!((torsion_stress_rect(&s, 1e6) - 1e6 * 3.9 / (200.0 * 1e4)).abs() < 1e-12);
+        assert!((k_shape_rect(&s) - 1.3).abs() < 1e-12);
+        assert!((k_shape_rect(&RectSection::mm(50.0, 300.0)) - 1.9).abs() < 1e-12);
+        let f = DesignForces {
+            m_x: knm(1.0),
+            v_z: kn(10.0),
+            ..Default::default()
+        };
+        let r = check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm);
+        let t = r.checks.iter().find(|c| c.title == "Torsiune").unwrap();
+        let fv = in_n_mm2(r.strengths.f_v_d);
+        assert!((t.utilization - 1.95 / (1.3 * fv)).abs() < 1e-9);
+        let i = r
+            .checks
+            .iter()
+            .find(|c| c.title == "Torsiune + forfecare")
+            .unwrap();
+        let tz = 1.5 * 10e3 / (0.67 * 2e4) / fv;
+        assert!((i.utilization - (t.utilization + tz * tz)).abs() < 1e-9);
     }
 
     #[test]

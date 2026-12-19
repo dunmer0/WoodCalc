@@ -160,6 +160,7 @@ pub fn apply_lateral(
                 v_z: pt.v,
                 m_z: knm(h * mu),
                 v_y: kn(h * vu),
+                m_x: knm(0.0),
             };
             let rep = check_member(&mem, &f, combo.combination.duration);
             if best

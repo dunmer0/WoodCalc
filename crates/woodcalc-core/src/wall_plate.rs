@@ -181,6 +181,7 @@ pub fn check_wall_plate(
                 m_z: knm(h.abs() * mu + dhd.abs() * mu1),
                 v_z: kn(up * vu + dup * vu1),
                 v_y: kn(h.abs() * vu + dhd.abs() * vu1),
+                m_x: knm(0.0),
             };
             let vd = vd + dvd.max(0.0);
             mem.bearing = (vd > 0.0).then(|| Bearing {
@@ -188,6 +189,7 @@ pub fn check_wall_plate(
                 length: mm(rafter_width_mm),
                 extension: mm(60.0),
                 k_c90,
+                notch: None,
             });
             let report = check_member(&mem, &forces, c.duration);
             CombinationResult {

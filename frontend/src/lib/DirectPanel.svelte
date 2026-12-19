@@ -11,7 +11,7 @@
     el: ElementState; actions: Action[]; materials: MaterialEntry[]; checks: CheckResult[];
   } = $props();
 
-  const zero = (): DesignForces => ({ n: 0, m_y: 0, m_z: 0, v_z: 0, v_y: 0 });
+  const zero = (): DesignForces => ({ n: 0, m_y: 0, m_z: 0, v_z: 0, v_y: 0, m_x: 0 });
   let perAction = $state(true);
   let forces = $state<DesignForces[]>([]);
   let result = $state<ElementReport | null>(null);
@@ -53,7 +53,7 @@
     <p class="hint">N pozitiv = întindere. M în kNm, forțe în kN.</p>
     {#if perAction}
       <table class="input">
-        <thead><tr><th>Acțiune</th><th>N</th><th>M<sub>y</sub></th><th>M<sub>z</sub></th><th>V<sub>z</sub></th><th>V<sub>y</sub></th></tr></thead>
+        <thead><tr><th>Acțiune</th><th>N</th><th>M<sub>y</sub></th><th>M<sub>z</sub></th><th>V<sub>z</sub></th><th>V<sub>y</sub></th><th>T (M<sub>x</sub>)</th></tr></thead>
         <tbody>
           {#each actions as a, i}
             {#if forces[i]}<tr><td>{a.name}</td><ForcesRow bind:forces={forces[i]} /></tr>{/if}
@@ -65,7 +65,7 @@
         <select bind:value={el.direct.duration}>{#each DURATIONS as d}<option value={d.id}>{d.label}</option>{/each}</select>
       </label>
       <table class="input">
-        <thead><tr><th>N</th><th>M<sub>y</sub></th><th>M<sub>z</sub></th><th>V<sub>z</sub></th><th>V<sub>y</sub></th></tr></thead>
+        <thead><tr><th>N</th><th>M<sub>y</sub></th><th>M<sub>z</sub></th><th>V<sub>z</sub></th><th>V<sub>y</sub></th><th>T (M<sub>x</sub>)</th></tr></thead>
         <tbody><tr><ForcesRow bind:forces={el.direct.forces} /></tr></tbody>
       </table>
     {/if}
