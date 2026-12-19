@@ -301,7 +301,7 @@ export function newPaecoRoof(name: string): RoofState {
   rs.roof.members.wall_plate = m(100, 50);
   // învelitoarea + șipci; greutatea panoului (lemn + paie) se adaugă automat
   rs.roof.dead_load = 0.6;
-  // după DWG-ul casei din Sânpetru Almașului: fața exterioară 50×100, cea interioară 50×150,
+  // după o casă PAECO executată: fața exterioară 50×100, cea interioară 50×150,
   // panou de 400 mm, traverse la ~0,775 m; nodul ca la buiandrug: 4 Ø6 axiale 2×2, prin talpa
   // interioară de 150 → Ø6×200
   rs.roof.panel = {

@@ -10,7 +10,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - Combinațiile după CR 0-2012. kmod se ia după acțiunea de durata cea mai scurtă din combinație.
 - Calcul static simplificat: formule de bară și metoda deplasărilor pe bare 2D.
 - Ordinea: elemente individuale în nucleu, apoi compunerea lor în modele parametrice.
-- Ordinea etapelor (Catalin, 2026-12-17): întâi închidem șarpanta, apoi fermele (de acoperiș și grinzi
+- Ordinea etapelor (2026-12-17): întâi închidem șarpanta, apoi fermele (de acoperiș și grinzi
   cu zăbrele cu tălpi paralele), apoi îmbinările și abia după aceea pereții timberframe.
 
 ## Etapa 1 – nucleu și verificări element ✅ (acest PR)
@@ -158,7 +158,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 ## Etapa 6b – panouri PAECO (cadru de lemn cu miez de paie, tencuit)
 
 Agrementul PAECO dă doar geometria și încercări „fără cedare”; în calcul intră numai cadrul de lemn
-(paiele și tencuiala nu se iau în considerare, la cererea lui Catalin).
+(paiele și tencuiala nu se iau în considerare).
 
 - [x] Pereți din module cu cadru dublu (față + spate), montanți dublați la îmbinările dintre module; încărcarea de sus
       pe fețe după excentricitate (½ + e/d), vântul ⊥ egal pe fețe, flambaj în plan între rigle
