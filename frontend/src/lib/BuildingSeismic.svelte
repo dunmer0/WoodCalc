@@ -72,7 +72,7 @@
       const walls: SeismicWallIn[] = p.walls
         .filter((ws) => ws.seismic?.dir)
         .map((ws) => ({ name: ws.wall.name, direction: ws.seismic!.dir!, weight: ws.seismic!.weight ?? solidLength(ws.wall) }));
-      result = await analyzeBuildingSeismic(site, masses, walls);
+      result = await analyzeBuildingSeismic(site, masses, walls, p.seismic.period ? snap(p.seismic.period) : null);
     } catch (e) {
       error = String(e);
       result = null;
@@ -134,6 +134,15 @@
         {/each}
       </tbody>
     </table>
+    <h3>Perioada fundamentală T₁ (opțional)</h3>
+    {@const per = p.seismic.period ?? { height: null, stiffness_x: null, stiffness_y: null, t_c: null }}
+    {@const setPer = (k: "height" | "stiffness_x" | "stiffness_y" | "t_c", v: string) => (p.seismic.period = { ...per, [k]: v === "" ? null : Number(v) })}
+    <div class="per-grid">
+      <label><span>H clădire [m]</span><input type="number" min="0" step="0.1" value={per.height ?? ""} onchange={(e) => setPer("height", e.currentTarget.value)} /></label>
+      <label><span>K pereți pe X [kN/mm]</span><input type="number" min="0" step="0.5" value={per.stiffness_x ?? ""} onchange={(e) => setPer("stiffness_x", e.currentTarget.value)} /></label>
+      <label><span>K pereți pe Y [kN/mm]</span><input type="number" min="0" step="0.5" value={per.stiffness_y ?? ""} onchange={(e) => setPer("stiffness_y", e.currentTarget.value)} /></label>
+      <label><span>T<sub>C</sub> [s]</span><input type="number" min="0" step="0.1" placeholder="0,7" value={per.t_c ?? ""} onchange={(e) => setPer("t_c", e.currentTarget.value)} /></label>
+    </div>
     <div class="row"><button class="dark" disabled={busy} onclick={run}>{busy ? "Se calculează…" : "Calculează"}</button></div>
     {#if error}<p class="bad">{error}</p>{/if}
     {#if result}
@@ -147,6 +156,15 @@
           <tr><td><b>W</b></td><td></td><td></td><td><b>{fmtNum(result.weight)} kN</b> ({fmtNum(result.mass)} t)</td></tr>
         </tbody>
       </table>
+      {#if result.period}
+        {@const pr = result.period}
+        <p>
+          {#if pr.empirical !== null}T₁ = C<sub>t</sub>·H<sup>3/4</sup> = {fmtNum(pr.empirical, 3)} s (C<sub>t</sub> = 0,05){/if}
+          {#if pr.x !== null} · T₁,x = 2π√(m/K) = {fmtNum(pr.x, 3)} s{/if}
+          {#if pr.y !== null} · T₁,y = {fmtNum(pr.y, 3)} s{/if}
+          · {pr.plateau_ok ? `≤ T_C = ${fmtNum(pr.t_c, 2)} s: platoul spectrului (β₀) se aplică` : `peste T_C = ${fmtNum(pr.t_c, 2)} s: platoul e acoperitor`}
+        </p>
+      {/if}
       <p><b>c = {fmtNum(result.coefficient)}</b> · <b>F<sub>b</sub> = {fmtNum(result.base_shear)} kN</b> pe fiecare direcție</p>
       <h3>Pe pereți</h3>
       <table>
@@ -171,6 +189,8 @@
   .seis-dialog::backdrop { background: rgb(0 0 0 / 0.25); }
   .seis-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .seis-dialog h2 { margin: 0; font-size: 18px; }
+  .per-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .per-grid label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
   .seis-dialog h3 { font-size: 13px; margin: 14px 0 6px; }
   .seis-dialog table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .seis-dialog td, .seis-dialog th { padding: 4px 6px; border-bottom: 1px solid var(--line, #eee); text-align: left; }

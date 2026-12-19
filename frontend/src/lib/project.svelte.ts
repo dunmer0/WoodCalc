@@ -599,7 +599,11 @@ export function defaultTrussJoints(): TrussJoints {
   return { enabled: true, node: { kind: "nailed_plates", plate_t: 2 }, fastener: { ...defaultFastener("nail_ring"), length: 50 }, slip: true, max_per_row: 15, seismic: false };
 }
 
-export interface SeismicSettings { enabled: boolean; site: SeismicSite }
+export interface SeismicSettings {
+  enabled: boolean; site: SeismicSite;
+  /** perioada fundamentală: înălțimea clădirii [m], rigiditatea laterală pe X / Y [kN/mm], T_C [s] */
+  period?: { height: number | null; stiffness_x: number | null; stiffness_y: number | null; t_c: number | null };
+}
 export const defaultSeismic = (): SeismicSettings => ({
   enabled: false,
   site: { a_g: 0.2, importance: "III", q: 1.5, ductility: "dcl", beta0: 2.5, lambda: 1, coefficient: null },

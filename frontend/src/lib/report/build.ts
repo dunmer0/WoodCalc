@@ -602,7 +602,7 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
     const v = a.vibration;
     s.blocks.push({
       title: "Vibrații – EC5 7.3.3", util: v.checks.reduce((m, c) => Math.max(m, c.utilization), 0),
-      lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
+      lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz${v.f1_plate ? ` (placă ortotropă rezemată pe contur, fără torsiune: f₁₁ = ${f2(v.f1_plate, 1)} Hz, ${v.n40_plate} moduri sub 40 Hz)` : ""} · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
       groups: [{ title: "Vibrații", checks: v.checks }], figs: [],
     });
   }
