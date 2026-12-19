@@ -893,6 +893,11 @@ pub fn analyze_prepared(
         }
 
         let mut best: Option<(MemberReport, DiagramPoint)> = None;
+        let v_max = diagrams
+            .iter()
+            .flatten()
+            .map(|p| in_kn(p.v).abs())
+            .fold(0.0, f64::max);
         for pts in &diagrams {
             for pt in pts {
                 let rep = if let (Some(pg), Some(pm)) = (&el.panel, &panel_model) {
@@ -943,7 +948,9 @@ pub fn analyze_prepared(
                         ..Default::default()
                     };
                     match &deck_model {
-                        Some(dm) => crate::deck::deck_member_report(dm, &member, &f, &c, &actions),
+                        Some(dm) => {
+                            crate::deck::deck_member_report(dm, &member, &f, v_max, &c, &actions)
+                        }
                         None => check_member(&member, &f, c.duration),
                     }
                 };

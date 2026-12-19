@@ -638,6 +638,7 @@ mod tests {
             t: 18.0,
             fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
             spacing: 150.0,
+            spacing_max: None,
             rows: 1,
             edge: false,
         });
@@ -674,6 +675,50 @@ mod tests {
         // vibrații: frecvența crește cu √(EI_ef/EI)
         let f_ratio = r.vibration.as_ref().unwrap().f1 / plain.vibration.as_ref().unwrap().f1;
         assert!((f_ratio - (1.0 / ratio).sqrt()).abs() < 1e-6);
+
+        // pas variabil 50 / 200: γ cu s_ef = 87,5 mm, tija de la reazem cu pasul de 50 mm
+        {
+            let d = inp.deck.as_mut().unwrap();
+            d.spacing = 50.0;
+            d.spacing_max = Some(200.0);
+        }
+        assert!((inp.deck.unwrap().s_ef() - 87.5).abs() < 1e-12);
+        let var = analyze_floor(&inp).unwrap();
+        {
+            let d = inp.deck.as_mut().unwrap();
+            d.spacing = 87.5;
+            d.spacing_max = None;
+        }
+        let uni = analyze_floor(&inp).unwrap();
+        let ei = |a: &FloorAnalysis| a.deck.as_ref().unwrap().sls_inst.ei_ef;
+        assert!((ei(&var) / ei(&uni) - 1.0).abs() < 1e-12);
+        let tie = |a: &FloorAnalysis| {
+            let ga = &a.groups[0].analysis;
+            let dm = a.deck.as_ref().unwrap();
+            ga.combos
+                .iter()
+                .map(|c| {
+                    let vm = c
+                        .diagrams
+                        .iter()
+                        .flatten()
+                        .map(|p| in_kn(p.v).abs())
+                        .fold(0.0, f64::max);
+                    let (_, ch) =
+                        dm.check_section(&inp_joist(), 0.0, vm, vm, &c.combination, &ga.actions);
+                    ch.iter()
+                        .find(|x| x.reference.contains("(B.10)"))
+                        .unwrap()
+                        .utilization
+                })
+                .fold(0.0, f64::max)
+        };
+        // la reazem: forța scade în raportul pașilor 50 / 87,5
+        assert!((tie(&var) / tie(&uni) - 50.0 / 87.5).abs() < 1e-9);
+    }
+
+    fn inp_joist() -> MemberDesign {
+        md(50.0, 200.0)
     }
 
     #[test]

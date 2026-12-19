@@ -646,7 +646,7 @@ export const WALL_ZONES: { id: WallZone; label: string }[] = [
 export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign; per_face: number; girder?: PanelGirder | null };
 export interface FloorVibration { width: number; deck_ei: number; a: number; damping: number }
 /** Placă OSB/3 prinsă cu tije deasupra grinzii, lucrând compus (EC5 Anexa B) */
-export interface DeckComposite { t: number; fastener: Fastener; spacing: number; rows: number; edge: boolean }
+export interface DeckComposite { t: number; fastener: Fastener; spacing: number; spacing_max?: number | null; rows: number; edge: boolean }
 export interface GammaProps { gamma: number[]; a: number[]; ei_ef: number }
 export interface DeckModel { b_ef: number; span: number; k_ser: number; sls_inst: GammaProps; sls_fin: GammaProps; ei_joist: number }
 export interface FloorSpec {

@@ -37,8 +37,12 @@ pub struct DeckComposite {
     /// Grosimea plăcii [mm]
     pub t: f64,
     pub fastener: Fastener,
-    /// Pasul tijelor în lungul grinzii [mm]
+    /// Pasul tijelor în lungul grinzii [mm]; cu `spacing_max`, pasul de la reazeme (s_min)
     pub spacing: f64,
+    /// Pasul la mijlocul deschiderii, unde V e mic (s_max ≤ 4·s_min, EC5 B.1.2); pasul variază
+    /// după forța tăietoare, iar γ se calculează cu s_ef = 0,75·s_min + 0,25·s_max (9.1.3(3))
+    #[serde(default)]
+    pub spacing_max: Option<f64>,
     /// Rânduri de tije pe grindă (pasul efectiv = pasul / rânduri)
     #[serde(default = "one")]
     pub rows: usize,
@@ -49,6 +53,31 @@ pub struct DeckComposite {
 
 fn one() -> usize {
     1
+}
+
+impl DeckComposite {
+    /// s_max folosit (cel puțin s_min, cel mult 4·s_min)
+    pub fn s_max(&self) -> f64 {
+        self.spacing_max
+            .unwrap_or(self.spacing)
+            .clamp(self.spacing, 4.0 * self.spacing)
+    }
+    /// Pasul efectiv pentru γ: 0,75·s_min + 0,25·s_max (EC5 9.1.3(3))
+    pub fn s_ef(&self) -> f64 {
+        if self.spacing_max.is_some() {
+            0.75 * self.spacing + 0.25 * self.s_max()
+        } else {
+            self.spacing
+        }
+    }
+    /// Pasul în secțiunea cu forța tăietoare |V| din |V|max: s_min la |V|max, s_max la V = 0
+    pub fn s_at(&self, v: f64, v_max: f64) -> f64 {
+        if v_max <= 0.0 {
+            return self.s_max();
+        }
+        let r = (v.abs() / v_max).clamp(0.0, 1.0);
+        self.spacing + (self.s_max() - self.spacing) * (1.0 - r)
+    }
 }
 
 /// Modelul compus, calculat o dată pe element.
@@ -99,11 +128,13 @@ impl DeckModel {
         let b_ef = osb_effective_width(b, tributary.max(b), lmax, deck.t, true, deck.edge);
         let rho_m = in_kg_m3(p.rho_mean);
         let ks = k_ser(&deck.fastener, rho_m, Some(rho_m));
+        let rows = deck.rows.max(1) as f64;
+        let s_ef = deck.s_ef();
         let beam = JointedBeam {
             top: Some((
                 Layer::rect(b_ef, deck.t, osb.e_mean, kdef_osb),
                 Link {
-                    s: deck.spacing / deck.rows.max(1) as f64,
+                    s: s_ef / rows,
                     k_ser: ks,
                     kdef: JointedBeam::link_kdef(kdef_t, kdef_osb),
                 },
@@ -119,7 +150,23 @@ impl DeckModel {
             fastener: deck.fastener,
         };
         let cap = panel_fastener_capacity_rope(&sheathing, member.material, true);
-        let rules = panel_fastener_rules(&sheathing, &cap);
+        let mut rules = panel_fastener_rules(&sheathing, &cap);
+        // pasul minim în lungul fibrelor: a1 din Tabel 8.2 (α = 0°), × 0,85 la placă–lemn
+        // (EC5 8.3.1.3(1)); se aplică și șuruburilor cu reguli de cuie (8.7.1(4))
+        let ms =
+            wc_connections::spacing::min_spacing(&deck.fastener, in_kg_m3(p.rho_k), 0.0, false);
+        let factor = if deck.fastener.nail_rules() {
+            0.85
+        } else {
+            1.0
+        };
+        let a1_min = factor * ms.a1;
+        rules.push(CheckResult {
+            reference: format!("EC5 8.3.1.3, {}", ms.table),
+            title: "Pasul minim al tijelor în lungul dulapului".into(),
+            utilization: a1_min / deck.spacing.max(1e-9),
+            values: vec![v("s_min", deck.spacing, "mm"), v("a1,min", a1_min, "mm")],
+        });
         Ok(Self {
             deck: *deck,
             osb,
@@ -146,6 +193,7 @@ impl DeckModel {
         member: &MemberDesign,
         m_knm: f64,
         v_kn: f64,
+        v_max_kn: f64,
         combination: &Combination,
         actions: &[Action],
     ) -> (DesignStrengths, Vec<CheckResult>) {
@@ -157,6 +205,10 @@ impl DeckModel {
             .and_then(|i| actions.get(i))
             .map_or(1.0, |a| a.kind.psi().psi2);
         let (m, vv) = (m_knm * 1e6, v_kn * 1e3);
+        // pasul în secțiune / pasul folosit în γ (forța pe tijă e proporțională cu pasul local)
+        let rows = self.deck.rows.max(1) as f64;
+        let s_loc = self.deck.s_at(v_kn, v_max_kn) / rows;
+        let s_ratio = s_loc * rows / self.deck.s_ef();
         let states = [
             ("t = 0", self.beam.props(SlipState::Ultimate, 0.0)),
             ("t = ∞", self.beam.props(SlipState::Ultimate, psi2)),
@@ -225,13 +277,14 @@ impl DeckModel {
                 ),
                 (
                     if fv_rd > 0.0 {
-                        st.f_top / fv_rd
+                        st.f_top * s_ratio / fv_rd
                     } else {
                         f64::INFINITY
                     },
                     vec![
-                        v("F₁", st.f_top / 1e3, "kN"),
-                        v("s₁", g.s[0], "mm"),
+                        v("F₁", st.f_top * s_ratio / 1e3, "kN"),
+                        v("s₁ (local)", s_loc, "mm"),
+                        v("s_ef (γ)", g.s[0], "mm"),
                         v("F_v,Rd", fv_rd / 1e3, "kN"),
                     ],
                 ),
@@ -276,6 +329,8 @@ impl DeckModel {
             v("b_ef", self.b_ef, "mm"),
             v("ℓ (γ)", self.span, "mm"),
             v("K_ser", self.k_ser, "N/mm"),
+            v("s_min", self.deck.spacing, "mm"),
+            v("s_max", self.deck.s_max(), "mm"),
             v("s_ef", self.beam.top.map_or(0.0, |x| x.1.s), "mm"),
             v("γ₁ (SLS)", self.sls_inst.gamma[0], ""),
             v("(EI)_ef", self.sls_inst.ei_ef / 1e9, "kNm²"),
@@ -290,6 +345,7 @@ pub fn deck_member_report(
     model: &DeckModel,
     member: &MemberDesign,
     forces: &wc_ec5::DesignForces,
+    v_max_kn: f64,
     combination: &Combination,
     actions: &[Action],
 ) -> wc_ec5::MemberReport {
@@ -298,6 +354,7 @@ pub fn deck_member_report(
         member,
         in_knm(forces.m_y),
         in_kn(forces.v_z),
+        v_max_kn,
         combination,
         actions,
     );
