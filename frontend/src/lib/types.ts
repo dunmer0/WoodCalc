@@ -689,7 +689,7 @@ export interface FloorSpec {
 }
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
 export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }
-export interface VibrationResult { mass: number; ei_l: number; f1: number; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
+export interface VibrationResult { mass: number; ei_l: number; f1: number; f1_plate?: number | null; n40_plate?: number | null; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
 export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; deck?: DeckModel | null; notes: string[]; max_utilization: number; ok: boolean }
 
 // ---- Conectori metalici gata făcuți (capacități ETA) ----
@@ -771,6 +771,7 @@ export interface BuildingSeismic {
   masses: { name: string; weight_one: number; count: number; weight: number }[];
   weight: number; mass: number; coefficient: number; base_shear: number;
   walls: { name: string; direction: SeismicDirection; share: number; force: number }[];
+  period?: { empirical: number | null; x: number | null; y: number | null; t_c: number; plateau_ok: boolean } | null;
   notes: string[];
 }
 

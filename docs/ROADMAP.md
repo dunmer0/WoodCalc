@@ -219,6 +219,6 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Elemente finite: estimatorul ZZ și tensiunea netezită la plăcile shell 3D, rafinare adaptivă (ochiul înjumătățit
       pe plăcile cu ZZ > 15%, opțional)
 - [ ] (opțional) Triunghiuri pătratice T6 la placa 2D și la lemnul din jurul tijelor; la shell, DKT rămâne cu 3 noduri
-- [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
+- [x] Analiză modală: f₁ și modurile sub 40 Hz din modelul de placă ortotropă, perioada T₁ a clădirii (C_t·H^(3/4) și 2π√(m/K))
 - [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
 - [ ] Teste de convergență în norma energetică pentru elementele finite
