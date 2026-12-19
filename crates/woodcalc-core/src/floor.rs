@@ -112,6 +112,23 @@ fn zeta_default() -> f64 {
     0.01
 }
 
+/// Un perete (de la etaj) care stă pe planșeu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorWallLoad {
+    pub wall: Box<crate::wall::WallInput>,
+    /// Peretele e paralel cu grinzile (stă pe o singură grindă, între `x1` și `x2`); altfel e
+    /// perpendicular și trece peste toate grinzile la `x`
+    #[serde(default)]
+    pub along: bool,
+    /// Poziția peretelui perpendicular, de la primul reazem [m]
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub x1: f64,
+    #[serde(default)]
+    pub x2: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorInput {
     pub name: String,
@@ -132,6 +149,9 @@ pub struct FloorInput {
     /// Placă OSB prinsă cu tije de dulapi, lucrând compus (EC5 Anexa B); doar la dulapi simpli
     #[serde(default)]
     pub deck: Option<crate::deck::DeckComposite>,
+    /// Pereți de la etaj care stau direct pe planșeu
+    #[serde(default)]
+    pub walls: Vec<FloorWallLoad>,
     pub actions: Vec<Action>,
 }
 
@@ -284,6 +304,68 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             },
         })
         .collect();
+    // pereții de sus: încărcarea de la baza lor, pe acțiunile planșeului (cele lipsă se adaugă)
+    let mut actions = inp.actions.clone();
+    // (nume, de-a lungul grinzilor, x, x1, x2, [(acțiune, q kN/m)])
+    type WallLoad = (String, bool, f64, f64, f64, Vec<(usize, f64)>);
+    let mut wall_loads: Vec<WallLoad> = Vec::new();
+    let total: f64 = inp.spans.iter().sum();
+    for fw in &inp.walls {
+        let (r, q) = crate::wall::base_loads(&fw.wall)
+            .map_err(|e| AnalysisError::Source(format!("peretele „{}”: {e}", fw.wall.name)))?;
+        let mut per = Vec::new();
+        for (a, qa) in r.actions.iter().zip(q) {
+            if qa.abs() < 1e-9 {
+                continue;
+            }
+            let k = match actions
+                .iter()
+                .position(|x| x.name == a.name && x.kind == a.kind)
+            {
+                Some(k) => k,
+                None => {
+                    actions.push(a.clone());
+                    actions.len() - 1
+                }
+            };
+            per.push((k, qa));
+        }
+        let clamp = |x: f64| x.clamp(0.0, total);
+        let (x1, x2) = (clamp(fw.x1.min(fw.x2)), clamp(fw.x1.max(fw.x2)));
+        wall_loads.push((fw.wall.name.clone(), fw.along, clamp(fw.x), x1, x2, per));
+    }
+    // perpendicular: forță concentrată pe fiecare grindă (q × interax), înmulțită cu `share`
+    let cross_loads = |share: f64| -> Vec<ElementLoad> {
+        wall_loads
+            .iter()
+            .filter(|w| !w.1)
+            .flat_map(|(_, _, x, _, _, per)| {
+                per.iter().map(move |(k, q)| ElementLoad {
+                    action: *k,
+                    load: LoadSpec::Point {
+                        value: q * s * share,
+                        x: *x,
+                        direction: LoadDirection::GravityLength,
+                    },
+                })
+            })
+            .collect()
+    };
+    for (name, along, x, x1, x2, _) in &wall_loads {
+        notes.push(if *along {
+            format!(
+                "Peretele „{name}” e paralel cu grinzile și stă pe o singură grindă (între {x1:.2} \
+                 și {x2:.2} m): grinda de sub el e verificată separat. Reacțiunea ei e concentrată \
+                 la capete și nu intră în reacțiunile pe metru."
+            )
+        } else {
+            format!(
+                "Peretele „{name}” trece peste grinzi la x = {x:.2} m: forță concentrată pe fiecare \
+                 grindă (încărcarea de la baza peretelui × interax), acoperitor dacă peretele e mai \
+                 scurt decât planșeul."
+            )
+        });
+    }
     let sls_opt = SlsOptions {
         category: inp.sls,
         provisional: false,
@@ -317,7 +399,8 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         }
         _ => None,
     };
-    let (groups, ei_sum, sw_total) = if let FloorKind::Panel {
+    let mut along_template: Option<BeamElement> = None;
+    let (mut groups, ei_sum, sw_total) = if let FloorKind::Panel {
         top,
         per_face,
         girder: Some(gd),
@@ -343,18 +426,19 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             auto_snow: false,
             auto_wind: None,
             auto_seismic: false,
-            loads: area_loads.clone(),
+            loads: [area_loads.clone(), cross_loads(1.0)].concat(),
             sls: sls_opt.clone(),
             panel: Some(gd),
             deck: None,
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
-            element: el,
-            actions: inp.actions.clone(),
+            element: el.clone(),
+            actions: actions.clone(),
             snow: None,
             wind: None,
             seismic: None,
         })?;
+        along_template = Some(el);
         let pm = analysis.panel.as_ref().map(|p| p.model.clone());
         let ei_eff = pm.as_ref().map_or(0.0, |p| p.ei_eff * 1000.0);
         let sw = pm
@@ -390,6 +474,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
             let share = if ei_sum > 0.0 { e / ei_sum } else { 1.0 };
             let mut loads = area_loads.clone();
+            loads.extend(cross_loads(share));
             if let Some(g) = g_action {
                 loads.push(ElementLoad {
                     action: g,
@@ -417,9 +502,17 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                     None
                 },
             };
+            if along_template.is_none() {
+                // grinda de sub un perete paralel: tot interaxul pe o singură linie de grinzi
+                along_template = Some(BeamElement {
+                    tributary_width: Some(m(s)),
+                    member: multiplied(md, *n),
+                    ..el.clone()
+                });
+            }
             let analysis = analyze_beam(&BeamAnalysisInput {
                 element: el,
-                actions: inp.actions.clone(),
+                actions: actions.clone(),
                 snow: None,
                 wind: None,
                 seismic: None,
@@ -435,9 +528,42 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         (groups, ei_sum, sw_total)
     };
 
+    let n_main = groups.len();
+    if let Some(tpl) = &along_template {
+        for (name, _, _, x1, x2, per) in wall_loads.iter().filter(|w| w.1) {
+            let mut el = tpl.clone();
+            el.name = format!("Grinda de sub peretele „{name}”");
+            for (k, q) in per {
+                el.loads.push(ElementLoad {
+                    action: *k,
+                    load: LoadSpec::LineRange {
+                        value: *q,
+                        value_end: None,
+                        x1: *x1,
+                        x2: *x2,
+                        direction: LoadDirection::GravityLength,
+                    },
+                });
+            }
+            let analysis = analyze_beam(&BeamAnalysisInput {
+                element: el,
+                actions: actions.clone(),
+                snow: None,
+                wind: None,
+                seismic: None,
+            })?;
+            groups.push(FloorGroup {
+                name: format!("Grinda de sub peretele „{name}”"),
+                pieces: 1,
+                share: 1.0,
+                analysis,
+            });
+        }
+    }
+
     // reacțiunile pe acțiuni, însumate pe fețe, pe metru de reazem
     let mut reactions: Vec<FloorReaction> = Vec::new();
-    for g in &groups {
+    for g in &groups[..n_main] {
         let a = &g.analysis;
         for (k, act) in a.actions.iter().enumerate() {
             let rs = &a.action_reactions[k];
@@ -656,6 +782,7 @@ mod tests {
                 damping: 0.01,
             }),
             deck: None,
+            walls: vec![],
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),

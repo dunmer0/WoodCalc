@@ -2,7 +2,7 @@
 // e legat de un perete din proiect (WallState), pe care îl calculează motorul existent: lungimea
 // vine din plan, înălțimea din nivel, direcția pentru seism din orientare.
 import { invoke } from "@tauri-apps/api/core";
-import { newFloor, newPaecoPartition, newPaecoWall, newWall, wallFloorInput, wallFloorsInput, wallSourceInput, type FloorState, type Project, type WallState } from "./project.svelte";
+import { floorAnalysisInput, newBeam, newFloor, newPaecoPartition, newPaecoWall, newWall, wallAnalysisInput, type ElementState, type FloorState, type Project, type WallState } from "./project.svelte";
 import type { FloorAnalysis, MemberDesign, Fastener, WallFloorRef } from "./types";
 import type { WallAnalysis } from "./types";
 
@@ -13,8 +13,12 @@ export interface Level { id: string; name: string; elevation: number; height: nu
 export interface PlanWall { id: string; level: string; a: Pt; b: Pt; kind: PlanWallKind; /** WallState.id */ wall: string }
 /** Planșeu dreptunghiular peste nivelul `level` (rezemat pe pereții lui); `floor` = FloorState.id */
 export interface PlanFloor { id: string; level: string; a: Pt; b: Pt; span_x: boolean; floor: string }
-export interface Building { levels: Level[]; walls: PlanWall[]; floors?: PlanFloor[]; grid: number }
-export interface FloorSupport { wall: string; index: number; at: number; width: number }
+/** Grindă de lemn pe nivelul `level` (la partea de sus a pereților lui); `element` = ElementState.id */
+export interface PlanBeam { id: string; level: string; a: Pt; b: Pt; element: string }
+/** Acoperișul de pe ultimul nivel: o șarpantă sau o fermă din proiect, cu coama pe X sau Y */
+export interface BuildingRoof { kind: "roof" | "truss"; id: string; ridge_x: boolean }
+export interface Building { levels: Level[]; walls: PlanWall[]; floors?: PlanFloor[]; beams?: PlanBeam[]; roof?: BuildingRoof | null; grid: number }
+export interface FloorSupport { wall: string; index: number; at: number; width: number; from: number; to: number }
 export interface FloorLayout { id: string; spans: number[]; supports: FloorSupport[]; width: number; area: number; warnings: string[] }
 
 export type JointKind = "corner" | "tee" | "cross" | "free" | "inline" | "multi";
@@ -107,6 +111,7 @@ export function upgradeBuilding(p: Project) {
   p.building.grid ??= 0.1;
   p.building.walls = p.building.walls.filter((pw) => p.walls.some((w) => w.id === pw.wall));
   p.building.floors = (p.building.floors ?? []).filter((pf) => p.floors.some((f) => f.id === pf.floor));
+  p.building.beams = (p.building.beams ?? []).filter((pb) => p.elements.some((e) => e.id === pb.element));
 }
 
 // ---------- planșee ----------
@@ -214,7 +219,8 @@ export function applyFloorLayouts(p: Project, layouts: FloorLayout[]) {
 
 export const analyzeFloorFor = (p: Project, fs: FloorState) => {
   const actions = JSON.parse(JSON.stringify(p.actions)).map((a: { exclusive_group: string | null }) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return invoke<FloorAnalysis>("analyze_floor", { input: { ...JSON.parse(JSON.stringify(fs.floor)), actions } });
+  void actions;
+  return invoke<FloorAnalysis>("analyze_floor", { input: floorAnalysisInput(p, fs) });
 };
 
 export const analyzeBuildingPlan = (input: unknown) => invoke<PlanAnalysis>("analyze_building_plan", { input });
@@ -228,11 +234,7 @@ export function planInput(p: Project) {
 }
 
 /** Datele de calcul ale unui perete, la fel ca în pagina peretelui. */
-export function wallAnalysisInput(p: Project, ws: WallState) {
-  const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-  const actions = snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return { ...snap(ws.wall), source: wallSourceInput(p, ws.source), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: snap(p.snow), wind: snap(p.wind) };
-}
+export { wallAnalysisInput };
 
 export const analyzeWallFor = (p: Project, ws: WallState) => invoke<WallAnalysis>("analyze_wall", { input: wallAnalysisInput(p, ws) });
 
@@ -352,4 +354,191 @@ export function buildingHeight(p: Project): number | null {
   if (!b?.walls.length) return null;
   const used = b.levels.filter((l) => b.walls.some((w) => w.level === l.id));
   return used.length ? Math.max(...used.map((l) => l.elevation + l.height)) : null;
+}
+
+// ---------- grinzi de lemn și drumul încărcărilor ----------
+
+export interface BeamSupport { beam: string; end: number; wall: string; at: number }
+export interface WallOnBeam { upper: string; beam: string; from: number; to: number; x1: number; x2: number }
+export interface WallOnFloor { upper: string; floor: string; along: boolean; x: number; x1: number; x2: number }
+export interface LoadPaths { floors: FloorLayout[]; stacks: StackLink[]; on_beams: WallOnBeam[]; on_floors: WallOnFloor[]; beam_supports: BeamSupport[]; warnings: string[] }
+
+export const buildingLoadPaths = (input: unknown) => invoke<LoadPaths>("building_load_paths", { input });
+
+export function loadPathsInput(p: Project) {
+  const b = p.building!;
+  return {
+    levels: b.levels,
+    walls: planInput(p).walls,
+    floors: floorsInput(p).floors,
+    beams: (b.beams ?? []).map((x) => ({ id: x.id, level: x.level, a: x.a, b: x.b, width: p.elements.find((e) => e.id === x.element)?.beam.member.section.b ?? 160 })),
+  };
+}
+
+export const elementOf = (p: Project, pb: PlanBeam): ElementState | undefined => p.elements.find((e) => e.id === pb.element);
+
+export function addPlanBeam(p: Project, level: Level, a: Pt, b: Pt): PlanBeam {
+  const bd = p.building!;
+  bd.beams ??= [];
+  const el = newBeam(`Grindă ${level.name} · GL${bd.beams.length + 1}`);
+  el.beam.member.section = { b: 160, h: 240 };
+  el.beam.loads = [];
+  el.beam.self_weight = true;
+  p.elements.push(el);
+  const pb: PlanBeam = { id: uid(), level: level.id, a: { ...a }, b: { ...b }, element: el.id };
+  bd.beams.push(pb);
+  syncBeam(p, pb);
+  return pb;
+}
+
+export function syncBeam(p: Project, pb: PlanBeam) {
+  const el = elementOf(p, pb);
+  if (!el) return;
+  const L = round(wallLength(pb));
+  if (el.beam.beam.spans.length !== 1 || el.beam.beam.spans[0] !== L) el.beam.beam = { ...el.beam.beam, spans: [L], supports: ["pinned", "roller"], cantilever_left: null, cantilever_right: null, slope_deg: 0 };
+}
+
+export function removePlanBeam(p: Project, id: string) {
+  const bd = p.building!;
+  const pb = bd.beams?.find((x) => x.id === id);
+  if (!pb) return;
+  bd.beams = bd.beams!.filter((x) => x.id !== id);
+  p.elements = p.elements.filter((e) => e.id !== pb.element);
+  for (const ws of p.walls) ws.wall.point_loads = (ws.wall.point_loads ?? []).filter((l) => l.plan_beam !== pb.id);
+}
+
+/** Pereții de sus care stau pe planșee: legătura pe planșeu (forța pe grinzi sau grinda de sub perete). */
+export function applyWallsOnFloors(p: Project, lp: LoadPaths) {
+  const bd = p.building!;
+  for (const pf of bd.floors ?? []) {
+    const fs = p.floors.find((f) => f.id === pf.floor);
+    if (!fs) continue;
+    const want = lp.on_floors.filter((o) => o.floor === pf.id).flatMap((o) => {
+      const up = bd.walls.find((w) => w.id === o.upper);
+      return up ? [{ wall: up.wall, along: o.along, x: round(o.x), x1: round(o.x1), x2: round(o.x2) }] : [];
+    });
+    if (JSON.stringify(want) !== JSON.stringify(fs.walls_on ?? [])) fs.walls_on = want;
+  }
+}
+
+/** Avertismentele drumului încărcărilor, cu numele pereților. */
+export function loadPathWarnings(p: Project, lp: LoadPaths): string[] {
+  const bd = p.building!;
+  const name = (planId: string) => {
+    const pw = bd.walls.find((w) => w.id === planId);
+    if (pw) return p.walls.find((x) => x.id === pw.wall)?.wall.name ?? "?";
+    const pb = bd.beams?.find((x) => x.id === planId);
+    return (pb && elementOf(p, pb)?.beam.name) ?? planId;
+  };
+  const out = lp.warnings.map((w) => w.replace(/Grinda (\S+)/, (_, id) => name(id)));
+  for (const up of bd.walls) {
+    const lvl = bd.levels.find((l) => l.id === up.level);
+    if (!lvl || !bd.levels.some((l) => l.elevation < lvl.elevation)) continue;
+    const L = wallLength(up);
+    const cov = [...lp.stacks.filter((l) => l.upper === up.id), ...lp.on_beams.filter((l) => l.upper === up.id)].reduce((a, l) => a + l.to - l.from, 0);
+    const onFloor = lp.on_floors.some((o) => o.upper === up.id);
+    if (!onFloor && cov < L - 0.05) out.push(`${name(up.id)}: ${fmt(L - cov)} m fără perete, grindă sau planșeu dedesubt.`);
+  }
+  return out;
+}
+
+/** Datele de calcul ale grinzii din plan: pereții și planșeele care stau pe ea. */
+export function planBeamInput(p: Project, pb: PlanBeam, lp: LoadPaths) {
+  const el = elementOf(p, pb)!;
+  const bd = p.building!;
+  const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  const actions = snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const walls = lp.on_beams.filter((o) => o.beam === pb.id).flatMap((o) => {
+    const up = bd.walls.find((w) => w.id === o.upper);
+    const ws = up && p.walls.find((w) => w.id === up.wall);
+    return ws ? [{ wall: wallAnalysisInput(p, ws, 1), x1: o.x1, x2: o.x2 }] : [];
+  });
+  const floors = lp.floors.flatMap((lay) => {
+    const pf = bd.floors?.find((f) => f.id === lay.id);
+    const fs = pf && p.floors.find((f) => f.id === pf.floor);
+    return fs ? lay.supports.filter((s) => s.wall === pb.id).map((s) => ({ floor: floorAnalysisInput(p, fs, 1), support: s.index, x1: s.from, x2: s.to })) : [];
+  });
+  return { element: { ...snap(el.beam), loads: [] }, walls, floors, actions };
+}
+
+export interface PlanBeamResult { loads: ElementState["beam"]["loads"]; reactions: [number, number][]; analysis: { max_utilization: number }; notes: string[] }
+export const analyzePlanBeam = (input: unknown) => invoke<PlanBeamResult>("analyze_plan_beam", { input });
+
+/** Pune încărcările generate pe grindă și reacțiunile ei pe pereții de reazem (forțe concentrate). */
+export function applyPlanBeam(p: Project, pb: PlanBeam, lp: LoadPaths, r: PlanBeamResult) {
+  const el = elementOf(p, pb);
+  if (!el) return;
+  if (JSON.stringify(el.beam.loads) !== JSON.stringify(r.loads)) el.beam.loads = r.loads;
+  el.lastUtil = r.analysis.max_utilization;
+  const bd = p.building!;
+  for (const ws of p.walls) {
+    const keep = (ws.wall.point_loads ?? []).filter((l) => l.plan_beam !== pb.id);
+    const mine = lp.beam_supports.filter((s) => s.beam === pb.id).flatMap((s) => {
+      const pw = bd.walls.find((w) => w.id === s.wall);
+      if (!pw || pw.wall !== ws.id) return [];
+      return [{ name: `reazemul grinzii ${el.beam.name}`, plan_beam: pb.id, x: round(s.at), studs: 2, values: r.reactions.map(([l, rr], k) => ({ action: k, value: round(s.end === 0 ? l : rr) })).filter((v) => Math.abs(v.value) > 1e-6) }];
+    });
+    const next = [...keep, ...mine];
+    if (JSON.stringify(next) !== JSON.stringify(ws.wall.point_loads ?? [])) ws.wall.point_loads = next;
+  }
+}
+
+// ---------- acoperișul ----------
+
+/** Nivelul cel mai de sus care are pereți. */
+export function topLevel(p: Project): Level | null {
+  const b = p.building;
+  if (!b) return null;
+  const used = b.levels.filter((l) => b.walls.some((w) => w.level === l.id));
+  return used.sort((x, y) => y.elevation - x.elevation)[0] ?? null;
+}
+
+/**
+ * Leagă acoperișul de pereții de streașină ai ultimului nivel: pereții paraleli cu coama de pe cele
+ * două margini (stânga = coordonata mică, dreapta = cea mare). Sursele puse de mână rămân.
+ * Întoarce avertismentele.
+ */
+export function applyRoof(p: Project): string[] {
+  const b = p.building!;
+  const out: string[] = [];
+  const managed = (ws: WallState) => !ws.source || ((ws.source.kind === "roof" || ws.source.kind === "truss") && ws.source.id === b.roof?.id);
+  const top = topLevel(p);
+  // pereții care nu mai sunt la streașină pierd legătura
+  const eaves = new Set<string>();
+  if (b.roof && top) {
+    const rf = b.roof;
+    const exists = rf.kind === "roof" ? p.roofs.some((r) => r.id === rf.id) : p.trusses.some((t) => t.id === rf.id);
+    if (!exists) out.push("Acoperișul ales nu mai există în proiect.");
+    else {
+      const par = b.walls.filter((w) => w.level === top.id && direction(w) === (rf.ridge_x ? "X" : "Y"));
+      const coord = (w: PlanWall) => (rf.ridge_x ? (w.a.y + w.b.y) / 2 : (w.a.x + w.b.x) / 2);
+      if (par.length) {
+        const lo = Math.min(...par.map(coord)), hi = Math.max(...par.map(coord));
+        if (hi - lo < 0.5) out.push("Acoperișul are nevoie de pereți de streașină pe ambele laturi, paraleli cu coama.");
+        for (const w of par) {
+          const c = coord(w);
+          const side = Math.abs(c - lo) < 0.05 ? "left" : Math.abs(c - hi) < 0.05 ? "right" : null;
+          const ws = p.walls.find((x) => x.id === w.wall);
+          if (!side || !ws) continue;
+          eaves.add(ws.id);
+          if (!managed(ws)) { out.push(`${ws.wall.name} are deja altă sursă pe talpa superioară; acoperișul nu s-a legat de el.`); continue; }
+          if (ws.source?.kind !== rf.kind || ws.source.id !== rf.id || ws.source.side !== side) ws.source = { kind: rf.kind, id: rf.id, side };
+        }
+        if (rf.kind === "roof") {
+          const rs = p.roofs.find((r) => r.id === rf.id)!;
+          const span = hi - lo;
+          if (Math.abs(rs.roof.geometry.span - span) > 0.1) out.push(`Deschiderea șarpantei (${fmt(rs.roof.geometry.span)} m) diferă de distanța dintre pereții de streașină din plan (${fmt(span)} m).`);
+          // numărul de căpriori pe lungimea clădirii, pentru masa la seism
+          const along = par.filter((w) => Math.abs(coord(w) - lo) < 0.05).reduce((a, w) => a + wallLength(w), 0);
+          const n = Math.round(along / Math.max(rs.roof.geometry.rafter_spacing, 0.1)) + 1;
+          if (rs.seismic_count == null || rs.seismic_count !== n) rs.seismic_count = n;
+        }
+      }
+    }
+  }
+  for (const pw of b.walls) {
+    const ws = p.walls.find((x) => x.id === pw.wall);
+    if (ws && !eaves.has(ws.id) && (ws.source?.kind === "roof" || ws.source?.kind === "truss") && ws.source.id === b.roof?.id) ws.source = null;
+  }
+  return out;
 }

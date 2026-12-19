@@ -345,6 +345,11 @@ pub struct FloorSupport {
     pub at: f64,
     /// Lungimea pe care planșeul stă pe perete [m]
     pub width: f64,
+    /// Porțiunea de reazem, ca abscise pe peretele de reazem, de la capătul lui `a` [m]
+    #[serde(default)]
+    pub from: f64,
+    #[serde(default)]
+    pub to: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -384,6 +389,8 @@ pub fn floor_layout(f: &PlanFloor, walls: &[&PlanWall]) -> FloorLayout {
         id: String,
         u: f64,
         width: f64,
+        from: f64,
+        to: f64,
     }
     let mut cands: Vec<Cand> = Vec::new();
     for w in walls {
@@ -402,23 +409,37 @@ pub fn floor_layout(f: &PlanFloor, walls: &[&PlanWall]) -> FloorLayout {
         if u < u0 - tol || u > u1 + tol {
             continue;
         }
-        let ov = vb.max(va).min(v1) - va.min(vb).max(v0);
+        let (o0, o1) = (va.min(vb).max(v0), vb.max(va).min(v1));
+        let ov = o1 - o0;
         if ov < (0.5 * width).min(0.5) {
             continue;
         }
+        let xy = |v: f64| {
+            if f.span_x {
+                Pt::new(u, v)
+            } else {
+                Pt::new(v, u)
+            }
+        };
+        let (s0, s1) = (w.station(xy(o0)), w.station(xy(o1)));
         cands.push(Cand {
             id: w.id.clone(),
             u,
             width: ov,
+            from: s0.min(s1),
+            to: s0.max(s1),
         });
     }
     cands.sort_by(|a, b| a.u.total_cmp(&b.u));
     // reazeme: grupuri de pereți la aceeași poziție
-    let mut lines: Vec<(f64, Vec<(String, f64)>)> = Vec::new();
+    // (id, lățimea de reazem, de la, până la)
+    type Item = (String, f64, f64, f64);
+    let mut lines: Vec<(f64, Vec<Item>)> = Vec::new();
     for c in cands {
+        let item = (c.id, c.width, c.from, c.to);
         match lines.last_mut() {
-            Some((u, ws)) if (c.u - *u).abs() < 0.05 => ws.push((c.id, c.width)),
-            _ => lines.push((c.u, vec![(c.id, c.width)])),
+            Some((u, ws)) if (c.u - *u).abs() < 0.05 => ws.push(item),
+            _ => lines.push((c.u, vec![item])),
         }
     }
     if lines.len() < 2 {
@@ -437,7 +458,7 @@ pub fn floor_layout(f: &PlanFloor, walls: &[&PlanWall]) -> FloorLayout {
             ));
         }
         for (u, ws) in &lines {
-            let cover: f64 = ws.iter().map(|(_, w)| w).sum();
+            let cover: f64 = ws.iter().map(|x| x.1).sum();
             if cover < 0.9 * width {
                 warnings.push(format!(
                     "Reazemul de la {:.2} m acoperă doar {:.2} m din {:.2} m lățime (goluri sau \
@@ -454,11 +475,13 @@ pub fn floor_layout(f: &PlanFloor, walls: &[&PlanWall]) -> FloorLayout {
         .iter()
         .enumerate()
         .flat_map(|(i, (u, ws))| {
-            ws.iter().map(move |(id, w)| FloorSupport {
+            ws.iter().map(move |(id, w, from, to)| FloorSupport {
                 wall: id.clone(),
                 index: i,
                 at: u - u0,
                 width: *w,
+                from: *from,
+                to: *to,
             })
         })
         .collect();
@@ -580,6 +603,223 @@ pub fn stacking(input: &PlanInput) -> StackAnalysis {
         }
     }
     StackAnalysis { links, unsupported }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Grinzi și drumul încărcărilor
+
+/// O grindă desenată în plan, pe nivelul `level` (la partea de sus a pereților lui, ca un reazem
+/// de planșeu). Pereții de pe nivelul de deasupra pot sta pe ea.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanBeam {
+    pub id: String,
+    pub level: String,
+    pub a: Pt,
+    pub b: Pt,
+    /// Lățimea secțiunii [mm]
+    pub width: f64,
+}
+
+impl PlanBeam {
+    /// Grinda ca segment pe axă (pentru geometrie)
+    pub fn as_wall(&self) -> PlanWall {
+        PlanWall {
+            id: self.id.clone(),
+            level: self.level.clone(),
+            a: self.a,
+            b: self.b,
+            thickness: self.width,
+        }
+    }
+}
+
+/// Un capăt de grindă rezemat pe un perete.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamSupport {
+    pub beam: String,
+    /// 0 = capătul `a`, 1 = capătul `b`
+    pub end: usize,
+    pub wall: String,
+    /// Poziția pe perete, de la capătul lui `a` [m]
+    pub at: f64,
+}
+
+/// Pereții pe care reazemă capetele grinzii (pereți ai aceluiași nivel, neparaleli cu ea, a căror
+/// axă trece la cel mult jumătate din grosime + 5 cm de capăt).
+pub fn beam_supports(beam: &PlanBeam, walls: &[&PlanWall]) -> Vec<BeamSupport> {
+    let bw = beam.as_wall();
+    let mut out = Vec::new();
+    for (end, p) in [beam.a, beam.b].into_iter().enumerate() {
+        let best = walls
+            .iter()
+            .filter(|w| !collinear(w, &bw) && w.length() >= TOL)
+            .filter_map(|w| {
+                let s = w.station(p).clamp(0.0, w.length());
+                let d = w.at(s).dist(p);
+                (d <= w.thickness / 2000.0 + 0.05).then_some((d, w, s))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, w, s)) = best {
+            out.push(BeamSupport {
+                beam: beam.id.clone(),
+                end,
+                wall: w.id.clone(),
+                at: s,
+            });
+        }
+    }
+    out
+}
+
+/// Un perete de sus pe o grindă: porțiunea de pe perete și cea de pe grindă [m].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallOnBeam {
+    pub upper: String,
+    pub beam: String,
+    pub from: f64,
+    pub to: f64,
+    /// Abscisele pe grindă, de la capătul ei `a`
+    pub x1: f64,
+    pub x2: f64,
+}
+
+/// Un perete de sus care stă direct pe un planșeu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallOnFloor {
+    pub upper: String,
+    pub floor: String,
+    /// Paralel cu grinzile planșeului
+    pub along: bool,
+    /// Poziția de la primul reazem al planșeului, pe direcția grinzilor [m]
+    pub x: f64,
+    pub x1: f64,
+    pub x2: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct BuildingInput {
+    pub levels: Vec<Level>,
+    pub walls: Vec<PlanWall>,
+    #[serde(default)]
+    pub floors: Vec<PlanFloor>,
+    #[serde(default)]
+    pub beams: Vec<PlanBeam>,
+}
+
+/// Tot drumul încărcărilor din plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoadPaths {
+    /// Reazemele planșeelor (pereți sau grinzi; id-ul grinzii apare în `FloorSupport::wall`)
+    pub floors: Vec<FloorLayout>,
+    /// Pereți de sus pe pereți de jos
+    pub stacks: Vec<StackLink>,
+    pub on_beams: Vec<WallOnBeam>,
+    pub on_floors: Vec<WallOnFloor>,
+    pub beam_supports: Vec<BeamSupport>,
+    pub warnings: Vec<String>,
+}
+
+pub fn load_paths(input: &BuildingInput) -> LoadPaths {
+    let mut warnings = Vec::new();
+    let beams_as: Vec<PlanWall> = input.beams.iter().map(|b| b.as_wall()).collect();
+    // planșeele: pe pereții și grinzile nivelului lor
+    let floors: Vec<FloorLayout> = input
+        .floors
+        .iter()
+        .map(|f| {
+            let on: Vec<&PlanWall> = input
+                .walls
+                .iter()
+                .chain(beams_as.iter())
+                .filter(|w| w.level == f.level)
+                .collect();
+            floor_layout(f, &on)
+        })
+        .collect();
+    let st = stacking(&PlanInput {
+        levels: input.levels.clone(),
+        walls: input.walls.clone(),
+    });
+    let mut on_beams = Vec::new();
+    let mut on_floors = Vec::new();
+    for up in &input.walls {
+        let Some(below) = level_below(&input.levels, &up.level) else {
+            continue;
+        };
+        let mut covered: f64 = st
+            .links
+            .iter()
+            .filter(|l| l.upper == up.id)
+            .map(|l| l.to - l.from)
+            .sum();
+        for bm in beams_as.iter().filter(|b| b.level == below.id) {
+            if let Some((from, to)) = overlap(up, bm) {
+                covered += to - from;
+                let (s1, s2) = (bm.station(up.at(from)), bm.station(up.at(to)));
+                on_beams.push(WallOnBeam {
+                    upper: up.id.clone(),
+                    beam: bm.id.clone(),
+                    from,
+                    to,
+                    x1: s1.min(s2),
+                    x2: s1.max(s2),
+                });
+            }
+        }
+        if covered > 0.5 * up.length() {
+            continue;
+        }
+        // pe planșeu: planșeul nivelului de jos care conține mijlocul peretelui
+        let mid = up.at(up.length() / 2.0);
+        let hit = input.floors.iter().zip(&floors).find(|(f, _)| {
+            f.level == below.id
+                && mid.x >= f.a.x.min(f.b.x) - TOL
+                && mid.x <= f.a.x.max(f.b.x) + TOL
+                && mid.y >= f.a.y.min(f.b.y) - TOL
+                && mid.y <= f.a.y.max(f.b.y) + TOL
+        });
+        let Some((f, lay)) = hit else { continue };
+        let Some(first) = lay.supports.first() else {
+            continue;
+        };
+        let ((u0, _), _) = floor_frame(f);
+        let u = |p: Pt| (if f.span_x { p.x } else { p.y }) - u0 - first.at;
+        let along = direction(up)
+            == if f.span_x {
+                WallDirection::X
+            } else {
+                WallDirection::Y
+            };
+        let (ua, ub) = (u(up.a), u(up.b));
+        on_floors.push(WallOnFloor {
+            upper: up.id.clone(),
+            floor: f.id.clone(),
+            along,
+            x: u(mid),
+            x1: ua.min(ub),
+            x2: ua.max(ub),
+        });
+    }
+    let mut beam_sup = Vec::new();
+    for bm in &input.beams {
+        let on: Vec<&PlanWall> = input.walls.iter().filter(|w| w.level == bm.level).collect();
+        let s = beam_supports(bm, &on);
+        if s.len() < 2 {
+            warnings.push(format!(
+                "Grinda {} nu reazemă pe pereți la ambele capete.",
+                bm.id
+            ));
+        }
+        beam_sup.extend(s);
+    }
+    LoadPaths {
+        floors,
+        stacks: st.links,
+        on_beams,
+        on_floors,
+        beam_supports: beam_sup,
+        warnings,
+    }
 }
 
 #[cfg(test)]
@@ -774,5 +1014,58 @@ mod tests {
         );
         assert_eq!(r.unsupported.len(), 1);
         assert!((r.unsupported[0].1 - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn load_paths_beam_and_floor() {
+        let lv = |id: &str, z: f64| Level {
+            id: id.into(),
+            name: id.into(),
+            elevation: z,
+            height: 2.5,
+        };
+        let mut walls = house();
+        walls.pop(); // fără peretele interior
+        let mut on_beam = w("u1", (4.0, 1.0), (4.0, 5.0));
+        on_beam.level = "E".into();
+        let mut on_floor = w("u2", (7.0, 1.0), (7.0, 5.0));
+        on_floor.level = "E".into();
+        walls.push(on_beam);
+        walls.push(on_floor);
+        let input = BuildingInput {
+            levels: vec![lv("P", 0.0), lv("E", 2.8)],
+            walls,
+            floors: vec![PlanFloor {
+                id: "f".into(),
+                level: "P".into(),
+                a: Pt::new(0.0, 0.0),
+                b: Pt::new(10.0, 6.0),
+                span_x: true,
+            }],
+            beams: vec![PlanBeam {
+                id: "g".into(),
+                level: "P".into(),
+                a: Pt::new(4.0, 0.0),
+                b: Pt::new(4.0, 6.0),
+                width: 160.0,
+            }],
+        };
+        let r = load_paths(&input);
+        // grinda: reazem intermediar al planșeului
+        assert_eq!(r.floors[0].spans.len(), 2);
+        let sup = r.floors[0].supports.iter().find(|s| s.wall == "g").unwrap();
+        assert_eq!(sup.index, 1);
+        assert!((sup.from - 0.0).abs() < 1e-9 && (sup.to - 6.0).abs() < 1e-9);
+        // capetele grinzii pe pereții s și n
+        let ends: Vec<&str> = r.beam_supports.iter().map(|b| b.wall.as_str()).collect();
+        assert_eq!(ends, vec!["s", "n"]);
+        assert!(r.warnings.is_empty());
+        // u1 pe grindă între 1 și 5 m
+        assert_eq!(r.on_beams.len(), 1);
+        assert!((r.on_beams[0].x1 - 1.0).abs() < 1e-9 && (r.on_beams[0].x2 - 5.0).abs() < 1e-9);
+        // u2 pe planșeu, perpendicular pe grinzi (grinzile pe X, peretele pe Y), la 7 m de reazemul 0
+        assert_eq!(r.on_floors.len(), 1);
+        let f = &r.on_floors[0];
+        assert!(!f.along && (f.x - 7.0).abs() < 1e-9);
     }
 }

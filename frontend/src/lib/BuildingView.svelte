@@ -4,9 +4,9 @@
   // se deschide în pagina peretelui.
   import { onMount } from "svelte";
   import {
-    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, buildingStacking, buildingFloorLayouts, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
+    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, loadPathsInput, loadPathWarnings, addPlanBeam, removePlanBeam, syncBeam, elementOf, planBeamInput, analyzePlanBeam, applyPlanBeam, applyRoof, topLevel, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
-    type FloorLayout, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
+    type LoadPaths, type PlanBeam, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
   import { defaultVierendeel, store } from "./project.svelte";
   import { fmtNum, pct, utilClass } from "./types";
@@ -17,7 +17,7 @@
   syncAll(store.project);
   const b = $derived(p.building!);
 
-  type Tool = "select" | PlanWallKind | "opening" | "floor_room" | "floor_rect";
+  type Tool = "select" | PlanWallKind | "opening" | "floor_room" | "floor_rect" | "beam";
   const drawsWall = (t: Tool): t is PlanWallKind => t === "paeco" || t === "partition" || t === "tf";
   let tool = $state<Tool>("select");
   let ortho = $state(true);
@@ -32,6 +32,19 @@
   const fsOf = (pf: PlanFloor) => p.floors.find((f) => f.id === pf.floor);
   const levelFloors = $derived((b.floors ?? []).filter((f) => f.level === level.id));
   let selectedFloorId = $state<string | null>(null);
+  let selectedBeamId = $state<string | null>(null);
+  const levelBeams = $derived((b.beams ?? []).filter((x) => x.level === level.id));
+  const selBeam = $derived(levelBeams.find((x) => x.id === selectedBeamId) ?? null);
+  const selEl = $derived(selBeam ? elementOf(p, selBeam) : undefined);
+  function beamAt(q: Pt): PlanBeam | null {
+    let best: PlanBeam | null = null, bd = Infinity;
+    for (const x of levelBeams) {
+      const d = distToWall({ ...x, id: x.id, level: x.level, kind: "tf", wall: "" }, q);
+      const w = (elementOf(p, x)?.beam.member.section.b ?? 160) / 2000;
+      if (d < w + tolW() && d < bd) { bd = d; best = x; }
+    }
+    return best;
+  }
   const selFloor = $derived(levelFloors.find((f) => f.id === selectedFloorId) ?? null);
   const selFs = $derived(selFloor ? fsOf(selFloor) : undefined);
   let rectStart = $state<Pt | null>(null);
@@ -151,7 +164,7 @@
 
   function onDown(e: PointerEvent) {
     const q = toWorld(e);
-    if (e.button === 1 || (e.button === 0 && tool === "select" && !hitSelected(q) && !wallAt(q) && !floorAt(q))) {
+    if (e.button === 1 || (e.button === 0 && tool === "select" && !hitSelected(q) && !beamAt(q) && !wallAt(q) && !floorAt(q))) {
       drag = { kind: "pan", x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false };
       svg!.setPointerCapture(e.pointerId);
       return;
@@ -160,9 +173,11 @@
     if (tool === "select") {
       const h = hitSelected(q);
       if (h) { drag = h; svg!.setPointerCapture(e.pointerId); return; }
-      const hw = wallAt(q);
+      const hb = beamAt(q);
+      const hw = hb ? null : wallAt(q);
+      selectedBeamId = hb?.id ?? null;
       selectedId = hw?.id ?? null;
-      selectedFloorId = hw ? null : (floorAt(q)?.id ?? null);
+      selectedFloorId = hb || hw ? null : (floorAt(q)?.id ?? null);
       return;
     }
     if (tool === "floor_room") {
@@ -172,6 +187,16 @@
         const pf = addPlanFloor(p, level, r[0], r[1]);
         selectedFloorId = pf.id; selectedId = null;
       });
+      return;
+    }
+    if (tool === "beam") {
+      const pt = (hover ?? snapPoint(q, levelWalls, b.grid, tolW(), rectStart, ortho)).p;
+      if (!rectStart) { rectStart = pt; return; }
+      if (Math.hypot(pt.x - rectStart.x, pt.y - rectStart.y) > 0.3) {
+        const pb = addPlanBeam(p, level, rectStart, pt);
+        selectedBeamId = pb.id; selectedId = null; selectedFloorId = null;
+      }
+      rectStart = null;
       return;
     }
     if (tool === "floor_rect") {
@@ -259,6 +284,7 @@
     }
     if (drawsWall(tool)) hover = snapPoint(q, levelWalls, b.grid, tolW(), start, ortho && !e.shiftKey);
     else if (tool === "floor_rect") hover = snapPoint(q, levelWalls, b.grid, tolW(), null, false);
+    else if (tool === "beam") hover = snapPoint(q, levelWalls, b.grid, tolW(), rectStart, ortho && !e.shiftKey);
     else hover = null;
   }
 
@@ -282,8 +308,9 @@
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (t.closest("input, select, textarea")) return;
-    if (e.key === "Escape") { if (start || rectStart) stopChain(); else { selectedId = null; selectedFloorId = null; tool = "select"; } }
+    if (e.key === "Escape") { if (start || rectStart) stopChain(); else { selectedId = null; selectedFloorId = null; selectedBeamId = null; tool = "select"; } }
     if ((e.key === "Delete" || e.key === "Backspace") && selected) { removePlanWall(p, selected.id); selectedId = null; }
+    else if ((e.key === "Delete" || e.key === "Backspace") && selBeam) { removePlanBeam(p, selBeam.id); selectedBeamId = null; }
     else if ((e.key === "Delete" || e.key === "Backspace") && selFloor) { removePlanFloor(p, selFloor.id); selectedFloorId = null; }
   }
   function setTool(t: Tool) { tool = t; stopChain(); hover = null; }
@@ -317,6 +344,13 @@
     store.buildingOpen = false;
     store.selectedWall = i;
   }
+  function openBeam() {
+    if (!selBeam) return;
+    const i = p.elements.findIndex((e) => e.id === selBeam.element);
+    if (i < 0) return;
+    store.buildingOpen = false;
+    store.selected = i;
+  }
   function openFloor() {
     if (!selFloor) return;
     const i = p.floors.findIndex((f) => f.id === selFloor.floor);
@@ -331,7 +365,7 @@
     selectedId = null;
   }
   function removeLevel() {
-    if (b.levels.length <= 1 || levelWalls.length || levelFloors.length) return;
+    if (b.levels.length <= 1 || levelWalls.length || levelFloors.length || levelBeams.length) return;
     b.levels = b.levels.filter((l) => l.id !== level.id);
     levelId = b.levels[0].id;
   }
@@ -353,35 +387,51 @@
       try { analysis = await analyzeBuildingPlan(input); planError = ""; } catch (e) { planError = String(e); }
     }, 200);
   });
-  // reazemele planșeelor (Rust), aplicate pe planșee și pe pereții de reazem
-  let layouts = $state<FloorLayout[]>([]);
+  // drumul încărcărilor (Rust): planșee pe pereți / grinzi, pereți de sus pe pereți, grinzi sau
+  // planșee, grinzi pe pereți
+  let paths = $state<LoadPaths | null>(null);
+  let stackWarnings = $state<string[]>([]);
+  const layouts = $derived(paths?.floors ?? []);
+  const stackLinks = $derived(paths?.stacks ?? []);
   let lt: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const input = floorsInput(p);
-    JSON.stringify(input);
+    const input = loadPathsInput(p);
+    JSON.stringify([input, b.roof]);
     clearTimeout(lt);
     lt = setTimeout(async () => {
-      try { layouts = await buildingFloorLayouts(input); applyFloorLayouts(p, layouts); } catch (e) { planError = String(e); }
+      try {
+        const lp = await buildingLoadPaths(input);
+        applyFloorLayouts(p, lp.floors);
+        applyWallsOnFloors(p, lp);
+        stackWarnings = [...applyStacking(p, { links: lp.stacks, unsupported: [] }), ...loadPathWarnings(p, lp), ...applyRoof(p)];
+        paths = lp;
+      } catch (e) { planError = String(e); }
     }, 200);
   });
-  // pereții de sus pe cei de jos
-  let stackWarnings = $state<string[]>([]);
-  let stackLinks = $state<{ upper: string; lower: string }[]>([]);
-  let stt: ReturnType<typeof setTimeout> | undefined;
+  // grinzile: încărcările din ce stă pe ele, reacțiunile pe pereții de reazem
+  let beamKey = "";
+  let bt: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const input = planInput(p);
-    JSON.stringify(input);
-    clearTimeout(stt);
-    stt = setTimeout(async () => {
-      try { const r = await buildingStacking(input); stackLinks = r.links; stackWarnings = applyStacking(p, r); } catch (e) { planError = String(e); }
-    }, 200);
+    const lp = paths;
+    if (!lp) return;
+    const inputs = (b.beams ?? []).filter((x) => elementOf(p, x)).map((x) => [x, planBeamInput(p, x, lp)] as const);
+    const key = JSON.stringify([inputs.map((x) => x[1]), lp.beam_supports]);
+    if (key === beamKey) return;
+    clearTimeout(bt);
+    bt = setTimeout(async () => {
+      beamKey = key;
+      for (const [pb, inp] of inputs) {
+        try { applyPlanBeam(p, pb, lp, await analyzePlanBeam(inp)); beamErrors[pb.id] = ""; } catch (e) { beamErrors[pb.id] = String(e); }
+      }
+    }, 500);
   });
+  let beamErrors = $state<Record<string, string>>({});
   const layoutOf = (pf: PlanFloor) => layouts.find((l) => l.id === pf.id);
   let lastFloorKey = "";
   let ft: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const list = levelFloors.map(fsOf).filter((f) => !!f);
-    const key = JSON.stringify([list.map((f) => [f.id, f.floor]), p.actions]);
+    const key = JSON.stringify([list.map((f) => [f.id, f.floor, f.walls_on, (f.walls_on ?? []).map((r) => p.walls.find((w) => w.id === r.wall)?.wall)]), p.actions]);
     if (key === lastFloorKey) return;
     clearTimeout(ft);
     ft = setTimeout(async () => {
@@ -435,7 +485,7 @@
 
   <div class="levels" role="tablist" aria-label="Niveluri">
     {#each [...b.levels].sort((x, y) => x.elevation - y.elevation) as l (l.id)}
-      <button class="small" role="tab" aria-selected={l.id === level.id} class:active={l.id === level.id} onclick={() => { levelId = l.id; selectedId = null; selectedFloorId = null; stopChain(); }}>
+      <button class="small" role="tab" aria-selected={l.id === level.id} class:active={l.id === level.id} onclick={() => { levelId = l.id; selectedId = null; selectedFloorId = null; selectedBeamId = null; stopChain(); }}>
         {l.name} <span class="muted small">+{fmtNum(l.elevation)} m</span>
       </button>
     {/each}
@@ -453,6 +503,7 @@
     <span class="sep"></span>
     <button class="small" class:active={tool === "floor_room"} aria-pressed={tool === "floor_room"} onclick={() => setTool("floor_room")}>Planșeu pe cameră</button>
     <button class="small" class:active={tool === "floor_rect"} aria-pressed={tool === "floor_rect"} onclick={() => setTool("floor_rect")}>Planșeu dreptunghi</button>
+    <button class="small" class:active={tool === "beam"} aria-pressed={tool === "beam"} onclick={() => setTool("beam")}>Grindă de lemn</button>
     <span class="sep"></span>
     <label class="inline small"><input type="checkbox" bind:checked={ortho} /> ortogonal</label>
     <label class="inline small">pas
@@ -468,7 +519,7 @@
     <svg bind:this={svg} width={W} height={H} role="application" aria-label="Plan nivel {level.name}"
       class:drawing={tool !== "select"}
       onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onwheel={onWheel}
-      ondblclick={(e) => { if (tool !== "select") return; const w = wallAt(toWorld(e)); if (w) { selectedId = w.id; openWall(); return; } const f = floorAt(toWorld(e)); if (f) { selectedFloorId = f.id; openFloor(); } }}
+      ondblclick={(e) => { if (tool !== "select") return; const w = wallAt(toWorld(e)); const bm = beamAt(toWorld(e)); if (bm) { selectedBeamId = bm.id; openBeam(); return; } if (w) { selectedId = w.id; openWall(); return; } const f = floorAt(toWorld(e)); if (f) { selectedFloorId = f.id; openFloor(); } }}
       oncontextmenu={(e) => { e.preventDefault(); stopChain(); }}>
       <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d5fa8" /></marker></defs>
       {#each gridLines as g}<line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke={g.major ? "#dfe3e8" : "#f0f2f4"} />{/each}
@@ -511,6 +562,22 @@
         </text>
       {/each}
 
+      {#each levelBeams as x (x.id)}
+        {@const el = elementOf(p, x)}
+        {@const bw = Math.max(((el?.beam.member.section.b ?? 160) / 1000) * view.s, 3)}
+        {@const u = el?.lastUtil}
+        <line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke={u == null ? "#a0703c" : utilClass(u) === "ok" ? "#2e9a52" : utilClass(u) === "warn" ? "#d99a1e" : "#b3261e"} stroke-opacity=".75" stroke-width={bw} />
+        <line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke={x.id === selectedBeamId ? "#1d5fa8" : "#5a3a17"} stroke-width={x.id === selectedBeamId ? 2 : 1} stroke-dasharray="8 3 2 3" />
+        {@const mx = sx((x.a.x + x.b.x) / 2)}
+        {@const my = sy((x.a.y + x.b.y) / 2)}
+        {@const ang = labelAngle({ ...x, kind: "tf", wall: "" })}
+        <text class="lbl blbl" x={mx} y={my - bw / 2 - 6} transform="rotate({ang} {mx} {my})" text-anchor="middle">{el?.beam.name.replace(/^Grindă .* · /, "")} {el?.beam.member.section.b}×{el?.beam.member.section.h}{u != null ? ` · ${pct(u)}` : ""}</text>
+      {/each}
+      {#if tool === "beam" && rectStart && hover}
+        <line x1={sx(rectStart.x)} y1={sy(rectStart.y)} x2={sx(hover.p.x)} y2={sy(hover.p.y)} stroke="#a0703c" stroke-width={Math.max(0.16 * view.s, 3)} stroke-opacity=".5" />
+        <text class="lbl dim" x={sx(hover.p.x) + 12} y={sy(hover.p.y) - 12}>{fmtNum(Math.hypot(hover.p.x - rectStart.x, hover.p.y - rectStart.y))} m</text>
+      {/if}
+
       {#each joints as j}
         <circle cx={sx(j.at.x)} cy={sy(j.at.y)} r={3.5} fill={jointMark[j.kind]}><title>{jointName[j.kind]}</title></circle>
       {/each}
@@ -525,12 +592,13 @@
         <line x1={sx(preview.a.x)} y1={sy(preview.a.y)} x2={sx(preview.b.x)} y2={sy(preview.b.y)} stroke="#1d5fa8" stroke-dasharray="6 4" />
         <text class="lbl dim" x={sx(preview.b.x) + 12} y={sy(preview.b.y) - 12}>{fmtNum(L)} m</text>
       {/if}
-      {#if hover && (drawsWall(tool) || tool === "floor_rect")}
+      {#if hover && (drawsWall(tool) || tool === "floor_rect" || tool === "beam")}
         <circle cx={sx(hover.p.x)} cy={sy(hover.p.y)} r={hover.kind === "end" ? 6 : 4} fill="none" stroke={hover.kind === "end" ? "#1e7a3e" : hover.kind === "axis" ? "#8a5a2b" : "#1d5fa8"} stroke-width="2" />
       {/if}
     </svg>
     <div class="hint muted small">
       {#if tool === "select"}Click pe un perete sau planșeu îl selectează, dublu-click deschide calculul lui; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
+      {:else if tool === "beam"}Click la un capăt și la celălalt, de preferat pe axele pereților de reazem. Pe grindă pot sta pereții de la nivelul de sus și poate rezema un planșeu (perpendicular pe grinzile lui).
       {:else if tool === "floor_room"}Click într-o cameră pune un planșeu pe toată camera (între axele pereților). Grinzile merg pe latura scurtă; direcția se schimbă în dreapta.
       {:else if tool === "floor_rect"}Click în două colțuri opuse (se prind de capete și de axele pereților). Folosește-l pentru un planșeu continuu peste mai multe camere.
       {:else if tool === "opening"}Click pe un perete pune un gol de 0,90 m în punctul acela; apoi îl muți sau îi schimbi dimensiunile în dreapta.
@@ -586,6 +654,36 @@
       <button class="outline" onclick={() => { removePlanWall(p, selected.id); selectedId = null; }}>Șterge peretele</button>
     </div>
     <p class="muted small">În pagina peretelui setezi încărcările, contravântuirile, modulele și sursa de pe talpa superioară. Lungimea și înălțimea rămân cele din plan.</p>
+  {:else if selBeam && selEl}
+    {@const sup = (paths?.beam_supports ?? []).filter((x) => x.beam === selBeam.id)}
+    {@const onB = (paths?.on_beams ?? []).filter((x) => x.beam === selBeam.id)}
+    {@const flB = (paths?.floors ?? []).flatMap((l) => l.supports.filter((x) => x.wall === selBeam.id).map((x) => ({ l, x })))}
+    <div class="checks-head"><h2>Grindă de lemn</h2>
+      {#if selEl.lastUtil != null}<span class="mono {utilClass(selEl.lastUtil)}">{pct(selEl.lastUtil)}</span>{/if}
+    </div>
+    <label class="field"><span>Nume</span><input bind:value={selEl.beam.name} /></label>
+    <div class="grid2">
+      <label class="field"><span>Secțiune b×h [mm]</span><input value="{selEl.beam.member.section.b}×{selEl.beam.member.section.h}" onchange={(e) => { const m = (e.currentTarget as HTMLInputElement).value.match(/(\d+)\D+(\d+)/); if (m) selEl.beam.member.section = { b: Number(m[1]), h: Number(m[2]) }; }} /></label>
+      <label class="field"><span>Material</span><input value={selEl.beam.member.material} disabled title="Se schimbă în pagina grinzii" /></label>
+    </div>
+    <p class="small">Deschidere {fmtNum(wallLength(selBeam))} m (simplu rezemată, între capete)</p>
+    <div class="group-title">Reazemă pe</div>
+    <ul class="legend small">
+      {#each sup as su}{@const pw = b.walls.find((w) => w.id === su.wall)}<li>{(pw && wsOf(pw)?.wall.name) ?? "?"} · la {fmtNum(su.at)} m · {su.end === 0 ? "capătul a" : "capătul b"}</li>{/each}
+      {#if sup.length < 2}<li class="warn">un capăt nu reazemă pe niciun perete</li>{/if}
+    </ul>
+    <div class="group-title">Stau pe ea</div>
+    <ul class="legend small">
+      {#each onB as o}{@const pw = b.walls.find((w) => w.id === o.upper)}<li>{(pw && wsOf(pw)?.wall.name) ?? "?"} · {fmtNum(o.x1)}–{fmtNum(o.x2)} m</li>{/each}
+      {#each flB as f}{@const pf = b.floors?.find((x) => x.id === f.l.id)}<li>{(pf && fsOf(pf)?.floor.name) ?? "?"} · reazemul {f.x.index}</li>{/each}
+      {#if !onB.length && !flB.length}<li class="muted">nimic încă (doar greutatea proprie)</li>{/if}
+    </ul>
+    {#if beamErrors[selBeam.id]}<p class="bad small">{beamErrors[selBeam.id]}</p>{/if}
+    <div class="actions">
+      <button class="dark" onclick={openBeam}>Deschide calculul complet</button>
+      <button class="outline" onclick={() => { removePlanBeam(p, selBeam.id); selectedBeamId = null; }}>Șterge grinda</button>
+    </div>
+    <p class="muted small">Încărcările grinzii vin din pereții și planșeele de pe ea (se refac la fiecare schimbare în plan). Reacțiunile ajung ca forțe concentrate pe pereții de reazem, unde se verifică montanții de sub ele și strivirea tălpilor.</p>
   {:else if selFloor && selFs}
     {@const lay = layoutOf(selFloor)}
     <div class="checks-head"><h2>Planșeu</h2>
@@ -612,9 +710,16 @@
       {#each lay?.supports ?? [] as su}
         {@const pw = b.walls.find((w) => w.id === su.wall)}
         {@const ws = pw && wsOf(pw)}
-        <li>{ws?.wall.name ?? "?"} · {su.index === 0 || su.index === lay!.spans.length ? "capăt" : `reazem intermediar ${su.index}`}{ws?.floor?.id === selFs.id ? (ws.floor.on_face ? " · prins la fața panoului" : " · pe talpa superioară") : " · pe talpa superioară"}</li>
+        {@const bm = (b.beams ?? []).find((x) => x.id === su.wall)}
+        <li>{ws?.wall.name ?? (bm && elementOf(p, bm)?.beam.name) ?? "?"} · {su.index === 0 || su.index === lay!.spans.length ? "capăt" : `reazem intermediar ${su.index}`}{ws?.floor?.id === selFs.id ? (ws.floor.on_face ? " · prins la fața panoului" : " · pe talpa superioară") : " · pe talpa superioară"}</li>
       {/each}
     </ul>
+    {#if selFs.walls_on?.length}
+      <div class="group-title">Stau pe el</div>
+      <ul class="legend small">
+        {#each selFs.walls_on as r}<li>{p.walls.find((w) => w.id === r.wall)?.wall.name ?? "?"} · {r.along ? `paralel cu grinzile (${fmtNum(r.x1)}–${fmtNum(r.x2)} m), pe o grindă verificată separat` : `peste grinzi la ${fmtNum(r.x)} m`}</li>{/each}
+      </ul>
+    {/if}
     {#each lay?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
     <div class="actions">
       <button class="dark" onclick={openFloor}>Deschide calculul complet</button>
@@ -629,6 +734,21 @@
       <label class="field"><span>Înălțime pereți [m]</span><input type="number" step="0.05" min="0.5" bind:value={level.height} /></label>
     </div>
     <button class="ghost small" disabled={b.levels.length <= 1 || levelWalls.length > 0} title={levelWalls.length ? "Șterge întâi pereții nivelului" : ""} onclick={removeLevel}>Șterge nivelul</button>
+
+    {#if topLevel(p)?.id === level.id}
+      <div class="group-title">Acoperiș</div>
+      <label class="field"><span>Șarpanta / ferma de pe acest nivel</span>
+        <select value={b.roof ? `${b.roof.kind}:${b.roof.id}` : ""} onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (!v) { b.roof = null; return; } const [k, id] = v.split(":"); b.roof = { kind: k as "roof" | "truss", id, ridge_x: b.roof?.ridge_x ?? true }; }}>
+          <option value="">— fără legătură —</option>
+          {#each p.roofs as r}<option value="roof:{r.id}">Șarpantă: {r.roof.name}</option>{/each}
+          {#each p.trusses as t}<option value="truss:{t.id}">Fermă: {t.truss.name}</option>{/each}
+        </select>
+      </label>
+      {#if b.roof}
+        <div class="row"><span class="small">Coama pe direcția <strong>{b.roof.ridge_x ? "X" : "Y"}</strong></span><button class="small" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>Rotește coama</button></div>
+        <p class="muted small">Reacțiunile acoperișului merg pe pereții de pe marginile paralele cu coama (stânga = jos / stânga în plan).</p>
+      {/if}
+    {/if}
 
     <div class="group-title">Pe nivel</div>
     <p class="small">{levelWalls.length} pereți · {fmtNum(levelWalls.reduce((a, w) => a + wallLength(w), 0))} m liniari
@@ -661,6 +781,7 @@
   .lbl { font-size: 11px; fill: #2b333b; pointer-events: none; font-family: Inter, system-ui, sans-serif; }
   .lbl.dim { fill: var(--blue); font-weight: 600; }
   .flbl { fill: var(--blue-dark); font-weight: 600; }
+  .blbl { fill: #5a3a17; font-weight: 600; }
   .hint { position: absolute; left: 8px; bottom: 6px; right: 8px; background: rgba(255, 255, 255, .85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
   .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
   .field span { color: var(--muted); }
