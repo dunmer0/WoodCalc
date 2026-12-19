@@ -2,7 +2,8 @@
 // e legat de un perete din proiect (WallState), pe care îl calculează motorul existent: lungimea
 // vine din plan, înălțimea din nivel, direcția pentru seism din orientare.
 import { invoke } from "@tauri-apps/api/core";
-import { newPaecoPartition, newPaecoWall, newWall, wallFloorInput, wallSourceInput, type Project, type WallState } from "./project.svelte";
+import { newFloor, newPaecoPartition, newPaecoWall, newWall, wallFloorInput, wallFloorsInput, wallSourceInput, type FloorState, type Project, type WallState } from "./project.svelte";
+import type { FloorAnalysis, MemberDesign, Fastener, WallFloorRef } from "./types";
 import type { WallAnalysis } from "./types";
 
 export type Pt = { x: number; y: number };
@@ -10,7 +11,11 @@ export type PlanWallKind = "paeco" | "partition" | "tf";
 
 export interface Level { id: string; name: string; elevation: number; height: number }
 export interface PlanWall { id: string; level: string; a: Pt; b: Pt; kind: PlanWallKind; /** WallState.id */ wall: string }
-export interface Building { levels: Level[]; walls: PlanWall[]; grid: number }
+/** Planșeu dreptunghiular peste nivelul `level` (rezemat pe pereții lui); `floor` = FloorState.id */
+export interface PlanFloor { id: string; level: string; a: Pt; b: Pt; span_x: boolean; floor: string }
+export interface Building { levels: Level[]; walls: PlanWall[]; floors?: PlanFloor[]; grid: number }
+export interface FloorSupport { wall: string; index: number; at: number; width: number }
+export interface FloorLayout { id: string; spans: number[]; supports: FloorSupport[]; width: number; area: number; warnings: string[] }
 
 export type JointKind = "corner" | "tee" | "cross" | "free" | "inline" | "multi";
 export interface PlanJoint { kind: JointKind; at: Pt; walls: string[] }
@@ -101,7 +106,116 @@ export function upgradeBuilding(p: Project) {
   p.building ??= defaultBuilding();
   p.building.grid ??= 0.1;
   p.building.walls = p.building.walls.filter((pw) => p.walls.some((w) => w.id === pw.wall));
+  p.building.floors = (p.building.floors ?? []).filter((pf) => p.floors.some((f) => f.id === pf.floor));
 }
+
+// ---------- planșee ----------
+
+export const buildingFloorLayouts = (input: unknown) => invoke<FloorLayout[]>("building_floor_layouts", { input });
+export const buildingRoomAt = (pt: Pt, walls: unknown[]) => invoke<[Pt, Pt] | null>("building_room_at", { p: pt, walls });
+
+export function floorsInput(p: Project) {
+  const b = p.building!;
+  return { walls: planInput(p).walls, floors: (b.floors ?? []).map((f) => ({ id: f.id, level: f.level, a: f.a, b: f.b, span_x: f.span_x })) };
+}
+
+/** Planșeu nou în dreptunghiul a–b; grinzile pe latura scurtă. */
+export function addPlanFloor(p: Project, level: Level, a: Pt, b: Pt, panel = false): PlanFloor {
+  const bd = p.building!;
+  bd.floors ??= [];
+  const fs = newFloor(p, `Planșeu peste ${level.name} · PL${bd.floors.length + 1}`, panel);
+  p.floors.push(fs);
+  const pf: PlanFloor = { id: uid(), level: level.id, a: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) }, b: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) }, span_x: Math.abs(b.x - a.x) <= Math.abs(b.y - a.y), floor: fs.id };
+  bd.floors.push(pf);
+  return pf;
+}
+
+export function removePlanFloor(p: Project, id: string) {
+  const bd = p.building!;
+  const pf = bd.floors?.find((f) => f.id === id);
+  if (!pf) return;
+  bd.floors = bd.floors!.filter((f) => f.id !== id);
+  p.floors = p.floors.filter((f) => f.id !== pf.floor);
+  for (const w of p.walls) {
+    if (w.floor?.id === pf.floor) w.floor = null;
+    if (w.floors) w.floors = w.floors.filter((r) => r.id !== pf.floor);
+  }
+}
+
+/** Schimbă dulapi ↔ panouri PAECO, păstrând numele, încărcările și deschiderile. */
+export function setFloorPanel(p: Project, fs: FloorState, panel: boolean) {
+  const nf = newFloor(p, fs.floor.name, panel).floor;
+  nf.loads = fs.floor.loads;
+  nf.spans = fs.floor.spans;
+  if (nf.vibration && fs.floor.vibration) nf.vibration.width = fs.floor.vibration.width;
+  fs.floor = nf;
+}
+
+function defaultLedger(ws: WallState) {
+  const m: MemberDesign = { ...JSON.parse(JSON.stringify(ws.wall.members.top_plate)), section: { b: 50, h: 200 } };
+  const screw = (length: number): Fastener => ({ kind: "screw", d: 8, length, f_u: 800, predrilled: false });
+  return { member: m, fastener: screw(140), count: 4, panel_fix: { fastener: screw(100), per_row: 3, end_t: 50 } };
+}
+
+/**
+ * Aplică reazemele găsite în plan: deschiderile și lățimea planșeului, iar fiecărui perete de
+ * reazem legătura cu planșeul (capăt stânga / dreapta sau reazem intermediar). Primul planșeu al
+ * unui perete e cel principal (la capăt PAECO: prins la fața panoului, cu riglă de bordaj); celelalte
+ * reazemă pe talpa superioară.
+ */
+export function applyFloorLayouts(p: Project, layouts: FloorLayout[]) {
+  const bd = p.building!;
+  const planFloorIds = new Set((bd.floors ?? []).map((f) => f.floor));
+  const want = new Map<string, { id: string; side: "left" | "right"; support: number | null }[]>();
+  for (const lay of layouts) {
+    const pf = bd.floors?.find((f) => f.id === lay.id);
+    const fs = pf && p.floors.find((f) => f.id === pf.floor);
+    if (!pf || !fs) continue;
+    if (lay.spans.length) {
+      const sp = lay.spans.map((x) => round(x));
+      if (JSON.stringify(sp) !== JSON.stringify(fs.floor.spans)) fs.floor.spans = sp;
+    }
+    const wd = round(lay.width, 2);
+    if (fs.floor.vibration && fs.floor.vibration.width !== wd) fs.floor.vibration.width = wd;
+    if (fs.seismic_width !== wd) fs.seismic_width = wd;
+    const n = lay.spans.length;
+    for (const s of lay.supports) {
+      const pw = bd.walls.find((w) => w.id === s.wall);
+      if (!pw) continue;
+      const ref = { id: fs.id, side: (s.index === n ? "right" : "left") as "left" | "right", support: s.index > 0 && s.index < n ? s.index : null };
+      const list = want.get(pw.wall) ?? [];
+      list.push(ref);
+      want.set(pw.wall, list);
+    }
+  }
+  for (const ws of p.walls) {
+    const refs = want.get(ws.id) ?? [];
+    const manual = ws.floor && !planFloorIds.has(ws.floor.id) ? ws.floor : null;
+    const same = (r: WallFloorRef | null | undefined, x: { id: string; side: string; support: number | null }) => !!r && r.id === x.id && r.side === x.side && (r.support ?? null) === x.support;
+    if (!refs.length) {
+      if (ws.floor && planFloorIds.has(ws.floor.id)) ws.floor = null;
+      if (ws.floors?.length) ws.floors = [];
+      continue;
+    }
+    let rest = refs;
+    if (!manual) {
+      const [first, ...others] = refs;
+      if (!same(ws.floor, first)) {
+        const end = first.support === null;
+        const face = end && ws.wall.frame?.kind === "double";
+        ws.floor = { ...first, on_face: ws.floor?.id === first.id ? ws.floor.on_face && end : face, ledger: ws.floor?.ledger ?? defaultLedger(ws) };
+      }
+      rest = others;
+    }
+    const nr: WallFloorRef[] = rest.map((x) => ({ ...x, on_face: false, ledger: null }));
+    if (JSON.stringify(nr) !== JSON.stringify(ws.floors ?? [])) ws.floors = nr;
+  }
+}
+
+export const analyzeFloorFor = (p: Project, fs: FloorState) => {
+  const actions = JSON.parse(JSON.stringify(p.actions)).map((a: { exclusive_group: string | null }) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  return invoke<FloorAnalysis>("analyze_floor", { input: { ...JSON.parse(JSON.stringify(fs.floor)), actions } });
+};
 
 export const analyzeBuildingPlan = (input: unknown) => invoke<PlanAnalysis>("analyze_building_plan", { input });
 
@@ -117,7 +231,7 @@ export function planInput(p: Project) {
 export function wallAnalysisInput(p: Project, ws: WallState) {
   const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v));
   const actions = snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return { ...snap(ws.wall), source: wallSourceInput(p, ws.source), floor: wallFloorInput(p, ws.floor), actions, snow: snap(p.snow), wind: snap(p.wind) };
+  return { ...snap(ws.wall), source: wallSourceInput(p, ws.source), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: snap(p.snow), wind: snap(p.wind) };
 }
 
 export const analyzeWallFor = (p: Project, ws: WallState) => invoke<WallAnalysis>("analyze_wall", { input: wallAnalysisInput(p, ws) });

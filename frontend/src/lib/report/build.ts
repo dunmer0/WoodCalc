@@ -4,7 +4,7 @@ import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof,
 import { analyzeNode } from "../nodes";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
-import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
+import { seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
@@ -619,7 +619,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const actions = actionsOf(p);
   const site = { actions, snow: snap(p.snow), wind: snap(p.wind) };
   const source = wallSourceInput(p, ws.source);
-  const a = await analyzeWall({ ...w, source, floor: wallFloorInput(p, ws.floor), ...site });
+  const a = await analyzeWall({ ...w, source, floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), ...site });
   const dbl = w.frame?.kind === "double";
   s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
   s.data.push(
