@@ -4,6 +4,7 @@ import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
 import type { NodeState } from "./nodes";
+import type { Building } from "./building";
 import type { ShoeState } from "./shoe";
 import type { AssemblyState } from "./assembly";
 
@@ -40,6 +41,8 @@ export interface Project {
   walls: WallState[];
   /** Planșee din grinzi / panouri PAECO */
   floors: FloorState[];
+  /** Clădirea desenată în plan, pe niveluri (pereții din plan sunt legați de `walls`) */
+  building?: Building;
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
@@ -742,7 +745,7 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, seismicOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null });
+export const store = $state({ project: load(), selected: 0, loadsOpen: false, seismicOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null, buildingOpen: false });
 
 export function persist() {
   try {

@@ -1,0 +1,12 @@
+[package]
+name = "wc-building"
+description = "Modelul clădirii în plan: niveluri, pereți desenați ca segmente, noduri între pereți"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

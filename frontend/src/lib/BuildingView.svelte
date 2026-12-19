@@ -1,0 +1,520 @@
+<script lang="ts">
+  // Clădirea în plan: niveluri, pereți desenați pe axă, goluri puse direct în plan. Fiecare perete
+  // din plan e un perete de calcul din proiect; click pe el arată datele, iar calculul complet
+  // se deschide în pagina peretelui.
+  import { onMount } from "svelte";
+  import {
+    KIND_LABEL, addPlanWall, analyzeBuildingPlan, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
+    removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
+    type PlanAnalysis, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
+  } from "./building";
+  import { defaultVierendeel, store } from "./project.svelte";
+  import { fmtNum, pct, utilClass } from "./types";
+
+  const p = $derived(store.project);
+  if (!store.project.building) store.project.building = defaultBuilding();
+  upgradeBuilding(store.project);
+  syncAll(store.project);
+  const b = $derived(p.building!);
+
+  type Tool = "select" | PlanWallKind | "opening";
+  let tool = $state<Tool>("select");
+  let ortho = $state(true);
+  let levelId = $state(planMemory.level && store.project.building!.levels.some((l) => l.id === planMemory.level) ? planMemory.level : store.project.building!.levels[0].id);
+  let selectedId = $state<string | null>(planMemory.selected);
+  const level = $derived(b.levels.find((l) => l.id === levelId) ?? b.levels[0]);
+  const levelWalls = $derived(b.walls.filter((w) => w.level === level.id));
+  const below = $derived(b.walls.filter((w) => { const l = b.levels.find((x) => x.id === w.level); return l && l.id !== level.id && l.elevation < level.elevation; }));
+  const selected = $derived(b.walls.find((w) => w.id === selectedId && w.level === level.id) ?? null);
+  const selWs = $derived(selected ? p.walls.find((w) => w.id === selected.wall) : undefined);
+  const wsOf = (pw: PlanWall) => p.walls.find((w) => w.id === pw.wall);
+
+  $effect(() => { planMemory.level = levelId; planMemory.selected = selectedId; });
+
+  // ---------- vederea: px pe metru și originea pe ecran ----------
+  let W = $state(800), H = $state(560);
+  let view = $state(planMemory.view ?? { s: 40, ox: 60, oy: 500 });
+  $effect(() => { planMemory.view = { ...view }; });
+  const sx = (x: number) => view.ox + x * view.s;
+  const sy = (y: number) => view.oy - y * view.s;
+  let svg: SVGSVGElement | undefined = $state();
+  function toWorld(e: { clientX: number; clientY: number }): Pt {
+    const r = svg!.getBoundingClientRect();
+    return { x: (e.clientX - r.left - view.ox) / view.s, y: (view.oy - (e.clientY - r.top)) / view.s };
+  }
+  function fit() {
+    const pts = b.walls.flatMap((w) => [w.a, w.b]);
+    if (!pts.length) { view = { s: 40, ox: 60, oy: H - 60 }; return; }
+    const [x0, x1] = [Math.min(...pts.map((q) => q.x)), Math.max(...pts.map((q) => q.x))];
+    const [y0, y1] = [Math.min(...pts.map((q) => q.y)), Math.max(...pts.map((q) => q.y))];
+    const s = Math.min((W - 120) / Math.max(x1 - x0, 1), (H - 120) / Math.max(y1 - y0, 1));
+    view = { s, ox: (W - (x1 - x0) * s) / 2 - x0 * s, oy: (H + (y1 - y0) * s) / 2 + y0 * s };
+  }
+  onMount(() => { if (!planMemory.view) requestAnimationFrame(fit); });
+
+  // grila desenată: pas de cel puțin ~12 px
+  const gridStep = $derived.by(() => {
+    for (const g of [0.1, 0.5, 1, 5, 10]) if (g * view.s >= 12) return g;
+    return 10;
+  });
+  const gridLines = $derived.by(() => {
+    const out: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
+    const g = gridStep;
+    const [wx0, wx1] = [-view.ox / view.s, (W - view.ox) / view.s];
+    const [wy0, wy1] = [(view.oy - H) / view.s, view.oy / view.s];
+    for (let x = Math.ceil(wx0 / g) * g; x <= wx1; x += g) out.push({ x1: sx(x), y1: 0, x2: sx(x), y2: H, major: Math.abs(x / (g * 5) - Math.round(x / (g * 5))) < 1e-6 });
+    for (let y = Math.ceil(wy0 / g) * g; y <= wy1; y += g) out.push({ x1: 0, y1: sy(y), x2: W, y2: sy(y), major: Math.abs(y / (g * 5) - Math.round(y / (g * 5))) < 1e-6 });
+    return out;
+  });
+
+  // ---------- desenul pereților ----------
+  type Piece = { pts: string; open: boolean };
+  function pieces(pw: PlanWall): Piece[] {
+    const ws = wsOf(pw);
+    const L = wallLength(pw);
+    if (L < 1e-6) return [];
+    const t = thickness(ws) / 2;
+    const ux = (pw.b.x - pw.a.x) / L, uy = (pw.b.y - pw.a.y) / L;
+    const nx = -uy * t, ny = ux * t;
+    const quad = (s0: number, s1: number) => {
+      const p0 = { x: pw.a.x + ux * s0, y: pw.a.y + uy * s0 }, p1 = { x: pw.a.x + ux * s1, y: pw.a.y + uy * s1 };
+      return [[p0.x + nx, p0.y + ny], [p1.x + nx, p1.y + ny], [p1.x - nx, p1.y - ny], [p0.x - nx, p0.y - ny]].map(([x, y]) => `${sx(x)},${sy(y)}`).join(" ");
+    };
+    const ops = [...(ws?.wall.openings ?? [])].sort((a, c) => a.x - c.x);
+    const out: Piece[] = [];
+    // capetele legate de alt perete se prelungesc cu t/2, ca să se închidă colțul
+    const same = b.walls.filter((x) => x.level === pw.level && x.id !== pw.id);
+    const touches = (q: Pt) => same.some((x) => distToWall(x, q) < 0.01);
+    const e0 = touches(pw.a) ? -t : 0, e1 = touches(pw.b) ? L + t : L;
+    let s = e0;
+    for (const o of ops) {
+      const o0 = Math.max(o.x, s), o1 = Math.min(o.x + o.width, L);
+      if (o0 > s) out.push({ pts: quad(s, o0), open: false });
+      if (o1 > o0) out.push({ pts: quad(o0, o1), open: true });
+      s = Math.max(s, o1);
+    }
+    if (s < e1) out.push({ pts: quad(s, e1), open: false });
+    return out;
+  }
+  const fillFor = (pw: PlanWall) => {
+    const u = wsOf(pw)?.lastUtil;
+    if (u == null) return pw.kind === "paeco" ? "#e9dcc6" : pw.kind === "partition" ? "#efe6d6" : "#dfe6ee";
+    const c = utilClass(u);
+    return c === "ok" ? "#cfe9d8" : c === "warn" ? "#f7e2b5" : "#f4c7c3";
+  };
+  const mid = (pw: PlanWall) => ({ x: sx((pw.a.x + pw.b.x) / 2), y: sy((pw.a.y + pw.b.y) / 2) });
+  const labelAngle = (pw: PlanWall) => {
+    let a = (-Math.atan2(pw.b.y - pw.a.y, pw.b.x - pw.a.x) * 180) / Math.PI;
+    if (a > 90) a -= 180;
+    if (a <= -90) a += 180;
+    return a;
+  };
+  const labelOffset = (pw: PlanWall) => {
+    const L = wallLength(pw) || 1;
+    const t = thickness(wsOf(pw)) / 2 * view.s + 10;
+    let nx = -(pw.b.y - pw.a.y) / L, ny = (pw.b.x - pw.a.x) / L; // normala în lume
+    if (ny < 0 || (Math.abs(ny) < 1e-9 && nx > 0)) { nx = -nx; ny = -ny; }
+    return { dx: nx * t, dy: -ny * t };
+  };
+
+  // ---------- interacțiunea ----------
+  let hover = $state<SnapResult | null>(null);
+  let start = $state<Pt | null>(null);
+  let chainFirst: Pt | null = null;
+  type Drag =
+    | { kind: "pan"; x: number; y: number; ox: number; oy: number; moved: boolean }
+    | { kind: "end"; targets: { id: string; end: "a" | "b" }[]; other: Pt }
+    | { kind: "opening"; wall: string; i: number; dx: number };
+  let drag: Drag | null = null;
+  const tolW = () => 10 / view.s;
+
+  function wallAt(q: Pt): PlanWall | null {
+    let best: PlanWall | null = null, bd = Infinity;
+    for (const w of levelWalls) {
+      const d = distToWall(w, q);
+      if (d < thickness(wsOf(w)) / 2 + tolW() && d < bd) { bd = d; best = w; }
+    }
+    return best;
+  }
+
+  function onDown(e: PointerEvent) {
+    const q = toWorld(e);
+    if (e.button === 1 || (e.button === 0 && tool === "select" && !hitSelected(q) && !wallAt(q))) {
+      drag = { kind: "pan", x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false };
+      svg!.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (tool === "select") {
+      const h = hitSelected(q);
+      if (h) { drag = h; svg!.setPointerCapture(e.pointerId); return; }
+      selectedId = wallAt(q)?.id ?? null;
+      return;
+    }
+    if (tool === "opening") {
+      const w = wallAt(q);
+      if (!w) return;
+      const ws = wsOf(w);
+      if (!ws) return;
+      const L = wallLength(w);
+      const width = Math.min(0.9, Math.max(L - 0.2, 0.1));
+      const x = Math.round(Math.min(Math.max(stationOn(w, q) - width / 2, 0), L - width) * 100) / 100;
+      ws.wall.openings.push({ x, width, height: Math.min(2.1, level.height - 0.1), king_studs: 1, jack_studs: 1, vierendeel: null });
+      selectedId = w.id;
+      return;
+    }
+    // desenare pereți
+    const pt = (hover ?? snapPoint(q, levelWalls, b.grid, tolW(), start, ortho)).p;
+    if (!start) { start = pt; chainFirst = pt; return; }
+    if (Math.hypot(pt.x - start.x, pt.y - start.y) < 0.05) return;
+    const pw = addPlanWall(p, level, start, pt, tool);
+    selectedId = pw.id;
+    if (chainFirst && Math.hypot(pt.x - chainFirst.x, pt.y - chainFirst.y) < 1e-6) { start = null; chainFirst = null; hover = null; return; }
+    start = pt;
+  }
+
+  /** Capetele și golurile peretelui selectat se pot trage. */
+  function hitSelected(q: Pt): Drag | null {
+    if (!selected) return null;
+    for (const end of ["a", "b"] as const) {
+      const e = selected[end];
+      if (Math.hypot(e.x - q.x, e.y - q.y) < tolW()) {
+        // toți pereții din același punct se mută împreună (colțurile rămân legate)
+        const targets = levelWalls.flatMap((w) => (["a", "b"] as const).filter((k) => Math.hypot(w[k].x - e.x, w[k].y - e.y) < 0.01).map((k) => ({ id: w.id, end: k })));
+        return { kind: "end", targets, other: { ...selected[end === "a" ? "b" : "a"] } };
+      }
+    }
+    const ws = selWs;
+    if (ws && distToWall(selected, q) < thickness(ws) / 2 + tolW()) {
+      const s = stationOn(selected, q);
+      const i = ws.wall.openings.findIndex((o) => s >= o.x && s <= o.x + o.width);
+      if (i >= 0) return { kind: "opening", wall: selected.id, i, dx: s - ws.wall.openings[i].x };
+    }
+    return null;
+  }
+
+  function onMove(e: PointerEvent) {
+    const q = toWorld(e);
+    if (drag?.kind === "pan") {
+      view = { ...view, ox: drag.ox + e.clientX - drag.x, oy: drag.oy + e.clientY - drag.y };
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+      return;
+    }
+    if (drag?.kind === "end") {
+      const ids = new Set(drag.targets.map((t) => t.id));
+      const r = snapPoint(q, levelWalls.filter((w) => !ids.has(w.id)), b.grid, tolW(), drag.other, ortho && !e.shiftKey);
+      hover = r;
+      for (const t of drag.targets) {
+        const w = b.walls.find((x) => x.id === t.id);
+        if (w) { w[t.end] = { ...r.p }; syncWall(p, w); }
+      }
+      return;
+    }
+    if (drag?.kind === "opening") {
+      const d = drag;
+      const w = b.walls.find((x) => x.id === d.wall);
+      const ws = w && wsOf(w);
+      const o = ws?.wall.openings[d.i];
+      if (w && o) {
+        const L = wallLength(w);
+        o.x = Math.round(Math.min(Math.max(stationOn(w, q) - d.dx, 0), L - o.width) / b.grid) * b.grid;
+        o.x = Math.round(o.x * 1000) / 1000;
+      }
+      return;
+    }
+    if (tool !== "select" && tool !== "opening") hover = snapPoint(q, levelWalls, b.grid, tolW(), start, ortho && !e.shiftKey);
+    else hover = null;
+  }
+
+  function onUp(e: PointerEvent) {
+    if (drag?.kind === "pan" && !drag.moved && e.button === 0 && tool === "select") selectedId = null;
+    drag = null;
+    if (tool === "select") hover = null;
+  }
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const r = svg!.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k = Math.exp(-e.deltaY * 0.0015);
+    const s = Math.min(Math.max(view.s * k, 3), 600);
+    const f = s / view.s;
+    view = { s, ox: mx - (mx - view.ox) * f, oy: my - (my - view.oy) * f };
+  }
+
+  function stopChain() { start = null; chainFirst = null; }
+  function onKey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (t.closest("input, select, textarea")) return;
+    if (e.key === "Escape") { if (start) stopChain(); else { selectedId = null; tool = "select"; } }
+    if ((e.key === "Delete" || e.key === "Backspace") && selected) { removePlanWall(p, selected.id); selectedId = null; }
+  }
+  function setTool(t: Tool) { tool = t; stopChain(); hover = null; }
+
+  // ---------- date ale peretelui selectat ----------
+  function setLength(v: number) {
+    if (!selected || !(v > 0.05)) return;
+    const L = wallLength(selected);
+    const ux = (selected.b.x - selected.a.x) / L, uy = (selected.b.y - selected.a.y) / L;
+    const old = { ...selected.b };
+    const nb = { x: Math.round((selected.a.x + ux * v) * 1000) / 1000, y: Math.round((selected.a.y + uy * v) * 1000) / 1000 };
+    // pereții legați de capătul b vin cu el
+    for (const w of levelWalls) for (const k of ["a", "b"] as const) if (Math.hypot(w[k].x - old.x, w[k].y - old.y) < 0.01) { w[k] = { ...nb }; syncWall(p, w); }
+  }
+  function setKind(k: PlanWallKind) {
+    if (!selected || selected.kind === k) return;
+    const s = selected;
+    const lvl = level;
+    const old = wsOf(s);
+    removePlanWall(p, s.id);
+    const nw = addPlanWall(p, lvl, s.a, s.b, k);
+    const ws = wsOf(nw);
+    if (ws && old) { ws.wall.openings = old.wall.openings; ws.wall.name = old.wall.name; }
+    syncWall(p, nw);
+    selectedId = nw.id;
+  }
+  function openWall() {
+    if (!selected) return;
+    const i = p.walls.findIndex((w) => w.id === selected.wall);
+    if (i < 0) return;
+    store.buildingOpen = false;
+    store.selectedWall = i;
+  }
+  function addLevel() {
+    const l = newLevel(b);
+    b.levels.push(l);
+    levelId = l.id;
+    selectedId = null;
+  }
+  function removeLevel() {
+    if (b.levels.length <= 1 || levelWalls.length) return;
+    b.levels = b.levels.filter((l) => l.id !== level.id);
+    levelId = b.levels[0].id;
+  }
+  $effect(() => {
+    // înălțimea nivelului trece în toți pereții lui
+    level.height;
+    for (const w of levelWalls) syncWall(p, w);
+  });
+
+  // ---------- noduri (Rust) și utilizarea pereților ----------
+  let analysis = $state<PlanAnalysis | null>(null);
+  let planError = $state("");
+  let jt: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const input = planInput(p);
+    JSON.stringify(input);
+    clearTimeout(jt);
+    jt = setTimeout(async () => {
+      try { analysis = await analyzeBuildingPlan(input); planError = ""; } catch (e) { planError = String(e); }
+    }, 200);
+  });
+  const joints = $derived(analysis?.levels.find((l) => l.level === level.id)?.joints ?? []);
+
+  let calcBusy = $state(false);
+  let ut: ReturnType<typeof setTimeout> | undefined;
+  let lastUtilKey = "";
+  $effect(() => {
+    const list = levelWalls.map(wsOf).filter((w) => !!w);
+    const key = JSON.stringify([list.map((w) => [w.id, w.wall, w.source, w.floor]), p.actions, p.snow, p.wind]);
+    if (key === lastUtilKey) return;
+    clearTimeout(ut);
+    ut = setTimeout(async () => {
+      lastUtilKey = key;
+      calcBusy = true;
+      for (const ws of list) {
+        try { ws.lastUtil = (await analyzeWallFor(p, ws)).max_utilization; } catch { ws.lastUtil = null; }
+      }
+      calcBusy = false;
+    }, 700);
+  });
+
+  const preview = $derived(start && hover && tool !== "select" && tool !== "opening" ? { a: start, b: hover.p } : null);
+  const previewT = $derived(tool === "paeco" ? 0.4 : tool === "partition" ? 0.2 : 0.145);
+  const jointMark: Record<string, string> = { corner: "#1d5fa8", tee: "#8a5a2b", cross: "#5a3f99", free: "#b3261e", inline: "#5b6570", multi: "#1c2127" };
+  const jointName: Record<string, string> = { corner: "colț", tee: "nod în T", cross: "cruce", free: "capăt liber", inline: "în prelungire", multi: "nod multiplu" };
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<main class="center building">
+  <div class="title-row">
+    <h1>Clădirea în plan</h1>
+    <span class="muted">pereții desenați aici sunt pereți de calcul din proiect; lungimea vine din plan, înălțimea din nivel</span>
+  </div>
+
+  <div class="levels" role="tablist" aria-label="Niveluri">
+    {#each [...b.levels].sort((x, y) => x.elevation - y.elevation) as l (l.id)}
+      <button class="small" role="tab" aria-selected={l.id === level.id} class:active={l.id === level.id} onclick={() => { levelId = l.id; selectedId = null; stopChain(); }}>
+        {l.name} <span class="muted small">+{fmtNum(l.elevation)} m</span>
+      </button>
+    {/each}
+    <button class="dashed small add-level" onclick={addLevel}>+ Nivel</button>
+  </div>
+
+  <div class="toolbar" role="toolbar" aria-label="Unelte">
+    <button class="small" class:active={tool === "select"} aria-pressed={tool === "select"} onclick={() => setTool("select")}>Selectează</button>
+    <span class="sep"></span>
+    <button class="small" class:active={tool === "paeco"} aria-pressed={tool === "paeco"} onclick={() => setTool("paeco")}>Perete PAECO</button>
+    <button class="small" class:active={tool === "partition"} aria-pressed={tool === "partition"} onclick={() => setTool("partition")}>Compartimentare</button>
+    <button class="small" class:active={tool === "tf"} aria-pressed={tool === "tf"} onclick={() => setTool("tf")}>Timberframe</button>
+    <span class="sep"></span>
+    <button class="small" class:active={tool === "opening"} aria-pressed={tool === "opening"} onclick={() => setTool("opening")}>Gol (ușă / fereastră)</button>
+    <span class="sep"></span>
+    <label class="inline small"><input type="checkbox" bind:checked={ortho} /> ortogonal</label>
+    <label class="inline small">pas
+      <select bind:value={b.grid}>
+        {#each [0.01, 0.05, 0.1, 0.25, 0.5] as g}<option value={g}>{g * 100} cm</option>{/each}
+      </select>
+    </label>
+    <button class="ghost small" onclick={fit}>Încadrează</button>
+    {#if calcBusy}<span class="muted small">se calculează pereții…</span>{/if}
+  </div>
+
+  <div class="plan" bind:clientWidth={W} bind:clientHeight={H}>
+    <svg bind:this={svg} width={W} height={H} role="application" aria-label="Plan nivel {level.name}"
+      class:drawing={tool !== "select"}
+      onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onwheel={onWheel}
+      oncontextmenu={(e) => { e.preventDefault(); stopChain(); }}>
+      {#each gridLines as g}<line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke={g.major ? "#dfe3e8" : "#f0f2f4"} />{/each}
+      <!-- axele -->
+      <line x1={sx(0)} y1={0} x2={sx(0)} y2={H} stroke="#c3cad2" stroke-dasharray="4 4" />
+      <line x1={0} y1={sy(0)} x2={W} y2={sy(0)} stroke="#c3cad2" stroke-dasharray="4 4" />
+
+      {#each below as w (w.id)}
+        {#each pieces(w) as pc}<polygon points={pc.pts} fill={pc.open ? "none" : "#e8ebee"} stroke="#c3cad2" stroke-dasharray={pc.open ? "3 3" : ""} />{/each}
+      {/each}
+
+      {#each levelWalls as w (w.id)}
+        {#each pieces(w) as pc}
+          <polygon points={pc.pts} fill={pc.open ? "#fff" : fillFor(w)} stroke={w.id === selectedId ? "#1d5fa8" : "#6b7580"} stroke-width={w.id === selectedId ? 2 : 1} />
+          {#if pc.open}<polygon points={pc.pts} fill="none" stroke="#1d5fa8" stroke-dasharray="2 3" />{/if}
+        {/each}
+      {/each}
+      {#each levelWalls as w (w.id)}
+        {@const m = mid(w)}
+        {@const o = labelOffset(w)}
+        <text class="lbl" x={m.x + o.dx} y={m.y + o.dy} transform="rotate({labelAngle(w)} {m.x + o.dx} {m.y + o.dy})" text-anchor="middle" dominant-baseline="middle">
+          {wsOf(w)?.wall.name.replace(`${level.name} · `, "")} · {fmtNum(wallLength(w))} m{wsOf(w)?.lastUtil != null ? ` · ${pct(wsOf(w)!.lastUtil!)}` : ""}
+        </text>
+      {/each}
+
+      {#each joints as j}
+        <circle cx={sx(j.at.x)} cy={sy(j.at.y)} r={3.5} fill={jointMark[j.kind]}><title>{jointName[j.kind]}</title></circle>
+      {/each}
+
+      {#if selected}
+        {#each [selected.a, selected.b] as e}<rect x={sx(e.x) - 5} y={sy(e.y) - 5} width="10" height="10" fill="#fff" stroke="#1d5fa8" stroke-width="2" />{/each}
+      {/if}
+
+      {#if preview}
+        {@const L = Math.hypot(preview.b.x - preview.a.x, preview.b.y - preview.a.y)}
+        <line x1={sx(preview.a.x)} y1={sy(preview.a.y)} x2={sx(preview.b.x)} y2={sy(preview.b.y)} stroke="#1d5fa8" stroke-opacity=".35" stroke-width={Math.max(previewT * view.s, 2)} />
+        <line x1={sx(preview.a.x)} y1={sy(preview.a.y)} x2={sx(preview.b.x)} y2={sy(preview.b.y)} stroke="#1d5fa8" stroke-dasharray="6 4" />
+        <text class="lbl dim" x={sx(preview.b.x) + 12} y={sy(preview.b.y) - 12}>{fmtNum(L)} m</text>
+      {/if}
+      {#if hover && tool !== "select" && tool !== "opening"}
+        <circle cx={sx(hover.p.x)} cy={sy(hover.p.y)} r={hover.kind === "end" ? 6 : 4} fill="none" stroke={hover.kind === "end" ? "#1e7a3e" : hover.kind === "axis" ? "#8a5a2b" : "#1d5fa8"} stroke-width="2" />
+      {/if}
+    </svg>
+    <div class="hint muted small">
+      {#if tool === "select"}Click pe un perete îl selectează; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
+      {:else if tool === "opening"}Click pe un perete pune un gol de 0,90 m în punctul acela; apoi îl muți sau îi schimbi dimensiunile în dreapta.
+      {:else}Click = început, click = sfârșit (continuă din capăt). Click dreapta sau Esc oprește. Shift = fără ortogonal. Se prinde de capete (verde) și de axa altui perete (maro, nod în T).{/if}
+    </div>
+  </div>
+</main>
+
+<aside class="checks">
+  {#if selected && selWs}
+    <div class="checks-head"><h2>{KIND_LABEL[selected.kind]}</h2>
+      {#if selWs.lastUtil != null}<span class="mono {utilClass(selWs.lastUtil)}">{pct(selWs.lastUtil)}</span>{/if}
+    </div>
+    <label class="field"><span>Nume</span><input bind:value={selWs.wall.name} /></label>
+    <label class="field"><span>Tip</span>
+      <select value={selected.kind} onchange={(e) => setKind((e.currentTarget as HTMLSelectElement).value as PlanWallKind)}>
+        {#each Object.entries(KIND_LABEL) as [k, v]}<option value={k}>{v}</option>{/each}
+      </select>
+    </label>
+    <div class="grid2">
+      <label class="field"><span>Lungime pe axă [m]</span><input type="number" step="0.05" value={Math.round(wallLength(selected) * 1000) / 1000} onchange={(e) => setLength(Number((e.currentTarget as HTMLInputElement).value))} /></label>
+      <label class="field"><span>Înălțime [m]</span><input disabled value={level.height} title="Vine din nivel" /></label>
+    </div>
+    <p class="muted small">Grosime {fmtNum(thickness(selWs) * 1000, 0)} mm · direcția pentru seism: {selWs.seismic?.dir ?? "oblic (nu se atribuie)"}</p>
+
+    <div class="group-title">Goluri</div>
+    {#each selWs.wall.openings as o, i}
+      <div class="opening">
+        <div class="grid3">
+          <label class="field"><span>x [m]</span><input type="number" step="0.05" bind:value={o.x} /></label>
+          <label class="field"><span>lățime [m]</span><input type="number" step="0.05" bind:value={o.width} /></label>
+          <label class="field"><span>înălțime [m]</span><input type="number" step="0.05" bind:value={o.height} /></label>
+        </div>
+        <div class="row">
+          <select aria-label="Buiandrug" value={o.vierendeel ? "v" : "beam"} onchange={(e) => { o.vierendeel = (e.currentTarget as HTMLSelectElement).value === "v" ? defaultVierendeel(Math.max(level.height - o.height - 0.1, 0.3)) : null; }}>
+            <option value="beam">buiandrug grindă</option>
+            <option value="v">rând de module (Vierendeel)</option>
+          </select>
+          <button class="ghost small" aria-label="Șterge golul" onclick={() => selWs.wall.openings.splice(i, 1)}>✕</button>
+        </div>
+      </div>
+    {:else}
+      <p class="muted small">Fără goluri. Unealta „Gol” pune unul cu click pe perete.</p>
+    {/each}
+    <button class="dashed small add-level" onclick={() => { const L = wallLength(selected); const wd = Math.min(0.9, Math.max(L - 0.2, 0.1)); selWs.wall.openings.push({ x: Math.round((L - wd) / 2 * 100) / 100, width: wd, height: Math.min(2.1, level.height - 0.1), king_studs: 1, jack_studs: 1, vierendeel: null }); }}>+ Gol</button>
+
+    <div class="actions">
+      <button class="dark" onclick={openWall}>Deschide calculul complet</button>
+      <button class="outline" onclick={() => { removePlanWall(p, selected.id); selectedId = null; }}>Șterge peretele</button>
+    </div>
+    <p class="muted small">În pagina peretelui setezi încărcările, contravântuirile, modulele și sursa de pe talpa superioară. Lungimea și înălțimea rămân cele din plan.</p>
+  {:else}
+    <div class="checks-head"><h2>Nivel</h2></div>
+    <label class="field"><span>Nume</span><input bind:value={level.name} /></label>
+    <div class="grid2">
+      <label class="field"><span>Cota [m]</span><input type="number" step="0.05" bind:value={level.elevation} /></label>
+      <label class="field"><span>Înălțime pereți [m]</span><input type="number" step="0.05" min="0.5" bind:value={level.height} /></label>
+    </div>
+    <button class="ghost small" disabled={b.levels.length <= 1 || levelWalls.length > 0} title={levelWalls.length ? "Șterge întâi pereții nivelului" : ""} onclick={removeLevel}>Șterge nivelul</button>
+
+    <div class="group-title">Pe nivel</div>
+    <p class="small">{levelWalls.length} pereți · {fmtNum(levelWalls.reduce((a, w) => a + wallLength(w), 0))} m liniari
+      {#if levelWalls.length} · cel mai solicitat: {pct(Math.max(...levelWalls.map((w) => wsOf(w)?.lastUtil ?? 0)))}{/if}</p>
+    <ul class="legend small">
+      {#each Object.entries(jointName) as [k, v]}{#if joints.some((j) => j.kind === k)}<li><span class="dot" style="background:{jointMark[k]}"></span>{v}: {joints.filter((j) => j.kind === k).length}</li>{/if}{/each}
+    </ul>
+    {#if planError}<p class="bad small">{planError}</p>{/if}
+    {#each analysis?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
+    <p class="muted small">Urmează: planșeele desenate în plan (cu transmiterea încărcărilor pe pereți), grinzile metalice și pereții de la etaj rezemați automat pe cei de jos.</p>
+  {/if}
+</aside>
+
+<style>
+  .building { gap: 10px; }
+  .levels { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .levels button[role="tab"] { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 12px; }
+  .levels button.active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); font-weight: 600; }
+  .add-level { flex: none; min-height: 0; padding: 6px 12px; }
+  .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .toolbar > button { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 10px; }
+  .toolbar > button.active { border-color: var(--blue); background: var(--blue); color: #fff; }
+  .toolbar select { min-height: 0; padding: 3px 6px; }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  .plan { position: relative; height: calc(100vh - 250px); min-height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+  svg { position: absolute; inset: 0; display: block; touch-action: none; user-select: none; cursor: default; }
+  svg.drawing { cursor: crosshair; }
+  .lbl { font-size: 11px; fill: #2b333b; pointer-events: none; font-family: Inter, system-ui, sans-serif; }
+  .lbl.dim { fill: var(--blue); font-weight: 600; }
+  .hint { position: absolute; left: 8px; bottom: 6px; right: 8px; background: rgba(255, 255, 255, .85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+  .field span { color: var(--muted); }
+  .field input, .field select { width: 100%; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .opening { border: 1px solid var(--line); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+  .row { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+  .row select { flex: 1; padding: 4px; border: 1px solid var(--line); border-radius: 5px; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+</style>
