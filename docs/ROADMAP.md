@@ -221,4 +221,4 @@ Applications* (Larson & Bengzon, 2013).
 - [ ] (opțional) Triunghiuri pătratice T6 la placa 2D și la lemnul din jurul tijelor; la shell, DKT rămâne cu 3 noduri
 - [x] Analiză modală: f₁ și modurile sub 40 Hz din modelul de placă ortotropă, perioada T₁ a clădirii (C_t·H^(3/4) și 2π√(m/K))
 - [x] Newton în loc de iterația secantă la lunecarea tijelor din nod (tangenta tijelor plafonate + căutare liniară, secanta rămâne rezervă); contactul și betonul sunt deja set activ; plasticitatea plăcii rămâne secantă (tangenta perfect plastică e singulară)
-- [ ] Teste de convergență în norma energetică pentru elementele finite
+- [x] Teste de convergență în norma energetică pentru elementele finite (CST oțel și lemn ortotrop: ordinul 1; DKT: ordinul 1 în energie, 2 la săgeată)
