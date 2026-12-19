@@ -1,6 +1,6 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
-import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
 import { analyzeNode } from "../nodes";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
@@ -10,6 +10,7 @@ import {
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
+  type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
 
@@ -22,7 +23,8 @@ export type Fig =
   | { kind: "valley_plan"; g: RoofGeometry; v: ValleyRoof; a: ValleyResult }
   | { kind: "gen_plan"; a: GeneratedResult; view: "plan" | "3d" }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
-  | { kind: "wall"; wall: WallSpec; a: WallAnalysis };
+  | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
+  | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
 export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
 export interface Block { title: string; info?: string; util: number; lines: string[]; groups: CheckGroup[]; figs: Fig[] }
@@ -138,7 +140,13 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
     const r = await checkMemberForces(m, el.direct.forces, el.direct.duration);
     s.data.push(["Mod de calcul", "eforturi de calcul introduse direct"], ["Secțiune", memberText(m)], ["Flambaj / deversare", stabilityText(m)],
       ["Durata", durationLabel(el.direct.duration)], ["Eforturi de calcul", forcesText(el.direct.forces)]);
-    s.blocks.push({ title: b.name, util: r.max_utilization, lines: [], groups: [{ title: "SLU · eforturi directe", checks: r.checks, report: r }], figs: [] });
+    const f = el.direct.forces;
+    const figs: Fig[] = [];
+    if (o.diagrams && Math.abs(f.n) > 0.01) {
+      const d = await nmDiagram({ ...m, bearing: null }, el.direct.duration, "y", Math.abs(f.m_z));
+      figs.push({ kind: "nm", diagram: d, points: [{ n: f.n, m: f.m_y, label: "eforturi de calcul", main: true }], trajectory: [], caption: "Diagrama de interacțiune N–M_y (EC5 6.2–6.3), cu punctul de calcul" });
+    }
+    s.blocks.push({ title: b.name, util: r.max_utilization, lines: [], groups: [{ title: "SLU · eforturi directe", checks: r.checks, report: r }], figs });
     s.util = r.max_utilization;
     return s;
   }
@@ -168,7 +176,20 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
     });
   }
   s.figs.push({ kind: "beam", element: b, a, actions });
-  s.blocks.push(beamBlock(b.name, null, a, o.diagrams));
+  const blk = beamBlock(b.name, null, a, o.diagrams);
+  const g = a.governing !== null ? a.combos[a.governing] : null;
+  if (o.diagrams && g && a.combos.some((c) => Math.abs(c.governing_n) > 0.01)) {
+    const dur = g.combination.duration;
+    const same = a.combos.filter((c) => c.combination.duration === dur);
+    const d = await nmDiagram({ ...m, bearing: null }, dur, "y", 0);
+    blk.figs.push({
+      kind: "nm", diagram: d,
+      points: same.map((c) => ({ n: c.governing_n, m: c.governing_m, label: c.combination.name, main: c === g })),
+      trajectory: g.diagrams.flat().map((p) => ({ n: p.n, m: p.m })),
+      caption: `Diagrama de interacțiune N–M_y (EC5 6.2–6.3) pentru durata ${durationLabel(dur).toLowerCase()}: stația determinantă a fiecărei combinații cu această durată (${same.length} din ${a.combos.length}), linia = toate secțiunile combinației ${g.combination.name}`,
+    });
+  }
+  s.blocks.push(blk);
   s.combos = combosOf(a);
   s.util = a.max_utilization;
   return s;

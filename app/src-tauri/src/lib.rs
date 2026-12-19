@@ -33,6 +33,16 @@ fn check_member_forces(
 }
 
 #[tauri::command]
+fn nm_diagram(
+    member: MemberDesign,
+    duration: LoadDuration,
+    axis: woodcalc_core::ec5::interaction::NmAxis,
+    other_moment: f64,
+) -> woodcalc_core::ec5::interaction::NmDiagram {
+    woodcalc_core::ec5::interaction::nm_diagram(&member, duration, axis, other_moment, 60)
+}
+
+#[tauri::command]
 fn check_element_with_actions(input: ElementWithActions) -> Result<ElementReport, String> {
     workflows::check_element_with_actions(&input).map_err(|e| e.to_string())
 }
@@ -162,6 +172,7 @@ pub fn run() {
             list_materials,
             list_deflection_categories,
             check_member_forces,
+            nm_diagram,
             check_element_with_actions,
             analyze_beam,
             roof_snow,

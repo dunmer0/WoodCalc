@@ -773,3 +773,14 @@ export interface BuildingSeismic {
   walls: { name: string; direction: SeismicDirection; share: number; force: number }[];
   notes: string[];
 }
+
+// Diagrama de interacțiune N–M (EC5 6.2.3, 6.2.4, 6.3.2, 6.3.3)
+export type NmAxis = "y" | "z";
+export interface NmCurve { reference: string; title: string; m: (number | null)[] }
+export interface NmDiagram {
+  axis: NmAxis; duration: LoadDuration; other_moment: number;
+  n: number[]; curves: NmCurve[]; envelope: (number | null)[]; governing: (number | null)[];
+  n_t_rd: number; n_c_rd: number; n_c_buckling: number; m_rd: number;
+}
+/** Un punct de calcul pe diagramă: N [kN] (pozitiv întindere), M [kNm] */
+export interface NmPoint { n: number; m: number; label: string; main?: boolean; other?: boolean }

@@ -4,8 +4,9 @@
   import { checkElementWithActions, checkMemberForces } from "./api";
   import ForcesRow from "./ForcesRow.svelte";
   import MemberForm from "./MemberForm.svelte";
+  import NmPanel from "./NmPanel.svelte";
   import type { ElementState } from "./project.svelte";
-  import { DURATIONS, durationLabel, pct, utilClass, type Action, type CheckResult, type DesignForces, type ElementReport, type MaterialEntry } from "./types";
+  import { DURATIONS, durationLabel, pct, utilClass, type Action, type CheckResult, type DesignForces, type ElementReport, type LoadDuration, type MaterialEntry, type NmPoint } from "./types";
 
   let { el = $bindable(), actions, materials, checks = $bindable() }: {
     el: ElementState; actions: Action[]; materials: MaterialEntry[]; checks: CheckResult[];
@@ -16,6 +17,7 @@
   let forces = $state<DesignForces[]>([]);
   let result = $state<ElementReport | null>(null);
   let error = $state("");
+  let nm = $state<{ duration: LoadDuration; points: NmPoint[]; pointsZ: NmPoint[]; otherY: number; otherZ: number; note: string } | null>(null);
   $effect(() => {
     while (forces.length < actions.length) forces.push(zero());
     if (forces.length > actions.length) forces.length = actions.length;
@@ -30,11 +32,22 @@
         const g = result.governing !== null ? result.results[result.governing] : null;
         checks = g ? g.report.checks : [];
         el.lastUtil = g ? g.report.max_utilization : null;
+        if (g) {
+          const same = result.results.map((r, i) => ({ r, i })).filter(({ r }) => r.combination.duration === g.combination.duration);
+          const mk = (ax: "m_y" | "m_z") => same.map(({ r, i }) => ({ n: r.forces.n, m: r.forces[ax], label: r.combination.name, main: i === result!.governing }));
+          const others = result.results.length - same.length;
+          nm = {
+            duration: g.combination.duration, points: mk("m_y"), pointsZ: mk("m_z"), otherY: g.forces.m_z, otherZ: g.forces.m_y,
+            note: others ? `Arată combinațiile cu aceeași durată ca cea determinantă (${same.length} din ${result.results.length}).` : "",
+          };
+        } else nm = null;
       } else {
         const r = await checkMemberForces(member, $state.snapshot(el.direct.forces), el.direct.duration);
         result = null;
         checks = r.checks;
         el.lastUtil = r.max_utilization;
+        const f = $state.snapshot(el.direct.forces);
+        nm = { duration: el.direct.duration, points: [{ n: f.n, m: f.m_y, label: "Eforturi de calcul", main: true }], pointsZ: [{ n: f.n, m: f.m_z, label: "Eforturi de calcul", main: true }], otherY: f.m_z, otherZ: f.m_y, note: "" };
       }
     } catch (e) {
       error = String(e);
@@ -85,5 +98,8 @@
         {/each}
       </tbody>
     </table>
+  {/if}
+  {#if nm}
+    <NmPanel member={el.beam.member} duration={nm.duration} points={nm.points} pointsZ={nm.pointsZ} otherY={nm.otherY} otherZ={nm.otherZ} note={nm.note} />
   {/if}
 </div>
