@@ -57,6 +57,39 @@ pub struct FloorLoad {
     pub value: f64,
 }
 
+/// Modurile unei plăci ortotrope dreptunghiulare simplu rezemate pe contur (Navier).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlateModes {
+    pub f11: f64,
+    /// Numărul modurilor cu f_mn < f_lim
+    pub n40: usize,
+}
+
+/// f_mn = π/2·√(((EI)_l·(m/ℓ)⁴ + (EI)_b·(n/B)⁴)/μ), fără termenul de torsiune 2H (acoperitor).
+/// ℓ, B [m], EI [Nm²/m], μ [kg/m²].
+pub fn plate_modes(l: f64, b: f64, ei_l: f64, ei_b: f64, mu: f64, f_lim: f64) -> PlateModes {
+    let f = |m: f64, n: f64| {
+        std::f64::consts::FRAC_PI_2
+            * ((ei_l * (m / l).powi(4) + ei_b * (n / b).powi(4)) / mu).sqrt()
+    };
+    let mut n40 = 0;
+    for m in 1..=50 {
+        if f(m as f64, 1.0) >= f_lim {
+            break;
+        }
+        for n in 1..=500 {
+            if f(m as f64, n as f64) >= f_lim {
+                break;
+            }
+            n40 += 1;
+        }
+    }
+    PlateModes {
+        f11: f(1.0, 1.0),
+        n40,
+    }
+}
+
 /// Datele pentru verificarea la vibrații (EC5 7.3.3).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FloorVibration {
@@ -131,6 +164,12 @@ pub struct VibrationResult {
     pub mass: f64,
     pub ei_l: f64,
     pub f1: f64,
+    /// f₁ din modelul de placă ortotropă rezemată pe contur [Hz]
+    #[serde(default)]
+    pub f1_plate: Option<f64>,
+    /// Numărul modurilor plăcii sub 40 Hz (de comparat cu n₄₀ din (7.7))
+    #[serde(default)]
+    pub n40_plate: Option<usize>,
     pub w: f64,
     pub k_dist: f64,
     pub v: Option<f64>,
@@ -448,16 +487,25 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         let mass = (g_area + self_w) * 1000.0 / GRAVITY;
         let ei_l = ei_sum / s;
         let f1 = std::f64::consts::PI / (2.0 * l * l) * (ei_l / mass.max(1.0)).sqrt();
+        // modelul de placă ortotropă rezemată pe contur (fără rigiditatea la torsiune H,
+        // acoperitor): f_mn = π/2·√((EI)_l·(m/ℓ)⁴ + (EI)_b·(n/B)⁴)/√m
+        let plate = (vb.width > 0.0 && vb.deck_ei > 0.0)
+            .then(|| plate_modes(l, vb.width, ei_l, vb.deck_ei, mass.max(1.0), 40.0));
+        let mut values = vec![
+            v("m", mass, "kg/m²"),
+            v("(EI)_l", ei_l / 1000.0, "kNm²/m"),
+            v("ℓ", l, "m"),
+            v("f₁", f1, "Hz"),
+        ];
+        if let Some(pm) = &plate {
+            values.push(v("f₁ placă", pm.f11, "Hz"));
+            values.push(v("moduri < 40 Hz (placă)", pm.n40 as f64, ""));
+        }
         let mut checks = vec![CheckResult {
             reference: "EC5 7.3.3(1) · (7.5)".into(),
             title: "Frecvența fundamentală f₁ > 8 Hz (altfel investigații speciale)".into(),
             utilization: 8.0 / f1.max(1e-6),
-            values: vec![
-                v("m", mass, "kg/m²"),
-                v("(EI)_l", ei_l / 1000.0, "kNm²/m"),
-                v("ℓ", l, "m"),
-                v("f₁", f1, "Hz"),
-            ],
+            values,
         }];
         // săgeata sub 1 kN: grinda (grupul) cu repartiția transversală a plăcii
         // k_dist = max(0,38 − 0,08·ln(14·(EI)_b / s⁴); 0,30)
@@ -502,6 +550,8 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             mass,
             ei_l,
             f1,
+            f1_plate: plate.as_ref().map(|p| p.f11),
+            n40_plate: plate.as_ref().map(|p| p.n40),
             w,
             k_dist,
             v: vv,
@@ -785,5 +835,28 @@ mod tests {
     fn b_curve() {
         assert!((b_from_a(1.5) - 100.0).abs() < 1e-9);
         assert!((b_from_a(1.0) - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plate_modes_match_beam_and_n40() {
+        // (EI)_b → 0: f₁₁ = formula de grindă (7.5); numărul modurilor ~ (7.7)
+        let (l, b, ei, mu) = (4.0, 6.0, 1.2e6, 40.0);
+        let p0 = plate_modes(l, b, ei, 1e-9, mu, 40.0);
+        let f_beam = std::f64::consts::PI / (2.0 * l * l) * (ei / mu).sqrt();
+        assert!((p0.f11 - f_beam).abs() < 1e-9);
+        let eib = 2.0e4;
+        let p = plate_modes(l, b, ei, eib, mu, 40.0);
+        assert!(p.f11 > f_beam);
+        // (7.7): n₄₀ = {((40/f₁)² − 1)·(B/ℓ)⁴·(EI)_l/(EI)_b}^0,25, cu modurile m = 1
+        let n40 = (((40.0 / f_beam).powi(2) - 1.0) * (b / l).powi(4) * ei / eib).powf(0.25);
+        let m1 = (1..500)
+            .take_while(|n| {
+                std::f64::consts::FRAC_PI_2
+                    * ((ei / l.powi(4) + eib * (*n as f64 / b).powi(4)) / mu).sqrt()
+                    < 40.0
+            })
+            .count() as f64;
+        assert!((m1 - n40).abs() <= 1.0, "{m1} vs {n40}");
+        assert!(p.n40 as f64 >= m1);
     }
 }

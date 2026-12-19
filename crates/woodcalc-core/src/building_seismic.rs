@@ -38,6 +38,30 @@ pub struct BuildingSeismicInput {
     pub site: SeismicSite,
     pub masses: Vec<MassSource>,
     pub walls: Vec<SeismicWall>,
+    /// Înălțimea clădirii de la fundație [m], pentru T₁ = C_t·H^(3/4)
+    #[serde(default)]
+    pub height: Option<f64>,
+    /// Rigiditatea laterală totală a pereților pe X și pe Y [kN/mm], pentru T₁ = 2π·√(m/K)
+    #[serde(default)]
+    pub stiffness_x: Option<f64>,
+    #[serde(default)]
+    pub stiffness_y: Option<f64>,
+    /// Perioada de colț T_C a spectrului [s] (P100-1: 0,7 / 1,0 / 1,6); lipsă = 0,7
+    #[serde(default)]
+    pub t_c: Option<f64>,
+}
+
+/// Perioada fundamentală estimată.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeriodResult {
+    /// T₁ = C_t·H^(3/4), C_t = 0,05 [s]
+    pub empirical: Option<f64>,
+    /// T₁ = 2π·√(m/K) pe X și pe Y, cu toată masa pe un singur nivel [s]
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub t_c: f64,
+    /// T₁ ≤ T_C: forța din platoul spectrului (cum se calculează) e corectă
+    pub plateau_ok: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +91,39 @@ pub struct BuildingSeismic {
     pub coefficient: f64,
     pub base_shear: f64,
     pub walls: Vec<WallShare>,
+    #[serde(default)]
+    pub period: Option<PeriodResult>,
     pub notes: Vec<String>,
+}
+
+/// Perioada fundamentală: formula empirică (P100-1/2013 și EN 1998-1 4.3.3.2.2, C_t = 0,05
+/// pentru alte structuri) și oscilatorul cu un grad de libertate m, K pe fiecare direcție.
+pub fn fundamental_period(
+    mass_t: f64,
+    height: Option<f64>,
+    kx: Option<f64>,
+    ky: Option<f64>,
+    t_c: Option<f64>,
+) -> Option<PeriodResult> {
+    if height.is_none() && kx.is_none() && ky.is_none() {
+        return None;
+    }
+    let empirical = height.filter(|h| *h > 0.0).map(|h| 0.05 * h.powf(0.75));
+    // m [t] = 1000 kg, K [kN/mm] = 1e6 N/m
+    let sdof = |k: Option<f64>| {
+        k.filter(|k| *k > 0.0)
+            .map(|k| 2.0 * std::f64::consts::PI * (mass_t * 1000.0 / (k * 1e6)).sqrt())
+    };
+    let (x, y) = (sdof(kx), sdof(ky));
+    let t_c = t_c.unwrap_or(0.7);
+    let t_max = [empirical, x, y].into_iter().flatten().fold(0.0, f64::max);
+    Some(PeriodResult {
+        empirical,
+        x,
+        y,
+        t_c,
+        plateau_ok: t_max <= t_c,
+    })
 }
 
 pub fn analyze_building_seismic(inp: &BuildingSeismicInput) -> BuildingSeismic {
@@ -128,6 +184,21 @@ pub fn analyze_building_seismic(inp: &BuildingSeismicInput) -> BuildingSeismic {
             });
         }
     }
+    let period = fundamental_period(
+        weight / 9.81,
+        inp.height,
+        inp.stiffness_x,
+        inp.stiffness_y,
+        inp.t_c,
+    );
+    if let Some(p) = &period {
+        if !p.plateau_ok {
+            notes.push(format!(
+                "T₁ trece de T_C = {:.2} s: forța din platou e acoperitoare (spectrul scade după T_C).",
+                p.t_c
+            ));
+        }
+    }
     BuildingSeismic {
         masses,
         weight,
@@ -135,6 +206,7 @@ pub fn analyze_building_seismic(inp: &BuildingSeismicInput) -> BuildingSeismic {
         coefficient: c,
         base_shear: fb,
         walls,
+        period,
         notes,
     }
 }
@@ -184,6 +256,10 @@ mod tests {
                     weight: 2.0,
                 },
             ],
+            height: None,
+            stiffness_x: None,
+            stiffness_y: None,
+            t_c: None,
         };
         let r = analyze_building_seismic(&inp);
         // W = 10·(10 + 0,4·5) = 120 kN
@@ -194,5 +270,17 @@ mod tests {
         assert!((a.force - 0.75 * r.base_shear).abs() < 1e-9);
         let cc = r.walls.iter().find(|w| w.name == "C").unwrap();
         assert!((cc.force - r.base_shear).abs() < 1e-9);
+    }
+
+    #[test]
+    fn period_estimates() {
+        // H = 7 m: 0,05·7^0,75 = 0,215 s; m = 50 t, K = 20 kN/mm: 2π·√(50 000 / 2e7) = 0,314 s
+        let p = fundamental_period(50.0, Some(7.0), Some(20.0), None, None).unwrap();
+        assert!((p.empirical.unwrap() - 0.05 * 7f64.powf(0.75)).abs() < 1e-12);
+        assert!((p.x.unwrap() - 0.3142).abs() < 1e-3);
+        assert!(p.y.is_none() && p.plateau_ok);
+        assert!(fundamental_period(50.0, None, None, None, None).is_none());
+        let soft = fundamental_period(50.0, None, Some(1.0), None, Some(0.7)).unwrap();
+        assert!(!soft.plateau_ok);
     }
 }
