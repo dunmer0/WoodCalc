@@ -375,6 +375,7 @@
     <svg bind:this={svg} width={W} height={H} role="application" aria-label="Plan nivel {level.name}"
       class:drawing={tool !== "select"}
       onpointerdown={onDown} onpointermove={onMove} onpointerup={onUp} onwheel={onWheel}
+      ondblclick={(e) => { if (tool !== "select") return; const w = wallAt(toWorld(e)); if (w) { selectedId = w.id; openWall(); } }}
       oncontextmenu={(e) => { e.preventDefault(); stopChain(); }}>
       {#each gridLines as g}<line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke={g.major ? "#dfe3e8" : "#f0f2f4"} />{/each}
       <!-- axele -->
@@ -418,7 +419,7 @@
       {/if}
     </svg>
     <div class="hint muted small">
-      {#if tool === "select"}Click pe un perete îl selectează; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
+      {#if tool === "select"}Click pe un perete îl selectează, dublu-click deschide calculul lui; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
       {:else if tool === "opening"}Click pe un perete pune un gol de 0,90 m în punctul acela; apoi îl muți sau îi schimbi dimensiunile în dreapta.
       {:else}Click = început, click = sfârșit (continuă din capăt). Click dreapta sau Esc oprește. Shift = fără ortogonal. Se prinde de capete (verde) și de axa altui perete (maro, nod în T).{/if}
     </div>
