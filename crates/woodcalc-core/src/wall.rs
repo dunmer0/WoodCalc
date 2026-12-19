@@ -3537,6 +3537,44 @@ mod tests {
     }
 
     #[test]
+    fn plan_steel_beam_carries_upper_wall() {
+        use crate::plan_beam::{analyze_plan_steel_beam, BeamWallLoad, PlanSteelBeamInput};
+        use wc_steel::beam::{LateralRestraint, SteelBeam};
+        let mut up = paeco();
+        up.top_loads.clear();
+        up.auto_wind = false;
+        up.length = 2.0;
+        let (_, q) = base_loads(&up).unwrap();
+        let r = analyze_plan_steel_beam(&PlanSteelBeamInput {
+            beam: SteelBeam {
+                name: "GM1".into(),
+                profile: "IPE 200".into(),
+                grade: wc_steel::SteelGrade::S235,
+                span: 4.0,
+                restraint: LateralRestraint::Ends,
+                load_position: wc_steel::LoadPosition::Top,
+                self_weight: true,
+                limit_total: 250.0,
+                limit_variable: 300.0,
+                loads: vec![],
+            },
+            walls: vec![BeamWallLoad {
+                wall: Box::new(up),
+                x1: 0.0,
+                x2: 2.0,
+            }],
+            floors: vec![],
+            actions: vec![Action::new("G", ActionKind::Permanent)],
+        })
+        .unwrap();
+        let g = r.analysis.self_weight;
+        let (l, rr) = r.reactions[0];
+        assert!((l - q[0] * 1.5 - 2.0 * g).abs() < 1e-6, "{l}");
+        assert!((rr - q[0] * 0.5 - 2.0 * g).abs() < 1e-6);
+        assert!(r.analysis.max_utilization > 0.0);
+    }
+
+    #[test]
     fn beam_reaction_on_studs() {
         let mut w = paeco();
         w.point_loads = vec![WallPointLoad {

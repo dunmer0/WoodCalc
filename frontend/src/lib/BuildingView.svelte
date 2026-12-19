@@ -4,9 +4,9 @@
   // se deschide în pagina peretelui.
   import { onMount } from "svelte";
   import {
-    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, loadPathsInput, loadPathWarnings, addPlanBeam, removePlanBeam, syncBeam, elementOf, planBeamInput, analyzePlanBeam, applyPlanBeam, applyRoof, topLevel, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
+    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, loadPathsInput, loadPathWarnings, addPlanBeam, addPlanSteelBeam, beamName, beamWidth, beamUtil, beamExists, analyzePlanSteelBeam, steelProfiles, removePlanBeam, syncBeam, elementOf, planBeamInput, analyzePlanBeam, applyPlanBeam, applyRoof, topLevel, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
-    type LoadPaths, type PlanBeam, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
+    type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
   import { defaultVierendeel, store } from "./project.svelte";
   import { fmtNum, pct, utilClass } from "./types";
@@ -17,7 +17,8 @@
   syncAll(store.project);
   const b = $derived(p.building!);
 
-  type Tool = "select" | PlanWallKind | "opening" | "floor_room" | "floor_rect" | "beam";
+  type Tool = "select" | PlanWallKind | "opening" | "floor_room" | "floor_rect" | "beam" | "steel";
+  const drawsBeam = (t: Tool) => t === "beam" || t === "steel";
   const drawsWall = (t: Tool): t is PlanWallKind => t === "paeco" || t === "partition" || t === "tf";
   let tool = $state<Tool>("select");
   let ortho = $state(true);
@@ -40,7 +41,7 @@
     let best: PlanBeam | null = null, bd = Infinity;
     for (const x of levelBeams) {
       const d = distToWall({ ...x, id: x.id, level: x.level, kind: "tf", wall: "" }, q);
-      const w = (elementOf(p, x)?.beam.member.section.b ?? 160) / 2000;
+      const w = beamWidth(p, x) / 2000;
       if (d < w + tolW() && d < bd) { bd = d; best = x; }
     }
     return best;
@@ -189,11 +190,11 @@
       });
       return;
     }
-    if (tool === "beam") {
+    if (drawsBeam(tool)) {
       const pt = (hover ?? snapPoint(q, levelWalls, b.grid, tolW(), rectStart, ortho)).p;
       if (!rectStart) { rectStart = pt; return; }
       if (Math.hypot(pt.x - rectStart.x, pt.y - rectStart.y) > 0.3) {
-        const pb = addPlanBeam(p, level, rectStart, pt);
+        const pb = tool === "steel" ? addPlanSteelBeam(p, level, rectStart, pt) : addPlanBeam(p, level, rectStart, pt);
         selectedBeamId = pb.id; selectedId = null; selectedFloorId = null;
       }
       rectStart = null;
@@ -284,7 +285,7 @@
     }
     if (drawsWall(tool)) hover = snapPoint(q, levelWalls, b.grid, tolW(), start, ortho && !e.shiftKey);
     else if (tool === "floor_rect") hover = snapPoint(q, levelWalls, b.grid, tolW(), null, false);
-    else if (tool === "beam") hover = snapPoint(q, levelWalls, b.grid, tolW(), rectStart, ortho && !e.shiftKey);
+    else if (drawsBeam(tool)) hover = snapPoint(q, levelWalls, b.grid, tolW(), rectStart, ortho && !e.shiftKey);
     else hover = null;
   }
 
@@ -414,18 +415,32 @@
   $effect(() => {
     const lp = paths;
     if (!lp) return;
-    const inputs = (b.beams ?? []).filter((x) => elementOf(p, x)).map((x) => [x, planBeamInput(p, x, lp)] as const);
+    const inputs = (b.beams ?? []).filter((x) => beamExists(p, x)).map((x) => [x, planBeamInput(p, x, lp)] as const);
     const key = JSON.stringify([inputs.map((x) => x[1]), lp.beam_supports]);
     if (key === beamKey) return;
     clearTimeout(bt);
     bt = setTimeout(async () => {
       beamKey = key;
       for (const [pb, inp] of inputs) {
-        try { applyPlanBeam(p, pb, lp, await analyzePlanBeam(inp)); beamErrors[pb.id] = ""; } catch (e) { beamErrors[pb.id] = String(e); }
+        try {
+          if (pb.steel) { const r = await analyzePlanSteelBeam(inp); steelResults[pb.id] = r; applyPlanBeam(p, pb, lp, r); }
+          else applyPlanBeam(p, pb, lp, await analyzePlanBeam(inp));
+          beamErrors[pb.id] = "";
+        } catch (e) { beamErrors[pb.id] = String(e); if (pb.steel) pb.steel.lastUtil = null; }
       }
     }, 500);
   });
   let beamErrors = $state<Record<string, string>>({});
+  let steelResults = $state<Record<string, PlanSteelBeamResult>>({});
+  let profiles = $state<SteelProfile[]>([]);
+  onMount(() => { steelProfiles().then((x) => (profiles = x)).catch(() => {}); });
+  function setProfile(name: string) {
+    const st = selBeam?.steel;
+    const pr = profiles.find((x) => x[0] === name);
+    if (!st || !pr) return;
+    st.profile = name; st.h = pr[1]; st.b = pr[2];
+  }
+  const restraintKind = (k: string) => (k === "spacing" ? { kind: "spacing" as const, spacing: 1 } : k === "continuous" ? { kind: "continuous" as const } : { kind: "ends" as const });
   const layoutOf = (pf: PlanFloor) => layouts.find((l) => l.id === pf.id);
   let lastFloorKey = "";
   let ft: ReturnType<typeof setTimeout> | undefined;
@@ -504,6 +519,7 @@
     <button class="small" class:active={tool === "floor_room"} aria-pressed={tool === "floor_room"} onclick={() => setTool("floor_room")}>Planșeu pe cameră</button>
     <button class="small" class:active={tool === "floor_rect"} aria-pressed={tool === "floor_rect"} onclick={() => setTool("floor_rect")}>Planșeu dreptunghi</button>
     <button class="small" class:active={tool === "beam"} aria-pressed={tool === "beam"} onclick={() => setTool("beam")}>Grindă de lemn</button>
+    <button class="small" class:active={tool === "steel"} aria-pressed={tool === "steel"} onclick={() => setTool("steel")}>Grindă metalică</button>
     <span class="sep"></span>
     <label class="inline small"><input type="checkbox" bind:checked={ortho} /> ortogonal</label>
     <label class="inline small">pas
@@ -564,17 +580,18 @@
 
       {#each levelBeams as x (x.id)}
         {@const el = elementOf(p, x)}
-        {@const bw = Math.max(((el?.beam.member.section.b ?? 160) / 1000) * view.s, 3)}
-        {@const u = el?.lastUtil}
+        {@const bw = Math.max((beamWidth(p, x) / 1000) * view.s, 3)}
+        {@const u = beamUtil(p, x)}
         <line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke={u == null ? "#a0703c" : utilClass(u) === "ok" ? "#2e9a52" : utilClass(u) === "warn" ? "#d99a1e" : "#b3261e"} stroke-opacity=".75" stroke-width={bw} />
-        <line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke={x.id === selectedBeamId ? "#1d5fa8" : "#5a3a17"} stroke-width={x.id === selectedBeamId ? 2 : 1} stroke-dasharray="8 3 2 3" />
+        <line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke={x.id === selectedBeamId ? "#1d5fa8" : x.steel ? "#2b3440" : "#5a3a17"} stroke-width={x.id === selectedBeamId ? 2 : 1} stroke-dasharray={x.steel ? "none" : "8 3 2 3"} />
+        {#if x.steel}<line x1={sx(x.a.x)} y1={sy(x.a.y)} x2={sx(x.b.x)} y2={sy(x.b.y)} stroke="#2b3440" stroke-width={Math.max(bw * 0.12, 1)} />{/if}
         {@const mx = sx((x.a.x + x.b.x) / 2)}
         {@const my = sy((x.a.y + x.b.y) / 2)}
         {@const ang = labelAngle({ ...x, kind: "tf", wall: "" })}
-        <text class="lbl blbl" x={mx} y={my - bw / 2 - 6} transform="rotate({ang} {mx} {my})" text-anchor="middle">{el?.beam.name.replace(/^Grindă .* · /, "")} {el?.beam.member.section.b}×{el?.beam.member.section.h}{u != null ? ` · ${pct(u)}` : ""}</text>
+        <text class="lbl blbl" x={mx} y={my - bw / 2 - 6} transform="rotate({ang} {mx} {my})" text-anchor="middle">{beamName(p, x).replace(/^Grindă .* · /, "")} {x.steel ? `${x.steel.profile} ${x.steel.grade}` : `${el?.beam.member.section.b}×${el?.beam.member.section.h}`}{u != null ? ` · ${pct(u)}` : ""}</text>
       {/each}
-      {#if tool === "beam" && rectStart && hover}
-        <line x1={sx(rectStart.x)} y1={sy(rectStart.y)} x2={sx(hover.p.x)} y2={sy(hover.p.y)} stroke="#a0703c" stroke-width={Math.max(0.16 * view.s, 3)} stroke-opacity=".5" />
+      {#if drawsBeam(tool) && rectStart && hover}
+        <line x1={sx(rectStart.x)} y1={sy(rectStart.y)} x2={sx(hover.p.x)} y2={sy(hover.p.y)} stroke={tool === "steel" ? "#5b6b7d" : "#a0703c"} stroke-width={Math.max(0.16 * view.s, 3)} stroke-opacity=".5" />
         <text class="lbl dim" x={sx(hover.p.x) + 12} y={sy(hover.p.y) - 12}>{fmtNum(Math.hypot(hover.p.x - rectStart.x, hover.p.y - rectStart.y))} m</text>
       {/if}
 
@@ -592,13 +609,13 @@
         <line x1={sx(preview.a.x)} y1={sy(preview.a.y)} x2={sx(preview.b.x)} y2={sy(preview.b.y)} stroke="#1d5fa8" stroke-dasharray="6 4" />
         <text class="lbl dim" x={sx(preview.b.x) + 12} y={sy(preview.b.y) - 12}>{fmtNum(L)} m</text>
       {/if}
-      {#if hover && (drawsWall(tool) || tool === "floor_rect" || tool === "beam")}
+      {#if hover && (drawsWall(tool) || tool === "floor_rect" || drawsBeam(tool))}
         <circle cx={sx(hover.p.x)} cy={sy(hover.p.y)} r={hover.kind === "end" ? 6 : 4} fill="none" stroke={hover.kind === "end" ? "#1e7a3e" : hover.kind === "axis" ? "#8a5a2b" : "#1d5fa8"} stroke-width="2" />
       {/if}
     </svg>
     <div class="hint muted small">
       {#if tool === "select"}Click pe un perete sau planșeu îl selectează, dublu-click deschide calculul lui; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
-      {:else if tool === "beam"}Click la un capăt și la celălalt, de preferat pe axele pereților de reazem. Pe grindă pot sta pereții de la nivelul de sus și poate rezema un planșeu (perpendicular pe grinzile lui).
+      {:else if drawsBeam(tool)}Click la un capăt și la celălalt, de preferat pe axele pereților de reazem. Pe grindă pot sta pereții de la nivelul de sus și poate rezema un planșeu (perpendicular pe grinzile lui).
       {:else if tool === "floor_room"}Click într-o cameră pune un planșeu pe toată camera (între axele pereților). Grinzile merg pe latura scurtă; direcția se schimbă în dreapta.
       {:else if tool === "floor_rect"}Click în două colțuri opuse (se prind de capete și de axele pereților). Folosește-l pentru un planșeu continuu peste mai multe camere.
       {:else if tool === "opening"}Click pe un perete pune un gol de 0,90 m în punctul acela; apoi îl muți sau îi schimbi dimensiunile în dreapta.
@@ -654,6 +671,76 @@
       <button class="outline" onclick={() => { removePlanWall(p, selected.id); selectedId = null; }}>Șterge peretele</button>
     </div>
     <p class="muted small">În pagina peretelui setezi încărcările, contravântuirile, modulele și sursa de pe talpa superioară. Lungimea și înălțimea rămân cele din plan.</p>
+  {:else if selBeam && selBeam.steel}
+    {@const st = selBeam.steel}
+    {@const sr = steelResults[selBeam.id]}
+    {@const sup = (paths?.beam_supports ?? []).filter((x) => x.beam === selBeam.id)}
+    {@const onB = (paths?.on_beams ?? []).filter((x) => x.beam === selBeam.id)}
+    {@const flB = (paths?.floors ?? []).flatMap((l) => l.supports.filter((x) => x.wall === selBeam.id).map((x) => ({ l, x })))}
+    <div class="checks-head"><h2>Grindă metalică</h2>
+      {#if st.lastUtil != null}<span class="mono {utilClass(st.lastUtil)}">{pct(st.lastUtil)}</span>{/if}
+    </div>
+    <label class="field"><span>Nume</span><input bind:value={st.name} /></label>
+    <div class="grid2">
+      <label class="field"><span>Profil</span>
+        <select value={st.profile} onchange={(e) => setProfile((e.currentTarget as HTMLSelectElement).value)}>
+          {#each ["IPE", "HEA", "HEB"] as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
+          {#if !profiles.length}<option value={st.profile}>{st.profile}</option>{/if}
+        </select>
+      </label>
+      <label class="field"><span>Oțel</span>
+        <select bind:value={st.grade}><option>S235</option><option>S275</option><option>S355</option></select>
+      </label>
+    </div>
+    <label class="field"><span>Legături laterale ale tălpii comprimate</span>
+      <select value={st.restraint.kind} onchange={(e) => (st.restraint = restraintKind((e.currentTarget as HTMLSelectElement).value))}>
+        <option value="ends">doar la reazeme</option>
+        <option value="spacing">la distanța dată (ex. grinzi de planșeu prinse)</option>
+        <option value="continuous">continue (fără flambaj lateral)</option>
+      </select>
+    </label>
+    <div class="grid2">
+      {#if st.restraint.kind === "spacing"}
+        {@const rs = st.restraint}
+        <label class="field"><span>Distanța legăturilor [m]</span><input type="number" step="0.05" min="0.1" bind:value={rs.spacing} /></label>
+      {/if}
+      <label class="field"><span>Încărcarea e aplicată</span>
+        <select bind:value={st.load_position}><option value="top">pe talpa de sus</option><option value="center">în centrul de tăiere</option><option value="bottom">pe talpa de jos</option></select>
+      </label>
+      <label class="field"><span>Săgeată totală L/</span><input type="number" step="10" min="50" bind:value={st.limit_total} /></label>
+      <label class="field"><span>Săgeată variabile L/</span><input type="number" step="10" min="50" bind:value={st.limit_variable} /></label>
+    </div>
+    <p class="small">Deschidere {fmtNum(wallLength(selBeam))} m (simplu rezemată, între capete){sr ? ` · greutate ${fmtNum(sr.analysis.profile.mass, 1)} kg/m · clasa ${sr.analysis.section.class} · fy ${sr.analysis.section.fy}` : ""}</p>
+    <div class="group-title">Reazemă pe</div>
+    <ul class="legend small">
+      {#each sup as su}{@const pw = b.walls.find((w) => w.id === su.wall)}<li>{(pw && wsOf(pw)?.wall.name) ?? "?"} · la {fmtNum(su.at)} m · {su.end === 0 ? "capătul a" : "capătul b"}{sr ? ` · ΣRk = ${fmtNum(sr.reactions.reduce((a, r) => a + (su.end === 0 ? r[0] : r[1]), 0), 1)} kN` : ""}</li>{/each}
+      {#if sup.length < 2}<li class="warn">un capăt nu reazemă pe niciun perete</li>{/if}
+    </ul>
+    <div class="group-title">Stau pe ea</div>
+    <ul class="legend small">
+      {#each onB as o}{@const pw = b.walls.find((w) => w.id === o.upper)}<li>{(pw && wsOf(pw)?.wall.name) ?? "?"} · {fmtNum(o.x1)}–{fmtNum(o.x2)} m</li>{/each}
+      {#each flB as f}{@const pf = b.floors?.find((x) => x.id === f.l.id)}<li>{(pf && fsOf(pf)?.floor.name) ?? "?"} · reazemul {f.x.index}</li>{/each}
+      {#if !onB.length && !flB.length}<li class="muted">nimic încă (doar greutatea proprie)</li>{/if}
+    </ul>
+    {#if beamErrors[selBeam.id]}<p class="bad small">{beamErrors[selBeam.id]}</p>{/if}
+    {#if sr}
+      <div class="group-title">Verificări EC3 (SR EN 1993-1-1 + NA, γM0 = γM1 = 1,0)</div>
+      {#each sr.analysis.checks as c}
+        <div class="steel-check" title={c.combo}>
+          <div class="row"><span>{c.name}</span><span class="mono {utilClass(c.utilization)}">{pct(c.utilization)}</span></div>
+          <div class="bar"><div class="fill {utilClass(c.utilization)}" style="width: {Math.min(c.utilization, 1) * 100}%"></div></div>
+          <div class="muted small">{c.reference} · {fmtNum(c.demand, 1)} / {fmtNum(c.capacity, 1)} {c.unit} · x = {fmtNum(c.x)} m</div>
+        </div>
+      {/each}
+      {#each sr.analysis.ltb.filter((t) => !t.skipped) as t}
+        <p class="muted small">LTB pe {fmtNum(t.length)} m: C1 {fmtNum(t.c1)}, Mcr {fmtNum(t.mcr, 1)} kNm, λ̄LT {fmtNum(t.lambda)}, curba {t.curve}, χLT {fmtNum(t.chi, 3)} → χLT,mod {fmtNum(t.chi_mod, 3)} (f {fmtNum(t.f, 3)})</p>
+      {/each}
+      <ul class="legend small">{#each [...sr.analysis.notes, ...sr.notes] as n}<li class="muted">{n}</li>{/each}</ul>
+    {/if}
+    <div class="actions">
+      <button class="outline" onclick={() => { removePlanBeam(p, selBeam.id); selectedBeamId = null; }}>Șterge grinda</button>
+    </div>
+    <p class="muted small">Încărcările vin din pereții și planșeele de pe grindă; reacțiunile coboară ca forțe concentrate pe pereții de reazem (montanți + strivirea tălpilor). Momentul critic Mcr: formula cu 3 factori (C1 din forma momentului, C2 0,454, zg după poziția încărcării).</p>
   {:else if selBeam && selEl}
     {@const sup = (paths?.beam_supports ?? []).filter((x) => x.beam === selBeam.id)}
     {@const onB = (paths?.on_beams ?? []).filter((x) => x.beam === selBeam.id)}
@@ -711,7 +798,7 @@
         {@const pw = b.walls.find((w) => w.id === su.wall)}
         {@const ws = pw && wsOf(pw)}
         {@const bm = (b.beams ?? []).find((x) => x.id === su.wall)}
-        <li>{ws?.wall.name ?? (bm && elementOf(p, bm)?.beam.name) ?? "?"} · {su.index === 0 || su.index === lay!.spans.length ? "capăt" : `reazem intermediar ${su.index}`}{ws?.floor?.id === selFs.id ? (ws.floor.on_face ? " · prins la fața panoului" : " · pe talpa superioară") : " · pe talpa superioară"}</li>
+        <li>{ws?.wall.name ?? (bm && beamName(p, bm)) ?? "?"} · {su.index === 0 || su.index === lay!.spans.length ? "capăt" : `reazem intermediar ${su.index}`}{ws?.floor?.id === selFs.id ? (ws.floor.on_face ? " · prins la fața panoului" : " · pe talpa superioară") : " · pe talpa superioară"}</li>
       {/each}
     </ul>
     {#if selFs.walls_on?.length}
@@ -794,4 +881,10 @@
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.steel-check { margin: 6px 0; }
+  .steel-check .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .steel-check .bar { height: 6px; background: #e8ebef; border-radius: 3px; overflow: hidden; margin: 3px 0; }
+  .steel-check .fill { height: 100%; background: #2e9a52; }
+  .steel-check .fill.warn { background: #d99a1e; }
+  .steel-check .fill.bad { background: #b3261e; }
 </style>

@@ -190,7 +190,11 @@ ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
 - [x] E2: planșee desenate în plan (click în cameră sau dreptunghi, direcția grinzilor), deschiderile găsite din pereții de reazem, reacțiunile transmise automat (capăt la fața panoului PAECO sau pe talpă, reazem intermediar, mai multe planșee pe același perete)
 - [x] E4: pereții de la etaj rezemați automat pe cei de jos (avertisment pentru porțiunile fără perete dedesubt), seismul global cu direcțiile, lățimile planșeelor și înălțimea luate din plan
 - [x] E4b: peretele de sus rezemat pe planșeu (perpendicular: forță pe fiecare grindă; paralel: grinda de sub el verificată separat), grinzi de lemn desenate în plan (pe ele stau pereți și reazemă planșee; reacțiunile ca forțe concentrate pe pereți, cu montanții de sub reazem și strivirea tălpilor), șarpanta / ferma legată de pereții de streașină ai ultimului nivel
-- [ ] E3: grinzi metalice (EC3), când e disponibilă norma
+- [x] E3: grinzi metalice în plan (crate `wc-steel`, SR EN 1993-1-1 + NA:2008): IPE / HEA / HEB,
+  S235 / S275 / S355, clasa secțiunii (Tab. 5.2), M (6.2.5), V (6.2.6), M+V (6.2.8),
+  flambaj prin încovoiere-răsucire 6.3.2.3 cu curbele și factorul f din NA (Mcr cu 3 factori),
+  săgeți EN 1990 A1.4 (limite de proiect, implicit L/250 și L/300); reacțiunile pe pereți
+- [ ] grinzi metalice: UPN / țevi, inima la forțe concentrate (EN 1993-1-5 cap. 6), capitol în breviar
 
 ## Etapa 7 – breviar de calcul ✅
 
