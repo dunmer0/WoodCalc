@@ -164,6 +164,22 @@ fn analyze_building_plan(
     woodcalc_core::building::analyze(&input)
 }
 
+#[tauri::command]
+fn building_floor_layouts(
+    input: woodcalc_core::building::FloorsInput,
+) -> Vec<woodcalc_core::building::FloorLayout> {
+    woodcalc_core::building::floor_layouts(&input)
+}
+
+#[tauri::command]
+fn building_room_at(
+    p: woodcalc_core::building::Pt,
+    walls: Vec<woodcalc_core::building::PlanWall>,
+) -> Option<(woodcalc_core::building::Pt, woodcalc_core::building::Pt)> {
+    let refs: Vec<&woodcalc_core::building::PlanWall> = walls.iter().collect();
+    woodcalc_core::building::room_at(p, &refs)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -199,7 +215,9 @@ pub fn run() {
             analyze_wall,
             analyze_floor,
             analyze_building_seismic,
-            analyze_building_plan
+            analyze_building_plan,
+            building_floor_layouts,
+            building_room_at
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

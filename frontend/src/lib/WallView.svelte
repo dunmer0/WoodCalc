@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallSourceInput } from "./project.svelte";
+  import { defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallFloorsInput, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -48,7 +48,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ws) return;
-    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), p.actions, p.snow, p.wind]);
+    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), wallFloorsInput(p, ws.floors), p.actions, p.snow, p.wind]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -68,7 +68,7 @@
     const current = ws;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
+      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
       if (my !== reqSeq) return;
       analysis = r;
       error = "";

@@ -413,6 +413,10 @@ pub struct WallInput {
     /// Planșeul care reazemă pe perete sau e prins la fața lui
     #[serde(default)]
     pub floor: Option<WallFloor>,
+    /// Alte planșee care reazemă pe talpa superioară (ex. peretele interior dintre două camere,
+    /// din planul clădirii); se iau mereu pe talpa superioară, fără riglă de bordaj
+    #[serde(default)]
+    pub floors: Vec<WallFloor>,
     /// Vântul pe perete din datele proiectului (CR 1-1-4, zonele A–E)
     #[serde(default = "yes")]
     pub auto_wind: bool,
@@ -1299,7 +1303,9 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     }
     // planșeul: reacțiunea pe acțiuni, pe talpa superioară sau la fața peretelui
     let mut floor_label: Option<String> = None;
-    if let Some(fl) = &inp.floor {
+    let mut extra_labels: Vec<String> = Vec::new();
+    for (k, fl) in inp.floor.iter().chain(inp.floors.iter()).enumerate() {
+        let primary = k == 0 && inp.floor.is_some();
         let rs = match fl.support {
             Some(i) if i >= 1 && i < fl.floor.spans.len() => floor_support_reaction(&fl.floor, i),
             Some(i) => {
@@ -1326,14 +1332,18 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     actions.len() - 1
                 }
             };
-            if fl.at_face() {
+            if primary && fl.at_face() {
                 loads[idx].q_face += q;
             } else {
                 loads[idx].q_top += q;
                 loads[idx].q_top_uplift += q;
             }
         }
-        floor_label = Some(fl.floor.name.clone());
+        if primary {
+            floor_label = Some(fl.floor.name.clone());
+        } else {
+            extra_labels.push(fl.floor.name.clone());
+        }
     }
     let load_spacing = inp.load_spacing.or(src_spacing);
 
@@ -1980,6 +1990,12 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     .into(),
             ),
         }
+    }
+    if !extra_labels.is_empty() {
+        notes.push(format!(
+            "Pe talpa superioară reazemă și planșeele: {}.",
+            extra_labels.join(", ")
+        ));
     }
     if let (Some(fl), Some(label)) = (&inp.floor, &floor_label) {
         notes.push(if fl.at_face() {
@@ -2762,6 +2778,7 @@ mod tests {
             load_spacing: None,
             source: None,
             floor: None,
+            floors: vec![],
             auto_wind: false,
             wind_zone: None,
             openings: vec![],
@@ -3377,6 +3394,46 @@ mod tests {
             f.support = Some(2);
         }
         assert!(analyze_wall(&w).is_err());
+    }
+
+    #[test]
+    fn two_floors_from_both_sides_add_on_top() {
+        use crate::floor::{FloorInput, FloorKind, FloorLoad};
+        let fl = |name: &str, span: f64| FloorInput {
+            name: name.into(),
+            kind: FloorKind::Joists,
+            joist: md(50.0, 200.0),
+            spans: vec![span],
+            spacing: 0.6,
+            loads: vec![FloorLoad {
+                action: 1,
+                value: 1.5,
+            }],
+            sls: DeflectionCategory::FloorTimberFinish,
+            vibration: None,
+            deck: None,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("Q", ActionKind::ImposedResidential),
+            ],
+        };
+        let wf = |f: FloorInput, side: WallSide| WallFloor {
+            floor: Box::new(f),
+            side,
+            support: None,
+            on_face: false,
+            ledger: None,
+        };
+        let mut w = paeco();
+        w.top_loads.clear();
+        w.floor = Some(wf(fl("PL1", 4.0), WallSide::Right));
+        w.floors = vec![wf(fl("PL2", 3.0), WallSide::Left)];
+        let r = analyze_wall(&w).unwrap();
+        let qi = r.actions.iter().position(|a| a.name == "Q").unwrap();
+        // simplu rezemate: q·l/2 din fiecare parte
+        let q = r.loads[qi].q_top;
+        assert!((q / (1.5 * (4.0 + 3.0) / 2.0) - 1.0).abs() < 0.01, "{q}");
+        assert!(r.notes.iter().any(|n| n.contains("PL2")));
     }
 
     #[test]

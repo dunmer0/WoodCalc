@@ -105,6 +105,9 @@
 
 {#if fs && f}
   <main class="center">
+    {#if p.building?.floors?.some((x) => x.floor === fs.id)}
+      <button class="link back" onclick={() => { store.selectedFloor = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
+    {/if}
     <div class="title-row">
       <h1>{f.name}</h1>
       <span class="muted">{panel && f.kind === "panel" ? `panou cu cadru dublu · jos ${f.joist.section.b}×${f.joist.section.h}, sus ${f.top.section.b}×${f.top.section.h}, câte ${f.per_face} la îmbinare` : `dulapi ${f.joist.section.b}×${f.joist.section.h}`} · L = {f.spans.map((x) => fmtNum(x)).join(" + ")} m · interax {fmtNum(f.spacing)} m</span>

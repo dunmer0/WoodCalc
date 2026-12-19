@@ -89,6 +89,8 @@ export interface WallState {
   lastUtil: number | null;
   /** Planșeul care reazemă pe perete / e prins la fața lui */
   floor?: WallFloorRef | null;
+  /** Alte planșee rezemate pe talpa superioară (din planul clădirii) */
+  floors?: WallFloorRef[];
   /** Seismul global: direcția pe care peretele preia forța și ponderea (gol = lungimea plină) */
   seismic?: { dir: "X" | "Y" | null; weight: number | null } | null;
   /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
@@ -631,7 +633,7 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
   }
   if (src.kind === "wall") {
     const up = p.walls.find((x) => x.id === src.id);
-    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor), ...site } } : null;
+    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor), floors: wallFloorsInput(p, up.floors), ...site } } : null;
   }
   const t = p.trusses.find((x) => x.id === src.id);
   return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
@@ -648,6 +650,11 @@ export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined)
 }
 
 /** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
+/** Planșeele suplimentare ale peretelui (pe talpa superioară). */
+export function wallFloorsInput(p: Project, refs: WallFloorRef[] | null | undefined): any[] {
+  return (refs ?? []).map((r) => wallFloorInput(p, { ...r, on_face: false, ledger: null })).filter((x) => x);
+}
+
 export function upperWallOptions(p: Project, id: string): WallState[] {
   const restsOn = (w: WallState, target: string, depth = 0): boolean =>
     depth < 4 && w.source?.kind === "wall" && (w.source.id === target || restsOn(p.walls.find((x) => x.id === w.source!.id) ?? w, target, depth + 1));
