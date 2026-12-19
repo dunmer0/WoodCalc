@@ -301,3 +301,55 @@ export function distToWall(w: PlanWall, p: Pt): number {
 
 /** Ce era selectat în plan, ca la întoarcerea din pagina unui perete să revină la el. */
 export const planMemory: { level: string | null; selected: string | null; view: { s: number; ox: number; oy: number } | null } = { level: null, selected: null, view: null };
+
+// ---------- etajul pe parter ----------
+
+export interface StackLink { upper: string; lower: string; from: number; to: number }
+export interface StackAnalysis { links: StackLink[]; unsupported: [string, number][] }
+
+export const buildingStacking = (input: unknown) => invoke<StackAnalysis>("building_stacking", { input });
+
+/**
+ * Leagă fiecare perete de jos de peretele de sus care stă pe el (încărcările și forța din planul
+ * lui coboară pe talpa superioară). Un perete are o singură sursă: dacă stau doi pereți de sus pe
+ * el, se ia cel cu suprapunerea cea mai lungă. Sursele puse de mână (șarpantă, fermă, popi) rămân.
+ * Întoarce avertismentele.
+ */
+export function applyStacking(p: Project, st: StackAnalysis): string[] {
+  const bd = p.building!;
+  const warnings: string[] = [];
+  const planWallIds = new Set(bd.walls.map((w) => w.wall));
+  const byLower = new Map<string, StackLink[]>();
+  for (const l of st.links) byLower.set(l.lower, [...(byLower.get(l.lower) ?? []), l]);
+  const nameOf = (planId: string) => { const pw = bd.walls.find((w) => w.id === planId); return (pw && p.walls.find((x) => x.id === pw.wall)?.wall.name) ?? "?"; };
+  for (const pw of bd.walls) {
+    const ws = p.walls.find((w) => w.id === pw.wall);
+    if (!ws) continue;
+    const links = (byLower.get(pw.id) ?? []).sort((a, b) => b.to - b.from - (a.to - a.from));
+    const managed = !ws.source || (ws.source.kind === "wall" && planWallIds.has(ws.source.id));
+    if (!links.length) {
+      if (ws.source?.kind === "wall" && planWallIds.has(ws.source.id)) ws.source = null;
+      continue;
+    }
+    const up = bd.walls.find((w) => w.id === links[0].upper);
+    if (!up) continue;
+    if (!managed) {
+      warnings.push(`Pe ${ws.wall.name} stă ${nameOf(up.id)}, dar peretele are deja altă sursă pe talpa superioară (pusă de mână); peretele de sus nu s-a legat.`);
+      continue;
+    }
+    if (ws.source?.kind !== "wall" || ws.source.id !== up.wall) ws.source = { kind: "wall", id: up.wall, side: "left" };
+    if (links.length > 1) warnings.push(`Pe ${ws.wall.name} stau mai mulți pereți de sus; s-a luat doar ${nameOf(up.id)} (suprapunerea cea mai lungă).`);
+  }
+  for (const [id, free] of st.unsupported) warnings.push(`${nameOf(id)}: ${fmt(free)} m fără perete dedesubt (reazemă pe planșeu sau pe o grindă; încărcarea nu se transmite automat).`);
+  return warnings;
+}
+
+const fmt = (v: number) => v.toFixed(2).replace(".", ",");
+
+/** Înălțimea clădirii din plan: vârful pereților celui mai de sus nivel [m]. */
+export function buildingHeight(p: Project): number | null {
+  const b = p.building;
+  if (!b?.walls.length) return null;
+  const used = b.levels.filter((l) => b.walls.some((w) => w.level === l.id));
+  return used.length ? Math.max(...used.map((l) => l.elevation + l.height)) : null;
+}

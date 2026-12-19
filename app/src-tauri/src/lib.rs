@@ -180,6 +180,13 @@ fn building_room_at(
     woodcalc_core::building::room_at(p, &refs)
 }
 
+#[tauri::command]
+fn building_stacking(
+    input: woodcalc_core::building::PlanInput,
+) -> woodcalc_core::building::StackAnalysis {
+    woodcalc_core::building::stacking(&input)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -217,7 +224,8 @@ pub fn run() {
             analyze_building_seismic,
             analyze_building_plan,
             building_floor_layouts,
-            building_room_at
+            building_room_at,
+            building_stacking
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

@@ -525,6 +525,63 @@ pub fn floor_layouts(input: &FloorsInput) -> Vec<FloorLayout> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------------------------
+// Pereții de la etaj pe cei de jos
+
+/// Peretele de sus `upper` stă (pe porțiunea `from`–`to` a lui) peste peretele de jos `lower`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackLink {
+    pub upper: String,
+    pub lower: String,
+    /// Intervalul pe peretele de sus, de la capătul lui `a` [m]
+    pub from: f64,
+    pub to: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackAnalysis {
+    pub links: Vec<StackLink>,
+    /// Pereți de sus (sau porțiuni) fără perete dedesubt: reazemă pe planșeu / grindă
+    pub unsupported: Vec<(String, f64)>,
+}
+
+/// Nivelul imediat de sub `level` (cota cea mai mare mai mică decât a lui).
+pub fn level_below<'a>(levels: &'a [Level], level: &str) -> Option<&'a Level> {
+    let l = levels.iter().find(|l| l.id == level)?;
+    levels
+        .iter()
+        .filter(|x| x.elevation < l.elevation - 1e-9)
+        .max_by(|a, b| a.elevation.total_cmp(&b.elevation))
+}
+
+/// Ce perete de jos se află sub fiecare perete de sus (pe nivelul imediat inferior).
+pub fn stacking(input: &PlanInput) -> StackAnalysis {
+    let mut links = Vec::new();
+    let mut unsupported = Vec::new();
+    for up in &input.walls {
+        let Some(below) = level_below(&input.levels, &up.level) else {
+            continue;
+        };
+        let mut covered = 0.0;
+        for low in input.walls.iter().filter(|w| w.level == below.id) {
+            if let Some((from, to)) = overlap(up, low) {
+                covered += to - from;
+                links.push(StackLink {
+                    upper: up.id.clone(),
+                    lower: low.id.clone(),
+                    from,
+                    to,
+                });
+            }
+        }
+        let free = up.length() - covered;
+        if free > 0.05 {
+            unsupported.push((up.id.clone(), free));
+        }
+    }
+    StackAnalysis { links, unsupported }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +743,36 @@ mod tests {
         let (a, b) = room_at(Pt::new(1.0, 5.0), &refs).unwrap();
         assert_eq!((a.x, b.x), (0.0, 4.0));
         assert!(room_at(Pt::new(12.0, 2.0), &refs).is_none());
+    }
+
+    #[test]
+    fn upper_walls_on_lower() {
+        let lv = |id: &str, z: f64| Level {
+            id: id.into(),
+            name: id.into(),
+            elevation: z,
+            height: 2.5,
+        };
+        let mut walls = house();
+        let mut up = w("u1", (0.0, 0.0), (10.0, 0.0));
+        up.level = "E".into();
+        let mut up2 = w("u2", (6.0, 2.0), (6.0, 6.0)); // pe planșeu, fără perete dedesubt
+        up2.level = "E".into();
+        walls.push(up);
+        walls.push(up2);
+        let input = PlanInput {
+            levels: vec![lv("E", 2.8), lv("P", 0.0)],
+            walls,
+        };
+        assert_eq!(level_below(&input.levels, "E").unwrap().id, "P");
+        assert!(level_below(&input.levels, "P").is_none());
+        let r = stacking(&input);
+        assert_eq!(r.links.len(), 1);
+        assert_eq!(
+            (r.links[0].upper.as_str(), r.links[0].lower.as_str()),
+            ("u1", "s")
+        );
+        assert_eq!(r.unsupported.len(), 1);
+        assert!((r.unsupported[0].1 - 4.0).abs() < 1e-9);
     }
 }

@@ -4,7 +4,7 @@
   // se deschide în pagina peretelui.
   import { onMount } from "svelte";
   import {
-    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, buildingFloorLayouts, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
+    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, buildingStacking, buildingFloorLayouts, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
     type FloorLayout, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
@@ -364,6 +364,18 @@
       try { layouts = await buildingFloorLayouts(input); applyFloorLayouts(p, layouts); } catch (e) { planError = String(e); }
     }, 200);
   });
+  // pereții de sus pe cei de jos
+  let stackWarnings = $state<string[]>([]);
+  let stackLinks = $state<{ upper: string; lower: string }[]>([]);
+  let stt: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const input = planInput(p);
+    JSON.stringify(input);
+    clearTimeout(stt);
+    stt = setTimeout(async () => {
+      try { const r = await buildingStacking(input); stackLinks = r.links; stackWarnings = applyStacking(p, r); } catch (e) { planError = String(e); }
+    }, 200);
+  });
   const layoutOf = (pf: PlanFloor) => layouts.find((l) => l.id === pf.id);
   let lastFloorKey = "";
   let ft: ReturnType<typeof setTimeout> | undefined;
@@ -542,6 +554,10 @@
       <label class="field"><span>Lungime pe axă [m]</span><input type="number" step="0.05" value={Math.round(wallLength(selected) * 1000) / 1000} onchange={(e) => setLength(Number((e.currentTarget as HTMLInputElement).value))} /></label>
       <label class="field"><span>Înălțime [m]</span><input disabled value={level.height} title="Vine din nivel" /></label>
     </div>
+    {@const onIt = stackLinks.filter((l) => l.lower === selected.id).map((l) => b.walls.find((w) => w.id === l.upper)).filter((w) => !!w)}
+    {@const under = stackLinks.filter((l) => l.upper === selected.id).map((l) => b.walls.find((w) => w.id === l.lower)).filter((w) => !!w)}
+    {#if onIt.length}<p class="small">Pe el stă: {onIt.map((w) => wsOf(w!)?.wall.name).join(", ")}</p>{/if}
+    {#if under.length}<p class="small">Stă pe: {under.map((w) => wsOf(w!)?.wall.name).join(", ")}</p>{/if}
     <p class="muted small">Grosime {fmtNum(thickness(selWs) * 1000, 0)} mm · direcția pentru seism: {selWs.seismic?.dir ?? "oblic (nu se atribuie)"}</p>
 
     <div class="group-title">Goluri</div>
@@ -622,8 +638,9 @@
     </ul>
     {#if planError}<p class="bad small">{planError}</p>{/if}
     {#each analysis?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
+    {#each stackWarnings as wtxt}<p class="warn small">{wtxt}</p>{/each}
     <p class="small">{levelFloors.length} planșee peste nivel</p>
-    <p class="muted small">Urmează: grinzile metalice și pereții de la etaj rezemați automat pe cei de jos.</p>
+    <p class="muted small">Pereții de pe nivelul de sus se leagă singuri de cei de dedesubt (încărcările lor și forța orizontală coboară pe talpa superioară). Direcția X / Y a fiecărui perete și lățimea planșeelor merg direct în „Seism global”. Urmează grinzile metalice (EC3).</p>
   {/if}
 </aside>
 
