@@ -214,7 +214,7 @@ Applications* (Larson & Bengzon, 2013).
       fluaj pe materiale, vibrații cu (EI)_ef
 - [x] Rezemare crestată (EC5 6.5.2, k_v) și torsiune (6.1.8), cu interacțiunea torsiune + forfecare (DIN EN 1995-1-1/NA)
 - [ ] Diagrama de interacțiune N–M (EC5 6.3.2) în interfață și în breviar
-- [ ] Lungimea de flambaj din condițiile de capăt (β)
+- [x] Lungimea de flambaj din condițiile de capăt (β) și lungimea efectivă la deversare din EC5 Tabel 6.1
 - [ ] Elemente finite: netezirea tensiunilor (proiecție L2), triunghiuri pătratice T6, estimarea erorii și rafinare
       adaptivă la plăcile din noduri
 - [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii

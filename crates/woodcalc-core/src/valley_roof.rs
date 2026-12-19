@@ -242,6 +242,7 @@ pub(crate) fn valley_line_g(
             .l_ef_z
             .or(Some(m(s * plan / vg.e[0].min(vg.e[1]).max(0.1) / cos_b))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+        ..user
     };
     if first_permanent(&actions).is_none() {
         let (a, _) = base_actions(inp);

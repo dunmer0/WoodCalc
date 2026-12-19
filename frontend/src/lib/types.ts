@@ -23,7 +23,38 @@ export interface MaterialProps {
 export interface MaterialEntry { id: string; name: string; kind: MaterialKind; props: MaterialProps }
 
 export interface DesignForces { n: number; m_y: number; m_z: number; v_z: number; v_y: number; m_x?: number }
-export interface Stability { l_ef_y: number | null; l_ef_z: number | null; l_ef_ltb: number | null }
+export type LtbSupport = "simple_constant_moment" | "simple_uniform" | "simple_mid_point" | "cantilever_uniform" | "cantilever_end_point";
+export type LoadLevel = "centroid" | "compressed" | "tensioned";
+export interface LtbCase { support: LtbSupport; level: LoadLevel }
+export interface Stability {
+  l_ef_y: number | null; l_ef_z: number | null; l_ef_ltb: number | null;
+  /** L_f = β·L; lipsă = 1 */
+  beta_y?: number | null; beta_z?: number | null;
+  /** EC5 Tabel 6.1: l_ef_ltb devine distanța dintre legăturile laterale */
+  ltb_case?: LtbCase | null;
+}
+/** Condiții de capăt la flambaj, β teoretic (Euler) */
+export const END_CONDITIONS: { beta: number; label: string }[] = [
+  { beta: 1, label: "articulat – articulat (β = 1)" },
+  { beta: 0.7, label: "încastrat – articulat (β = 0,7)" },
+  { beta: 0.5, label: "încastrat – încastrat (β = 0,5)" },
+  { beta: 2, label: "încastrat – liber, consolă (β = 2)" },
+];
+export const LTB_SUPPORTS: { id: LtbSupport; label: string; ratio: number }[] = [
+  { id: "simple_constant_moment", label: "simplu rezemată, moment constant (1,0)", ratio: 1 },
+  { id: "simple_uniform", label: "simplu rezemată, încărcare uniformă (0,9)", ratio: 0.9 },
+  { id: "simple_mid_point", label: "simplu rezemată, forță la mijloc (0,8)", ratio: 0.8 },
+  { id: "cantilever_uniform", label: "consolă, încărcare uniformă (0,5)", ratio: 0.5 },
+  { id: "cantilever_end_point", label: "consolă, forță la capăt (0,8)", ratio: 0.8 },
+];
+export const LOAD_LEVELS: { id: LoadLevel; label: string; add: number }[] = [
+  { id: "centroid", label: "în centrul de greutate", add: 0 },
+  { id: "compressed", label: "pe fața comprimată (+2h)", add: 2 },
+  { id: "tensioned", label: "pe fața întinsă (−0,5h)", add: -0.5 },
+];
+/** ℓef după EC5 Tabel 6.1 [m] */
+export const ltbEffective = (l: number, h_mm: number, c: LtbCase) =>
+  Math.max(0.1 * l, l * (LTB_SUPPORTS.find((s) => s.id === c.support)?.ratio ?? 1) + (h_mm / 1000) * (LOAD_LEVELS.find((x) => x.id === c.level)?.add ?? 0));
 /** Crestătura de la reazem (EC5 6.5.2), mm */
 export interface Notch { h_ef: number; x: number; i: number; opposite: boolean }
 export interface Bearing { force: number; length: number; extension: number; k_c90: number; notch?: Notch | null }
