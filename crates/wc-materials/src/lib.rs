@@ -2,6 +2,7 @@
 
 pub mod coefficients;
 pub mod material;
+pub mod panels;
 pub mod section;
 
 pub use material::{MaterialKind, MaterialProps, StrengthClass};

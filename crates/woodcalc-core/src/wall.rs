@@ -3349,6 +3349,7 @@ mod tests {
             }],
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
+            deck: None,
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),
@@ -3391,6 +3392,7 @@ mod tests {
             }],
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
+            deck: None,
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),

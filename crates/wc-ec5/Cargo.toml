@@ -10,6 +10,7 @@ serde.workspace = true
 wc-common = { path = "../wc-common" }
 wc-materials = { path = "../wc-materials" }
 wc-actions = { path = "../wc-actions" }
+wc-section = { path = "../wc-section" }
 
 [dev-dependencies]
 serde_json.workspace = true

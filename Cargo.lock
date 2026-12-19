@@ -3921,6 +3921,7 @@ dependencies = [
  "wc-actions",
  "wc-common",
  "wc-materials",
+ "wc-section",
 ]
 
 [[package]]
@@ -3959,6 +3960,15 @@ dependencies = [
  "geo-straight-skeleton",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "wc-section"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wc-common",
 ]
 
 [[package]]

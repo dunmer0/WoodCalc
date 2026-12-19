@@ -1402,6 +1402,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         loads,
         sls: sls.clone(),
         panel: panel_girder.clone(),
+        deck: None,
     };
     let mut rafter_right = None;
     let mut collar = None;
@@ -1668,6 +1669,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 precamber: m(0.0),
             },
             panel: None,
+            deck: None,
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,

@@ -850,6 +850,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                     precamber: m(0.0),
                 },
                 panel: None,
+                deck: None,
             },
             actions: actions.clone(),
             snow: inp.snow,

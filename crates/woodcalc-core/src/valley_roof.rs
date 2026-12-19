@@ -266,6 +266,7 @@ pub(crate) fn valley_line_g(
                 precamber: m(0.0),
             },
             panel: None,
+            deck: None,
         },
         actions,
         snow: None,
