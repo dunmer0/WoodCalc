@@ -16,6 +16,7 @@
 pub mod anchors;
 pub mod assembly;
 pub mod body;
+mod convergence;
 pub mod fe;
 pub mod geometry;
 pub mod node;

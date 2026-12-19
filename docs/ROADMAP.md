@@ -219,4 +219,4 @@ Applications* (Larson & Bengzon, 2013).
 - [ ] Elemente finite: triunghiuri pătratice T6, rafinare adaptivă după ZZ, netezire și ZZ și la plăcile shell 3D
 - [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
 - [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
-- [ ] Teste de convergență în norma energetică pentru elementele finite
+- [x] Teste de convergență în norma energetică pentru elementele finite (CST oțel și lemn ortotrop: ordinul 1; DKT: ordinul 1 în energie, 2 la săgeată)
