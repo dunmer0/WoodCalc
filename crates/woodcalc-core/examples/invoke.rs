@@ -30,6 +30,15 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let d: LoadDuration = arg(args, "duration")?;
             to(serde_json::to_value(check_member(&m, &f, d)))
         }
+        "nm_diagram" => {
+            let m: MemberDesign = arg(args, "member")?;
+            let d: LoadDuration = arg(args, "duration")?;
+            let axis: woodcalc_core::ec5::interaction::NmAxis = arg(args, "axis")?;
+            let o: f64 = arg(args, "otherMoment")?;
+            to(serde_json::to_value(
+                woodcalc_core::ec5::interaction::nm_diagram(&m, d, axis, o, 60),
+            ))
+        }
         "check_element_with_actions" => {
             let i: ElementWithActions = arg(args, "input")?;
             to(serde_json::to_value(
