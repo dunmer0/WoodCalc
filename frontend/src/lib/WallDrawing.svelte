@@ -78,8 +78,13 @@
       {@const len = o.width + 2 * sb * o.jack_studs}
       {@const pw = vs.post.section.b / 1000}
       {@const u = vierU(k)}
-      <rect x={X(x0)} y={Y(o.height + ch)} width={len * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
-      <rect x={X(x0)} y={Y(o.height + vs.depth + ch / 2)} width={len * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {@const el = Math.max(0, vs.over_modules?.left ?? 0)}
+      {@const er = Math.max(0, vs.over_modules?.right ?? 0)}
+      <rect x={X(x0 - el)} y={Y(o.height + ch)} width={(len + el + er) * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      <rect x={X(x0 - el)} y={Y(o.height + vs.depth + ch / 2)} width={(len + el + er) * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {#each [el > 0 ? x0 - el : null, er > 0 ? x0 + len + er - pw : null].filter((x) => x !== null) as xe}
+        <rect x={X(xe!)} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {/each}
       {#each [...Array(Math.max(1, vs.panels) + 1).keys()] as j}
         {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
         <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />

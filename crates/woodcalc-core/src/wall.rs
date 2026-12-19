@@ -3473,6 +3473,7 @@ mod tests {
                 }),
                 diagonals: None,
                 bottom_chord: None,
+                over_modules: None,
             }),
         }];
         let r = analyze_wall(&w).unwrap();

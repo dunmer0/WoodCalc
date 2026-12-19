@@ -559,6 +559,10 @@ export interface VierendeelSpec {
   screws: { fastener: Fastener; per_row: number; lever: number } | null;
   /** diagonale în câmpuri (null = Vierendeel pur) */
   diagonals?: VierendeelDiagonals | null;
+  /** talpa de jos, dacă diferă de cea de sus */
+  bottom_chord?: MemberDesign | null;
+  /** tălpile continuă peste modulele vecine și reazemă pe montanții lor [m] */
+  over_modules?: { left: number; right: number } | null;
 }
 export type DiagonalPattern = "pratt" | "howe";
 export interface VierendeelDiagonals { member: MemberDesign; pattern: DiagonalPattern; fastener: Fastener; count: number }
