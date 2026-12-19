@@ -44,8 +44,10 @@ export const analyzeConnector = (spec: ConnectorSpec, actions: Action[], forces:
   invoke<ConnectorReport>("analyze_connector", { input: { spec, actions, forces, direct } });
 
 import type { BuildingSeismic, MassSource, SeismicWallIn } from "./types";
-export const analyzeBuildingSeismic = (site: SeismicSite, masses: MassSource[], walls: SeismicWallIn[]) =>
-  invoke<BuildingSeismic>("analyze_building_seismic", { input: { site, masses, walls } });
+export const analyzeBuildingSeismic = (
+  site: SeismicSite, masses: MassSource[], walls: SeismicWallIn[],
+  period: { height: number | null; stiffness_x: number | null; stiffness_y: number | null; t_c: number | null } | null = null,
+) => invoke<BuildingSeismic>("analyze_building_seismic", { input: { site, masses, walls, ...(period ?? {}) } });
 
 import type { NmAxis, NmDiagram } from "./types";
 export const nmDiagram = (member: MemberDesign, duration: LoadDuration, axis: NmAxis, otherMoment = 0) =>

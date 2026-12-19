@@ -217,6 +217,6 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Lungimea de flambaj din condițiile de capăt (β) și lungimea efectivă la deversare din EC5 Tabel 6.1
 - [x] Elemente finite: netezirea tensiunilor (proiecție L2) și estimatorul de eroare ZZ la placa 2D din nod
 - [ ] Elemente finite: triunghiuri pătratice T6, rafinare adaptivă după ZZ, netezire și ZZ și la plăcile shell 3D
-- [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
+- [x] Analiză modală: f₁ și modurile sub 40 Hz din modelul de placă ortotropă, perioada T₁ a clădirii (C_t·H^(3/4) și 2π√(m/K))
 - [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
 - [ ] Teste de convergență în norma energetică pentru elementele finite
