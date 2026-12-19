@@ -1,0 +1,13 @@
+[package]
+name = "wc-steel"
+description = "Oțel EC3 (SR EN 1993-1-1 + NA): profile laminate, clase de secțiune, rezistențe, flambaj prin încovoiere-răsucire, grindă simplu rezemată"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-actions = { path = "../wc-actions" }
+
+[dev-dependencies]
+serde_json.workspace = true

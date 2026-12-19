@@ -14,7 +14,15 @@ export interface PlanWall { id: string; level: string; a: Pt; b: Pt; kind: PlanW
 /** Planșeu dreptunghiular peste nivelul `level` (rezemat pe pereții lui); `floor` = FloorState.id */
 export interface PlanFloor { id: string; level: string; a: Pt; b: Pt; span_x: boolean; floor: string }
 /** Grindă de lemn pe nivelul `level` (la partea de sus a pereților lui); `element` = ElementState.id */
-export interface PlanBeam { id: string; level: string; a: Pt; b: Pt; element: string }
+/** Grinda metalică (EC3): datele trec direct în calcul; `b`, `h` sunt doar pentru desen. */
+export interface SteelBeamSpec {
+  name: string; profile: string; grade: "S235" | "S275" | "S355"; span: number;
+  restraint: { kind: "ends" } | { kind: "spacing"; spacing: number } | { kind: "continuous" };
+  load_position: "top" | "center" | "bottom"; self_weight: boolean; limit_total: number; limit_variable: number;
+  b: number; h: number; lastUtil?: number | null;
+}
+/** Grindă din plan: de lemn (element de calcul `element`) sau metalică (`steel`). */
+export interface PlanBeam { id: string; level: string; a: Pt; b: Pt; element?: string; steel?: SteelBeamSpec }
 /** Acoperișul de pe ultimul nivel: o șarpantă sau o fermă din proiect, cu coama pe X sau Y */
 export interface BuildingRoof { kind: "roof" | "truss"; id: string; ridge_x: boolean }
 export interface Building { levels: Level[]; walls: PlanWall[]; floors?: PlanFloor[]; beams?: PlanBeam[]; roof?: BuildingRoof | null; grid: number }
@@ -111,7 +119,7 @@ export function upgradeBuilding(p: Project) {
   p.building.grid ??= 0.1;
   p.building.walls = p.building.walls.filter((pw) => p.walls.some((w) => w.id === pw.wall));
   p.building.floors = (p.building.floors ?? []).filter((pf) => p.floors.some((f) => f.id === pf.floor));
-  p.building.beams = (p.building.beams ?? []).filter((pb) => p.elements.some((e) => e.id === pb.element));
+  p.building.beams = (p.building.beams ?? []).filter((pb) => pb.steel || p.elements.some((e) => e.id === pb.element));
 }
 
 // ---------- planșee ----------
@@ -371,11 +379,32 @@ export function loadPathsInput(p: Project) {
     levels: b.levels,
     walls: planInput(p).walls,
     floors: floorsInput(p).floors,
-    beams: (b.beams ?? []).map((x) => ({ id: x.id, level: x.level, a: x.a, b: x.b, width: p.elements.find((e) => e.id === x.element)?.beam.member.section.b ?? 160 })),
+    beams: (b.beams ?? []).map((x) => ({ id: x.id, level: x.level, a: x.a, b: x.b, width: beamWidth(p, x) })),
   };
 }
 
-export const elementOf = (p: Project, pb: PlanBeam): ElementState | undefined => p.elements.find((e) => e.id === pb.element);
+export const elementOf = (p: Project, pb: PlanBeam): ElementState | undefined => (pb.element ? p.elements.find((e) => e.id === pb.element) : undefined);
+export const beamName = (p: Project, pb: PlanBeam): string => pb.steel?.name ?? elementOf(p, pb)?.beam.name ?? "?";
+/** Lățimea în plan [mm]. */
+export const beamWidth = (p: Project, pb: PlanBeam): number => pb.steel?.b ?? elementOf(p, pb)?.beam.member.section.b ?? 160;
+export const beamUtil = (p: Project, pb: PlanBeam): number | null | undefined => (pb.steel ? pb.steel.lastUtil : elementOf(p, pb)?.lastUtil);
+export const beamExists = (p: Project, pb: PlanBeam) => !!pb.steel || !!elementOf(p, pb);
+
+/** Catalogul de profile: [nume, h, b] (mm). */
+export type SteelProfile = [string, number, number];
+let profilesCache: Promise<SteelProfile[]> | null = null;
+export const steelProfiles = () => (profilesCache ??= invoke<SteelProfile[]>("steel_profiles"));
+
+export function addPlanSteelBeam(p: Project, level: Level, a: Pt, b: Pt): PlanBeam {
+  const bd = p.building!;
+  bd.beams ??= [];
+  const n = bd.beams.filter((x) => x.steel).length + 1;
+  const steel: SteelBeamSpec = { name: `Grindă metalică ${level.name} · GM${n}`, profile: "IPE 240", grade: "S235", span: 1, restraint: { kind: "ends" }, load_position: "top", self_weight: true, limit_total: 250, limit_variable: 300, b: 120, h: 240 };
+  const pb: PlanBeam = { id: uid(), level: level.id, a: { ...a }, b: { ...b }, steel };
+  bd.beams.push(pb);
+  syncBeam(p, pb);
+  return pb;
+}
 
 export function addPlanBeam(p: Project, level: Level, a: Pt, b: Pt): PlanBeam {
   const bd = p.building!;
@@ -392,6 +421,7 @@ export function addPlanBeam(p: Project, level: Level, a: Pt, b: Pt): PlanBeam {
 }
 
 export function syncBeam(p: Project, pb: PlanBeam) {
+  if (pb.steel) { const L = round(wallLength(pb)); if (pb.steel.span !== L) pb.steel.span = L; return; }
   const el = elementOf(p, pb);
   if (!el) return;
   const L = round(wallLength(pb));
@@ -403,7 +433,7 @@ export function removePlanBeam(p: Project, id: string) {
   const pb = bd.beams?.find((x) => x.id === id);
   if (!pb) return;
   bd.beams = bd.beams!.filter((x) => x.id !== id);
-  p.elements = p.elements.filter((e) => e.id !== pb.element);
+  if (pb.element) p.elements = p.elements.filter((e) => e.id !== pb.element);
   for (const ws of p.walls) ws.wall.point_loads = (ws.wall.point_loads ?? []).filter((l) => l.plan_beam !== pb.id);
 }
 
@@ -428,7 +458,7 @@ export function loadPathWarnings(p: Project, lp: LoadPaths): string[] {
     const pw = bd.walls.find((w) => w.id === planId);
     if (pw) return p.walls.find((x) => x.id === pw.wall)?.wall.name ?? "?";
     const pb = bd.beams?.find((x) => x.id === planId);
-    return (pb && elementOf(p, pb)?.beam.name) ?? planId;
+    return pb ? beamName(p, pb) : planId;
   };
   const out = lp.warnings.map((w) => w.replace(/Grinda (\S+)/, (_, id) => name(id)));
   for (const up of bd.walls) {
@@ -444,7 +474,6 @@ export function loadPathWarnings(p: Project, lp: LoadPaths): string[] {
 
 /** Datele de calcul ale grinzii din plan: pereții și planșeele care stau pe ea. */
 export function planBeamInput(p: Project, pb: PlanBeam, lp: LoadPaths) {
-  const el = elementOf(p, pb)!;
   const bd = p.building!;
   const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v));
   const actions = snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
@@ -458,25 +487,44 @@ export function planBeamInput(p: Project, pb: PlanBeam, lp: LoadPaths) {
     const fs = pf && p.floors.find((f) => f.id === pf.floor);
     return fs ? lay.supports.filter((s) => s.wall === pb.id).map((s) => ({ floor: floorAnalysisInput(p, fs, 1), support: s.index, x1: s.from, x2: s.to })) : [];
   });
-  return { element: { ...snap(el.beam), loads: [] }, walls, floors, actions };
+  if (pb.steel) {
+    const { b: _b, h: _h, lastUtil: _u, ...beam } = snap(pb.steel);
+    return { beam: { ...beam, loads: [] }, walls, floors, actions };
+  }
+  return { element: { ...snap(elementOf(p, pb)!.beam), loads: [] }, walls, floors, actions };
 }
 
 export interface PlanBeamResult { loads: ElementState["beam"]["loads"]; reactions: [number, number][]; analysis: { max_utilization: number }; notes: string[] }
 export const analyzePlanBeam = (input: unknown) => invoke<PlanBeamResult>("analyze_plan_beam", { input });
 
+export interface SteelCheck { name: string; reference: string; demand: number; capacity: number; unit: string; utilization: number; combo: string; x: number }
+export interface SteelLtb { length: number; c1: number; c2: number; zg: number; mcr: number; lambda: number; curve: string; alpha: number; chi: number; kc: number; f: number; chi_mod: number; mb_rd: number; skipped: boolean }
+export interface SteelBeamAnalysis {
+  profile: { name: string; dims: { h: number; b: number; tw: number; tf: number; r: number }; a: number; iy: number; iz: number; wel_y: number; wpl_y: number; it: number; iw: number; av_z: number; mass: number };
+  section: { fy: number; epsilon: number; flange_ratio: number; web_ratio: number; class: number; w_y: number; mc_rd: number; av: number; vpl_rd: number };
+  self_weight: number; checks: SteelCheck[]; ltb: SteelLtb[];
+  envelope: { x: number; m_max: number; m_min: number; v_max: number; v_min: number }[];
+  deflection: [number, number][]; max_utilization: number; ok: boolean; notes: string[];
+}
+export interface PlanSteelBeamResult { loads: unknown[]; reactions: [number, number][]; analysis: SteelBeamAnalysis; notes: string[] }
+export const analyzePlanSteelBeam = (input: unknown) => invoke<PlanSteelBeamResult>("analyze_plan_steel_beam", { input });
+
 /** Pune încărcările generate pe grindă și reacțiunile ei pe pereții de reazem (forțe concentrate). */
-export function applyPlanBeam(p: Project, pb: PlanBeam, lp: LoadPaths, r: PlanBeamResult) {
+export function applyPlanBeam(p: Project, pb: PlanBeam, lp: LoadPaths, r: PlanBeamResult | PlanSteelBeamResult) {
   const el = elementOf(p, pb);
-  if (!el) return;
-  if (JSON.stringify(el.beam.loads) !== JSON.stringify(r.loads)) el.beam.loads = r.loads;
-  el.lastUtil = r.analysis.max_utilization;
+  if (pb.steel) pb.steel.lastUtil = r.analysis.max_utilization;
+  else if (el) {
+    if (JSON.stringify(el.beam.loads) !== JSON.stringify(r.loads)) el.beam.loads = r.loads as PlanBeamResult["loads"];
+    el.lastUtil = r.analysis.max_utilization;
+  } else return;
+  const name = beamName(p, pb);
   const bd = p.building!;
   for (const ws of p.walls) {
     const keep = (ws.wall.point_loads ?? []).filter((l) => l.plan_beam !== pb.id);
     const mine = lp.beam_supports.filter((s) => s.beam === pb.id).flatMap((s) => {
       const pw = bd.walls.find((w) => w.id === s.wall);
       if (!pw || pw.wall !== ws.id) return [];
-      return [{ name: `reazemul grinzii ${el.beam.name}`, plan_beam: pb.id, x: round(s.at), studs: 2, values: r.reactions.map(([l, rr], k) => ({ action: k, value: round(s.end === 0 ? l : rr) })).filter((v) => Math.abs(v.value) > 1e-6) }];
+      return [{ name: `reazemul grinzii ${name}`, plan_beam: pb.id, x: round(s.at), studs: 2, values: r.reactions.map(([l, rr], k) => ({ action: k, value: round(s.end === 0 ? l : rr) })).filter((v) => Math.abs(v.value) > 1e-6) }];
     });
     const next = [...keep, ...mine];
     if (JSON.stringify(next) !== JSON.stringify(ws.wall.point_loads ?? [])) ws.wall.point_loads = next;

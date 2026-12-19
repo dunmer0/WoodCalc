@@ -201,6 +201,21 @@ fn analyze_plan_beam(
     woodcalc_core::plan_beam::analyze_plan_beam(&input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_plan_steel_beam(
+    input: woodcalc_core::plan_beam::PlanSteelBeamInput,
+) -> Result<woodcalc_core::plan_beam::PlanSteelBeamResult, String> {
+    woodcalc_core::plan_beam::analyze_plan_steel_beam(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn steel_profiles() -> Vec<String> {
+    woodcalc_core::steel::catalog()
+        .into_iter()
+        .map(|p| p.name)
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -241,7 +256,9 @@ pub fn run() {
             building_room_at,
             building_stacking,
             building_load_paths,
-            analyze_plan_beam
+            analyze_plan_beam,
+            analyze_plan_steel_beam,
+            steel_profiles
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

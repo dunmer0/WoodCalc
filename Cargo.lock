@@ -3989,6 +3989,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-steel"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wc-actions",
+]
+
+[[package]]
 name = "wc-truss"
 version = "0.1.0"
 dependencies = [
@@ -4533,6 +4542,7 @@ dependencies = [
  "wc-nodes",
  "wc-roofgen",
  "wc-statics",
+ "wc-steel",
  "wc-truss",
 ]
 

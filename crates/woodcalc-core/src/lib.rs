@@ -12,6 +12,7 @@ pub use wc_loads as loads;
 pub use wc_materials as materials;
 pub use wc_nodes as nodes_model;
 pub use wc_statics as statics;
+pub use wc_steel as steel;
 pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
