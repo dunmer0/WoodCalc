@@ -156,6 +156,7 @@ pub fn rafter_stability(g: &RoofGeometry, beam: &BeamModel, user: Stability) -> 
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
         l_ef_z: user.l_ef_z.or(g.batten_spacing.filter(|b| *b > 0.0).map(m)),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+        ..user
     }
 }
 
@@ -1283,6 +1284,7 @@ pub(crate) fn axial_member(
         l_ef_y: Some(m(length)),
         l_ef_z: Some(m(length)),
         l_ef_ltb: None,
+        ..Default::default()
     };
     let forces = n_per_action
         .iter()
@@ -2259,6 +2261,7 @@ fn ridge_collars(
         l_ef_y: user.l_ef_y.or(Some(m(span))),
         l_ef_z: user.l_ef_z.or(Some(m(span / 2.0))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(span / 2.0))),
+        ..user
     };
     let sw = in_kn_per_m(self_weight_of(&inp.members.collar));
     let perm = first_permanent(&ridge_actions);

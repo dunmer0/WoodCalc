@@ -429,6 +429,7 @@ pub fn check_posts(
         l_ef_y: Some(len),
         l_ef_z: Some(len),
         l_ef_ltb: Some(len),
+        ..Default::default()
     };
     post.bearing = None;
     let mut best: Option<WallMemberResult> = None;

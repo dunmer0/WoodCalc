@@ -236,6 +236,7 @@ mod tests {
                 l_ef_y: Some(meters(l)),
                 l_ef_z: Some(meters(1.0)),
                 l_ef_ltb: None,
+                ..Default::default()
             },
             bearing: None,
         }
