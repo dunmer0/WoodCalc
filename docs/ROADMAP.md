@@ -181,6 +181,16 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [ ] Panou Vierendeel: calibrare pe schema reală (pereche de căpriori cu clește), nu pe grinda simplu rezemată; flambajul global al panoului comprimat
 - [ ] Distanțele șuruburilor autoforante din ETA (a1, a3 reduse) ca bibliotecă
 
+## Etapa 6c – clădirea în plan, pe niveluri
+
+Pereții se desenează în plan pe fiecare nivel; programul generează din geometrie datele de calcul
+ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
+
+- [x] E1: niveluri (cotă, înălțime), pereți desenați pe axă (PAECO / compartimentare / timberframe), prindere la capete, pe axa altui perete și la grilă, goluri puse cu click pe perete, noduri colț / T / cruce (`wc-building`), utilizarea fiecărui perete colorată în plan
+- [ ] E2: planșee desenate în plan (cameră / contur, direcția grinzilor), încărcarea transmisă automat pereților de reazem
+- [ ] E3: grinzi metalice în plan (profile laminate, peste goluri mari sau de la perete la perete), reacțiunile pe pereți
+- [ ] E4: pereții de la etaj rezemați automat pe cei de jos, legătura cu șarpanta, seismul global cu masele și pereții din model
+
 ## Etapa 7 – breviar de calcul ✅
 
 - [x] Setări generale: firma, adresa, CUI, contact, logo, proiectantul și verificatorul (pentru toate proiectele)

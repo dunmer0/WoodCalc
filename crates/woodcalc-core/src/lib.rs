@@ -4,6 +4,7 @@
 //! verificarea unui element pornind de la eforturile caracteristice pe acțiuni.
 
 pub use wc_actions as actions;
+pub use wc_building as building;
 pub use wc_common as common;
 pub use wc_connections as connections;
 pub use wc_ec5 as ec5;

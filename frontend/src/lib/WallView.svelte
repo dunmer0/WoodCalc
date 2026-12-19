@@ -185,6 +185,9 @@
   <FastenerForm bind:fastener={w.racking.hold_down} kinds={["nail_ring", "nail_smooth", "screw", "bolt"]} />
 {/snippet}
   <main class="center">
+    {#if p.building?.walls.some((x) => x.wall === ws.id)}
+      <button class="link back" onclick={() => { store.selectedWall = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
+    {/if}
     <div class="title-row">
       <h1>{w.name}</h1>
       <span class="muted">{dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m{dbl && w.frame?.kind === "double" ? ` · grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări` : ""}</span>
