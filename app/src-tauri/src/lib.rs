@@ -157,6 +157,11 @@ fn analyze_building_seismic(
     woodcalc_core::building_seismic::analyze_building_seismic(&input)
 }
 
+#[tauri::command]
+fn analyze_building_plan(input: woodcalc_core::building::PlanInput) -> woodcalc_core::building::PlanAnalysis {
+    woodcalc_core::building::analyze(&input)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -191,7 +196,8 @@ pub fn run() {
             shoe_from_model,
             analyze_wall,
             analyze_floor,
-            analyze_building_seismic
+            analyze_building_seismic,
+            analyze_building_plan
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

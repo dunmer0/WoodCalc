@@ -3894,6 +3894,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-building"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wc-common"
 version = "0.1.0"
 dependencies = [
@@ -4516,6 +4524,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wc-actions",
+ "wc-building",
  "wc-common",
  "wc-connections",
  "wc-ec5",

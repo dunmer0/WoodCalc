@@ -76,8 +76,15 @@
     store.selectedWall = p.walls.length - 1; store.selectedFloor = null;
     store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null;
   }
+  function openBuilding() {
+    store.buildingOpen = true;
+    store.selected = -1;
+    store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
+  }
   function removeWall(i: number) {
+    const id = p.walls[i].id;
     p.walls.splice(i, 1);
+    if (p.building) p.building.walls = p.building.walls.filter((w) => w.wall !== id);
     store.selectedWall = null; store.selectedFloor = null;
   }
   function addFloor(panel: boolean) {
@@ -96,8 +103,17 @@
   };
 </script>
 
-<nav aria-label="Elemente" class="sidebar">
-  <div class="side-title">Structură</div>
+<!-- orice click în arbore închide planul clădirii, în afară de butonul lui -->
+<nav aria-label="Elemente" class="sidebar" onclickcapture={(e) => { if (!(e.target as HTMLElement).closest("[data-building]")) store.buildingOpen = false; }}>
+  <div class="side-title">Clădire</div>
+  <div class="tree-row">
+    <button data-building class="tree-item" class:active={store.buildingOpen} onclick={openBuilding}>
+      <span>Plan pe niveluri</span>
+      <span class="muted small">{p.building?.walls.length ?? 0} pereți</span>
+    </button>
+  </div>
+
+  <div class="side-title spaced">Structură</div>
   {#each p.elements as el, i}
     <div class="tree-row">
       <button class="tree-item" class:active={store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null && i === store.selected} onclick={() => { store.selected = i; store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
