@@ -4,6 +4,7 @@
 pub mod beam;
 pub mod ec3;
 pub mod profiles;
+pub mod tubes;
 
 pub use beam::{analyze_steel_beam, SteelBeam, SteelBeamInput, SteelBeamResult, SteelError};
 pub use ec3::{LoadPosition, SteelGrade};

@@ -13,6 +13,7 @@ import {
   type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
+import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -31,7 +32,7 @@ export interface Block { title: string; info?: string; util: number; lines: stri
 export interface Table { title: string; head: string[]; rows: string[][]; wide?: boolean }
 export interface JointItem { title: string; description?: string; spec?: JointSpec | null; report: JointReport }
 export interface ComboRow { name: string; util: number; gov: boolean }
-export type SectionKind = "beam" | "roof" | "truss" | "joint" | "wall" | "floor";
+export type SectionKind = "beam" | "steel" | "roof" | "truss" | "joint" | "wall" | "floor";
 export interface Section {
   id: string; kind: SectionKind; label: string; title: string; subtitle: string; util: number;
   data: [string, string][]; tables: Table[]; figs: Fig[]; blocks: Block[]; joints: JointItem[];
@@ -39,7 +40,7 @@ export interface Section {
 }
 
 export const KIND_LABELS: Record<SectionKind, string> = {
-  beam: "Elemente individuale", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
+  beam: "Elemente individuale", steel: "Grinzi metalice (SR EN 1993-1-1)", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
 };
 
 const f2 = (x: number, d = 2) => fmtNum(x, d);
@@ -692,10 +693,61 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   return s;
 }
 
+// ---------------- Grinzi metalice din plan ----------------
+const steelRef = (r: string) => (/^(SR )?EN /.test(r) ? r : `SR EN 1993-1-1 ${r}`);
+const steelCheck = (c: SteelCheck): CheckResult => ({
+  reference: steelRef(c.reference), title: c.name, utilization: c.utilization,
+  values: c.unit ? [{ symbol: "E_d", value: c.demand, unit: c.unit }, { symbol: "R_d", value: c.capacity, unit: c.unit }, { symbol: "x", value: c.x, unit: "m" }] : [{ symbol: "x", value: c.x, unit: "m" }],
+});
+const RESTRAINT_TEXT = { ends: "doar la reazeme (furcă)", spacing: "la distanța dată", continuous: "continue (fără flambaj lateral)" } as const;
+const LOAD_POS_TEXT = { top: "pe talpa de sus (destabilizator)", center: "în centrul de tăiere", bottom: "pe talpa de jos" } as const;
+
+async function steelSection(p: Project, pb: PlanBeam, lp: LoadPaths): Promise<Section> {
+  const st = pb.steel!;
+  const s = empty(pb.id, "steel", "", st.name);
+  const r = await analyzePlanSteelBeam(planBeamInput(p, pb, lp));
+  const a = r.analysis;
+  const pr = a.profile;
+  const sec = a.section;
+  s.subtitle = `${st.profile} ${st.grade} · L = ${f2(wallLength(pb))} m`;
+  s.data.push(
+    ["Profil", `${st.profile} · h = ${pr.dims.h} · b = ${pr.dims.b} · t_w = ${pr.dims.tw} · t_f = ${pr.dims.tf} mm · ${f2(pr.mass, 1)} kg/m`],
+    ["Caracteristici", `A = ${f2(pr.a / 100, 1)} cm² · I_y = ${f2(pr.iy / 1e4, 0)} cm⁴ · W_{pl,y} = ${f2(pr.wpl_y / 1e3, 1)} cm³ · I_z = ${f2(pr.iz / 1e4, 1)} cm⁴ · I_t = ${f2(pr.it / 1e4, 2)} cm⁴ · I_w = ${f2(pr.iw / 1e6, 0)} cm⁶`],
+    ["Oțel", `${st.grade}: f_y = ${sec.fy} N/mm², E = 210000 N/mm², γ_{M0} = γ_{M1} = 1,00 (SR EN 1993-1-1/NA)`],
+    ["Clasa secțiunii", `${sec.class} (talpa c/t = ${f2(sec.flange_ratio, 1)}, inima c/t = ${f2(sec.web_ratio, 1)}, ε = ${f2(sec.epsilon, 3)}) → W_y = ${f2(sec.w_y / 1e3, 1)} cm³`],
+    ["Rezistențe", `M_{c,Rd} = ${f2(sec.mc_rd, 1)} kNm · A_v = ${f2(sec.av / 100, 1)} cm² · V_{pl,Rd} = ${f2(sec.vpl_rd, 1)} kN`],
+    ["Schema", `simplu rezemată, L = ${f2(st.span)} m · legături laterale ${RESTRAINT_TEXT[st.restraint.kind]}${st.restraint.kind === "spacing" ? ` (${f2(st.restraint.spacing)} m)` : ""} · încărcarea ${LOAD_POS_TEXT[st.load_position]} · rezemare ${st.bearing ?? 100} mm`],
+    ["Săgeți", `limite de proiect (EN 1990 A1.4): L/${st.limit_total} total, L/${st.limit_variable} din variabile`],
+  );
+  const actions = actionsOf(p);
+  const loads = r.loads as { action: number; load: { kind: string; q?: number; x1?: number; x2?: number; p?: number; x?: number } }[];
+  if (loads.length) {
+    s.tables.push({ title: "Încărcări din elementele de pe grindă (caracteristice)", head: ["Acțiune", "Valoare", "Poziție"], rows: loads.map((l) => [actionName(actions, l.action), l.load.kind === "line" ? `${f2(l.load.q!)} kN/m` : `${f2(l.load.p!)} kN`, l.load.kind === "line" ? `x = ${f2(l.load.x1!)}–${f2(l.load.x2!)} m` : `x = ${f2(l.load.x!)} m`]) });
+  }
+  s.tables.push({ title: "Reacțiuni caracteristice (incl. greutatea proprie)", head: ["Acțiune", "Stânga [kN]", "Dreapta [kN]"], rows: r.reactions.map(([l, rr], i) => [actionName(actions, i), f2(l), f2(rr)]).filter((x) => x[1] !== f2(0) || x[2] !== f2(0)) });
+  const uls = a.checks.filter((c) => !c.name.startsWith("Săgeată"));
+  const sls = a.checks.filter((c) => c.name.startsWith("Săgeată"));
+  const lines: string[] = [];
+  for (const t of a.ltb.filter((t) => !t.skipped)) lines.push(`Flambaj lateral pe ${f2(t.length)} m: C_1 = ${f2(t.c1)} · C_2 = ${f2(t.c2, 3)} · z_g = ${f2(t.zg, 0)} mm · M_{cr} = ${f2(t.mcr, 1)} kNm · λ̄_{LT} = ${f2(t.lambda, 3)} · curba ${t.curve} (α_{LT} = ${f2(t.alpha)}) · χ_{LT} = ${f2(t.chi, 3)}${t.f !== 1 ? ` · k_c = ${f2(t.kc, 3)} · f = ${f2(t.f, 3)}` : ""} · χ_{LT,mod} = ${f2(t.chi_mod, 3)} · M_{b,Rd} = ${f2(t.mb_rd, 1)} kNm`);
+  if (a.torsion) { const t = a.torsion; lines.push(`Torsiune (U): e = ${f2(t.e, 0)} mm față de centrul de tăiere · a = ${f2(t.a, 3)} m · m_T = ${f2(t.m, 3)} kNm/m · B = ${f2(t.bimoment, 3)} kNm² · M_{fl} = ${f2(t.m_flange)} kNm (M_{fl,Rd} = ${f2(t.m_flange_rd)}) · T = ${f2(t.t_support, 3)} kNm · τ_t = ${f2(t.tau_t, 1)} N/mm² · V_{pl,T,Rd} = ${f2(t.vpl_t_rd, 1)} kN`); }
+  for (const w of a.web) lines.push(`Inima ${w.end ? "la reazem (tip c)" : "în câmp (tip a)"}: s_s = ${f2(w.ss, 0)} mm · k_F = ${f2(w.kf, 3)} · F_{cr} = ${f2(w.f_cr, 0)} kN · ℓ_y = ${f2(w.ly, 1)} mm · λ̄_F = ${f2(w.lambda, 3)} · χ_F = ${f2(w.chi, 3)} · F_{Rd} = ${f2(w.f_rd, 1)} kN`);
+  s.blocks.push({
+    title: st.name, info: `${st.profile} ${st.grade}`, util: a.max_utilization, lines,
+    groups: [{ title: "SLU (combinațiile CR 0, valoarea maximă)", checks: uls.map(steelCheck) }, { title: "SLS · combinația caracteristică", checks: sls.map(steelCheck) }],
+    figs: [],
+  });
+  s.notes.push(...a.notes, ...r.notes);
+  s.util = a.max_utilization;
+  return s;
+}
+
+const steelBeams = (p: Project) => (p.building?.beams ?? []).filter((b) => b.steel);
+
 /** Elementele proiectului, în ordinea din arbore, cu id-ul folosit la selecție. */
 export function reportItems(p: Project): { id: string; kind: SectionKind; name: string }[] {
   return [
     ...p.elements.map((e) => ({ id: e.id, kind: "beam" as const, name: e.beam.name })),
+    ...steelBeams(p).map((b) => ({ id: b.id, kind: "steel" as const, name: b.steel!.name })),
     ...p.roofs.map((r) => ({ id: r.id, kind: "roof" as const, name: r.roof.name })),
     ...p.trusses.map((t) => ({ id: t.id, kind: "truss" as const, name: t.truss.name })),
     ...p.walls.map((w) => ({ id: w.id, kind: "wall" as const, name: w.wall.name })),
@@ -707,8 +759,11 @@ export function reportItems(p: Project): { id: string; kind: SectionKind; name: 
 /** Calculează toate elementele incluse; un element care dă eroare apare în breviar cu mesajul ei. */
 export async function buildSections(p: Project, o: { diagrams: boolean }): Promise<Section[]> {
   const ex = new Set(p.report.excluded);
+  let lp: Promise<LoadPaths> | null = null;
+  const paths = () => (lp ??= buildingLoadPaths(loadPathsInput(p)));
   const jobs: [string, SectionKind, string, () => Promise<Section>][] = [
     ...p.elements.map((e) => [e.id, "beam", e.beam.name, () => beamSection(p, e, o)] as [string, SectionKind, string, () => Promise<Section>]),
+    ...steelBeams(p).map((b) => [b.id, "steel", b.steel!.name, async () => steelSection(p, b, await paths())] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.roofs.map((r) => [r.id, "roof", r.roof.name, () => roofSection(p, r, o)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.trusses.map((t) => [t.id, "truss", t.truss.name, () => trussSection(p, t)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.walls.map((w) => [w.id, "wall", w.wall.name, () => wallSection(p, w)] as [string, SectionKind, string, () => Promise<Section>]),

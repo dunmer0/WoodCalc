@@ -194,7 +194,8 @@ ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
   S235 / S275 / S355, clasa secțiunii (Tab. 5.2), M (6.2.5), V (6.2.6), M+V (6.2.8),
   flambaj prin încovoiere-răsucire 6.3.2.3 cu curbele și factorul f din NA (Mcr cu 3 factori),
   săgeți EN 1990 A1.4 (limite de proiect, implicit L/250 și L/300); reacțiunile pe pereți
-- [ ] grinzi metalice: țevi, torsiunea la U, inima la forțe concentrate (EN 1993-1-5 cap. 6), capitol în breviar
+- [x] grinzi metalice: țevi RHS / SHS / CHS (EN 10210-2), torsiunea la U (bimoment cu capete furcă),
+  inima la forțe concentrate (EN 1993-1-5 cap. 6, fără rigidizări), capitol în breviar
 
 ## Etapa 7 – breviar de calcul ✅
 

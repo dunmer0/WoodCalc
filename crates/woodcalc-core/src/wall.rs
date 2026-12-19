@@ -3557,6 +3557,8 @@ mod tests {
                 limit_total: 250.0,
                 limit_variable: 300.0,
                 loads: vec![],
+                bearing: 100.0,
+                torsion_restrained: false,
             },
             walls: vec![BeamWallLoad {
                 wall: Box::new(up),
