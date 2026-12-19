@@ -19,6 +19,7 @@ pub mod body;
 pub mod fe;
 pub mod geometry;
 pub mod node;
+pub mod recovery;
 pub mod shell;
 pub mod shoe;
 pub mod solver;

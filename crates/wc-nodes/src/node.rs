@@ -247,6 +247,12 @@ pub struct NodeCaseResult {
     /// Placa în elemente finite: tensiunea von Mises pe fiecare triunghi [N/mm²]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plate_vm: Vec<f64>,
+    /// Von Mises netezit (proiecția L²) în nodurile rețelei [N/mm²]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plate_vm_nodes: Vec<f64>,
+    /// Eroarea relativă estimată a tensiunilor (Zienkiewicz–Zhu), 0..1
+    #[serde(default)]
+    pub plate_zz: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1424,6 +1430,8 @@ fn run_case(
     }
     // placa în elemente finite: tensiunile von Mises
     let mut plate_vm = Vec::new();
+    let mut plate_vm_nodes = Vec::new();
+    let mut plate_zz = 0.0;
     if let (Some(fe), Some(p), false) = (fe, &spec.plate, sol.mechanism) {
         let q = &sol.q[nm];
         let u = fe.recover(q);
@@ -1443,6 +1451,27 @@ fn run_case(
                 far = far.max(s);
             }
         }
+        // tensiunile netezite (proiecția L²) în noduri și estimatorul de eroare ZZ
+        let (nodal, zz) = fe.smoothed(&u);
+        let near_node = |p2: [f64; 2]| {
+            fe.points
+                .iter()
+                .any(|b| (p2[0] - b[0]).hypot(p2[1] - b[1]) < hole_zone(prepared, bolts, *b))
+        };
+        let far_nodal = fe
+            .mesh
+            .nodes
+            .iter()
+            .zip(&nodal)
+            .filter(|(p2, _)| !near_node(**p2))
+            .map(|(_, s)| crate::recovery::von_mises(*s))
+            .fold(0.0f64, f64::max);
+        // estimatorul în afara găurilor, unde se face verificarea (la găuri tensiunea e singulară)
+        plate_zz = zz.relative_on(|t| !near_hole(t));
+        plate_vm_nodes = nodal
+            .iter()
+            .map(|s| (crate::recovery::von_mises(*s) * 10.0).round() / 10.0)
+            .collect();
         let f_d = p.f_y / GAMMA_M0;
         plate_checks.push(check(
             "SR EN 1993-1-1 6.2.1 (6.1), MEF",
@@ -1453,6 +1482,8 @@ fn run_case(
                 v("σ_vm la găuri", near, "N/mm²"),
                 v("fy/γM0", f_d, "N/mm²"),
                 v("ochi", fe.mesh.h, "mm"),
+                v("σ_vm netezit", far_nodal, "N/mm²"),
+                v("eroare ZZ", 100.0 * plate_zz, "%"),
             ],
         ));
         plate_vm = vm.iter().map(|x| (x * 10.0).round() / 10.0).collect();
@@ -1491,6 +1522,8 @@ fn run_case(
         converged: sol.converged && !collapse,
         mechanism: sol.mechanism,
         plate_vm,
+        plate_vm_nodes,
+        plate_zz,
         utilization: if sol.mechanism || collapse {
             f64::INFINITY
         } else {
@@ -1737,6 +1770,11 @@ pub(crate) mod tests {
         let c = &rf.cases[0];
         assert!(!c.mechanism && c.converged, "{c:?}");
         assert_eq!(c.plate_vm.len(), rf.plate_mesh.as_ref().unwrap().tris.len());
+        assert_eq!(
+            c.plate_vm_nodes.len(),
+            rf.plate_mesh.as_ref().unwrap().nodes.len()
+        );
+        assert!(c.plate_zz > 0.0 && c.plate_zz < 0.5, "{}", c.plate_zz);
         // forța totală pe tijele diagonalei rămâne 20 kN
         let sum = |r: &NodeReport| -> f64 {
             r.cases[0]
