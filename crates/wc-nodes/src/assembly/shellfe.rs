@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
+use crate::recovery::{l2_project, zz_estimate};
 use crate::shell::{shell_k_local, shell_stress, von_mises, Triplets};
 
 const NONE: usize = usize::MAX;
@@ -223,7 +224,9 @@ impl ShellModel {
                     }
                 }
             }
-            let mesh = mesh_polygon(&p.outline, mesh_h(p).min(pitch.max(5.0)));
+            // rafinarea adaptivă micșorează ochiul plăcilor cu eroarea estimată mare
+            let scale = pr.mesh_scale.get(i).copied().unwrap_or(1.0);
+            let mesh = mesh_polygon(&p.outline, mesh_h(p).min(pitch.max(5.0)) * scale);
             if mesh.tris.is_empty() {
                 return Err(format!("{}: rețeaua nu se poate face", p.name));
             }
@@ -1075,6 +1078,51 @@ impl ShellModel {
 
     /// Verificările oțelului din FE: tensiunea von Mises în fiecare placă (în afara zonelor
     /// găurilor) și sudurile din forțele legăturilor.
+    /// Eroarea estimată a tensiunilor (Zienkiewicz–Zhu) pe fiecare placă, în afara găurilor,
+    /// și von Mises maxim din tensiunile netezite (proiecția L², pe ambele fețe). Tensiunile
+    /// elastice (E·ε), ca estimatorul să arate calitatea rețelei, nu curgerea.
+    pub fn zz_plates(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<(f64, f64)> {
+        let fs = self.face_stress(sp, pr, u);
+        self.meshes
+            .iter()
+            .enumerate()
+            .map(|(pl, mesh)| {
+                if fs[pl].is_empty() {
+                    return (0.0, 0.0);
+                }
+                let in_hole = |p: P2| {
+                    self.holes[pl]
+                        .iter()
+                        .any(|(h, r)| (p[0] - h[0]).hypot(p[1] - h[1]) < *r)
+                };
+                let cen = |t3: &[usize; 3]| {
+                    [
+                        (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
+                        (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
+                    ]
+                };
+                let (mut e2, mut s2, mut vm) = (0.0f64, 0.0f64, 0.0f64);
+                for face in 0..2 {
+                    let el: Vec<[f64; 3]> = fs[pl].iter().map(|f| f[face]).collect();
+                    let nod = l2_project(&mesh.nodes, &mesh.tris, &el);
+                    let z = zz_estimate(&mesh.nodes, &mesh.tris, &el, &nod);
+                    for (k, t3) in mesh.tris.iter().enumerate() {
+                        if !in_hole(cen(t3)) {
+                            e2 += z.per_element[k].powi(2);
+                            s2 += z.norm_element[k].powi(2);
+                        }
+                    }
+                    for (p, sn) in mesh.nodes.iter().zip(&nod) {
+                        if !in_hole(*p) {
+                            vm = vm.max(von_mises(*sn));
+                        }
+                    }
+                }
+                (if s2 > 0.0 { (e2 / s2).sqrt() } else { 0.0 }, vm)
+            })
+            .collect()
+    }
+
     pub fn steel_checks(
         &self,
         sp: &AssemblySpec,
@@ -1084,6 +1132,7 @@ impl ShellModel {
         let fyd = sp.f_y / GAMMA_M0;
         let vm = self.stresses(sp, pr, u);
         let st = self.plastic_state(sp, pr, u);
+        let zz = self.zz_plates(sp, pr, u);
         let mut ch = Vec::new();
         for &pl in &pr.order {
             if vm[pl].is_empty() {
@@ -1121,6 +1170,7 @@ impl ShellModel {
                         v("fy/γM0", fyd, "N/mm²"),
                         v("t", sp.plates[pl].t, "mm"),
                         v("ochi", mesh.h, "mm"),
+                        v("eroare ZZ (elastic)", 100.0 * zz[pl].0, "%"),
                     ],
                 ));
                 if yielded {
@@ -1144,6 +1194,8 @@ impl ShellModel {
                         v("fy/γM0", fyd, "N/mm²"),
                         v("t", sp.plates[pl].t, "mm"),
                         v("ochi", mesh.h, "mm"),
+                        v("σ_vm netezit", zz[pl].1, "N/mm²"),
+                        v("eroare ZZ", 100.0 * zz[pl].0, "%"),
                     ],
                 ));
             }
@@ -1713,6 +1765,52 @@ mod tests {
             s_fe > 0.9 * s_ref && s_fe < 1.6 * s_ref,
             "{s_fe} vs {s_ref}"
         );
+    }
+
+    /// Estimatorul ZZ apare în verificarea plăcii; rafinarea adaptivă îl coboară și păstrează
+    /// tensiunea de încovoiere a lateralei.
+    #[test]
+    fn fe_adaptive_refinement_lowers_zz() {
+        let run = |adaptive: bool| {
+            let mut s = u_shoe();
+            s.fe = true;
+            s.plate_plastic = false;
+            s.plate_buckling = false;
+            s.fe_adaptive = adaptive;
+            s.contacts.clear();
+            let r = check_assembly(
+                &s,
+                &[case(AsmForces {
+                    m: 1.0,
+                    ..Default::default()
+                })],
+            );
+            let c = r.cases[0].clone();
+            assert!(c.converged && !c.mechanism, "{c:?}");
+            let x = c
+                .groups
+                .iter()
+                .flat_map(|g| g.1.iter())
+                .find(|x| x.title.starts_with("Laterala 1:") && x.title.contains("von Mises"))
+                .unwrap()
+                .clone();
+            (
+                val(&x, "eroare ZZ"),
+                val(&x, "σ_vm,max"),
+                val(&x, "ochi"),
+                r.notes.clone(),
+            )
+        };
+        let (z0, s0, h0, _) = run(false);
+        let (z1, s1, h1, notes) = run(true);
+        eprintln!("ZZ {z0:.1}% → {z1:.1}%, σ {s0:.1} → {s1:.1}, ochi {h0} → {h1}");
+        assert!(z0 > 0.0);
+        if z0 > 100.0 * ZZ_TARGET {
+            assert!(h1 < h0 && z1 < z0, "{notes:?}");
+            assert!(notes.iter().any(|n| n.contains("Rafinare adaptivă")));
+        }
+        let s_ref = 0.5e6 / (10.0 * 160.0 * 160.0 / 6.0);
+        assert!(s1 > 0.9 * s_ref && s1 < 1.6 * s_ref, "{s1} vs {s_ref}");
     }
 
     /// Placă de bază pe beton cu ancore, la smulgere: ancorele preiau toată întinderea, iar
