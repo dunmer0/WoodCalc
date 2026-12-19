@@ -96,6 +96,9 @@ pub struct FloorInput {
     pub sls: DeflectionCategory,
     #[serde(default)]
     pub vibration: Option<FloorVibration>,
+    /// Placă OSB prinsă cu tije de dulapi, lucrând compus (EC5 Anexa B); doar la dulapi simpli
+    #[serde(default)]
+    pub deck: Option<crate::deck::DeckComposite>,
     pub actions: Vec<Action>,
 }
 
@@ -140,6 +143,9 @@ pub struct FloorAnalysis {
     pub groups: Vec<FloorGroup>,
     pub reactions: Vec<FloorReaction>,
     pub vibration: Option<VibrationResult>,
+    /// Modelul grinzii compuse dulap + OSB (dacă e dată placa)
+    #[serde(default)]
+    pub deck: Option<crate::deck::DeckModel>,
     pub notes: Vec<String>,
     pub max_utilization: f64,
     pub ok: bool,
@@ -244,6 +250,34 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         provisional: false,
         precamber: wc_common::units::mm(0.0),
     };
+    let deck_model = match (&inp.kind, &inp.deck) {
+        (FloorKind::Joists, Some(d)) => {
+            let spans: Vec<f64> = inp.spans.iter().map(|x| x * 1000.0).collect();
+            let dm = crate::deck::DeckModel::new(d, &inp.joist, s * 1000.0, &spans)
+                .map_err(AnalysisError::Deck)?;
+            notes.push(format!(
+                "Dulap + OSB {:.0} mm lucrând compus (EC5 Anexa B, metoda γ): b_ef = {:.0} mm, \
+                 K_ser = {:.0} N/mm pe tijă, γ₁ = {:.2}, (EI)_ef = {:.0} kNm² față de {:.0} kNm² la \
+                 dulapul singur. La SLU K_u = 2/3·K_ser, stările t = 0 și t = ∞; săgețile cu fluajul \
+                 pe fiecare material (OSB/3 k_def = {:.2}).",
+                d.t,
+                dm.b_ef,
+                dm.k_ser,
+                dm.sls_inst.gamma[0],
+                dm.sls_inst.ei_ef / 1e9,
+                dm.ei_joist / 1e9,
+                dm.beam.top.map_or(0.0, |x| x.0.kdef),
+            ));
+            Some(dm)
+        }
+        (FloorKind::Panel { .. }, Some(_)) => {
+            notes.push(
+                "Placa compusă se ia în calcul doar la dulapi simpli; la panou e ignorată.".into(),
+            );
+            None
+        }
+        _ => None,
+    };
     let (groups, ei_sum, sw_total) = if let FloorKind::Panel {
         top,
         per_face,
@@ -273,6 +307,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             loads: area_loads.clone(),
             sls: sls_opt.clone(),
             panel: Some(gd),
+            deck: None,
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,
@@ -299,7 +334,11 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
     } else {
         let eis: Vec<f64> = groups_spec
             .iter()
-            .map(|(_, md, n)| ei(md) * *n as f64)
+            .map(|(_, md, n)| match &deck_model {
+                // dulap + OSB: (EI)_ef instantaneu, cu K_ser [Nm²]
+                Some(dm) => dm.sls_inst.ei_ef * 1e-6,
+                None => ei(md) * *n as f64,
+            })
             .collect();
         let ei_sum: f64 = eis.iter().sum();
         // greutatea proprie a tuturor grinzilor de pe un interax [kN/m], împărțită ca restul
@@ -333,6 +372,11 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                 loads,
                 sls: sls_opt.clone(),
                 panel: None,
+                deck: if matches!(inp.kind, FloorKind::Joists) {
+                    inp.deck
+                } else {
+                    None
+                },
             };
             let analysis = analyze_beam(&BeamAnalysisInput {
                 element: el,
@@ -487,6 +531,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         groups,
         reactions,
         vibration,
+        deck: deck_model,
         notes,
         ok: max_utilization <= 1.0,
         max_utilization,
@@ -560,6 +605,7 @@ mod tests {
                 a: 1.5,
                 damping: 0.01,
             }),
+            deck: None,
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),
@@ -581,6 +627,53 @@ mod tests {
         let f1 = std::f64::consts::PI / 32.0 * (ei / mass).sqrt();
         assert!((vb.f1 - f1).abs() / f1 < 0.02, "{} {f1}", vb.f1);
         assert!(vb.checks.len() == 3);
+    }
+
+    #[test]
+    fn joists_with_osb_deck_work_composite() {
+        use wc_connections::fastener::{Fastener, FastenerKind};
+        let plain = analyze_floor(&floor(FloorKind::Joists, md(50.0, 200.0))).unwrap();
+        let mut inp = floor(FloorKind::Joists, md(50.0, 200.0));
+        inp.deck = Some(crate::deck::DeckComposite {
+            t: 18.0,
+            fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
+            spacing: 150.0,
+            rows: 1,
+            edge: false,
+        });
+        let r = analyze_floor(&inp).unwrap();
+        let dm = r.deck.as_ref().expect("model compus");
+        // b_ef = 50 + min(0,15·4000; 25·18; 600 − 50) = 500 mm
+        assert!((dm.b_ef - 500.0).abs() < 1e-9);
+        assert!(dm.sls_inst.gamma[0] > 0.05 && dm.sls_inst.gamma[0] < 1.0);
+        let ratio = dm.ei_joist / dm.sls_inst.ei_ef;
+        assert!(ratio < 0.9, "{ratio}");
+        // săgeata instantanee scade exact cu raportul rigidităților
+        let w = |a: &FloorAnalysis| {
+            a.groups[0].analysis.sls[0].checks[0]
+                .values
+                .iter()
+                .find(|v| v.symbol == "w_inst")
+                .unwrap()
+                .value
+        };
+        assert!(
+            (w(&r) / w(&plain) - ratio).abs() < 1e-6,
+            "{} {}",
+            w(&r) / w(&plain),
+            ratio
+        );
+        // SLU: verificările din Anexa B, fără încovoierea dulapului singur
+        let rep = &r.groups[0].analysis.combos[r.groups[0].analysis.governing.unwrap()].report;
+        assert!(rep.checks.iter().any(|c| c.reference.contains("(B.10)")));
+        assert!(!rep
+            .checks
+            .iter()
+            .any(|c| c.reference.starts_with("EC5 6.1.6")));
+        assert!(rep.max_utilization.is_finite());
+        // vibrații: frecvența crește cu √(EI_ef/EI)
+        let f_ratio = r.vibration.as_ref().unwrap().f1 / plain.vibration.as_ref().unwrap().f1;
+        assert!((f_ratio - (1.0 / ratio).sqrt()).abs() < 1e-6);
     }
 
     #[test]

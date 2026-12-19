@@ -553,6 +553,10 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
   s.data.push(["Grindă", `${panel ? "fața de jos: " : ""}${memberText(f.joist)}`]);
   if (f.kind === "panel") s.data.push(["Fața de sus", `${memberText(f.top)} · câte ${f.per_face} piese pe față la îmbinarea modulelor; ${f.girder ? girderText(f.girder) : "fețele au aceeași săgeată, fără conlucrare, încărcarea împărțită după EI; miezul de paie nu se ia în calcul"}`]);
   s.data.push(["Încărcări", f.loads.map((l) => `${actionName(p.actions, l.action)} ${f2(l.value)} kN/m²`).join(" · ") + " (+ greutatea grinzilor)"]);
+  if (f.kind === "joists" && f.deck && a.deck) {
+    const d = a.deck;
+    s.data.push(["Placă compusă", `OSB/3 ${f2(f.deck.t, 0)} mm prinsă cu ${f.deck.rows > 1 ? `${f.deck.rows} rânduri de ` : ""}tije ⌀${f2(f.deck.fastener.d, 1)}×${f2(f.deck.fastener.length, 0)} la ${f2(f.deck.spacing, 0)} mm · b_ef = ${f2(d.b_ef, 0)} mm · K_ser = ${f2(d.k_ser, 0)} N/mm · γ₁ = ${f2(d.sls_inst.gamma[0])} · (EI)_ef = ${f2(d.sls_inst.ei_ef / 1e9, 0)} kNm² (dulapul singur ${f2(d.ei_joist / 1e9, 0)} kNm²)`]);
+  }
   for (const g of a.groups) {
     const ga = g.analysis;
     if (ga.panel) {

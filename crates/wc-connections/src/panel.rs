@@ -36,26 +36,9 @@ impl PanelKind {
 
     /// kmod, Tabel 3.1 (A1). OSB/3 nu e permis în clasa 3: `None`.
     pub fn k_mod(self, sc: ServiceClass, d: LoadDuration) -> Option<f64> {
-        use LoadDuration::*;
         match self {
             PanelKind::Plywood => Some(k_mod(MaterialKind::Solid, sc, d)),
-            PanelKind::Osb3 => match sc {
-                ServiceClass::SC1 => Some(match d {
-                    Permanent => 0.40,
-                    LongTerm => 0.50,
-                    MediumTerm => 0.70,
-                    ShortTerm => 0.90,
-                    Instantaneous => 1.10,
-                }),
-                ServiceClass::SC2 => Some(match d {
-                    Permanent => 0.30,
-                    LongTerm => 0.40,
-                    MediumTerm => 0.55,
-                    ShortTerm => 0.70,
-                    Instantaneous => 0.90,
-                }),
-                ServiceClass::SC3 => None,
-            },
+            PanelKind::Osb3 => wc_materials::panels::k_mod_osb3(sc, d),
         }
     }
 

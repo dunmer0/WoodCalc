@@ -298,6 +298,7 @@ pub(crate) fn jack_analysis(
             precamber: m(0.0),
         },
         panel: None,
+        deck: None,
     };
     let a = analyze_beam(&BeamAnalysisInput {
         element: el,
@@ -482,6 +483,7 @@ pub(crate) fn hip_line(
                 precamber: m(0.0),
             },
             panel: None,
+            deck: None,
         },
         actions: hip_actions,
         snow: None,

@@ -118,6 +118,9 @@ pub struct BeamElement {
     /// de sus (toate piesele de la îmbinare)
     #[serde(default)]
     pub panel: Option<PanelGirder>,
+    /// Placă OSB prinsă cu tije deasupra, lucrând compus (EC5 Anexa B); nu se combină cu `panel`
+    #[serde(default)]
+    pub deck: Option<crate::deck::DeckComposite>,
 }
 
 /// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
@@ -300,6 +303,8 @@ pub enum AnalysisError {
     Wind(WindError),
     /// Datele panoului Vierendeel nu sunt valide
     Panel(String),
+    /// Datele plăcii compuse nu sunt valide
+    Deck(String),
 }
 
 impl std::fmt::Display for AnalysisError {
@@ -307,6 +312,7 @@ impl std::fmt::Display for AnalysisError {
         match self {
             AnalysisError::Beam(e) => write!(f, "{e}"),
             AnalysisError::Panel(e) => write!(f, "panou: {e}"),
+            AnalysisError::Deck(e) => write!(f, "placă compusă: {e}"),
             AnalysisError::Statics(e) => write!(f, "{e}"),
             AnalysisError::BadAction { load } => {
                 write!(f, "încărcarea {} nu are o acțiune validă", load + 1)
@@ -363,6 +369,21 @@ pub fn panel_model_of(el: &BeamElement) -> Result<Option<PanelModel>, AnalysisEr
     crate::panel::panel_model(pg, &el.member, trib, span)
         .map(Some)
         .map_err(AnalysisError::Panel)
+}
+
+/// Modelul grinzii compuse cu placa OSB (dacă elementul are placă și nu e panou).
+pub fn deck_model_of(el: &BeamElement) -> Result<Option<crate::deck::DeckModel>, AnalysisError> {
+    let Some(d) = &el.deck else {
+        return Ok(None);
+    };
+    if el.panel.is_some() {
+        return Ok(None);
+    }
+    let spans: Vec<f64> = el.beam.parts().iter().map(|p| in_mm(p.length)).collect();
+    let trib = el.tributary_width.map_or(0.0, in_mm);
+    crate::deck::DeckModel::new(d, &el.member, trib, &spans)
+        .map(Some)
+        .map_err(AnalysisError::Deck)
 }
 
 /// Rigiditatea barei pentru calculul static (la panou: secțiunea echivalentă).
@@ -774,6 +795,7 @@ pub fn analyze_prepared(
     }
 
     let panel_model = panel_model_of(el)?;
+    let deck_model = deck_model_of(el)?;
     let stiffness = match (&el.panel, &panel_model) {
         (Some(pg), Some(pm)) => crate::panel::equivalent_stiffness(pg, &el.member, pm),
         _ => element_stiffness(el)?,
@@ -920,7 +942,10 @@ pub fn analyze_prepared(
                         v_z: pt.v,
                         ..Default::default()
                     };
-                    check_member(&member, &f, c.duration)
+                    match &deck_model {
+                        Some(dm) => crate::deck::deck_member_report(dm, &member, &f, &c, &actions),
+                        None => check_member(&member, &f, c.duration),
+                    }
                 };
                 if best
                     .as_ref()
@@ -996,7 +1021,21 @@ pub fn analyze_prepared(
         for (k, stk) in st0.iter().enumerate() {
             // acțiunile favorabile (săgeată în sus) nu se iau în calcul
             let w_inst: Vec<Length> = (0..actions.len()).map(|a| mm(rel(a, k).max(0.0))).collect();
-            let checks = check_deflection(&input, &actions, &w_inst);
+            let checks = match &deck_model {
+                // grinda compusă: săgeata dulapului × EI_dulap/(EI)_ef, fluaj pe materiale
+                Some(dm) => {
+                    let r0 = dm.deflection_ratio(0.0);
+                    let wi: Vec<f64> = w_inst.iter().map(|w| in_mm(*w) * r0).collect();
+                    let kdef = wc_materials::coefficients::k_def(
+                        el.member.material.kind(),
+                        el.member.service_class,
+                    );
+                    let creep =
+                        |i: usize, psi: f64| in_mm(w_inst[i]) * dm.deflection_ratio(psi) - wi[i];
+                    wc_ec5::sls::check_deflection_general(&input, &actions, &wi, kdef, &creep)
+                }
+                None => check_deflection(&input, &actions, &w_inst),
+            };
             let util = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
             let x = part.x_start + stk.x * cos;
             let w_fin = checks[1]
@@ -1131,6 +1170,7 @@ mod tests {
                 precamber: mm(0.0),
             },
             panel: None,
+            deck: None,
         }
     }
 

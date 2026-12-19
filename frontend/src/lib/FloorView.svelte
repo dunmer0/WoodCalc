@@ -2,12 +2,13 @@
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
   import { analyzeFloor } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import FastenerForm from "./FastenerForm.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
   import PanelGirderForm from "./PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "./panel";
   import { defaultPanelGirder, store } from "./project.svelte";
-  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign } from "./types";
+  import { DEFLECTION_CATEGORIES, defaultFastener, fmtNum, pct, utilClass, type CheckResult, type DeckComposite, type FloorAnalysis, type MaterialEntry, type MemberDesign } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -56,6 +57,8 @@
     }
   }
 
+  const defaultDeck = (): DeckComposite => ({ t: 18, fastener: { ...defaultFastener("nail_ring"), d: 2.8, length: 60 }, spacing: 150, rows: 1, edge: false });
+
   function setKind(v: string) {
     if (v === "panel" && f.kind !== "panel") {
       const top: MemberDesign = { ...$state.snapshot(f.joist), section: { b: 50, h: 100 } };
@@ -73,13 +76,14 @@
   const rows = $derived.by<Row[]>(() => {
     if (!analysis) return [];
     const out: Row[] = [];
+    const deckOn = !!analysis.deck;
     analysis.groups.forEach((g, i) => {
       const a = g.analysis;
       const c = a.governing !== null ? a.combos[a.governing] : null;
       if (a.panel) {
         for (const pg of panelGroups(a.panel)) out.push({ key: `p:${i}:${pg.key}`, name: pg.title.split(" · ")[0], description: pg.title.split(" · ").slice(1).join(" · "), combo: "", util: pg.util, checks: pg.checks });
       } else {
-        out.push({ key: `u:${i}`, name: `${g.name} · SLU`, description: `${g.pieces > 1 ? `${g.pieces} piese, ` : ""}preia ${pct(g.share)} din încărcare`, combo: c?.combination.name ?? "", util: c?.report.max_utilization ?? 0, checks: c?.report.checks ?? [] });
+        out.push({ key: `u:${i}`, name: `${g.name} · SLU`, description: deckOn ? "dulap + OSB lucrând compus (EC5 Anexa B, metoda γ)" : `${g.pieces > 1 ? `${g.pieces} piese, ` : ""}preia ${pct(g.share)} din încărcare`, combo: c?.combination.name ?? "", util: c?.report.max_utilization ?? 0, checks: c?.report.checks ?? [] });
       }
       const sls = a.sls.flatMap((s) => s.checks);
       out.push({ key: `s:${i}`, name: `${g.name} · săgeți`, description: "EC5 7.2, NB Tabel 7.3", combo: "", util: sls.reduce((m, x) => Math.max(m, x.utilization), 0), checks: sls });
@@ -134,6 +138,10 @@
           {@const vb = analysis.vibration}
           <p class="hint">Vibrații: m = {fmtNum(vb.mass, 0)} kg/m² · (EI)<sub>l</sub> = {fmtNum(vb.ei_l / 1000, 0)} kNm²/m · f<sub>1</sub> = {fmtNum(vb.f1, 1)} Hz · w/F = {fmtNum(vb.w, 2)} mm/kN (k<sub>dist</sub> = {fmtNum(vb.k_dist, 2)}){vb.v !== null ? ` · v = ${fmtNum(vb.v * 1000, 1)} ≤ ${fmtNum((vb.v_lim ?? 0) * 1000, 1)} mm/(Ns²)` : ""}</p>
         {/if}
+        {#if analysis.deck}
+          {@const d = analysis.deck}
+          <p class="hint">Grindă compusă dulap + OSB: b<sub>ef</sub> = {fmtNum(d.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(d.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(d.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(d.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(d.ei_joist / 1e9, 0)} kNm² la dulapul singur (+{fmtNum((d.sls_inst.ei_ef / d.ei_joist - 1) * 100, 0)}%).</p>
+        {/if}
         {#if combo && g0}
           <div class="diagrams">
             <Diagram title="M · {analysis.groups[0].name}" unit="kNm" invert color="#1d5fa8" fill="#dde9f7" {total} supports={g0.support_x}
@@ -178,6 +186,22 @@
         <MemberForm bind:member={f.top} {materials} legend="O piesă a feței de sus" stability={false} bearing={false} />
         <PanelGirderForm bind:girder={f.girder} {materials} />
         {#if !f.girder}<p class="hint">Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</p>{/if}
+      {/if}
+      {#if f.kind === "joists"}
+        <fieldset>
+          <legend>Placă OSB prinsă de dulapi, lucrând compus (EC5 Anexa B)</legend>
+          <label class="inline"><input type="checkbox" checked={!!f.deck} onchange={(e) => (f.deck = e.currentTarget.checked ? defaultDeck() : null)} /> Dulapul și placa lucrează ca secțiune T (metoda γ)</label>
+          {#if f.deck}
+            <div class="grid">
+              <label><span>Grosimea OSB/3 [mm]</span><input type="number" step="1" min="8" max="40" bind:value={f.deck.t} /></label>
+              <label><span>Pasul tijelor în lungul dulapului [mm]</span><input type="number" step="10" min="20" bind:value={f.deck.spacing} /></label>
+              <label><span>Rânduri de tije pe dulap</span><input type="number" step="1" min="1" max="3" bind:value={f.deck.rows} /></label>
+              <label class="inline"><input type="checkbox" bind:checked={f.deck.edge} /> Dulap de margine (placă pe o singură parte)</label>
+            </div>
+            <FastenerForm bind:fastener={f.deck.fastener} kinds={["nail_ring", "nail_smooth", "screw"]} />
+            <p class="hint">Lățimea activă a plăcii: b<sub>ef</sub> = b + min(0,15·ℓ; 25·t; interax − b) (EC5 9.1.2). La SLU K<sub>u</sub> = 2/3·K<sub>ser</sub>, verificat la t = 0 și t = ∞. Placa ține dulapul lateral (fără flambaj lateral). Greutatea plăcii trebuie pusă în încărcările permanente.</p>
+          {/if}
+        </fieldset>
       {/if}
       <fieldset>
         <legend>Încărcări pe suprafață [kN/m²] (greutatea grinzilor se adaugă automat)</legend>

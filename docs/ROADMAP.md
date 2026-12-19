@@ -200,3 +200,23 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [ ] Extras de materiale: piese pe secțiuni și lungimi, volum de lemn (m³), plăci, tije și conectori; util la SF-uri și
       pentru o estimare rapidă a consumului (detaliile de execuție rămân în Allplan)
 - [ ] Axonometrie a șarpantei și a elementelor (în aplicație și în breviar)
+
+## Etapa 9 – idei din cărți (pe rând)
+
+Din *Structural Cross Sections* (Anwar & Najam, 2017) și *The Finite Element Method: Theory, Implementation, and
+Applications* (Larson & Bengzon, 2013).
+
+- [x] Secțiune generală din poligoane, cu mai multe materiale (secțiune transformată, n = E/E_ref), găuri, axe
+      principale, tensiuni la încovoiere oblică (crate `wc-section`)
+- [x] Grinzi îmbinate mecanic, EC5 Anexa B (metoda γ), K_ser / K_u, stările t = 0 și t = ∞ (crate `wc-ec5::jointed`);
+      lățimea activă a plăcii (9.1.2, Tabel 9.1); OSB/3 după EN 12369-1
+- [x] Planșeu din dulapi cu placă OSB prinsă cu tije, lucrând compus: SLU (placă, dulap, forfecare, tijă), săgeți cu
+      fluaj pe materiale, vibrații cu (EI)_ef
+- [ ] Rezemare crestată (EC5 6.5.2, k_v) și torsiune (6.1.8)
+- [ ] Diagrama de interacțiune N–M (EC5 6.3.2) în interfață și în breviar
+- [ ] Lungimea de flambaj din condițiile de capăt (β)
+- [ ] Elemente finite: netezirea tensiunilor (proiecție L2), triunghiuri pătratice T6, estimarea erorii și rafinare
+      adaptivă la plăcile din noduri
+- [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
+- [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
+- [ ] Teste de convergență în norma energetică pentru elementele finite
