@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
-use crate::profiles::ISection;
+use crate::profiles::{ISection, Shape};
 
 pub const E: f64 = 210_000.0;
 pub const G: f64 = 81_000.0;
@@ -92,7 +92,10 @@ pub fn resistance(s: &ISection, grade: SteelGrade) -> SectionResistance {
     let fy = grade.fy(d.tf.max(d.tw));
     let eps = (235.0 / fy).sqrt();
     // Tabel 5.2: talpa în consolă (comprimată), inima la încovoiere
-    let cf = (d.b - d.tw - 2.0 * d.r) / 2.0 / d.tf;
+    let cf = match s.shape {
+        Shape::I => (d.b - d.tw - 2.0 * d.r) / 2.0 / d.tf,
+        Shape::Channel => (d.b - d.tw - d.r) / d.tf,
+    };
     let cw = (d.h - 2.0 * d.tf - 2.0 * d.r) / d.tw;
     let fc = class_of(cf, [9.0 * eps, 10.0 * eps, 14.0 * eps]);
     let wc = class_of(cw, [72.0 * eps, 83.0 * eps, 124.0 * eps]);
@@ -181,9 +184,12 @@ pub fn mcr(s: &ISection, length_m: f64, c1: f64, c2: f64, zg: f64) -> f64 {
     c1 * pe * (term.sqrt() - c2 * zg) * 1e-6
 }
 
-/// Curba LTB după NA Tabel 6.5 (profile laminate): h/b ≤ 2 → b, > 2 → c.
+/// Curba LTB: dublu T laminat după NA Tabel 6.5 (h/b ≤ 2 → b, > 2 → c); U = „alte secțiuni”
+/// din Tabelul 6.4 → d, cu metoda generală 6.3.2.2.
 pub fn ltb_curve(s: &ISection) -> (char, f64) {
-    if s.dims.h / s.dims.b <= 2.0 {
+    if s.shape == Shape::Channel {
+        ('d', 0.76)
+    } else if s.dims.h / s.dims.b <= 2.0 {
         ('b', 0.34)
     } else {
         ('c', 0.49)
@@ -203,9 +209,16 @@ pub fn ltb(
     let m_cr = mcr(s, length_m, c1, c2, zg);
     let lambda = (r.w_y * r.fy * 1e-6 / m_cr).sqrt();
     let (curve, alpha) = ltb_curve(s);
-    let skipped = lambda <= LAMBDA_LT0 || m_ed.abs() <= LAMBDA_LT0 * LAMBDA_LT0 * m_cr;
-    let (chi, kc, f, chi_mod) = if lambda <= LAMBDA_LT0 {
+    // U: metoda generală 6.3.2.2 (λ̄LT,0 = 0,2, β = 1, fără f)
+    let general = s.shape == Shape::Channel;
+    let l0 = if general { 0.2 } else { LAMBDA_LT0 };
+    let skipped = lambda <= l0 || m_ed.abs() <= l0 * l0 * m_cr;
+    let (chi, kc, f, chi_mod) = if lambda <= l0 {
         (1.0, 1.0, 1.0, 1.0)
+    } else if general {
+        let phi = 0.5 * (1.0 + alpha * (lambda - 0.2) + lambda * lambda);
+        let chi = (1.0 / (phi + (phi * phi - lambda * lambda).sqrt())).min(1.0);
+        (chi, 1.0, 1.0, chi)
     } else {
         let phi = 0.5 * (1.0 + alpha * (lambda - LAMBDA_LT0) + BETA_LT * lambda * lambda);
         let chi = (1.0 / (phi + (phi * phi - BETA_LT * lambda * lambda).sqrt()))
@@ -258,6 +271,18 @@ mod tests {
         assert!((m - 78.7).abs() < 1.0, "{m}");
         // fără destabilizare e mai mare
         assert!(mcr(&s, 6.0, 1.127, 0.454, 0.0) > m * 1.2);
+    }
+
+    #[test]
+    fn channels_use_general_method_curve_d() {
+        let s = profile("UPE 200").unwrap();
+        let r = resistance(&s, SteelGrade::S235);
+        assert_eq!(ltb_curve(&s).0, 'd');
+        let t = ltb(&s, &r, 3.0, 1.13, 0.454, 100.0, 20.0);
+        // curba d e mai severă decât curba b a unui dublu T cu aceeași zveltețe
+        assert!(t.chi < 0.8 && t.f == 1.0);
+        let u = profile("UPN 200").unwrap();
+        assert!(resistance(&u, SteelGrade::S235).class <= 2);
     }
 
     #[test]

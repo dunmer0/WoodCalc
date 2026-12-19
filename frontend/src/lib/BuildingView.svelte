@@ -684,7 +684,7 @@
     <div class="grid2">
       <label class="field"><span>Profil</span>
         <select value={st.profile} onchange={(e) => setProfile((e.currentTarget as HTMLSelectElement).value)}>
-          {#each ["IPE", "HEA", "HEB"] as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
+          {#each ["IPE", "HEA", "HEB", "UPN", "UPE"] as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
           {#if !profiles.length}<option value={st.profile}>{st.profile}</option>{/if}
         </select>
       </label>

@@ -463,7 +463,11 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
                     &mut c_ltb,
                     check(
                         "Flambaj prin încovoiere-răsucire",
-                        "6.3.2.3 (NA: curbe Tab. 6.5, f cu kc)",
+                        if sec.shape == crate::profiles::Shape::Channel {
+                            "6.3.2.2 (curba d)"
+                        } else {
+                            "6.3.2.3 (NA: curbe Tab. 6.5, f cu kc)"
+                        },
                         m_ed.abs(),
                         r.mb_rd,
                         "kNm",
@@ -559,6 +563,12 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
     }
     if res.hw_tw > res.shear_buckling_limit {
         notes.push("hw/tw depășește 72ε/η: trebuie verificată voalarea inimii din forfecare (EN 1993-1-5).".into());
+    }
+    if sec.shape == crate::profiles::Shape::Channel {
+        notes.push(format!(
+            "Profil U: centrul de tăiere e la {:.0} mm în afara inimii. Calculul presupune încărcarea prin centrul de tăiere sau răsucirea împiedicată (ex. două U spate în spate, prinse); torsiunea din excentricitate nu e verificată. LTB după 6.3.2.2, curba d.",
+            -sec.shear_centre
+        ));
     }
     match b.restraint {
         LateralRestraint::Continuous => notes.push(
