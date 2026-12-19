@@ -158,7 +158,9 @@ fn analyze_building_seismic(
 }
 
 #[tauri::command]
-fn analyze_building_plan(input: woodcalc_core::building::PlanInput) -> woodcalc_core::building::PlanAnalysis {
+fn analyze_building_plan(
+    input: woodcalc_core::building::PlanInput,
+) -> woodcalc_core::building::PlanAnalysis {
     woodcalc_core::building::analyze(&input)
 }
 

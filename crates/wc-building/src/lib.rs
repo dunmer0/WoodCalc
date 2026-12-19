@@ -53,7 +53,9 @@ impl PlanWall {
     }
     /// Unghiul axei față de X, în [0°, 180°)
     pub fn angle_deg(&self) -> f64 {
-        let a = (self.b.y - self.a.y).atan2(self.b.x - self.a.x).to_degrees();
+        let a = (self.b.y - self.a.y)
+            .atan2(self.b.x - self.a.x)
+            .to_degrees();
         let a = a.rem_euclid(180.0);
         if a >= 180.0 - 1e-9 {
             0.0
@@ -83,7 +85,10 @@ impl PlanWall {
     pub fn at(&self, s: f64) -> Pt {
         let l = self.length();
         let t = if l == 0.0 { 0.0 } else { s / l };
-        Pt::new(self.a.x + t * (self.b.x - self.a.x), self.a.y + t * (self.b.y - self.a.y))
+        Pt::new(
+            self.a.x + t * (self.b.x - self.a.x),
+            self.a.y + t * (self.b.y - self.a.y),
+        )
     }
 }
 
@@ -199,7 +204,11 @@ pub fn joints(walls: &[&PlanWall]) -> Vec<Joint> {
                 j.kind = JointKind::Cross;
             }
         } else {
-            out.push(Joint { kind: kind.unwrap_or(JointKind::Free), at, walls: ids });
+            out.push(Joint {
+                kind: kind.unwrap_or(JointKind::Free),
+                at,
+                walls: ids,
+            });
         }
     };
     for w in walls {
@@ -212,7 +221,9 @@ pub fn joints(walls: &[&PlanWall]) -> Vec<Joint> {
             if collinear(p, q) {
                 continue;
             }
-            let Some((at, sp, sq)) = intersect(p, q) else { continue };
+            let Some((at, sp, sq)) = intersect(p, q) else {
+                continue;
+            };
             let inside = |s: f64, l: f64| s > TOL && s < l - TOL;
             let on = |s: f64, l: f64| s > -TOL && s < l + TOL;
             if inside(sp, p.length()) && inside(sq, q.length()) {
@@ -263,18 +274,34 @@ pub fn analyze(input: &PlanInput) -> PlanAnalysis {
             if !input.levels.iter().any(|l| l.id == w.level) {
                 warnings.push(format!("Peretele {} e pe un nivel care nu există.", w.id));
             }
-            WallGeometry { id: w.id.clone(), length: w.length(), angle_deg: w.angle_deg(), direction: direction(w) }
+            WallGeometry {
+                id: w.id.clone(),
+                length: w.length(),
+                angle_deg: w.angle_deg(),
+                direction: direction(w),
+            }
         })
         .collect();
     let levels = input
         .levels
         .iter()
         .map(|l| {
-            let on: Vec<&PlanWall> = input.walls.iter().filter(|w| w.level == l.id && w.length() >= TOL).collect();
-            LevelPlan { level: l.id.clone(), joints: joints(&on) }
+            let on: Vec<&PlanWall> = input
+                .walls
+                .iter()
+                .filter(|w| w.level == l.id && w.length() >= TOL)
+                .collect();
+            LevelPlan {
+                level: l.id.clone(),
+                joints: joints(&on),
+            }
         })
         .collect();
-    PlanAnalysis { walls, levels, warnings }
+    PlanAnalysis {
+        walls,
+        levels,
+        warnings,
+    }
 }
 
 /// Porțiunea peretelui `upper` care stă deasupra peretelui `lower` (aceeași axă în plan, în
@@ -297,11 +324,20 @@ mod tests {
     use super::*;
 
     fn w(id: &str, a: (f64, f64), b: (f64, f64)) -> PlanWall {
-        PlanWall { id: id.into(), level: "P".into(), a: Pt::new(a.0, a.1), b: Pt::new(b.0, b.1), thickness: 400.0 }
+        PlanWall {
+            id: id.into(),
+            level: "P".into(),
+            a: Pt::new(a.0, a.1),
+            b: Pt::new(b.0, b.1),
+            thickness: 400.0,
+        }
     }
 
     fn kind_at(js: &[Joint], x: f64, y: f64) -> JointKind {
-        js.iter().find(|j| j.at.dist(Pt::new(x, y)) < TOL).map(|j| j.kind).unwrap()
+        js.iter()
+            .find(|j| j.at.dist(Pt::new(x, y)) < TOL)
+            .map(|j| j.kind)
+            .unwrap()
     }
 
     #[test]
@@ -337,7 +373,10 @@ mod tests {
 
     #[test]
     fn inline_walls() {
-        let ws = [w("a", (0.0, 0.0), (4.0, 0.0)), w("b", (4.0, 0.0), (9.0, 0.0))];
+        let ws = [
+            w("a", (0.0, 0.0), (4.0, 0.0)),
+            w("b", (4.0, 0.0), (9.0, 0.0)),
+        ];
         let refs: Vec<&PlanWall> = ws.iter().collect();
         assert_eq!(kind_at(&joints(&refs), 4.0, 0.0), JointKind::Inline);
     }
@@ -355,8 +394,19 @@ mod tests {
     #[test]
     fn analyze_warnings() {
         let input = PlanInput {
-            levels: vec![Level { id: "P".into(), name: "Parter".into(), elevation: 0.0, height: 2.5 }],
-            walls: vec![w("a", (0.0, 0.0), (0.0, 0.0)), PlanWall { level: "X".into(), ..w("b", (0.0, 0.0), (1.0, 0.0)) }],
+            levels: vec![Level {
+                id: "P".into(),
+                name: "Parter".into(),
+                elevation: 0.0,
+                height: 2.5,
+            }],
+            walls: vec![
+                w("a", (0.0, 0.0), (0.0, 0.0)),
+                PlanWall {
+                    level: "X".into(),
+                    ..w("b", (0.0, 0.0), (1.0, 0.0))
+                },
+            ],
         };
         let r = analyze(&input);
         assert_eq!(r.warnings.len(), 2);
