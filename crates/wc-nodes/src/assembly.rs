@@ -162,6 +162,10 @@ pub struct AssemblySpec {
     /// Flambajul local al plăcilor FE (analiză liniară de flambaj)
     #[serde(default = "default_true")]
     pub plate_buckling: bool,
+    /// Rafinare adaptivă: plăcile cu eroarea estimată (ZZ) peste 15% se recalculează cu ochiul
+    /// înjumătățit (de cel mult două ori)
+    #[serde(default)]
+    pub fe_adaptive: bool,
 }
 
 /// Verificarea distanțelor minime: depinde de unghiul forței, deci se face pe fiecare ipoteză.
@@ -561,6 +565,11 @@ struct Fx {
     t_pen: f64,
 }
 
+/// Eroarea estimată a tensiunilor peste care rafinarea adaptivă micșorează ochiul
+const ZZ_TARGET: f64 = 0.15;
+/// Limita de noduri FE pe toate plăcile, ca rafinarea să nu facă un calcul prea lung
+const ADAPT_MAX_NODES: usize = 40_000;
+
 struct Prepared {
     frames: Vec<Frame>,
     mframes: Vec<(V3, V3, V3)>,
@@ -575,6 +584,8 @@ struct Prepared {
     timber: Vec<timberfe::TimberFe>,
     fx_delta: Vec<Option<(usize, V3, V3)>>,
     nd: usize,
+    /// Factorul ochiului pe fiecare placă (rafinarea adaptivă); lipsă = 1
+    mesh_scale: Vec<f64>,
 }
 
 fn member_axes(m: &AsmMember) -> (V3, V3, V3) {
@@ -866,6 +877,7 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         timber: Vec::new(),
         fx_delta: Vec::new(),
         nd: 0,
+        mesh_scale: Vec::new(),
     };
     prep.fx_delta = vec![None; prep.fx.len()];
     if sp.fe_timber && geometry.iter().all(|c| c.utilization.is_finite()) {
@@ -1014,50 +1026,106 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
 
     // ---- ipotezele ----
     // ipotezele sunt independente: se calculează în paralel
-    let nth = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .clamp(1, 16)
-        .min(cases.len().max(1));
-    let one = |c: &AsmCase, notes: &mut Vec<String>| {
-        let r = run_case(sp, &prep, c, notes);
-        if sp.plate_plastic && prep.shell.is_some() {
-            shellfe::plastic_case(sp, &prep, c, r, notes)
-        } else {
-            r
-        }
-    };
-    let mut slots: Vec<Option<(AsmCaseResult, Vec<String>)>> = vec![None; cases.len()];
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..nth)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut got = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if i >= cases.len() {
-                            break;
-                        }
-                        let mut n = Vec::new();
-                        let r = one(&cases[i], &mut n);
-                        got.push((i, r, n));
-                    }
-                    got
-                })
-            })
-            .collect();
-        for h in handles {
-            for (i, r, n) in h.join().expect("fir de calcul") {
-                slots[i] = Some((r, n));
+    let run_all = |prep: &Prepared, notes: &mut Vec<String>| -> Vec<AsmCaseResult> {
+        let nth = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16)
+            .min(cases.len().max(1));
+        let one = |c: &AsmCase, notes: &mut Vec<String>| {
+            let r = run_case(sp, prep, c, notes);
+            if sp.plate_plastic && prep.shell.is_some() {
+                shellfe::plastic_case(sp, prep, c, r, notes)
+            } else {
+                r
             }
+        };
+        let mut slots: Vec<Option<(AsmCaseResult, Vec<String>)>> = vec![None; cases.len()];
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..nth)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut got = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if i >= cases.len() {
+                                break;
+                            }
+                            let mut n = Vec::new();
+                            let r = one(&cases[i], &mut n);
+                            got.push((i, r, n));
+                        }
+                        got
+                    })
+                })
+                .collect();
+            for h in handles {
+                for (i, r, n) in h.join().expect("fir de calcul") {
+                    slots[i] = Some((r, n));
+                }
+            }
+        });
+        let mut out = Vec::with_capacity(cases.len());
+        for s in slots.into_iter().flatten() {
+            notes.extend(s.1);
+            out.push(s.0);
         }
-    });
-    let mut out = Vec::with_capacity(cases.len());
-    for s in slots.into_iter().flatten() {
-        notes.extend(s.1);
-        out.push(s.0);
+        out
+    };
+    let mut case_notes = Vec::new();
+    let mut out = run_all(&prep, &mut case_notes);
+    // rafinarea adaptivă după estimatorul ZZ (Larson & Bengzon, cap. 4): ochiul se
+    // înjumătățește pe plăcile cu eroarea mare, apoi ipotezele se recalculează
+    if sp.fe_adaptive {
+        for _ in 0..2 {
+            let Some(sh) = prep.shell.as_ref() else { break };
+            let np = sp.plates.len();
+            let mut worst = vec![0.0f64; np];
+            for r in &out {
+                if r.fe_u.is_empty() {
+                    continue;
+                }
+                for (pl, (z, _)) in sh.zz_plates(sp, &prep, &r.fe_u).into_iter().enumerate() {
+                    worst[pl] = worst[pl].max(z);
+                }
+            }
+            let nodes: usize = sh.report_meshes().iter().map(|m| m.nodes.len()).sum();
+            if prep.mesh_scale.len() != np {
+                prep.mesh_scale = vec![1.0; np];
+            }
+            let mut changed = Vec::new();
+            let meshes = sh.report_meshes();
+            for (pl, &w) in worst.iter().enumerate() {
+                let h = meshes.get(pl).map_or(0.0, |m| m.h);
+                if w > ZZ_TARGET && h >= 4.0 && nodes * 4 <= ADAPT_MAX_NODES {
+                    prep.mesh_scale[pl] *= 0.5;
+                    changed.push(format!(
+                        "{} ({:.0}% → ochi {:.1} mm)",
+                        sp.plates[pl].name,
+                        100.0 * worst[pl],
+                        h / 2.0
+                    ));
+                }
+            }
+            if changed.is_empty() {
+                break;
+            }
+            let cps = contact_points(sp, &prep);
+            match shellfe::ShellModel::build(sp, &prep, &cps) {
+                Ok(m) => prep.shell = Some(m),
+                Err(_) => break,
+            }
+            notes.push(format!(
+                "Rafinare adaptivă după eroarea estimată (ZZ > {:.0}%): {}.",
+                100.0 * ZZ_TARGET,
+                changed.join(", ")
+            ));
+            case_notes.clear();
+            out = run_all(&prep, &mut case_notes);
+        }
     }
+    notes.extend(case_notes);
     if sp.plate_buckling {
         if let Some(el) = prep.shell.as_ref() {
             shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
@@ -1242,6 +1310,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
+        fe_adaptive: false,
         plates,
         members,
         groups,
@@ -1364,6 +1433,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
+        fe_adaptive: false,
         plates,
         members: vec![AsmMember {
             name: "Piesa".into(),
@@ -2700,6 +2770,7 @@ mod tests {
             spacing: SpacingCheck::All,
             plate_plastic: true,
             plate_buckling: true,
+            fe_adaptive: false,
             plates: vec![
                 base,
                 side("Laterala 1", -(b / 2.0 + t / 2.0)),

@@ -216,7 +216,9 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Diagrama de interacțiune N–M (EC5 6.2.3, 6.2.4, 6.3.2, 6.3.3) în interfață și în breviar
 - [x] Lungimea de flambaj din condițiile de capăt (β) și lungimea efectivă la deversare din EC5 Tabel 6.1
 - [x] Elemente finite: netezirea tensiunilor (proiecție L2) și estimatorul de eroare ZZ la placa 2D din nod
-- [ ] Elemente finite: triunghiuri pătratice T6, rafinare adaptivă după ZZ, netezire și ZZ și la plăcile shell 3D
+- [x] Elemente finite: estimatorul ZZ și tensiunea netezită la plăcile shell 3D, rafinare adaptivă (ochiul înjumătățit
+      pe plăcile cu ZZ > 15%, opțional)
+- [ ] (opțional) Triunghiuri pătratice T6 la placa 2D și la lemnul din jurul tijelor; la shell, DKT rămâne cu 3 noduri
 - [ ] Analiză modală: f₁ al planșeului din modelul de placă, perioada T₁ a clădirii
 - [ ] Newton în loc de iterația secantă (plasticitatea plăcii, contactul, lunecarea tijelor)
 - [ ] Teste de convergență în norma energetică pentru elementele finite
