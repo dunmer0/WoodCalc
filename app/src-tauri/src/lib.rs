@@ -187,6 +187,20 @@ fn building_stacking(
     woodcalc_core::building::stacking(&input)
 }
 
+#[tauri::command]
+fn building_load_paths(
+    input: woodcalc_core::building::BuildingInput,
+) -> woodcalc_core::building::LoadPaths {
+    woodcalc_core::building::load_paths(&input)
+}
+
+#[tauri::command]
+fn analyze_plan_beam(
+    input: woodcalc_core::plan_beam::PlanBeamInput,
+) -> Result<woodcalc_core::plan_beam::PlanBeamResult, String> {
+    woodcalc_core::plan_beam::analyze_plan_beam(&input).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -225,7 +239,9 @@ pub fn run() {
             analyze_building_plan,
             building_floor_layouts,
             building_room_at,
-            building_stacking
+            building_stacking,
+            building_load_paths,
+            analyze_plan_beam
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

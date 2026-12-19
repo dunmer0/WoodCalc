@@ -4,7 +4,7 @@ import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof,
 import { analyzeNode } from "../nodes";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
-import { seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
+import { floorAnalysisInput, seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
@@ -572,7 +572,7 @@ async function jointSection(p: Project, js: JointState): Promise<Section> {
 async function floorSection(p: Project, fs: FloorState): Promise<Section> {
   const f = snap(fs.floor);
   const s = empty(fs.id, "floor", "Planșeu", f.name);
-  const a = await analyzeFloor({ ...f, actions: actionsOf(p) });
+  const a = await analyzeFloor(floorAnalysisInput(p, fs));
   const panel = f.kind === "panel";
   s.subtitle = `${panel ? "panou PAECO cu cadru dublu" : "dulapi"} · L = ${f.spans.map((x) => f2(x)).join(" + ")} m · interax ${f2(f.spacing)} m`;
   s.data.push(["Grindă", `${panel ? "fața de jos: " : ""}${memberText(f.joist)}`]);

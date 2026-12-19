@@ -25,6 +25,7 @@ pub mod hip_roof;
 pub mod joints;
 pub mod nodes;
 pub mod panel;
+pub mod plan_beam;
 pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;

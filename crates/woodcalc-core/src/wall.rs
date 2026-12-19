@@ -160,6 +160,20 @@ pub enum PostLine {
     IntermediateRight,
 }
 
+/// O forță concentrată pe talpa superioară (ex. reazemul unei grinzi din planul clădirii),
+/// preluată de un grup de montanți.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WallPointLoad {
+    pub name: String,
+    /// Poziția de la capătul din stânga al peretelui [m]
+    pub x: f64,
+    /// Montanții de sub reazem (pe o față)
+    #[serde(default = "two")]
+    pub studs: usize,
+    /// Forța pe acțiuni [kN], caracteristică
+    pub values: Vec<WallActionValue>,
+}
+
 /// Rigla de bordaj prinsă cu șuruburi de montanți, pe care reazemă grinzile planșeului.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorLedger {
@@ -417,6 +431,9 @@ pub struct WallInput {
     /// din planul clădirii); se iau mereu pe talpa superioară, fără riglă de bordaj
     #[serde(default)]
     pub floors: Vec<WallFloor>,
+    /// Forțe concentrate pe talpa superioară (reazemele grinzilor)
+    #[serde(default)]
+    pub point_loads: Vec<WallPointLoad>,
     /// Vântul pe perete din datele proiectului (CR 1-1-4, zonele A–E)
     #[serde(default = "yes")]
     pub auto_wind: bool,
@@ -788,30 +805,11 @@ fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallE
             })
         }
         WallSource::Wall { wall } => {
-            let r = analyze_wall(wall).map_err(|e| WallError::Source(e.to_string()))?;
-            // greutatea proprie a peretelui de sus, uniformizată pe lungime: umplutura + montanții
-            // (toate fețele) + tălpile
-            let (per_pos, faces) = match wall.frame {
-                WallFrame::Single => (1.0, 1.0),
-                WallFrame::Double { studs_per_face, .. } => {
-                    (2.0 * studs_per_face.max(1) as f64, 2.0)
-                }
-            };
-            let layers = wall.top_plate_layers.clamp(1, 3) as f64;
-            let g_self = wall.dead_load * wall.height
-                + weight_per_m(&wall.members.stud) * wall.height * per_pos / wall.stud_spacing
-                + faces
-                    * (weight_per_m(&wall.members.top_plate) * layers
-                        + weight_per_m(&wall.members.bottom_plate));
-            let g = r.actions.iter().position(|a| a.kind.is_permanent());
+            let (r, q) = base_loads(wall)?;
             Ok(SourceLoads {
                 label: format!("peretele de sus „{}”", wall.name),
                 actions: r.actions.clone(),
-                q: r.loads
-                    .iter()
-                    .enumerate()
-                    .map(|(k, l)| l.q_top + if Some(k) == g { g_self } else { 0.0 })
-                    .collect(),
+                q,
                 h: Vec::new(),
                 // modulele etajului cad peste cele de jos: încărcare continuă pe talpă (distanța
                 // dintre încărcări se poate da manual dacă montanții nu se suprapun)
@@ -821,6 +819,31 @@ fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallE
             })
         }
     }
+}
+
+/// Încărcarea liniară verticală de la baza unui perete, pe acțiuni [kN/m]: tot ce e pe talpa lui
+/// superioară plus greutatea proprie (umplutura, montanții tuturor fețelor, tălpile), uniformizată
+/// pe lungime. Întoarce și analiza peretelui (acțiunile și forța orizontală din planul lui).
+pub fn base_loads(wall: &WallInput) -> Result<(WallAnalysis, Vec<f64>), WallError> {
+    let r = analyze_wall(wall).map_err(|e| WallError::Source(e.to_string()))?;
+    let (per_pos, faces) = match wall.frame {
+        WallFrame::Single => (1.0, 1.0),
+        WallFrame::Double { studs_per_face, .. } => (2.0 * studs_per_face.max(1) as f64, 2.0),
+    };
+    let layers = wall.top_plate_layers.clamp(1, 3) as f64;
+    let g_self = wall.dead_load * wall.height
+        + weight_per_m(&wall.members.stud) * wall.height * per_pos / wall.stud_spacing
+        + faces
+            * (weight_per_m(&wall.members.top_plate) * layers
+                + weight_per_m(&wall.members.bottom_plate));
+    let g = r.actions.iter().position(|a| a.kind.is_permanent());
+    let q = r
+        .loads
+        .iter()
+        .enumerate()
+        .map(|(k, l)| l.q_top + if Some(k) == g { g_self } else { 0.0 })
+        .collect();
+    Ok((r, q))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1620,6 +1643,68 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             result: check_post_on_sill(bp, stud_on_plate, &actions, &n_bottom, false),
         },
     ];
+
+    // ---------------- forțe concentrate (reazemele grinzilor) ----------------
+    for pl in &inp.point_loads {
+        let n = pl.studs.max(1);
+        let mut p = vec![0.0; na];
+        for v in &pl.values {
+            if v.action < na {
+                p[v.action] += v.value;
+            }
+        }
+        // forța pe o față (la cadrul dublu se împarte pe fețe ca restul încărcării de sus)
+        let n_pt: Vec<f64> = (0..na).map(|a| p[a] * share + n_top[a]).collect();
+        let group = multiplied(st, n);
+        members.push(envelope(
+            format!("Montanți sub {} (x = {:.2} m)", pl.name, pl.x),
+            format!(
+                "{n} bucăți pe o față: forța concentrată + încărcarea curentă de pe un interax; \
+                 flambaj ca la montantul curent"
+            ),
+            &with_stability(&group, h, l_z),
+            &combos,
+            &stud_stations(
+                h,
+                &StudLoads {
+                    n_top: &n_pt,
+                    q_wind: &q_wind,
+                    self_weight: Some((g_idx, wall_g)),
+                    e,
+                    face: None,
+                },
+            ),
+        ));
+        let on_plate = RectSection::new(st.section.h, st.section.b * n as f64);
+        bearings.push(WallBearing {
+            name: format!("Talpă superioară sub {}", pl.name),
+            result: check_post_on_sill(
+                tp,
+                on_plate,
+                &actions,
+                &n_pt.iter().map(|x| -x).collect::<Vec<_>>(),
+                false,
+            ),
+        });
+        let n_b: Vec<f64> = (0..na)
+            .map(|a| -(n_pt[a] + if a == g_idx { wall_g * h } else { 0.0 }))
+            .collect();
+        bearings.push(WallBearing {
+            name: format!("Talpă inferioară sub {}", pl.name),
+            result: check_post_on_sill(bp, on_plate, &actions, &n_b, false),
+        });
+        if inp
+            .openings
+            .iter()
+            .any(|o| pl.x > o.x - 0.05 && pl.x < o.x + o.width + 0.05)
+        {
+            notes.push(format!(
+                "{} cade în dreptul unui gol: forța ajunge pe buiandrug, nu pe montanți; mută \
+                 reazemul sau verifică buiandrugul cu forța concentrată.",
+                pl.name
+            ));
+        }
+    }
 
     // ---------------- golurile ----------------
     let mut rules = Vec::new();
@@ -2779,6 +2864,7 @@ mod tests {
             source: None,
             floor: None,
             floors: vec![],
+            point_loads: vec![],
             auto_wind: false,
             wind_zone: None,
             openings: vec![],
@@ -3369,6 +3455,7 @@ mod tests {
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
             deck: None,
+            walls: vec![],
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),
@@ -3397,6 +3484,137 @@ mod tests {
     }
 
     #[test]
+    fn plan_beam_carries_upper_wall() {
+        use crate::beam_analysis::{BeamElement, SlsOptions};
+        use crate::plan_beam::{analyze_plan_beam, BeamWallLoad, PlanBeamInput};
+        use wc_statics::{BeamModel, SupportKind};
+        let mut up = paeco();
+        up.top_loads.clear();
+        up.auto_wind = false;
+        up.length = 2.0;
+        let (_, q) = base_loads(&up).unwrap();
+        let el = BeamElement {
+            name: "G1".into(),
+            member: md(160.0, 240.0),
+            beam: BeamModel {
+                spans: vec![wc_common::units::m(4.0)],
+                supports: vec![SupportKind::Pinned, SupportKind::Roller],
+                cantilever_left: None,
+                cantilever_right: None,
+                slope_deg: 0.0,
+                hinges: vec![],
+            },
+            tributary_width: None,
+            self_weight: false,
+            auto_snow: false,
+            auto_wind: None,
+            auto_seismic: false,
+            loads: vec![],
+            sls: SlsOptions {
+                category: DeflectionCategory::FloorTimberFinish,
+                provisional: false,
+                precamber: wc_common::units::mm(0.0),
+            },
+            panel: None,
+            deck: None,
+        };
+        let r = analyze_plan_beam(&PlanBeamInput {
+            element: el,
+            walls: vec![BeamWallLoad {
+                wall: Box::new(up),
+                x1: 0.0,
+                x2: 2.0,
+            }],
+            floors: vec![],
+            actions: vec![Action::new("G", ActionKind::Permanent)],
+        })
+        .unwrap();
+        // q pe 0–2 m dintr-o deschidere de 4 m: R_st = q·2·3/4, R_dr = q·2·1/4
+        let (l, rr) = r.reactions[0];
+        assert!((l - q[0] * 1.5).abs() < 1e-3 * q[0], "{l} {}", q[0]);
+        assert!((rr - q[0] * 0.5).abs() < 1e-3 * q[0]);
+        assert_eq!(r.loads.len(), 1);
+    }
+
+    #[test]
+    fn beam_reaction_on_studs() {
+        let mut w = paeco();
+        w.point_loads = vec![WallPointLoad {
+            name: "reazemul grinzii G1".into(),
+            x: 2.0,
+            studs: 2,
+            values: vec![WallActionValue {
+                action: 0,
+                value: 20.0,
+            }],
+        }];
+        let r = analyze_wall(&w).unwrap();
+        let m = r
+            .members
+            .iter()
+            .find(|m| m.name.starts_with("Montanți sub reazemul grinzii G1"))
+            .unwrap();
+        // N_d ≥ 1,35·20/2 (jumătate pe o față la cadrul dublu)
+        assert!(-in_kn(m.forces.n) > 1.35 * 10.0, "{:?}", m.forces.n);
+        assert!(r.bearings.iter().any(|b| b.name.contains("G1")));
+    }
+
+    #[test]
+    fn upper_wall_standing_on_floor() {
+        use crate::floor::{analyze_floor, FloorInput, FloorKind, FloorLoad, FloorWallLoad};
+        let mut up = paeco();
+        up.top_loads.clear();
+        up.auto_wind = false;
+        let (_, q) = base_loads(&up).unwrap();
+        let qg = q[0];
+        assert!(qg > 0.1);
+        let mut fl = FloorInput {
+            name: "PL".into(),
+            kind: FloorKind::Joists,
+            joist: md(50.0, 250.0),
+            spans: vec![4.0],
+            spacing: 0.6,
+            loads: vec![FloorLoad {
+                action: 1,
+                value: 1.5,
+            }],
+            sls: DeflectionCategory::FloorTimberFinish,
+            vibration: None,
+            deck: None,
+            walls: vec![],
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("Q", ActionKind::ImposedResidential),
+            ],
+        };
+        let g_left = |f: &FloorInput| {
+            let r = analyze_floor(f).unwrap();
+            r.reactions
+                .iter()
+                .find(|x| x.action.name == "G")
+                .unwrap()
+                .left
+        };
+        let base = g_left(&fl);
+        // perpendicular pe grinzi, la mijloc: q·s pe fiecare grindă → q/2 pe metru de reazem
+        fl.walls = vec![FloorWallLoad {
+            wall: Box::new(up.clone()),
+            along: false,
+            x: 2.0,
+            x1: 0.0,
+            x2: 0.0,
+        }];
+        assert!((g_left(&fl) - base - qg / 2.0).abs() < 1e-3);
+        // paralel: o grindă verificată separat, reacțiunile pe metru neschimbate
+        fl.walls[0].along = true;
+        fl.walls[0].x2 = 4.0;
+        let r = analyze_floor(&fl).unwrap();
+        assert_eq!(r.groups.len(), 2);
+        assert!((g_left(&fl) - base).abs() < 1e-9);
+        assert!(r.groups[1].analysis.max_utilization > r.groups[0].analysis.max_utilization);
+    }
+
+    #[test]
     fn two_floors_from_both_sides_add_on_top() {
         use crate::floor::{FloorInput, FloorKind, FloorLoad};
         let fl = |name: &str, span: f64| FloorInput {
@@ -3412,6 +3630,7 @@ mod tests {
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
             deck: None,
+            walls: vec![],
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),
@@ -3452,6 +3671,7 @@ mod tests {
             sls: DeflectionCategory::FloorTimberFinish,
             vibration: None,
             deck: None,
+            walls: vec![],
             actions: vec![
                 Action::new("G", ActionKind::Permanent),
                 Action::new("Q", ActionKind::ImposedResidential),

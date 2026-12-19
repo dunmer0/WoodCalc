@@ -7,7 +7,7 @@
   import MemberForm from "./MemberForm.svelte";
   import PanelGirderForm from "./PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "./panel";
-  import { defaultPanelGirder, store } from "./project.svelte";
+  import { defaultPanelGirder, floorAnalysisInput, store } from "./project.svelte";
   import { DEFLECTION_CATEGORIES, defaultFastener, fmtNum, pct, utilClass, type CheckResult, type DeckComposite, type FloorAnalysis, type MaterialEntry, type MemberDesign } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -25,7 +25,7 @@
   let lastKey = "";
   $effect(() => {
     if (!fs) return;
-    const key = JSON.stringify([fs.floor, p.actions]);
+    const key = JSON.stringify([floorAnalysisInput(p, fs), p.actions]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -45,7 +45,7 @@
     const current = fs;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeFloor({ ...$state.snapshot(current.floor), actions });
+      const r = await analyzeFloor(floorAnalysisInput(p, current));
       if (my !== reqSeq) return;
       analysis = r;
       error = "";

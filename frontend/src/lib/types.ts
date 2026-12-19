@@ -642,6 +642,8 @@ export interface WallSpec {
   eccentricity: number; load_spacing: number | null; auto_wind: boolean; wind_zone: WallZone | null;
   openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
   top_plate_layers?: number; loads_over_studs?: boolean;
+  /** forțe concentrate pe talpa superioară (reazemele grinzilor din plan) */
+  point_loads?: { name: string; x: number; studs: number; values: WallActionValue[]; /** grinda din plan care o produce */ plan_beam?: string }[];
   frame?: WallFrame;
 }
 export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number; q_face?: number }

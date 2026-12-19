@@ -203,6 +203,9 @@
     {:else}
     <main class="center">
       {#if el}
+        {#if store.project.building?.beams?.some((x) => x.element === el.id)}
+          <button class="link back" onclick={() => { store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii (încărcările grinzii vin din plan)</button>
+        {/if}
         <div class="title-row">
           <h1>{el.beam.name}</h1>
           <span class="muted">{sectionText}</span>

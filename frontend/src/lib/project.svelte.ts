@@ -103,6 +103,8 @@ export interface FloorState {
   lastUtil: number | null;
   /** Seismul global: lățimea planșeului (perpendicular pe deschidere) [m] */
   seismic_width?: number | null;
+  /** Pereți de la etaj care stau direct pe planșeu (din planul clădirii) */
+  walls_on?: { wall: string; along: boolean; x: number; x1: number; x2: number }[];
 }
 
 export interface JointState {
@@ -633,7 +635,7 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
   }
   if (src.kind === "wall") {
     const up = p.walls.find((x) => x.id === src.id);
-    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor), floors: wallFloorsInput(p, up.floors), ...site } } : null;
+    return up ? { kind: "wall", wall: { ...$state.snapshot(up.wall), source: wallSourceInput(p, up.source, depth + 1), floor: wallFloorInput(p, up.floor, depth + 1), floors: wallFloorsInput(p, up.floors, depth + 1), ...site } } : null;
   }
   const t = p.trusses.find((x) => x.id === src.id);
   return t ? { kind: "truss", truss: { ...$state.snapshot(t.truss), ...site }, side: src.side } : null;
@@ -641,18 +643,33 @@ export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0
 
 /** Intrarea `floor` pentru calculul unui perete (planșeul legat, cu acțiunile proiectului). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined): any {
+export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined, depth = 0): any {
   if (!ref) return null;
   const fl = p.floors.find((x) => x.id === ref.id);
   if (!fl) return null;
+  return { floor: floorAnalysisInput(p, fl, depth + 1), side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
+}
+
+/** Datele de calcul complete ale unui perete (sursa de sus, planșeele, acțiunile proiectului). */
+export function wallAnalysisInput(p: Project, ws: WallState, depth = 0): any {
   const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  return { floor: { ...$state.snapshot(fl.floor), actions }, side: ref.side, support: ref.support ?? null, on_face: ref.on_face, ledger: ref.ledger ? $state.snapshot(ref.ledger) : null };
+  return { ...$state.snapshot(ws.wall), source: wallSourceInput(p, ws.source, depth), floor: wallFloorInput(p, ws.floor, depth), floors: wallFloorsInput(p, ws.floors, depth), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
+}
+
+/** Datele de calcul ale planșeului, cu pereții de la etaj care stau pe el. */
+export function floorAnalysisInput(p: Project, fs: FloorState, depth = 0): any {
+  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const walls = depth > 2 ? [] : (fs.walls_on ?? []).flatMap((r) => {
+    const up = p.walls.find((w) => w.id === r.wall);
+    return up ? [{ wall: wallAnalysisInput(p, up, depth + 1), along: r.along, x: r.x, x1: r.x1, x2: r.x2 }] : [];
+  });
+  return { ...$state.snapshot(fs.floor), walls, actions };
 }
 
 /** Pereții care pot rezema pe peretele `id` (nu el însuși și nici unul care stă deja pe el). */
 /** Planșeele suplimentare ale peretelui (pe talpa superioară). */
-export function wallFloorsInput(p: Project, refs: WallFloorRef[] | null | undefined): any[] {
-  return (refs ?? []).map((r) => wallFloorInput(p, { ...r, on_face: false, ledger: null })).filter((x) => x);
+export function wallFloorsInput(p: Project, refs: WallFloorRef[] | null | undefined, depth = 0): any[] {
+  return (refs ?? []).map((r) => wallFloorInput(p, { ...r, on_face: false, ledger: null }, depth)).filter((x) => x);
 }
 
 export function upperWallOptions(p: Project, id: string): WallState[] {

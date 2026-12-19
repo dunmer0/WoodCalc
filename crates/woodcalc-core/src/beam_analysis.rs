@@ -305,6 +305,8 @@ pub enum AnalysisError {
     Panel(String),
     /// Datele plăcii compuse nu sunt valide
     Deck(String),
+    /// Un perete care stă pe element nu se poate calcula
+    Source(String),
 }
 
 impl std::fmt::Display for AnalysisError {
@@ -313,6 +315,7 @@ impl std::fmt::Display for AnalysisError {
             AnalysisError::Beam(e) => write!(f, "{e}"),
             AnalysisError::Panel(e) => write!(f, "panou: {e}"),
             AnalysisError::Deck(e) => write!(f, "placă compusă: {e}"),
+            AnalysisError::Source(e) => write!(f, "{e}"),
             AnalysisError::Statics(e) => write!(f, "{e}"),
             AnalysisError::BadAction { load } => {
                 write!(f, "încărcarea {} nu are o acțiune validă", load + 1)

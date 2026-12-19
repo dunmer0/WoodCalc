@@ -188,9 +188,9 @@ ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
 
 - [x] E1: niveluri (cotă, înălțime), pereți desenați pe axă (PAECO / compartimentare / timberframe), prindere la capete, pe axa altui perete și la grilă, goluri puse cu click pe perete, noduri colț / T / cruce (`wc-building`), utilizarea fiecărui perete colorată în plan
 - [x] E2: planșee desenate în plan (click în cameră sau dreptunghi, direcția grinzilor), deschiderile găsite din pereții de reazem, reacțiunile transmise automat (capăt la fața panoului PAECO sau pe talpă, reazem intermediar, mai multe planșee pe același perete)
-- [ ] E3: grinzi metalice în plan (profile laminate, peste goluri mari sau de la perete la perete), reacțiunile pe pereți
 - [x] E4: pereții de la etaj rezemați automat pe cei de jos (avertisment pentru porțiunile fără perete dedesubt), seismul global cu direcțiile, lățimile planșeelor și înălțimea luate din plan
-- [ ] E4b: peretele de sus rezemat pe planșeu / grindă (încărcare liniară pe planșeu), legătura automată cu șarpanta
+- [x] E4b: peretele de sus rezemat pe planșeu (perpendicular: forță pe fiecare grindă; paralel: grinda de sub el verificată separat), grinzi de lemn desenate în plan (pe ele stau pereți și reazemă planșee; reacțiunile ca forțe concentrate pe pereți, cu montanții de sub reazem și strivirea tălpilor), șarpanta / ferma legată de pereții de streașină ai ultimului nivel
+- [ ] E3: grinzi metalice (EC3), când e disponibilă norma
 
 ## Etapa 7 – breviar de calcul ✅
 
