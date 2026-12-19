@@ -30,11 +30,12 @@ pub struct OsbProps {
     pub rho_k: f64,
 }
 
-/// OSB/3 cu grosimea `t` [mm]. Grosimile peste 25 mm se iau ca intervalul 18–25 mm.
+/// OSB/3 cu grosimea `t` [mm]: intervalele 6–10, >10–<18, 18–25 mm (EN 12369-1 Tabel 3, ca în fișa
+/// tehnică EGGER OSB 3). Grosimile peste 25 mm se iau ca intervalul 18–25 mm.
 pub fn osb3(t: f64) -> OsbProps {
     let (f_m_k, f_t_k, f_c_k) = if t <= 10.0 {
         (18.0, 9.9, 15.9)
-    } else if t <= 18.0 {
+    } else if t < 18.0 {
         (16.4, 9.4, 15.4)
     } else {
         (14.8, 9.0, 14.8)
@@ -93,6 +94,7 @@ mod tests {
         assert_eq!(osb3(8.0).f_c_k, 15.9);
         assert_eq!(osb3(15.0).f_c_k, 15.4);
         assert_eq!(osb3(22.0).f_t_k, 9.0);
+        assert_eq!(osb3(18.0).f_c_k, 14.8);
         assert_eq!(k_def_osb3(ServiceClass::SC2), Some(2.25));
         assert_eq!(k_mod_osb3(ServiceClass::SC3, LoadDuration::ShortTerm), None);
     }

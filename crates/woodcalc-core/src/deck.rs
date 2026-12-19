@@ -12,6 +12,8 @@
 //! - placa ține talpa comprimată: fără flambaj lateral cu torsiune.
 //!
 //! K_ser al tijei se ia cu ρ_m al lemnului (acoperitor față de √(ρ_m,lemn·ρ_m,OSB)).
+//! Capacitatea tijei include efectul de frânghie (EC5 8.2.2(2)), cu smulgerea / trecerea capului
+//! luate cu ρk al lemnului.
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, Combination};
@@ -19,8 +21,8 @@ use wc_common::units::{in_kg_m3, in_kn, in_knm, in_mm, in_n_mm2};
 use wc_common::{v, CheckResult};
 use wc_connections::fastener::Fastener;
 use wc_connections::panel::{
-    panel_fastener_capacity, panel_fastener_design, panel_fastener_rules, PanelFastenerCapacity,
-    PanelKind, Sheathing,
+    panel_fastener_capacity_rope, panel_fastener_design, panel_fastener_rules,
+    PanelFastenerCapacity, PanelKind, Sheathing,
 };
 use wc_connections::slip::k_ser;
 use wc_ec5::jointed::{osb_effective_width, GammaProps, JointedBeam, Layer, Link, SlipState};
@@ -116,7 +118,7 @@ impl DeckModel {
             rho_k: osb.rho_k,
             fastener: deck.fastener,
         };
-        let cap = panel_fastener_capacity(&sheathing, member.material);
+        let cap = panel_fastener_capacity_rope(&sheathing, member.material, true);
         let rules = panel_fastener_rules(&sheathing, &cap);
         Ok(Self {
             deck: *deck,
