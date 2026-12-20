@@ -391,6 +391,7 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
     let web_in = web_bearing(&sec, res.fy, b.bearing, false);
     let mut c_web = None;
     let mut c_web_in = None;
+    let mut c_web_mv = None;
     let torsion_e = (sec.shape == crate::profiles::Shape::Channel && !b.torsion_restrained)
         .then(|| sec.dims.b / 2.0 - sec.shear_centre);
     let mut c_tor: Option<SteelCheck> = None;
@@ -483,6 +484,19 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
                                 xs[k],
                             ),
                         );
+                        // EN 1993-1-5 7.2: F/FR + 0,8·M/MR ≤ 1,4
+                        let eta = f / w.f_rd + 0.8 * m[k].abs() / res.mc_rd;
+                        let mut ch = check(
+                            "Forță concentrată + încovoiere",
+                            "SR EN 1993-1-5 7.2: η2 + 0,8·η1 ≤ 1,4",
+                            eta,
+                            1.4,
+                            "",
+                            &c.name,
+                            xs[k],
+                        );
+                        ch.utilization = eta / 1.4;
+                        keep_worse(&mut c_web_mv, ch);
                     }
                 }
             }
@@ -680,7 +694,7 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
 
     let has_in = c_web_in.is_some();
     let mut checks: Vec<SteelCheck> = [
-        c_m, c_v, c_mv, c_ltb, c_tor, c_tor_tau, c_tor_v, c_web, c_web_in, c_wt, c_wq,
+        c_m, c_v, c_mv, c_ltb, c_tor, c_tor_tau, c_tor_v, c_web, c_web_in, c_web_mv, c_wt, c_wq,
     ]
     .into_iter()
     .flatten()
@@ -928,6 +942,13 @@ mod tests {
             .unwrap();
         assert!((w.demand - 67.5).abs() < 0.01, "{}", w.demand);
         assert_eq!(r.web.len(), 2);
+        let i = r
+            .checks
+            .iter()
+            .find(|c| c.name == "Forță concentrată + încovoiere")
+            .unwrap();
+        let m = 67.5 * 4.0 / 4.0;
+        assert!((i.demand - (67.5 / r.web[1].f_rd + 0.8 * m / r.section.mc_rd)).abs() < 1e-3);
     }
 
     #[test]
