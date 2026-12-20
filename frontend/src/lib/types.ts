@@ -645,7 +645,17 @@ export interface WallSpec {
   /** forțe concentrate pe talpa superioară (reazemele grinzilor din plan) */
   point_loads?: { name: string; x: number; studs: number; values: WallActionValue[]; /** grinda din plan care o produce */ plan_beam?: string }[];
   frame?: WallFrame;
+  /** cadru dublu: șipcile care leagă fețele (null = fețe independente) */
+  face_links?: FaceLinks | null;
 }
+/** Șipcile dintre fețele modulului PAECO, prinse lateral de montanți */
+export interface FaceLinks {
+  member: MemberDesign; spacing: number | null; fastener: Fastener; count: number; a1: number; a3: number;
+  skip_spacing?: boolean; k_r?: number | null;
+  /** fețele se consideră ținute lateral la fiecare șipcă (flambaj ⊥ perete între șipci) */
+  braced?: boolean;
+}
+export interface LinkedStuds { model: PanelModel; spacing: number; lambda_face: number; lambda_ef: number; lambda_local: number; l_ef: number; braced: boolean }
 export interface WallActionLoad { q_top: number; q_top_uplift: number; w: number; h: number; h_ot?: number; q_face?: number }
 export interface WallSourceSummary { label: string; spacing: number; loads: [number, number][]; wind_down: number; wind_up: number; thrust: number; wind_h?: number }
 export interface WallZoneWind { zone: WallZone; h_over_d: number; gamma_iw: number; profile: WindProfile; cpe: number; cpi: number; w: number }
@@ -660,7 +670,7 @@ export interface RackingResult {
 export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_rk: number; shear: { modes: Mode[] } }
 export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
-  wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[];
+  wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[]; linked_studs?: LinkedStuds | null;
   bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; vierendeels?: { name: string; result: VierendeelResult }[]; racking: RackingResult | null; bracing?: BracingResult | null;
   joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
 }

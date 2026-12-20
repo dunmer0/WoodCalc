@@ -27,6 +27,18 @@
     const v = analysis?.vierendeels?.[vierIdx(k)]?.result;
     return v ? Math.max(v.max_utilization, v.top_chord.max_utilization, v.bottom_chord.max_utilization, v.posts.max_utilization) : null;
   };
+  // riglele orizontale de pe fețe și șipcile dintre fețe (cadru dublu), pe înălțime
+  const dbl = $derived(wall.frame?.kind === "double");
+  const levels = (a: number | null | undefined, equal: boolean) => {
+    const h = wall.height;
+    if (!a || a <= 0.05 || a >= h) return [];
+    const n = equal ? Math.max(1, Math.round(h / a)) : Math.floor(h / a + 1e-6);
+    const step = equal ? h / n : a;
+    return [...Array(n + 1).keys()].map((k) => k * step).filter((y) => y > 1e-6 && y < h - 1e-6);
+  };
+  const rails = $derived(levels(wall.nogging_spacing, false));
+  const links = $derived(dbl && wall.face_links ? levels(wall.face_links.spacing ?? wall.nogging_spacing ?? wall.height / 3, true) : []);
+  const linkU = $derived(analysis?.members.find((m) => m.name === "Șipcile dintre fețe")?.max_utilization ?? null);
   // panourile contravântuite: jumătate la capătul din stânga, restul la cel din dreapta
   const braced = $derived.by<number[]>(() => {
     const br = wall.racking.enabled ? wall.racking.bracing : null;
@@ -64,6 +76,18 @@
   {#each studs as x}
     {#if !inOpening(wall, x)}
       <rect x={X(x)} y={Y(wall.height - tp)} width={Math.max(sb * scale, 2)} height={(wall.height - tp - bp) * scale} class="m {cls(analysis?.members[0]?.max_utilization ?? null)}" onclick={() => onselect?.("m:0")} role="presentation" />
+    {/if}
+  {/each}
+  <!-- riglele de pe fețe (linie întreruptă) și șipcile dintre fețe (pătrate la montanți) -->
+  {#each rails as y}
+    <line x1={X(0)} x2={X(wall.length)} y1={Y(y)} y2={Y(y)} class="rail" />
+  {/each}
+  {#each studs as x}
+    {#if !inOpening(wall, x)}
+      {#each links as y}
+        {@const sz = Math.max(((wall.face_links?.member.section.b ?? 50) / 1000) * scale, 5)}
+        <rect x={X(x) + (sb * scale) / 2 - sz / 2} y={Y(y) - sz / 2} width={sz} height={sz} class="link {cls(linkU)}" role="presentation" />
+      {/each}
     {/if}
   {/each}
   <!-- golurile -->
@@ -111,7 +135,7 @@
   <rect x={X(0)} y={Y(bp)} width={wall.length * scale} height={bp * scale} class="m plate" />
   <!-- cote -->
   <line x1={X(0)} x2={X(wall.length)} y1={Y(0) + 14} y2={Y(0) + 14} class="dim" />
-  <text x={X(wall.length / 2)} y={Y(0) + 26} class="lbl">L = {wall.length.toFixed(2)} m · montanți la {wall.stud_spacing.toFixed(3)} m</text>
+  <text x={X(wall.length / 2)} y={Y(0) + 26} class="lbl">L = {wall.length.toFixed(2)} m · montanți la {wall.stud_spacing.toFixed(3)} m{rails.length ? ` · rigle la ${wall.nogging_spacing?.toFixed(2)} m` : ""}{links.length ? ` · șipci între fețe la ${(wall.height / (links.length + 1)).toFixed(2)} m` : ""}</text>
   <text x={X(wall.length) + 6} y={Y(wall.height / 2)} class="lbl vert" transform="rotate(-90 {X(wall.length) + 14} {Y(wall.height / 2)})">h = {wall.height.toFixed(2)} m</text>
 </svg>
 
@@ -125,6 +149,12 @@
   .m.warn { fill: #e8c25a; }
   .m.bad { fill: #d9645a; }
   .dim { stroke: #888; }
+  .rail { stroke: #8a7354; stroke-width: 1; stroke-dasharray: 5 4; }
+  .link { stroke: #3d2e1f; stroke-width: 0.8; }
+  .link.none { fill: #a8865a; }
+  .link.ok { fill: #7fbf8f; }
+  .link.warn { fill: #e8c25a; }
+  .link.bad { fill: #d9645a; }
   .diag { stroke-width: 5; stroke-linecap: round; cursor: pointer; stroke: #b08a5a; }
   .diag.strap { stroke-width: 3; stroke-dasharray: 6 3; }
   .diag.ok { stroke: #7fbf8f; }
