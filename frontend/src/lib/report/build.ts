@@ -628,7 +628,15 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
     dbl && w.frame?.kind === "double"
       ? ["Alcătuire", `module cu cadru dublu, grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări; miezul de paie și tencuiala nu se iau în calcul`]
       : ["Placare", `${w.sheathing.panel.kind === "osb3" ? "OSB/3" : "placaj"} ${w.sheathing.panel.t} mm pe ${w.sheathing.sides} ${w.sheathing.sides === 1 ? "față" : "fețe"} · ${FASTENER_KINDS.find((k) => k.id === w.sheathing.panel.fastener.kind)?.label} Ø${w.sheathing.panel.fastener.d} la ${w.sheathing.spacing} mm`],
-    ["Rigidizări", w.nogging_spacing ? `la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
+    ["Rigidizări", w.nogging_spacing ? `${dbl ? "rigle pe fețe " : ""}la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
+  );
+  if (dbl) {
+    const fl = w.face_links, ls = a.linked_studs;
+    s.data.push(["Legături între fețe", fl && ls
+      ? `șipci ${fl.member.section.b}×${fl.member.section.h} la ${f2(ls.spacing)} m, ${fl.count} ${FASTENER_KINDS.find((k) => k.id === fl.fastener.kind)?.label ?? ""} Ø${fl.fastener.d}×${fl.fastener.length} la fiecare capăt · grindă Vierendeel pe grosime: EI_ef = ${f2(ls.model.ei_eff, 0)} kNm² (fețe separate ${f2(ls.model.ei_separate, 0)}) · flambaj ⊥ perete pe ${f2(ls.l_ef)} m (${ls.braced ? "fețe ținute la fiecare șipcă" : `λ_ef = ${f2(ls.lambda_ef, 0)}, EC5 C.2.1`})`
+      : "nu se iau în calcul (fețe independente)"]);
+  }
+  s.data.push(
     ["Încărcări", `greutate proprie ${f2(w.dead_load)} kN/m² · excentricitate ${w.eccentricity} mm · ${w.auto_wind ? "vânt din proiect" : "fără vânt"}`],
   );
   if (a.source) s.data.push(["Reazemă", `${a.source.label}${a.source.spacing > 0 ? ` (interax ${f2(a.source.spacing)} m)` : ""}`]);

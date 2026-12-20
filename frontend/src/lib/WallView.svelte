@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallFloorsInput, wallSourceInput } from "./project.svelte";
+  import { defaultFaceLinks, defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallFloorsInput, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -273,7 +273,23 @@
               <label><span>Montanți pe o față la îmbinarea a două module</span><input type="number" step="1" min="1" max="3" bind:value={w.frame.studs_per_face} /></label>
             {/if}
           </div>
-          {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d), vântul egal pe fețe, fără conlucrare între ele.</p>{/if}
+          {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d). {w.face_links ? "Fețele sunt legate cu șipci: vântul se ia pe montanții ambelor fețe împreună." : "Vântul se împarte egal pe fețe, fără conlucrare între ele."}</p>
+            <label class="check"><input type="checkbox" checked={!!w.face_links} onchange={(e) => (w.face_links = e.currentTarget.checked ? defaultFaceLinks() : null)} /> <span>Șipcile dintre fețe intră în calcul (montanții de la îmbinare lucrează împreună, grindă Vierendeel pe grosime)</span></label>
+            {#if w.face_links}
+              {@const fl = w.face_links}
+              <div class="grid">
+                <label><span>Distanța dintre șipci pe înălțime [m] (gol = ca riglele)</span><input type="number" step="0.05" min="0.1" value={fl.spacing ?? ""} oninput={(e) => (fl.spacing = num(e.currentTarget.value))} /></label>
+                <label><span>Tije la fiecare capăt de șipcă</span><input type="number" step="1" min="1" max="6" bind:value={fl.count} /></label>
+                <label><span>Distanța dintre tije a1 [mm]</span><input type="number" step="5" min="10" bind:value={fl.a1} /></label>
+                <label><span>De la ultima tijă la capătul șipcii a3 [mm]</span><input type="number" step="5" min="10" bind:value={fl.a3} /></label>
+                <label><span>Rigiditatea nodului k_r [kNm/rad] (gol = din tije)</span><input type="number" step="0.5" min="0" value={fl.k_r ?? ""} oninput={(e) => (fl.k_r = num(e.currentTarget.value))} /></label>
+              </div>
+              <label class="check"><input type="checkbox" bind:checked={fl.braced} /> <span>Fețele sunt ținute lateral la fiecare șipcă (flambaj ⊥ perete între șipci). Bifează doar dacă ceva fix oprește ambele fețe să flambeze împreună.</span></label>
+              <label class="check"><input type="checkbox" bind:checked={fl.skip_spacing} /> <span>Distanțele dintre tije sunt din agrementul șurubului (nu se compară cu EC5 Tabel 8.2)</span></label>
+              <MemberForm bind:member={fl.member} {materials} legend="Șipca (b = în lungul montantului, h = grosimea prin care trec tijele)" stability={false} bearing={false} />
+              <FastenerForm bind:fastener={fl.fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+            {/if}
+          {/if}
           <h4>Goluri (x de la capătul din stânga)</h4>
           <table class="input small">
             <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th>{#if dbl}<th>buiandrug</th>{/if}<th></th></tr></thead>

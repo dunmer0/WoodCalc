@@ -2,7 +2,7 @@
 // și se poate exporta / importa ca fișier JSON.
 import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks } from "./types";
 import type { NodeState } from "./nodes";
 import type { Building } from "./building";
 import type { ShoeState } from "./shoe";
@@ -510,6 +510,7 @@ export function newPaecoWall(name: string): WallState {
   w.end_studs = 1;
   w.sheathing.sides = 0;
   w.nogging_spacing = 0.71;
+  w.face_links = defaultFaceLinks();
   w.dead_load = 1.3;
   w.openings = [];
   w.racking.enabled = true;
@@ -522,6 +523,15 @@ export function newPaecoWall(name: string): WallState {
     module_joint: defaultModuleJoint(),
   };
   return ws;
+}
+
+/** Șipcile 50×50 dintre fețele modulului PAECO: 2 Ø6×100 la fiecare capăt (agrement). */
+export function defaultFaceLinks(): FaceLinks {
+  return {
+    member: { ...defaultMember(), section: { b: 50, h: 50 } }, spacing: null,
+    fastener: { kind: "screw", d: 6, length: 100, f_u: 800, predrilled: false }, count: 2, a1: 50, a3: 25,
+    skip_spacing: false, k_r: null, braced: false,
+  };
 }
 
 /** Îmbinarea dintre două module PAECO: Ø8×100 la 40 cm, pe fiecare față. */
