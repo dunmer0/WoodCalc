@@ -8,7 +8,7 @@
   const W = 900;
   const pad = 30;
   const scale = $derived(Math.min((W - 2 * pad) / Math.max(wall.length, 0.5), 260 / Math.max(wall.height, 0.5)));
-  const H = $derived(wall.height * scale + 2 * pad + 26);
+  const H = $derived(wall.height * scale + 2 * pad + 58);
   const X = (x: number) => pad + x * scale;
   const Y = (y: number) => pad + (wall.height - y) * scale;
   const sb = $derived(wall.members.stud.section.b / 1000);
@@ -47,6 +47,28 @@
     const left = Math.ceil(n / 2);
     return [...Array(n).keys()].map((i) => (i < left ? i * b : wall.length - (i - left + 1) * b));
   });
+  // ancorele tălpii inferioare (la distanța dată, de la capete) și ancorajele la răsturnare
+  const jointU = (name: string) => analysis?.joints.find((j) => j.name === name)?.report.max_utilization ?? null;
+  const anchors = $derived.by<number[]>(() => {
+    if (!wall.racking.enabled) return [];
+    const a = Math.max(0.1, wall.racking.anchor_spacing || 1), L = wall.length;
+    const e = Math.min(0.2, a / 2, L / 2);
+    const n = Math.max(1, Math.ceil((L - 2 * e) / a - 1e-6));
+    const step = n > 0 ? (L - 2 * e) / n : 0;
+    return [...Array(n + 1).keys()].map((k) => e + k * step);
+  });
+  // ancorele care preiau forța orizontală: sub panourile contravântuite (cu diagonale), altfel toate
+  const anchorActive = (x: number) => !braced.length || braced.some((x0) => x >= x0 - 1e-6 && x <= x0 + (wall.racking.bracing?.panel_width ?? 0) + 1e-6);
+  const holdDowns = $derived.by<number[]>(() => {
+    if (!wall.racking.enabled || !analysis) return [];
+    const br = wall.racking.bracing;
+    if (br && braced.length) {
+      if (br.whole_wall && wall.length > br.panel_width) return [0, wall.length];
+      return braced.flatMap((x0) => [x0, x0 + br.panel_width]);
+    }
+    return analysis.racking ? analysis.racking.segments.flatMap((g) => [g.x1, g.x2]) : [];
+  });
+  const anchorLabel = $derived(`${wall.racking.anchor.kind === "bolt" ? "M" : "Ø"}${wall.racking.anchor.d}`);
 </script>
 
 <svg viewBox="0 0 {W} {H}" role="img" aria-label="Elevația peretelui">
@@ -138,8 +160,22 @@
   <!-- tălpile -->
   <rect x={X(0)} y={Y(wall.height)} width={wall.length * scale} height={tp * scale} class="m {cls(util('Talpă superioară'))}" onclick={() => onselect?.("m:1")} role="presentation" />
   <rect x={X(0)} y={Y(bp)} width={wall.length * scale} height={bp * scale} class="m plate" />
+  <!-- ancorele tălpii inferioare și ancorajele la răsturnare -->
+  {#each anchors as x}
+    {@const u = jointU("Ancoră talpă inferioară")}
+    <line x1={X(x)} x2={X(x)} y1={Y(bp) - 2} y2={Y(0) + 9} class="anchor {cls(anchorActive(x) ? u : null)}" class:idle={!anchorActive(x)} />
+  {/each}
+  {#each holdDowns as x}
+    {@const u = jointU("Ancoraj la răsturnare")}
+    {@const wd = Math.max(sb * scale, 6)}
+    <rect x={Math.min(Math.max(X(x) - wd / 2, X(0)), X(wall.length) - wd)} y={Y(bp + 0.35)} width={wd} height={0.35 * scale + 6} class="hd {cls(u)}" role="presentation" />
+  {/each}
   <!-- cote -->
   <line x1={X(0)} x2={X(wall.length)} y1={Y(0) + 14} y2={Y(0) + 14} class="dim" />
+  {#if anchors.length}
+    <text x={X(0)} y={Y(0) + 40} class="lbl small left">ancore {anchorLabel} la {wall.racking.anchor_spacing.toFixed(2)} m{jointU("Ancoră talpă inferioară") !== null ? ` (${pct(jointU("Ancoră talpă inferioară")!)})` : ""}{braced.length ? " · forța orizontală trece prin ancorele de sub panourile contravântuite (colorate)" : ""}</text>
+    {#if holdDowns.length}<text x={X(0)} y={Y(0) + 54} class="lbl small left">ancoraje la răsturnare (plăcuțele de la capete): {wall.racking.hold_down_count} {wall.racking.hold_down.kind === "bolt" ? "M" : "Ø"}{wall.racking.hold_down.d}, placă {wall.racking.hold_down_plate_t} mm{jointU("Ancoraj la răsturnare") !== null ? ` (${pct(jointU("Ancoraj la răsturnare")!)})` : ""}</text>{/if}
+  {/if}
   <text x={X(wall.length / 2)} y={Y(0) + 26} class="lbl">L = {wall.length.toFixed(2)} m · montanți la {wall.stud_spacing.toFixed(3)} m{rails.length ? ` · rigle la ${wall.nogging_spacing?.toFixed(2)} m` : ""}{links.length ? ` · șipci între fețe la ${(wall.height / (links.length + 1)).toFixed(2)} m` : ""}</text>
   <text x={X(wall.length) + 6} y={Y(wall.height / 2)} class="lbl vert" transform="rotate(-90 {X(wall.length) + 14} {Y(wall.height / 2)})">h = {wall.height.toFixed(2)} m</text>
 </svg>
@@ -154,6 +190,15 @@
   .m.warn { fill: #e8c25a; }
   .m.bad { fill: #d9645a; }
   .dim { stroke: #888; }
+  .anchor { stroke-width: 3; stroke-linecap: round; stroke: #6b7280; }
+  .anchor.idle, .anchor.none { stroke: #9aa5b1; }
+  .anchor.ok { stroke: #3f9a5a; }
+  .anchor.warn { stroke: #c9a227; }
+  .anchor.bad { stroke: #c9443a; }
+  .hd { stroke: #333; stroke-width: 0.8; fill: #9aa5b1; }
+  .hd.ok { fill: #3f9a5a; }
+  .hd.warn { fill: #e0b534; }
+  .hd.bad { fill: #c9443a; }
   .rail { stroke: #8a7354; stroke-width: 1; stroke-dasharray: 5 4; }
   .link { stroke: #3d2e1f; stroke-width: 0.8; }
   .link.none { fill: #a8865a; }
@@ -167,4 +212,5 @@
   .diag.bad { stroke: #d9645a; }
   .lbl { font-size: 12px; fill: #333; text-anchor: middle; }
   .lbl.small { font-size: 11px; }
+  .lbl.left { text-anchor: start; }
 </style>
