@@ -9,7 +9,8 @@
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
   import { defaultVierendeel, store } from "./project.svelte";
-  import { fmtNum, pct, utilClass } from "./types";
+  import { fmtNum, pct, utilClass, type WallAnalysis } from "./types";
+  import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
 
   const p = $derived(store.project);
   if (!store.project.building) store.project.building = defaultBuilding();
@@ -460,6 +461,20 @@
   const joints = $derived(analysis?.levels.find((l) => l.level === level.id)?.joints ?? []);
 
   let calcBusy = $state(false);
+  /** analizele pereților nivelului curent (pentru reacțiunile la bază) */
+  let wallResults = $state<Record<string, WallAnalysis>>({});
+  const baseRows = $derived(levelWalls.flatMap((pw) => {
+    const ws = wsOf(pw);
+    const r = ws ? wallResults[ws.id] : undefined;
+    if (!ws || !r?.base) return [];
+    const env = (g: string, x: string) => r.base!.envelopes.find((e) => e.group === g && e.extreme === x);
+    const g = r.base.actions.reduce((acc, x) => acc + (r.actions[x.action]?.kind === "permanent" ? x.n : 0), 0);
+    return [{ pw, ws, r, g, nmax: env("SLU fundamentală", "N max")?.n, nmin: env("SLU fundamentală", "N min")?.n, vmax: Math.max(0, ...r.base.envelopes.map((e) => e.v)) }];
+  }));
+  function exportBase() {
+    const walls: BaseExportWall[] = baseRows.map((x) => ({ name: x.ws.wall.name, level: level.name, a: x.pw.a, b: x.pw.b, analysis: x.r }));
+    downloadCsv(`Reacțiuni ${p.name || "proiect"} ${level.name}.csv`, baseCsv(walls));
+  }
   let ut: ReturnType<typeof setTimeout> | undefined;
   let lastUtilKey = "";
   $effect(() => {
@@ -470,9 +485,15 @@
     ut = setTimeout(async () => {
       lastUtilKey = key;
       calcBusy = true;
+      const next: Record<string, WallAnalysis> = {};
       for (const ws of list) {
-        try { ws.lastUtil = (await analyzeWallFor(p, ws)).max_utilization; } catch { ws.lastUtil = null; }
+        try {
+          const r = await analyzeWallFor(p, ws);
+          ws.lastUtil = r.max_utilization;
+          next[ws.id] = r;
+        } catch { ws.lastUtil = null; }
       }
+      wallResults = next;
       calcBusy = false;
     }, 700);
   });
@@ -853,6 +874,21 @@
     <ul class="legend small">
       {#each Object.entries(jointName) as [k, v]}{#if joints.some((j) => j.kind === k)}<li><span class="dot" style="background:{jointMark[k]}"></span>{v}: {joints.filter((j) => j.kind === k).length}</li>{/if}{/each}
     </ul>
+    <div class="group-title">Reacțiuni la bază (fundații)</div>
+    {#if baseRows.length}
+      <table class="mono small base">
+        <thead><tr><th>Perete</th><th title="permanentă, caracteristic">N<sub>G</sub></th><th title="SLU fundamentală">N<sub>max</sub></th><th title="SLU fundamentală, G favorabil">N<sub>min</sub></th><th title="forța în plan, de calcul">V<sub>max</sub></th></tr></thead>
+        <tbody>
+          {#each baseRows as x (x.pw.id)}
+            <tr><td>{x.ws.wall.name.replace(`${level.name} · `, "")}</td><td>{fmtNum(x.g, 1)}</td><td>{x.nmax != null ? fmtNum(x.nmax, 1) : "–"}</td><td>{x.nmin != null ? fmtNum(x.nmin, 1) : "–"}</td><td>{x.vmax > 1e-9 ? fmtNum(x.vmax, 1) : "–"}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="muted small">N în kN/m (uniform pe perete), V în kN. Exportul are toate acțiunile caracteristice, coordonatele pereților, forțele din grinzi, ancorajele la răsturnare și înfășurătorile.</p>
+      <button class="small outline" onclick={exportBase}>Export CSV pentru fundații</button>
+    {:else}
+      <p class="muted small">{calcBusy ? "Se calculează pereții…" : "Desenați pereți pe nivel."}</p>
+    {/if}
     {#if planError}<p class="bad small">{planError}</p>{/if}
     {#each analysis?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
     {#each stackWarnings as wtxt}<p class="warn small">{wtxt}</p>{/each}
@@ -890,6 +926,9 @@
   .row select { flex: 1; padding: 4px; border: 1px solid var(--line); border-radius: 5px; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; }
+  table.base { width: 100%; border-collapse: collapse; }
+  table.base th, table.base td { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+  table.base th:first-child, table.base td:first-child { text-align: left; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .steel-check { margin: 6px 0; }
   .steel-check .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }

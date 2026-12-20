@@ -1,6 +1,7 @@
 <script lang="ts">
   // Pereți timberframe: date, elevație, montanți / tălpi / buiandrugi, diafragma și ancorajele.
   import { analyzeWall } from "./api";
+  import WallBaseTable from "./WallBaseTable.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
@@ -256,6 +257,7 @@
             Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN{g.k_d !== null ? `, kd ${fmtNum(g.k_d, 3)}, ki,q ${fmtNum(g.k_iq ?? 1, 3)}` : ""}){/each}.</p>
         {/if}
         {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
+        <WallBaseTable {analysis} name={w.name} />
       {/if}
     {:else}
       <div class="form-stack">

@@ -35,6 +35,7 @@ pub mod truss;
 pub mod valley_roof;
 pub mod vierendeel;
 pub mod wall;
+pub mod wall_base;
 pub mod wall_links;
 pub mod wall_plate;
 pub mod workflows;
