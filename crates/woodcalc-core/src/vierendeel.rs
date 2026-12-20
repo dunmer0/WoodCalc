@@ -494,6 +494,7 @@ pub fn analyze_vierendeel(
             l_ef_y: Some(m(l)),
             l_ef_z: Some(m(l)),
             l_ef_ltb: None,
+            ..Default::default()
         };
         c.bearing = None;
         c
@@ -503,6 +504,7 @@ pub fn analyze_vierendeel(
         l_ef_y: Some(m(spec.depth)),
         l_ef_z: Some(m(spec.depth)),
         l_ef_ltb: None,
+        ..Default::default()
     };
     post_m.bearing = None;
     let joint_desc = match spec.joint {
@@ -656,6 +658,7 @@ fn diagonal_checks(
         l_ef_y: Some(m(len)),
         l_ef_z: Some(m(len)),
         l_ef_ltb: None,
+        ..Default::default()
     };
     dm.bearing = None;
     let (b, h) = (in_mm(dg.member.section.b), in_mm(dg.member.section.h));

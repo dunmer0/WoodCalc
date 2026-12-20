@@ -46,11 +46,23 @@
   // harta von Mises a plăcii FE: raportul σ_vm / f_y, albastru → verde → galben → roșu (≥ 1)
   const fe = $derived(
     spec.plate && report?.plate_mesh && result?.plate_vm?.length === report.plate_mesh.tris.length
-      ? { mesh: report.plate_mesh, vm: result.plate_vm, fy: spec.plate.f_y }
+      ? { mesh: report.plate_mesh, vm: result.plate_vm, fy: spec.plate.f_y,
+          nodal: result.plate_vm_nodes?.length === report.plate_mesh.nodes.length ? result.plate_vm_nodes : null }
       : null,
   );
   const vmColor = (r: number) => (r >= 1 ? "hsl(0 80% 42%)" : `hsl(${Math.round(230 * (1 - Math.max(0, r)))} 75% 55%)`);
   const vmMax = $derived(fe ? Math.max(...fe.vm) : 0);
+  let smooth = $state(true);
+  // câmpul netezit: fiecare triunghi împărțit în 4, culoarea din media valorilor nodale interpolate
+  const subTris = (t: [number, number, number]) => {
+    if (!fe?.nodal) return [];
+    const p = t.map((k) => fe.mesh.nodes[k]) as [P2, P2, P2];
+    const v = t.map((k) => fe.nodal![k]);
+    const mid = (a: number, b: number): [P2, number] => [[(p[a][0] + p[b][0]) / 2, (p[a][1] + p[b][1]) / 2], (v[a] + v[b]) / 2];
+    const [m01, m12, m20] = [mid(0, 1), mid(1, 2), mid(2, 0)];
+    const c: [P2, number][] = [[p[0], v[0]], [p[1], v[1]], [p[2], v[2]]];
+    return [[c[0], m01, m20], [m01, c[1], m12], [m20, m12, c[2]], [m01, m12, m20]].map((q) => ({ pts: q.map((x) => x[0]), val: (q[0][1] + q[1][1] + q[2][1]) / 3 }));
+  };
   const colorOf = (u: number) => ({ ok: "var(--ok-bar)", warn: "var(--warn-bar)", bad: "var(--bad)" })[utilClass(u)];
 </script>
 
@@ -72,10 +84,19 @@
 
   {#if fe}
     <g opacity="0.85">
-      {#each fe.mesh.tris as t, i}
-        {@const c = vmColor(fe.vm[i] / fe.fy)}
-        <polygon points={poly([fe.mesh.nodes[t[0]], fe.mesh.nodes[t[1]], fe.mesh.nodes[t[2]]])} fill={c} stroke={c} stroke-width="0.4" />
-      {/each}
+      {#if smooth && fe.nodal}
+        {#each fe.mesh.tris as t}
+          {#each subTris(t) as q}
+            {@const c = vmColor(q.val / fe.fy)}
+            <polygon points={poly(q.pts)} fill={c} stroke={c} stroke-width="0.4" />
+          {/each}
+        {/each}
+      {:else}
+        {#each fe.mesh.tris as t, i}
+          {@const c = vmColor(fe.vm[i] / fe.fy)}
+          <polygon points={poly([fe.mesh.nodes[t[0]], fe.mesh.nodes[t[1]], fe.mesh.nodes[t[2]]])} fill={c} stroke={c} stroke-width="0.4" />
+        {/each}
+      {/if}
     </g>
     {#if report && report.outline.length >= 3}<polygon points={poly(report.outline)} fill="none" stroke="#3d4650" stroke-width="1.4" />{/if}
     <g transform="translate(10,18)">
@@ -112,3 +133,6 @@
   <circle cx={X([0, 0])} cy={Y([0, 0])} r="3" fill="none" stroke="#b3261e" stroke-width="1.4" />
   <text x="10" y={H - 10} font-size="11" fill="#5b6570">Săgețile: forța cu care tija apasă pe piesa ei (cea mai mare = {fmtNum(fmax)} kN). Contur albastru gros = tijă plasticizată.</text>
 </svg>
+{#if fe?.nodal}
+  <label class="inline small"><input type="checkbox" bind:checked={smooth} /> tensiuni netezite (proiecție L²){#if result?.plate_zz} · eroarea estimată a tensiunilor în afara găurilor (ZZ) {fmtNum(result.plate_zz * 100, 1)}%{/if}</label>
+{/if}

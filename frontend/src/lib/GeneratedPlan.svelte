@@ -50,6 +50,16 @@
       <path d={path(ring.map((p) => [p[0], p[1], 0]))} fill="none" stroke="#7a6a4f" stroke-width="2" stroke-dasharray="9 5" />
     {/each}
     <path d={path(r.outline.map((p) => [p[0], p[1], 0]))} fill="none" stroke="#8a7f6c" stroke-width="3" />
+    {#if r.slopes && r.slopes.some((a) => Math.abs(a - r.slope_deg) > 1e-9)}
+      {#each r.outline as p, i}
+        {@const q = r.outline[(i + 1) % r.outline.length]}
+        {@const [x1, y1] = P([p[0], p[1], 0])}
+        {@const [x2, y2] = P([q[0], q[1], 0])}
+        {@const gable = r.slopes[i] === 90}
+        {#if gable}<line {x1} {y1} {x2} {y2} stroke="#4a3f2f" stroke-width="6" />{/if}
+        <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 + 14} class="dim slope" text-anchor="middle">{gable ? "fronton" : `${fmtNum(r.slopes[i])}°`}</text>
+      {/each}
+    {/if}
   {/if}
   {#each r.lines as l, i}
     {@const ci = checkOf(i)}
@@ -73,7 +83,7 @@
     {/each}
   {/if}
 </svg>
-<p class="muted small">Contur {fmtNum(bbox.x1 - bbox.x0)} × {fmtNum(bbox.y1 - bbox.y0)} m · coama cea mai înaltă la {fmtNum(r.max_height)} m peste cosoroabe · apa cea mai adâncă {fmtNum(r.max_depth)} m · acoperiș {fmtNum(r.area_plan)} m² în plan, {fmtNum(r.area_true)} m² pe pantă (fără streașină) · C = căprior de colț, D = dolie (culoarea = utilizarea), maro închis = coame, linie întreruptă = pana intermediară.</p>
+<p class="muted small">{#if r.slopes?.some((a) => a === 90)}Frontoanele sunt desenate cu linie groasă; pe celelalte laturi e scrisă panta apei. {/if}Contur {fmtNum(bbox.x1 - bbox.x0)} × {fmtNum(bbox.y1 - bbox.y0)} m · coama cea mai înaltă la {fmtNum(r.max_height)} m peste cosoroabe · apa cea mai adâncă {fmtNum(r.max_depth)} m · acoperiș {fmtNum(r.area_plan)} m² în plan, {fmtNum(r.area_true)} m² pe pantă (fără streașină) · C = căprior de colț, D = dolie (culoarea = utilizarea), maro închis = coame, linie întreruptă = pana intermediară.</p>
 
 <style>
   .gen-plan { width: 100%; height: auto; background: #fff; }

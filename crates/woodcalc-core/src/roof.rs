@@ -21,7 +21,9 @@ use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
-use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
+use wc_loads::wind::{
+    duopitch_wind_90, hipped_wind, roof_wind, RoofWind, RoofZone, WindRoof, WindSite,
+};
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
 
 use crate::beam_analysis::{
@@ -154,6 +156,7 @@ pub fn rafter_stability(g: &RoofGeometry, beam: &BeamModel, user: Stability) -> 
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
         l_ef_z: user.l_ef_z.or(g.batten_spacing.filter(|b| *b > 0.0).map(m)),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+        ..user
     }
 }
 
@@ -357,6 +360,19 @@ pub struct PurlinRoofInput {
     /// după regula de desen)
     #[serde(default)]
     pub outline: Option<crate::generated_roof::RoofOutline>,
+    /// Apa face parte dintr-un acoperiș în patru ape: vântul pe zonele F … N (Tabel 4.5), nu
+    /// pe cele ale acoperișului în două ape. Se completează în calcul, nu vine din interfață.
+    #[serde(skip)]
+    pub hipped_wind: Option<HippedFace>,
+}
+
+/// O apă a acoperișului în patru ape, pentru vânt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HippedFace {
+    /// Panta apelor perpendiculare (din vânt la θ = 90°) [°]
+    pub other_slope_deg: f64,
+    /// Elementul e lângă căpriorul de colț (ciung): intră și zona L (fâșia de lângă muchie)
+    pub near_hip: bool,
 }
 
 /// Panou de acoperiș cu cadru dublu (față interioară + exterioară, legate prin traverse), puse
@@ -680,9 +696,118 @@ fn rafter_layouts(e: Option<(f64, f64)>, l: f64) -> Vec<Layout> {
     }
 }
 
+/// Pozițiile pe o apă a acoperișului în patru ape (Fig. 4.9): θ = 0° = vântul bate pe apa
+/// aceasta sau pe cea opusă (panta proprie), θ = 90° = vântul bate pe apele perpendiculare, apa
+/// aceasta e laterală (zonele K, L, M, N, cu panta acelor ape). Pe apa sub vânt, fâșia J se ia
+/// pe rând la coamă și la streașină (acoperitor). Zonele laterale se iau pe tot elementul.
+fn hipped_layouts(e: Option<(f64, f64)>, l: f64, near_hip: bool) -> Vec<Layout> {
+    use RoofZone::*;
+    let mut v: Vec<Layout> = match e {
+        Some((e0, _)) => {
+            let s0 = (e0 / 10.0).min(l);
+            vec![
+                (
+                    "0°/F",
+                    "4 ape, apa din vânt lângă colț (F pe e/10 la streașină, apoi H)",
+                    0,
+                    vec![(F, 0.0, s0), (H, s0, l)],
+                ),
+                (
+                    "0°/G",
+                    "4 ape, apa din vânt, curent (G pe e/10 la streașină, apoi H)",
+                    0,
+                    vec![(G, 0.0, s0), (H, s0, l)],
+                ),
+                (
+                    "0°/IK",
+                    "4 ape, apa sub vânt (I, apoi K pe e/10 lângă coamă)",
+                    0,
+                    vec![(I, 0.0, l - s0), (K, l - s0, l)],
+                ),
+            ]
+        }
+        None => [
+            (F, "0°/F"),
+            (G, "0°/G"),
+            (H, "0°/H"),
+            (I, "0°/I"),
+            (K, "0°/K"),
+        ]
+        .into_iter()
+        .map(|(z, c)| -> Layout {
+            (
+                c,
+                "4 ape, zona pe tot elementul (fără dimensiunile clădirii)",
+                0,
+                vec![(z, 0.0, l)],
+            )
+        })
+        .collect(),
+    };
+    let side: &[(RoofZone, &'static str, &'static str)] = &[
+        (M, "90°/M", "4 ape, apă laterală, spre capătul din vânt (M)"),
+        (N, "90°/N", "4 ape, apă laterală, curent (N)"),
+    ];
+    for &(z, c, lbl) in side {
+        v.push((c, lbl, 90, vec![(z, 0.0, l)]));
+    }
+    // lângă căpriorii de colț: fâșiile de e/10 de lângă muchie (L din vânt, J sub vânt), cu panta
+    // apei proprii (apa sub vânt) sau a apei perpendiculare (apă laterală)
+    if near_hip {
+        v.push((
+            "90°/L",
+            "4 ape, apă laterală, fâșia de lângă căpriorul de colț din vânt (L)",
+            90,
+            vec![(L, 0.0, l)],
+        ));
+        v.push((
+            "0°/J",
+            "4 ape, apa sub vânt, fâșia de lângă căpriorul de colț (J)",
+            0,
+            vec![(J, 0.0, l)],
+        ));
+        v.push((
+            "90°/J",
+            "4 ape, apă laterală, fâșia de lângă căpriorul de colț de sub vânt (J)",
+            90,
+            vec![(J, 0.0, l)],
+        ));
+    }
+    v
+}
+
+/// Vântul pe o zonă: în patru ape cu Tabel 4.5 (panta apei din vânt), altfel în două ape.
+fn zone_wind(
+    site: &WindSite,
+    hipped: Option<HippedFace>,
+    theta: u16,
+    zone: RoofZone,
+    alpha: f64,
+    area: f64,
+) -> Result<RoofWind, RoofError> {
+    Ok(match hipped {
+        Some(h) => hipped_wind(
+            site,
+            zone,
+            if theta == 90 {
+                h.other_slope_deg
+            } else {
+                alpha
+            },
+            area,
+        ),
+        None if theta == 90 => {
+            duopitch_wind_90(site, zone, alpha, area).map_err(AnalysisError::Wind)?
+        }
+        None => {
+            roof_wind(site, WindRoof::Duopitch, zone, alpha, area).map_err(AnalysisError::Wind)?
+        }
+    })
+}
+
 /// Adaugă pe căprior toate ipotezele de vânt (acoperiș în două ape) ca acțiuni din același grup
 /// exclusiv. Acțiunile de vânt din proiect se refolosesc (redenumite), restul se adaugă.
-fn rafter_wind_cases(
+pub(crate) fn rafter_wind_cases(
     inp: &PurlinRoofInput,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
@@ -723,18 +848,17 @@ fn rafter_wind_cases(
         }
     };
     let mut out = Vec::new();
-    for (code, label, theta, zones) in rafter_layouts(e, total_x) {
+    let layouts = match inp.hipped_wind {
+        Some(h) => hipped_layouts(e, total_x, h.near_hip),
+        None => rafter_layouts(e, total_x),
+    };
+    for (code, label, theta, zones) in layouts {
         let mut strips = Vec::new();
         for (zone, x1, x2) in zones {
             if x2 - x1 <= 1e-6 {
                 continue;
             }
-            let rw = if theta == 90 {
-                duopitch_wind_90(&site, zone, alpha, area)
-            } else {
-                roof_wind(&site, WindRoof::Duopitch, zone, alpha, area)
-            }
-            .map_err(AnalysisError::Wind)?;
+            let rw = zone_wind(&site, inp.hipped_wind, theta, zone, alpha, area)?;
             strips.push(WindStrip {
                 zone,
                 x1,
@@ -829,6 +953,7 @@ pub(crate) fn pair_snow(
 /// `w` = distanța dintre elementele încărcate (căpriori, ferme) [m].
 pub(crate) fn pair_wind_cases(
     site: Option<WindSite>,
+    hipped: Option<HippedFace>,
     w: f64,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
@@ -870,6 +995,35 @@ pub(crate) fn pair_wind_cases(
             })
             .collect(),
     };
+    // în patru ape (Tabel 4.5, Fig. 4.9): pe apa sub vânt, I și fâșia K lângă coamă; la θ = 90°
+    // ambele ape sunt laterale (M, N pe tot căpriorul)
+    let cases: Vec<(String, String, u16, Z, Z)> = if hipped.is_some() {
+        let mut c: Vec<(String, String, u16, Z, Z)> = cases
+            .into_iter()
+            .filter(|c| c.2 == 0)
+            .map(|mut c| {
+                c.1 = format!("4 ape, {}", c.1.replace("I + J", "I + K"));
+                for z in c.4.iter_mut() {
+                    if z.0 == J {
+                        z.0 = K;
+                    }
+                }
+                c
+            })
+            .collect();
+        for z in [M, N] {
+            c.push((
+                format!("90°/{z:?}"),
+                format!("4 ape, ambele ape laterale ({z:?})"),
+                90,
+                vec![(z, 0.0, l)],
+                vec![(z, 0.0, l)],
+            ));
+        }
+        c
+    } else {
+        cases
+    };
     let group = actions
         .iter()
         .find(|a| a.kind == ActionKind::Wind)
@@ -900,12 +1054,7 @@ pub(crate) fn pair_wind_cases(
             if x2 - x1 <= 1e-6 {
                 continue;
             }
-            let rw = if theta == 90 {
-                duopitch_wind_90(&site, zone, alpha, area)
-            } else {
-                roof_wind(&site, WindRoof::Duopitch, zone, alpha, area)
-            }
-            .map_err(AnalysisError::Wind)?;
+            let rw = zone_wind(&site, hipped, theta, zone, alpha, area)?;
             out.push(WindStrip {
                 zone,
                 x1,
@@ -1242,6 +1391,7 @@ pub(crate) fn axial_member(
         l_ef_y: Some(m(length)),
         l_ef_z: Some(m(length)),
         l_ef_ltb: None,
+        ..Default::default()
     };
     let forces = n_per_action
         .iter()
@@ -1275,6 +1425,15 @@ pub(crate) fn axial_member(
 pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofError> {
     if let Some(o) = &inp.outline {
         return crate::generated_roof::analyze_generated(inp, o);
+    }
+    // apele lungi ale acoperișului în patru ape: vântul pe zonele F … N
+    if let (Some(h), None) = (&inp.hip, inp.hipped_wind) {
+        let mut i2 = inp.clone();
+        i2.hipped_wind = Some(HippedFace {
+            other_slope_deg: h.end_slope_deg.unwrap_or(inp.geometry.slope_deg),
+            near_hip: false,
+        });
+        return analyze_purlin_roof(&i2);
     }
     if let Some(p) = inp.panel.as_ref().filter(|p| p.girder.is_none()) {
         return analyze_purlin_roof(&panel_face_input(inp, p));
@@ -1352,6 +1511,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         loads,
         sls: sls.clone(),
         panel: panel_girder.clone(),
+        deck: None,
     };
     let mut rafter_right = None;
     let mut collar = None;
@@ -1363,6 +1523,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         let (cases, e) = if envelope {
             pair_wind_cases(
                 inp.wind,
+                inp.hipped_wind,
                 g.rafter_spacing,
                 &rafter_beam,
                 &mut actions,
@@ -1617,6 +1778,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 precamber: m(0.0),
             },
             panel: None,
+            deck: None,
         };
         let analysis = analyze_beam(&BeamAnalysisInput {
             element: el,
@@ -1763,6 +1925,21 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     };
 
     // ---------------- Cosoroabele ----------------
+    // căpriorul scaunului cu pop de coamă pe clește aduce în plus forța din cadrul scaunului
+    let scaun_extra = |acts: &[Action]| -> Option<(Vec<f64>, Vec<f64>)> {
+        let rc = ridge_collar.as_ref()?;
+        let ra = &purlins.last()?.analysis.actions;
+        let map = |v: &[f64]| -> Vec<f64> {
+            acts.iter()
+                .map(|a| {
+                    ra.iter()
+                        .position(|b| b.name == a.name)
+                        .map_or(0.0, |k| v[k])
+                })
+                .collect()
+        };
+        Some((map(&rc.wall_h_per_action), map(&rc.wall_v_per_action)))
+    };
     let plate = |name: &str, src: &BeamAnalysis| {
         let (h, v): (Vec<f64>, Vec<f64>) = src
             .action_reactions
@@ -1780,6 +1957,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             &src.actions,
             h,
             v,
+            scaun_extra(&src.actions),
         )
     };
     let wall_plates: Vec<WallPlateResult> = match &rafter_right {
@@ -1793,16 +1971,30 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     .flatten()
     .collect();
 
+    // ancora cea mai încărcată: la scaun, forța lui în plus vine toată pe o ancoră
+    // (h·r + Δh = (h + Δh/r)·r)
+    let plate_hv: Vec<(Vec<f64>, Vec<f64>)> = wall_plates
+        .iter()
+        .map(|w| match &w.scaun {
+            Some(sc) if w.anchor_ratio > 1e-9 => (
+                w.h_per_action
+                    .iter()
+                    .zip(&sc.h_per_action)
+                    .map(|(h, d)| h + d / w.anchor_ratio)
+                    .collect(),
+                w.v_per_action
+                    .iter()
+                    .zip(&sc.v_per_action)
+                    .map(|(v, d)| v + d / w.anchor_ratio)
+                    .collect(),
+            ),
+            _ => (w.h_per_action.clone(), w.v_per_action.clone()),
+        })
+        .collect();
     let plate_src: Vec<(String, &[f64], &[f64], f64)> = wall_plates
         .iter()
-        .map(|w| {
-            (
-                w.name.clone(),
-                w.h_per_action.as_slice(),
-                w.v_per_action.as_slice(),
-                w.anchor_ratio,
-            )
-        })
+        .zip(&plate_hv)
+        .map(|(w, (h, v))| (w.name.clone(), h.as_slice(), v.as_slice(), w.anchor_ratio))
         .collect();
     // la panou sunt doi clești (câte unul pe fiecare față): prinderea se verifică pe unul
     let collar_faces = if panel_girder.is_some() { 2.0 } else { 1.0 };
@@ -1957,6 +2149,17 @@ pub struct RidgeCollar {
     pub span: f64,
     /// Popul de coamă de deasupra lui (indexul în lungul penei)
     pub post: usize,
+    /// Pe 1 kN la coamă: forța pe fiecare cosoroabă de la căpriorul scaunului (cadrul rezemat
+    /// articulat pe ambele cosoroabe), orizontal spre exterior și vertical în jos [kN]
+    #[serde(default)]
+    pub wall_h_unit: f64,
+    #[serde(default)]
+    pub wall_v_unit: f64,
+    /// Aceleași forțe pe acțiunile penei de coamă, pentru popul cel mai încărcat [kN]
+    #[serde(default)]
+    pub wall_h_per_action: Vec<f64>,
+    #[serde(default)]
+    pub wall_v_per_action: Vec<f64>,
     /// Căpriorul de la scaun: eforturile lui (combinația determinantă) plus cele din forța de la
     /// coamă (cadrul scaunului), verificat la EC5
     pub rafter: ScaunRafter,
@@ -1989,6 +2192,9 @@ struct CollarFrameUnit {
     rafter_n_at_m: f64,
     /// Reacțiunea verticală în jos la baza fiecărui pop intermediar [kN]
     purlin_post: f64,
+    /// Forța pe cosoroabă (căpriorii articulați pe ambele cosoroabe): spre exterior, în jos [kN]
+    wall_h: f64,
+    wall_v: f64,
 }
 
 /// Cota axei cleștelui de sub popul de coamă deasupra axei penei intermediare [m].
@@ -2078,6 +2284,16 @@ fn collar_frame_unit(
         }],
     };
     let res = solve(&frame, &lc).map_err(|e| RoofError::Analysis(AnalysisError::Statics(e)))?;
+    // pentru cosoroabe: aceleași căpriori, articulați pe ambele cosoroabe (preiau și împingerea)
+    let mut frame2 = frame.clone();
+    frame2.supports[1] = Support::pinned(4);
+    let res2 = solve(&frame2, &lc).map_err(|e| RoofError::Analysis(AnalysisError::Statics(e)))?;
+    let (wall_h, wall_v) = res2
+        .reactions
+        .iter()
+        .find(|r| r.node == 0)
+        .map(|r| (in_kn(r.fx), in_kn(r.fz)))
+        .unwrap_or((0.0, 0.0));
     let st = |k: usize| res.members[k].stations.iter();
     let (mut n_c, mut m_c, mut v_c) = (0.0f64, 0.0f64, 0.0f64);
     for k in [6, 7] {
@@ -2115,6 +2331,8 @@ fn collar_frame_unit(
         rafter_m,
         rafter_n_at_m,
         purlin_post,
+        wall_h,
+        wall_v,
     })
 }
 
@@ -2150,10 +2368,20 @@ fn ridge_collars(
         l_ef_y: user.l_ef_y.or(Some(m(span))),
         l_ef_z: user.l_ef_z.or(Some(m(span / 2.0))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(span / 2.0))),
+        ..user
     };
     let sw = in_kn_per_m(self_weight_of(&inp.members.collar));
     let perm = first_permanent(&ridge_actions);
     let mut best: Option<RidgeCollar> = None;
+    // pentru cosoroabe: forța cea mai mare de la un pop de coamă, pe fiecare acțiune
+    let mut p_env = vec![0.0f64; ridge_actions.len()];
+    for post in &purlins[ridge].posts {
+        for (k, n) in post.n_per_action.iter().enumerate() {
+            if n.abs() > p_env[k].abs() {
+                p_env[k] = -n;
+            }
+        }
+    }
     for pi in 0..purlins[ridge].posts.len() {
         // forța de la pana de coamă (fără greutatea popului scurt, mică)
         let p_a: Vec<f64> = purlins[ridge].posts[pi]
@@ -2282,6 +2510,10 @@ fn ridge_collars(
                 rafter_n_unit: u.rafter_n,
                 span,
                 post: pi,
+                wall_h_unit: u.wall_h,
+                wall_v_unit: u.wall_v,
+                wall_h_per_action: p_env.iter().map(|p| p * u.wall_h).collect(),
+                wall_v_per_action: p_env.iter().map(|p| p * u.wall_v).collect(),
             });
         }
     }
@@ -2333,6 +2565,7 @@ pub(crate) mod tests {
             hip: None,
             valley: None,
             outline: None,
+            hipped_wind: None,
         }
     }
 
@@ -3290,6 +3523,21 @@ pub(crate) mod tests {
         println!(
             "nod clește–căprior: {:.0}%",
             j.report.max_utilization * 100.0
+        );
+        // cosoroaba primește forța în plus de la căpriorul scaunului
+        println!(
+            "cosoroabă: H {:.3}, V {:.3} pe 1 kN la coamă",
+            c.wall_h_unit, c.wall_v_unit
+        );
+        assert!(c.wall_v_unit > 0.0);
+        let wp = &a.wall_plates[0];
+        let sc = wp.scaun.as_ref().expect("scaunul pe cosoroabă");
+        assert!(sc.press_d > wp.press_d);
+        println!(
+            "cosoroabă: {:.0}%, apăsare scaun {:.1} kN vs {:.1} kN",
+            wp.max_utilization * 100.0,
+            sc.press_d,
+            wp.press_d
         );
     }
 }

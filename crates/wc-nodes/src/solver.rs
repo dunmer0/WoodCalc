@@ -1,6 +1,7 @@
 //! Echilibrul nodului: corpuri legate prin arce (tijele), un corp fix, forțe pe corpuri.
-//! Elastic sau elasto-plastic (metoda secantei: tijele ajunse la capacitate rămân cu forța
-//! plafonată, iar restul preiau diferența).
+//! Elastic sau elasto-plastic: întâi metoda Newton (matricea tangentă a tijelor plafonate,
+//! cu căutare liniară), iar dacă nu converge, metoda secantei (tijele ajunse la capacitate
+//! rămân cu forța plafonată, iar restul preiau diferența).
 #![allow(clippy::needless_range_loop)]
 
 use crate::body::{Body, PointMap};
@@ -82,6 +83,169 @@ fn mapped(pm: &PointMap, base: usize) -> Terms {
     ]
 }
 
+/// Starea unei tije pentru deplasările `q`: lunecarea, forța pe corpul `a`, matricea tangentă
+/// T = −∂f/∂δ (2×2) și dacă e plafonată.
+struct SpringState {
+    d: P2,
+    f: P2,
+    t: [[f64; 2]; 2],
+    plastic: bool,
+}
+
+fn slip_of(m: &[Terms; 2], q: &[f64]) -> P2 {
+    let mut d = [0.0; 2];
+    for c in 0..2 {
+        d[c] = m[0][c].iter().map(|&(i, v)| v * q[i]).sum::<f64>()
+            - m[1][c].iter().map(|&(i, v)| v * q[i]).sum::<f64>();
+    }
+    d
+}
+
+fn spring_state(s: &Spring, m: &[Terms; 2], q: &[f64], plastic: bool) -> SpringState {
+    let d = slip_of(m, q);
+    let dn = norm(d);
+    if let (Some(cap), true) = (&s.cap, plastic && dn > 0.0) {
+        let nv = [d[0] / dn, d[1] / dn];
+        let r = cap([-nv[0], -nv[1]]);
+        if s.k * dn > r {
+            // f = −r·n ; ∂f/∂δ = −(r/|δ|)(I − n nᵀ) (variația plafonului cu direcția neglijată);
+            // un mic termen axial ține matricea nesingulară
+            let a = r / dn;
+            let eps = 1e-4 * s.k;
+            let mut t = [[0.0; 2]; 2];
+            for i in 0..2 {
+                for j in 0..2 {
+                    let id = if i == j { 1.0 } else { 0.0 };
+                    t[i][j] = a * (id - nv[i] * nv[j]) + eps * nv[i] * nv[j];
+                }
+            }
+            return SpringState {
+                d,
+                f: [-r * nv[0], -r * nv[1]],
+                t,
+                plastic: true,
+            };
+        }
+    }
+    SpringState {
+        d,
+        f: [-s.k * d[0], -s.k * d[1]],
+        t: [[s.k, 0.0], [0.0, s.k]],
+        plastic: false,
+    }
+}
+
+/// Metoda Newton–Raphson pentru tijele elasto-plastice: R(q) = F − K_corp·q + Σ Mᵀ f(δ) = 0,
+/// cu matricea tangentă K_corp + Σ Mᵀ T M și căutare liniară (înjumătățirea pasului).
+/// Întoarce deplasările și numărul de iterații, sau `None` dacă nu converge (colaps plastic,
+/// mecanism) — atunci se folosește metoda secantei.
+fn newton_solve(
+    bodies: &[&dyn Body],
+    base: &[Option<usize>],
+    springs: &[Spring],
+    maps: &[[Terms; 2]],
+    rhs: &[f64],
+    n: usize,
+) -> Option<(Vec<f64>, usize)> {
+    const MAX_IT: usize = 50;
+    let mut kb = vec![vec![0.0; n]; n];
+    for (bi, b) in bodies.iter().enumerate() {
+        if let Some(b0) = base[bi] {
+            for (i, j, v) in b.stiffness() {
+                kb[b0 + i][b0 + j] += v;
+            }
+        }
+    }
+    let terms_of = |m: &[Terms; 2], c: usize| -> Vec<(usize, f64)> {
+        let mut t = m[0][c].clone();
+        t.extend(m[1][c].iter().map(|&(i, v)| (i, -v)));
+        t
+    };
+    let residual = |q: &[f64]| -> (Vec<f64>, Vec<SpringState>) {
+        let mut r = rhs.to_vec();
+        for i in 0..n {
+            let s: f64 = (0..n).map(|j| kb[i][j] * q[j]).sum();
+            r[i] -= s;
+        }
+        let states: Vec<SpringState> = springs
+            .iter()
+            .zip(maps)
+            .map(|(s, m)| spring_state(s, m, q, true))
+            .collect();
+        for (m, st) in maps.iter().zip(&states) {
+            for c in 0..2 {
+                for &(i, v) in &terms_of(m, c) {
+                    r[i] += v * st.f[c];
+                }
+            }
+        }
+        (r, states)
+    };
+    let nrm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let f_ref = nrm(rhs).max(1e-9);
+    // pornirea: soluția elastică
+    let mut k0 = kb.clone();
+    for (s, m) in springs.iter().zip(maps) {
+        for c in 0..2 {
+            let t = terms_of(m, c);
+            for &(i, vi) in &t {
+                for &(j, vj) in &t {
+                    k0[i][j] += s.k * vi * vj;
+                }
+            }
+        }
+    }
+    let mut q = solve_dense(k0, rhs.to_vec())?;
+    let (mut r, mut states) = residual(&q);
+    let mut rn = nrm(&r);
+    for it in 1..=MAX_IT {
+        if rn <= 1e-10 * f_ref {
+            return Some((q, it));
+        }
+        let mut kt = kb.clone();
+        for (m, st) in maps.iter().zip(&states) {
+            let tx = terms_of(m, 0);
+            let ty = terms_of(m, 1);
+            let tt = [&tx, &ty];
+            for a in 0..2 {
+                for b in 0..2 {
+                    let tab = st.t[a][b];
+                    if tab == 0.0 {
+                        continue;
+                    }
+                    for &(i, vi) in tt[a] {
+                        for &(j, vj) in tt[b] {
+                            kt[i][j] += tab * vi * vj;
+                        }
+                    }
+                }
+            }
+        }
+        let dq = solve_dense(kt, r.clone())?;
+        // căutarea liniară: pasul se înjumătățește până scade dezechilibrul
+        let mut alpha = 1.0;
+        let mut accepted = false;
+        for _ in 0..12 {
+            let qt: Vec<f64> = q.iter().zip(&dq).map(|(a, b)| a + alpha * b).collect();
+            let (rt, st) = residual(&qt);
+            let rtn = nrm(&rt);
+            if rtn < rn {
+                q = qt;
+                r = rt;
+                states = st;
+                rn = rtn;
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            return None;
+        }
+    }
+    (rn <= 1e-10 * f_ref).then_some((q, MAX_IT))
+}
+
 /// Rezolvă nodul. `fixed` = indicele corpului fix. `max_iter` > 1 activează plasticizarea.
 pub fn solve(
     bodies: &[&dyn Body],
@@ -89,6 +253,18 @@ pub fn solve(
     springs: &[Spring],
     loads: &[Load],
     max_iter: usize,
+) -> Solution {
+    solve_with(bodies, fixed, springs, loads, max_iter, true)
+}
+
+/// Ca [`solve`]; `use_newton = false` folosește doar metoda secantei.
+pub fn solve_with(
+    bodies: &[&dyn Body],
+    fixed: usize,
+    springs: &[Spring],
+    loads: &[Load],
+    max_iter: usize,
+    use_newton: bool,
 ) -> Solution {
     // numerotarea gradelor de libertate
     let mut base = vec![None; bodies.len()];
@@ -120,6 +296,12 @@ pub fn solve(
     }
     let k_ref = springs.iter().map(|s| s.k).fold(0.0, f64::max).max(1.0);
 
+    let newton = if use_newton && max_iter > 1 && springs.iter().any(|s| s.cap.is_some()) {
+        newton_solve(bodies, &base, springs, &maps, &rhs, n)
+    } else {
+        None
+    };
+
     let mut k_sec: Vec<f64> = springs.iter().map(|s| s.k).collect();
     let mut sol = Solution {
         slip: vec![[0.0; 2]; springs.len()],
@@ -129,7 +311,21 @@ pub fn solve(
     };
     let iters = max_iter.max(1);
     let mut q = vec![0.0; n];
+    if let Some((qn, it)) = newton {
+        q = qn;
+        for (si, s) in springs.iter().enumerate() {
+            let st = spring_state(s, &maps[si], &q, true);
+            sol.slip[si] = st.d;
+            sol.force[si] = st.f;
+            sol.plastic[si] = st.plastic;
+        }
+        sol.iterations = it;
+        sol.converged = true;
+    }
     for it in 0..iters {
+        if sol.converged {
+            break;
+        }
         let mut k = vec![vec![0.0; n]; n];
         for (bi, b) in bodies.iter().enumerate() {
             if let Some(b0) = base[bi] {
@@ -341,6 +537,76 @@ mod tests {
         assert!(el.residual < 1e-9);
         let fy: f64 = pl.force.iter().map(|f| f[1]).sum();
         assert!((fy + 4000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn newton_matches_secant_in_fewer_iterations() {
+        // grup de 6 tije sub forță excentrică: mai multe ajung la plafon
+        let cap = |_: P2| 1500.0;
+        let pts = [
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [120.0, 0.0],
+            [0.0, 80.0],
+            [60.0, 80.0],
+            [120.0, 80.0],
+        ];
+        let springs: Vec<Spring> = pts
+            .iter()
+            .map(|&p| Spring {
+                a: 1,
+                b: 0,
+                p,
+                k: 2000.0,
+                cap: Some(Box::new(cap)),
+            })
+            .collect();
+        let loads = [Load {
+            body: 1,
+            f: [3000.0, 7000.0],
+            m: 2.0e5,
+        }];
+        let nw = solve_with(&rigid(2), 0, &springs, &loads, 200, true);
+        let sc = solve_with(&rigid(2), 0, &springs, &loads, 200, false);
+        assert!(nw.converged && sc.converged, "{nw:?} {sc:?}");
+        assert!(nw.plastic.iter().any(|&p| p), "{nw:?}");
+        assert!(nw.residual < 1e-8, "{}", nw.residual);
+        assert!(
+            nw.iterations < sc.iterations,
+            "{} vs {}",
+            nw.iterations,
+            sc.iterations
+        );
+        for (a, b) in nw.force.iter().zip(&sc.force) {
+            assert!(
+                norm([a[0] - b[0], a[1] - b[1]]) < 0.01 * 1500.0,
+                "{a:?} {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plastic_collapse_falls_back_to_secant() {
+        // încărcarea depășește suma plafoanelor → Newton nu converge, secanta raportează
+        // dezechilibrul
+        let cap = |_: P2| 1000.0;
+        let springs: Vec<Spring> = [[0.0, 0.0], [50.0, 0.0]]
+            .iter()
+            .map(|&p| Spring {
+                a: 1,
+                b: 0,
+                p,
+                k: 1000.0,
+                cap: Some(Box::new(cap)),
+            })
+            .collect();
+        let loads = [Load {
+            body: 1,
+            f: [0.0, 5000.0],
+            m: 0.0,
+        }];
+        let s = solve(&rigid(2), 0, &springs, &loads, 200);
+        assert!(s.residual > 0.01 || s.mechanism, "{s:?}");
     }
 
     #[test]

@@ -1,17 +1,19 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
-import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces } from "../api";
+import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
 import { analyzeNode } from "../nodes";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
-import { seismicSite, wallFloorInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
+import { floorAnalysisInput, seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
-  ACTION_KINDS, DEFLECTION_CATEGORIES, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
+  ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
+  type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
+import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -22,14 +24,15 @@ export type Fig =
   | { kind: "valley_plan"; g: RoofGeometry; v: ValleyRoof; a: ValleyResult }
   | { kind: "gen_plan"; a: GeneratedResult; view: "plan" | "3d" }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
-  | { kind: "wall"; wall: WallSpec; a: WallAnalysis };
+  | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
+  | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
 export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
 export interface Block { title: string; info?: string; util: number; lines: string[]; groups: CheckGroup[]; figs: Fig[] }
 export interface Table { title: string; head: string[]; rows: string[][]; wide?: boolean }
 export interface JointItem { title: string; description?: string; spec?: JointSpec | null; report: JointReport }
 export interface ComboRow { name: string; util: number; gov: boolean }
-export type SectionKind = "beam" | "roof" | "truss" | "joint" | "wall" | "floor";
+export type SectionKind = "beam" | "steel" | "roof" | "truss" | "joint" | "wall" | "floor";
 export interface Section {
   id: string; kind: SectionKind; label: string; title: string; subtitle: string; util: number;
   data: [string, string][]; tables: Table[]; figs: Fig[]; blocks: Block[]; joints: JointItem[];
@@ -37,7 +40,7 @@ export interface Section {
 }
 
 export const KIND_LABELS: Record<SectionKind, string> = {
-  beam: "Elemente individuale", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
+  beam: "Elemente individuale", steel: "Grinzi metalice (SR EN 1993-1-1)", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
 };
 
 const f2 = (x: number, d = 2) => fmtNum(x, d);
@@ -46,9 +49,13 @@ export const memberText = (m: MemberDesign) =>
 const stabilityText = (m: MemberDesign) => {
   const s = m.stability;
   const parts = [
-    s.l_ef_y !== null ? `L_{f,y} = ${f2(s.l_ef_y)} m` : "",
-    s.l_ef_z !== null ? `L_{f,z} = ${f2(s.l_ef_z)} m` : "",
-    s.l_ef_ltb !== null ? `L_{ef} (deversare) = ${f2(s.l_ef_ltb)} m` : "",
+    s.l_ef_y !== null ? (s.beta_y && s.beta_y !== 1 ? `L_{f,y} = β_y·L_y = ${f2(s.beta_y)}·${f2(s.l_ef_y)} = ${f2(s.beta_y * s.l_ef_y)} m` : `L_{f,y} = ${f2(s.l_ef_y)} m`) : "",
+    s.l_ef_z !== null ? (s.beta_z && s.beta_z !== 1 ? `L_{f,z} = β_z·L_z = ${f2(s.beta_z)}·${f2(s.l_ef_z)} = ${f2(s.beta_z * s.l_ef_z)} m` : `L_{f,z} = ${f2(s.l_ef_z)} m`) : "",
+    s.l_ef_ltb !== null
+      ? (s.ltb_case
+        ? `L_{ef} (deversare, EC5 Tabel 6.1: ${LTB_SUPPORTS.find((c) => c.id === s.ltb_case!.support)?.label}, încărcare ${LOAD_LEVELS.find((c) => c.id === s.ltb_case!.level)?.label}) = ${f2(ltbEffective(s.l_ef_ltb, m.section.h, s.ltb_case))} m, din ℓ = ${f2(s.l_ef_ltb)} m`
+        : `L_{ef} (deversare) = ${f2(s.l_ef_ltb)} m`)
+      : "",
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "automat / fără";
 };
@@ -134,7 +141,13 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
     const r = await checkMemberForces(m, el.direct.forces, el.direct.duration);
     s.data.push(["Mod de calcul", "eforturi de calcul introduse direct"], ["Secțiune", memberText(m)], ["Flambaj / deversare", stabilityText(m)],
       ["Durata", durationLabel(el.direct.duration)], ["Eforturi de calcul", forcesText(el.direct.forces)]);
-    s.blocks.push({ title: b.name, util: r.max_utilization, lines: [], groups: [{ title: "SLU · eforturi directe", checks: r.checks, report: r }], figs: [] });
+    const f = el.direct.forces;
+    const figs: Fig[] = [];
+    if (o.diagrams && Math.abs(f.n) > 0.01) {
+      const d = await nmDiagram({ ...m, bearing: null }, el.direct.duration, "y", Math.abs(f.m_z));
+      figs.push({ kind: "nm", diagram: d, points: [{ n: f.n, m: f.m_y, label: "eforturi de calcul", main: true }], trajectory: [], caption: "Diagrama de interacțiune N–M_y (EC5 6.2–6.3), cu punctul de calcul" });
+    }
+    s.blocks.push({ title: b.name, util: r.max_utilization, lines: [], groups: [{ title: "SLU · eforturi directe", checks: r.checks, report: r }], figs });
     s.util = r.max_utilization;
     return s;
   }
@@ -164,7 +177,20 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
     });
   }
   s.figs.push({ kind: "beam", element: b, a, actions });
-  s.blocks.push(beamBlock(b.name, null, a, o.diagrams));
+  const blk = beamBlock(b.name, null, a, o.diagrams);
+  const g = a.governing !== null ? a.combos[a.governing] : null;
+  if (o.diagrams && g && a.combos.some((c) => Math.abs(c.governing_n) > 0.01)) {
+    const dur = g.combination.duration;
+    const same = a.combos.filter((c) => c.combination.duration === dur);
+    const d = await nmDiagram({ ...m, bearing: null }, dur, "y", 0);
+    blk.figs.push({
+      kind: "nm", diagram: d,
+      points: same.map((c) => ({ n: c.governing_n, m: c.governing_m, label: c.combination.name, main: c === g })),
+      trajectory: g.diagrams.flat().map((p) => ({ n: p.n, m: p.m })),
+      caption: `Diagrama de interacțiune N–M_y (EC5 6.2–6.3) pentru durata ${durationLabel(dur).toLowerCase()}: stația determinantă a fiecărei combinații cu această durată (${same.length} din ${a.combos.length}), linia = toate secțiunile combinației ${g.combination.name}`,
+    });
+  }
+  s.blocks.push(blk);
   s.combos = combosOf(a);
   s.util = a.max_utilization;
   return s;
@@ -217,8 +243,11 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     const r = a.generated.roof;
     const n = (k: string) => r.lines.filter((l) => l.kind === k).length;
     s.data.push(["Contur", r.outline.map((q, i) => `${i + 1}(${f2(q[0])}; ${f2(q[1])})`).join(" · ")]);
-    s.data.push(["Acoperiș generat", `pante egale ${f2(r.slope_deg)}°, muchiile pe bisectoare (45° în plan la colțuri drepte) · ${n("ridge")} coame, ${n("hip")} căpriori de colț, ${n("valley")} dolii · coama cea mai înaltă ${f2(r.max_height)} m · apa cea mai adâncă ${f2(r.max_depth)} m · ${f2(r.area_plan)} m² în plan, ${f2(r.area_true)} m² pe pantă`]);
-    s.data.push(["Ipoteze", `căpriorul curent, penele și popii se calculează pentru apa cea mai adâncă (deschidere echivalentă ${f2(2 * r.max_depth)} m); căpriorii de colț și doliile care pornesc din colțuri se calculează ca la un colț drept, încărcați cu ciungii de pe ambele ape${a.generated.unchecked.length ? `; ${a.generated.unchecked.length} muchii înclinate din interiorul acoperișului nu se calculează separat` : ""}`]);
+    const sl = r.slopes ?? [];
+    if (sl.some((x) => Math.abs(x - r.slope_deg) > 1e-9)) s.data.push(["Pantele pereților", sl.map((x, i) => `${i + 1}–${(i + 1) % sl.length + 1}: ${x === 90 ? "fronton" : `${f2(x)}°`}`).join(" · ")]);
+    s.data.push(["Acoperiș generat", `${sl.some((x) => Math.abs(x - r.slope_deg) > 1e-9) ? "pante diferite pe pereți (schelet drept ponderat)" : `pante egale ${f2(r.slope_deg)}°, muchiile pe bisectoare (45° în plan la colțuri drepte)`} · ${n("ridge")} coame, ${n("hip")} căpriori de colț, ${n("valley")} dolii · coama cea mai înaltă ${f2(r.max_height)} m · apa cea mai adâncă ${f2(r.max_depth)} m · ${f2(r.area_plan)} m² în plan, ${f2(r.area_true)} m² pe pantă`]);
+    const gd = a.generated.rafter_depth ?? r.max_depth;
+    s.data.push(["Ipoteze", `căpriorul curent, penele și popii se calculează pentru apa cea mai solicitată dintre cele mai adânci de fiecare pantă (${f2(gd)} m la ${f2(a.generated.rafter_slope_deg ?? r.slope_deg)}°, deschidere echivalentă ${f2(2 * gd)} m); căpriorii de colț și doliile se calculează ca la un colț drept, încărcați cu ciungii de pe ambele ape; muchiile care pornesc din interiorul acoperișului se iau pe porțiunea lor reală, cu ciungi lungi până la pereți (acoperitor) și pop sub capătul de jos${a.generated.unchecked.length ? `; ${a.generated.unchecked.length} muchii foarte scurte nu se calculează separat` : ""}`]);
     s.figs.push({ kind: "gen_plan", a: a.generated, view: "plan" }, { kind: "gen_plan", a: a.generated, view: "3d" });
   }
   s.figs.push({ kind: "roof", g, a });
@@ -253,6 +282,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.blocks.push(axialBlock(pl.name, mem.wall_plate ?? null, pl.report, pl.max_utilization, [
       `${f2(pl.length)} m, ${pl.anchors} ancore la ${f2(pl.anchor_spacing)} m`,
       `Pe căprior: apăsare ${f2(pl.press_d)} kN · orizontal ${f2(pl.horizontal_d)} kN · ridicare ${f2(pl.uplift_d)} kN; pe ancoră: forfecare ${f2(pl.anchor_shear_d)} kN, smulgere ${f2(pl.anchor_tension_d)} kN`,
+      ...(pl.scaun ? [`La căpriorul scaunului (pop de coamă pe clește, căpriori articulați pe ambele cosoroabe): apăsare ${f2(pl.scaun.press_d)} kN · orizontal ${f2(pl.scaun.horizontal_d)} kN; forța în plus pusă în poziția cea mai defavorabilă și toată pe o ancoră`] : []),
     ]));
   }
   const axUtil = (x: AxialMember) => Math.max(x.max_utilization, x.sill?.max_utilization ?? 0);
@@ -280,7 +310,7 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
       for (const sp of c.supports) b.lines.push(`${sp.name}: ${sp.v_per_action.map((x, k) => `${actionName(c.analysis.actions, k)} ${f2(x)} kN`).join(" · ")}`);
       s.blocks.push(b);
       if (c.jack) s.blocks.push(beamBlock(`Ciung cel mai solicitat la ${valley ? "D" : "C"}${i + 1} (${c.jack_label})`, mem.rafter, c.jack, o.diagrams));
-      for (const pp of [c.purlin_corner_post, c.top_post]) {
+      for (const pp of [c.purlin_corner_post, c.top_post, c.bottom_post ?? null]) {
         if (!pp) continue;
         s.blocks.push(axialBlock(`${pp.name} (${valley ? "D" : "C"}${i + 1})`, mem.post, pp.report, pp.max_utilization, [
           `L = ${f2(pp.length)} m · forțe caracteristice: ${pp.n_per_action.map((n, k) => `${actionName(c.analysis.actions, k)} ${f2(n)} kN`).join(" · ")}`,
@@ -543,12 +573,16 @@ async function jointSection(p: Project, js: JointState): Promise<Section> {
 async function floorSection(p: Project, fs: FloorState): Promise<Section> {
   const f = snap(fs.floor);
   const s = empty(fs.id, "floor", "Planșeu", f.name);
-  const a = await analyzeFloor({ ...f, actions: actionsOf(p) });
+  const a = await analyzeFloor(floorAnalysisInput(p, fs));
   const panel = f.kind === "panel";
   s.subtitle = `${panel ? "panou PAECO cu cadru dublu" : "dulapi"} · L = ${f.spans.map((x) => f2(x)).join(" + ")} m · interax ${f2(f.spacing)} m`;
   s.data.push(["Grindă", `${panel ? "fața de jos: " : ""}${memberText(f.joist)}`]);
   if (f.kind === "panel") s.data.push(["Fața de sus", `${memberText(f.top)} · câte ${f.per_face} piese pe față la îmbinarea modulelor; ${f.girder ? girderText(f.girder) : "fețele au aceeași săgeată, fără conlucrare, încărcarea împărțită după EI; miezul de paie nu se ia în calcul"}`]);
   s.data.push(["Încărcări", f.loads.map((l) => `${actionName(p.actions, l.action)} ${f2(l.value)} kN/m²`).join(" · ") + " (+ greutatea grinzilor)"]);
+  if (f.kind === "joists" && f.deck && a.deck) {
+    const d = a.deck;
+    s.data.push(["Placă compusă", `OSB/3 ${f2(f.deck.t, 0)} mm prinsă cu ${f.deck.rows > 1 ? `${f.deck.rows} rânduri de ` : ""}tije ⌀${f2(f.deck.fastener.d, 1)}×${f2(f.deck.fastener.length, 0)} la ${f.deck.spacing_max ? `${f2(f.deck.spacing, 0)} mm la reazeme … ${f2(f.deck.spacing_max, 0)} mm la mijloc` : `${f2(f.deck.spacing, 0)} mm`} · b_ef = ${f2(d.b_ef, 0)} mm · K_ser = ${f2(d.k_ser, 0)} N/mm · γ₁ = ${f2(d.sls_inst.gamma[0])} · (EI)_ef = ${f2(d.sls_inst.ei_ef / 1e9, 0)} kNm² (dulapul singur ${f2(d.ei_joist / 1e9, 0)} kNm²)`]);
+  }
   for (const g of a.groups) {
     const ga = g.analysis;
     if (ga.panel) {
@@ -569,7 +603,7 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
     const v = a.vibration;
     s.blocks.push({
       title: "Vibrații – EC5 7.3.3", util: v.checks.reduce((m, c) => Math.max(m, c.utilization), 0),
-      lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
+      lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz${v.f1_plate ? ` (placă ortotropă rezemată pe contur, fără torsiune: f₁₁ = ${f2(v.f1_plate, 1)} Hz, ${v.n40_plate} moduri sub 40 Hz)` : ""} · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
       groups: [{ title: "Vibrații", checks: v.checks }], figs: [],
     });
   }
@@ -586,7 +620,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   const actions = actionsOf(p);
   const site = { actions, snow: snap(p.snow), wind: snap(p.wind) };
   const source = wallSourceInput(p, ws.source);
-  const a = await analyzeWall({ ...w, source, floor: wallFloorInput(p, ws.floor), ...site });
+  const a = await analyzeWall({ ...w, source, floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), ...site });
   const dbl = w.frame?.kind === "double";
   s.subtitle = `${dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = ${f2(w.length)} m · h = ${f2(w.height)} m`;
   s.data.push(
@@ -594,7 +628,15 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
     dbl && w.frame?.kind === "double"
       ? ["Alcătuire", `module cu cadru dublu, grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări; miezul de paie și tencuiala nu se iau în calcul`]
       : ["Placare", `${w.sheathing.panel.kind === "osb3" ? "OSB/3" : "placaj"} ${w.sheathing.panel.t} mm pe ${w.sheathing.sides} ${w.sheathing.sides === 1 ? "față" : "fețe"} · ${FASTENER_KINDS.find((k) => k.id === w.sheathing.panel.fastener.kind)?.label} Ø${w.sheathing.panel.fastener.d} la ${w.sheathing.spacing} mm`],
-    ["Rigidizări", w.nogging_spacing ? `la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
+    ["Rigidizări", w.nogging_spacing ? `${dbl ? "rigle pe fețe " : ""}la ${f2(w.nogging_spacing)} m` : "fără (axa slabă blocată de placare)"],
+  );
+  if (dbl) {
+    const fl = w.face_links, ls = a.linked_studs;
+    s.data.push(["Legături între fețe", fl && ls
+      ? `șipci ${fl.member.section.b}×${fl.member.section.h} la ${f2(ls.spacing)} m, ${fl.count} ${FASTENER_KINDS.find((k) => k.id === fl.fastener.kind)?.label ?? ""} Ø${fl.fastener.d}×${fl.fastener.length} la fiecare capăt · grindă Vierendeel pe grosime: EI_ef = ${f2(ls.model.ei_eff, 0)} kNm² (fețe separate ${f2(ls.model.ei_separate, 0)}) · flambaj ⊥ perete pe ${f2(ls.l_ef)} m (${ls.braced ? "fețe ținute la fiecare șipcă" : `λ_ef = ${f2(ls.lambda_ef, 0)}, EC5 C.2.1`})`
+      : "nu se iau în calcul (fețe independente)"]);
+  }
+  s.data.push(
     ["Încărcări", `greutate proprie ${f2(w.dead_load)} kN/m² · excentricitate ${w.eccentricity} mm · ${w.auto_wind ? "vânt din proiect" : "fără vânt"}`],
   );
   if (a.source) s.data.push(["Reazemă", `${a.source.label}${a.source.spacing > 0 ? ` (interax ${f2(a.source.spacing)} m)` : ""}`]);
@@ -659,10 +701,61 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
   return s;
 }
 
+// ---------------- Grinzi metalice din plan ----------------
+const steelRef = (r: string) => (/^(SR )?EN /.test(r) ? r : `SR EN 1993-1-1 ${r}`);
+const steelCheck = (c: SteelCheck): CheckResult => ({
+  reference: steelRef(c.reference), title: c.name, utilization: c.utilization,
+  values: c.unit ? [{ symbol: "E_d", value: c.demand, unit: c.unit }, { symbol: "R_d", value: c.capacity, unit: c.unit }, { symbol: "x", value: c.x, unit: "m" }] : [{ symbol: "x", value: c.x, unit: "m" }],
+});
+const RESTRAINT_TEXT = { ends: "doar la reazeme (furcă)", spacing: "la distanța dată", continuous: "continue (fără flambaj lateral)" } as const;
+const LOAD_POS_TEXT = { top: "pe talpa de sus (destabilizator)", center: "în centrul de tăiere", bottom: "pe talpa de jos" } as const;
+
+async function steelSection(p: Project, pb: PlanBeam, lp: LoadPaths): Promise<Section> {
+  const st = pb.steel!;
+  const s = empty(pb.id, "steel", "", st.name);
+  const r = await analyzePlanSteelBeam(planBeamInput(p, pb, lp));
+  const a = r.analysis;
+  const pr = a.profile;
+  const sec = a.section;
+  s.subtitle = `${st.profile} ${st.grade} · L = ${f2(wallLength(pb))} m`;
+  s.data.push(
+    ["Profil", `${st.profile} · h = ${pr.dims.h} · b = ${pr.dims.b} · t_w = ${pr.dims.tw} · t_f = ${pr.dims.tf} mm · ${f2(pr.mass, 1)} kg/m`],
+    ["Caracteristici", `A = ${f2(pr.a / 100, 1)} cm² · I_y = ${f2(pr.iy / 1e4, 0)} cm⁴ · W_{pl,y} = ${f2(pr.wpl_y / 1e3, 1)} cm³ · I_z = ${f2(pr.iz / 1e4, 1)} cm⁴ · I_t = ${f2(pr.it / 1e4, 2)} cm⁴ · I_w = ${f2(pr.iw / 1e6, 0)} cm⁶`],
+    ["Oțel", `${st.grade}: f_y = ${sec.fy} N/mm², E = 210000 N/mm², γ_{M0} = γ_{M1} = 1,00 (SR EN 1993-1-1/NA)`],
+    ["Clasa secțiunii", `${sec.class} (talpa c/t = ${f2(sec.flange_ratio, 1)}, inima c/t = ${f2(sec.web_ratio, 1)}, ε = ${f2(sec.epsilon, 3)}) → W_y = ${f2(sec.w_y / 1e3, 1)} cm³`],
+    ["Rezistențe", `M_{c,Rd} = ${f2(sec.mc_rd, 1)} kNm · A_v = ${f2(sec.av / 100, 1)} cm² · V_{pl,Rd} = ${f2(sec.vpl_rd, 1)} kN`],
+    ["Schema", `simplu rezemată, L = ${f2(st.span)} m · legături laterale ${RESTRAINT_TEXT[st.restraint.kind]}${st.restraint.kind === "spacing" ? ` (${f2(st.restraint.spacing)} m)` : ""} · încărcarea ${LOAD_POS_TEXT[st.load_position]} · rezemare ${st.bearing ?? 100} mm`],
+    ["Săgeți", `limite de proiect (EN 1990 A1.4): L/${st.limit_total} total, L/${st.limit_variable} din variabile`],
+  );
+  const actions = actionsOf(p);
+  const loads = r.loads as { action: number; load: { kind: string; q?: number; x1?: number; x2?: number; p?: number; x?: number } }[];
+  if (loads.length) {
+    s.tables.push({ title: "Încărcări din elementele de pe grindă (caracteristice)", head: ["Acțiune", "Valoare", "Poziție"], rows: loads.map((l) => [actionName(actions, l.action), l.load.kind === "line" ? `${f2(l.load.q!)} kN/m` : `${f2(l.load.p!)} kN`, l.load.kind === "line" ? `x = ${f2(l.load.x1!)}–${f2(l.load.x2!)} m` : `x = ${f2(l.load.x!)} m`]) });
+  }
+  s.tables.push({ title: "Reacțiuni caracteristice (incl. greutatea proprie)", head: ["Acțiune", "Stânga [kN]", "Dreapta [kN]"], rows: r.reactions.map(([l, rr], i) => [actionName(actions, i), f2(l), f2(rr)]).filter((x) => x[1] !== f2(0) || x[2] !== f2(0)) });
+  const uls = a.checks.filter((c) => !c.name.startsWith("Săgeată"));
+  const sls = a.checks.filter((c) => c.name.startsWith("Săgeată"));
+  const lines: string[] = [];
+  for (const t of a.ltb.filter((t) => !t.skipped)) lines.push(`Flambaj lateral pe ${f2(t.length)} m: C_1 = ${f2(t.c1)} · C_2 = ${f2(t.c2, 3)} · z_g = ${f2(t.zg, 0)} mm · M_{cr} = ${f2(t.mcr, 1)} kNm · λ̄_{LT} = ${f2(t.lambda, 3)} · curba ${t.curve} (α_{LT} = ${f2(t.alpha)}) · χ_{LT} = ${f2(t.chi, 3)}${t.f !== 1 ? ` · k_c = ${f2(t.kc, 3)} · f = ${f2(t.f, 3)}` : ""} · χ_{LT,mod} = ${f2(t.chi_mod, 3)} · M_{b,Rd} = ${f2(t.mb_rd, 1)} kNm`);
+  if (a.torsion) { const t = a.torsion; lines.push(`Torsiune (U): e = ${f2(t.e, 0)} mm față de centrul de tăiere · a = ${f2(t.a, 3)} m · m_T = ${f2(t.m, 3)} kNm/m · B = ${f2(t.bimoment, 3)} kNm² · M_{fl} = ${f2(t.m_flange)} kNm (M_{fl,Rd} = ${f2(t.m_flange_rd)}) · T = ${f2(t.t_support, 3)} kNm · τ_t = ${f2(t.tau_t, 1)} N/mm² · V_{pl,T,Rd} = ${f2(t.vpl_t_rd, 1)} kN`); }
+  for (const w of a.web) lines.push(`Inima ${w.end ? "la reazem (tip c)" : "în câmp (tip a)"}: s_s = ${f2(w.ss, 0)} mm · k_F = ${f2(w.kf, 3)} · F_{cr} = ${f2(w.f_cr, 0)} kN · ℓ_y = ${f2(w.ly, 1)} mm · λ̄_F = ${f2(w.lambda, 3)} · χ_F = ${f2(w.chi, 3)} · F_{Rd} = ${f2(w.f_rd, 1)} kN`);
+  s.blocks.push({
+    title: st.name, info: `${st.profile} ${st.grade}`, util: a.max_utilization, lines,
+    groups: [{ title: "SLU (combinațiile CR 0, valoarea maximă)", checks: uls.map(steelCheck) }, { title: "SLS · combinația caracteristică", checks: sls.map(steelCheck) }],
+    figs: [],
+  });
+  s.notes.push(...a.notes, ...r.notes);
+  s.util = a.max_utilization;
+  return s;
+}
+
+const steelBeams = (p: Project) => (p.building?.beams ?? []).filter((b) => b.steel);
+
 /** Elementele proiectului, în ordinea din arbore, cu id-ul folosit la selecție. */
 export function reportItems(p: Project): { id: string; kind: SectionKind; name: string }[] {
   return [
     ...p.elements.map((e) => ({ id: e.id, kind: "beam" as const, name: e.beam.name })),
+    ...steelBeams(p).map((b) => ({ id: b.id, kind: "steel" as const, name: b.steel!.name })),
     ...p.roofs.map((r) => ({ id: r.id, kind: "roof" as const, name: r.roof.name })),
     ...p.trusses.map((t) => ({ id: t.id, kind: "truss" as const, name: t.truss.name })),
     ...p.walls.map((w) => ({ id: w.id, kind: "wall" as const, name: w.wall.name })),
@@ -674,8 +767,11 @@ export function reportItems(p: Project): { id: string; kind: SectionKind; name: 
 /** Calculează toate elementele incluse; un element care dă eroare apare în breviar cu mesajul ei. */
 export async function buildSections(p: Project, o: { diagrams: boolean }): Promise<Section[]> {
   const ex = new Set(p.report.excluded);
+  let lp: Promise<LoadPaths> | null = null;
+  const paths = () => (lp ??= buildingLoadPaths(loadPathsInput(p)));
   const jobs: [string, SectionKind, string, () => Promise<Section>][] = [
     ...p.elements.map((e) => [e.id, "beam", e.beam.name, () => beamSection(p, e, o)] as [string, SectionKind, string, () => Promise<Section>]),
+    ...steelBeams(p).map((b) => [b.id, "steel", b.steel!.name, async () => steelSection(p, b, await paths())] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.roofs.map((r) => [r.id, "roof", r.roof.name, () => roofSection(p, r, o)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.trusses.map((t) => [t.id, "truss", t.truss.name, () => trussSection(p, t)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.walls.map((w) => [w.id, "wall", w.wall.name, () => wallSection(p, w)] as [string, SectionKind, string, () => Promise<Section>]),

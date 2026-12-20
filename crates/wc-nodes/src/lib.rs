@@ -16,9 +16,11 @@
 pub mod anchors;
 pub mod assembly;
 pub mod body;
+mod convergence;
 pub mod fe;
 pub mod geometry;
 pub mod node;
+pub mod recovery;
 pub mod shell;
 pub mod shoe;
 pub mod solver;

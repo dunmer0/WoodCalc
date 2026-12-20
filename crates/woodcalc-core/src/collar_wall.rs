@@ -117,6 +117,7 @@ pub fn analyze_collar_wall(
             l.min(cw.stud.stability.l_ef_z.map_or(l, wc_common::units::in_m)),
         )),
         l_ef_ltb: Some(wc_common::units::m(l)),
+        ..Default::default()
     };
     let st = |m: f64, v: f64| -> Vec<DesignForces> {
         thrust

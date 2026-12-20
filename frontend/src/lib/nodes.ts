@@ -42,6 +42,10 @@ export interface NodeCaseResult {
   displacements: [number, number, number][]; plastic_bolts: number; converged: boolean; mechanism: boolean; utilization: number;
   /** tensiunea von Mises pe triunghiurile plăcii FE [N/mm²] */
   plate_vm?: number[];
+  /** von Mises netezit (proiecția L²) în nodurile rețelei [N/mm²] */
+  plate_vm_nodes?: number[];
+  /** eroarea relativă estimată a tensiunilor (ZZ), în afara găurilor */
+  plate_zz?: number;
 }
 export interface GroupInfo { member: number; title: string; fasteners: number; shear_planes: number; k_ser: number; k_u: number; values: Value[] }
 export interface NodeReport {

@@ -4,6 +4,7 @@
 //! verificarea unui element pornind de la eforturile caracteristice pe acțiuni.
 
 pub use wc_actions as actions;
+pub use wc_building as building;
 pub use wc_common as common;
 pub use wc_connections as connections;
 pub use wc_ec5 as ec5;
@@ -11,18 +12,21 @@ pub use wc_loads as loads;
 pub use wc_materials as materials;
 pub use wc_nodes as nodes_model;
 pub use wc_statics as statics;
+pub use wc_steel as steel;
 pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;
 pub mod building_seismic;
 pub mod catalog;
 pub mod collar_wall;
+pub mod deck;
 pub mod floor;
 pub mod generated_roof;
 pub mod hip_roof;
 pub mod joints;
 pub mod nodes;
 pub mod panel;
+pub mod plan_beam;
 pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;
@@ -31,5 +35,6 @@ pub mod truss;
 pub mod valley_roof;
 pub mod vierendeel;
 pub mod wall;
+pub mod wall_links;
 pub mod wall_plate;
 pub mod workflows;

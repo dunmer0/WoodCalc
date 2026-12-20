@@ -473,8 +473,8 @@ impl FePlate {
         x
     }
 
-    /// Tensiunea von Mises pe fiecare triunghi [N/mm²].
-    pub fn von_mises(&self, u: &[f64]) -> Vec<f64> {
+    /// Tensiunile (σx, σy, τxy) pe fiecare triunghi [N/mm²].
+    pub fn stresses(&self, u: &[f64]) -> Vec<[f64; 3]> {
         let dm = d_matrix();
         self.mesh
             .tris
@@ -489,12 +489,29 @@ impl FePlate {
                 let eps: Vec<f64> = (0..3)
                     .map(|r| (0..6).map(|c| bm[r][c] * ue[c]).sum())
                     .collect();
-                let s: Vec<f64> = (0..3)
-                    .map(|r| (0..3).map(|k| dm[r][k] * eps[k]).sum())
-                    .collect();
-                (s[0] * s[0] - s[0] * s[1] + s[1] * s[1] + 3.0 * s[2] * s[2]).sqrt()
+                let mut s = [0.0; 3];
+                for r in 0..3 {
+                    s[r] = (0..3).map(|k| dm[r][k] * eps[k]).sum();
+                }
+                s
             })
             .collect()
+    }
+
+    /// Tensiunea von Mises pe fiecare triunghi [N/mm²].
+    pub fn von_mises(&self, u: &[f64]) -> Vec<f64> {
+        self.stresses(u)
+            .into_iter()
+            .map(crate::recovery::von_mises)
+            .collect()
+    }
+
+    /// Tensiunile netezite (proiecția L²) în nodurile rețelei și estimatorul ZZ al erorii.
+    pub fn smoothed(&self, u: &[f64]) -> (Vec<[f64; 3]>, crate::recovery::ZzEstimate) {
+        let el = self.stresses(u);
+        let nod = crate::recovery::l2_project(&self.mesh.nodes, &self.mesh.tris, &el);
+        let zz = crate::recovery::zz_estimate(&self.mesh.nodes, &self.mesh.tris, &el, &nod);
+        (nod, zz)
     }
 
     pub fn centroid(&self, t: usize) -> P2 {
@@ -635,6 +652,18 @@ mod tests {
         assert!((uy - w).abs() / w < 0.15, "{uy} vs {w}");
         assert!(ux.abs() < 0.01 * uy);
         assert!((max - exact).abs() / exact < 0.1, "{max} vs {exact}");
+        // netezit: pe fibra extremă din x = 200 tensiunea nodală dă M/W
+        let (nod, zz) = fe.smoothed(&u);
+        let edge = fe
+            .mesh
+            .nodes
+            .iter()
+            .zip(&nod)
+            .filter(|(p, _)| (p[0] - 200.0).abs() < 1e-6 && (p[1] < 1e-6 || p[1] > 100.0 - 1e-6))
+            .map(|(_, s)| crate::recovery::von_mises(*s))
+            .fold(0.0, f64::max);
+        assert!((edge - exact).abs() / exact < 0.03, "{edge} vs {exact}");
+        assert!(zz.relative > 0.0 && zz.relative < 0.2);
     }
 
     #[test]

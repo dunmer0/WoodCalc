@@ -65,11 +65,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       și de la capătul coamei; plan cu utilizarea elementelor, în breviar
 - [x] Dolie (acoperiș în L / T, aripă cu aceeași pantă, dolia la 45° în plan): căpriorul de dolie încărcat cu ciungii de dolie
       de pe ambele ape, ciungii calculați fiecare, popii din colțul penelor și de la capătul coamei aripii; plan și breviar
-- [x] Popul de coamă pe clești puțin deasupra penelor intermediare (scaun dublu cu pop central): cleștele prins de căpriori, cadru plan al scaunului (clește tirant N + M), popii intermediari și căpriorul scaunului reverificați, nodul clește–căprior verificat (EC5 cap. 8) cu forța din clește
-- [ ] Acoperiș în patru ape / dolie: vântul pe zonele acoperișului în patru ape (CR 1-1-4, zonele F–N), zăpada aglomerată
+- [x] Popul de coamă pe clești puțin deasupra penelor intermediare (scaun dublu cu pop central): cleștele prins de căpriori, cadru plan al scaunului (clește tirant N + M), popii intermediari și căpriorul scaunului reverificați, nodul clește–căprior verificat (EC5 cap. 8) cu forța din clește, forța de la căpriorul scaunului pe cosoroabă și pe ancoră
+- [x] Vântul pe zonele acoperișului în patru ape (CR 1-1-4 Tabel 4.5, F … N): căpriori, ciungi (+ fâșiile L, J de lângă muchie), fronturi, contur generat
+- [ ] Acoperiș în patru ape / dolie: zăpada aglomerată
       în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
 - [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
-- [ ] Contur generat: pante diferite pe laturi (fronton / pantă proprie), muchiile înclinate din interior calculate separat, căpriorul curent pe fiecare apă (acum: apa cea mai adâncă)
+- [x] Contur generat: pantă pe fiecare perete și frontoane (schelet drept ponderat), muchiile înclinate din interior calculate (porțiunea reală, ciungi acoperitori, pop la capătul de jos), căpriorul curent pe apa cea mai adâncă a fiecărei pante
+- [ ] Contur generat: colțuri care nu sunt drepte (căpriorii de colț se calculează acum ca la colț drept), ciungii dintre dolie și muchia din interior cu lungimea lor reală
 - [ ] Alte tipuri: mansardă
 
 ## Etapa 4 – ferme
@@ -179,6 +181,22 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [ ] Panou Vierendeel: calibrare pe schema reală (pereche de căpriori cu clește), nu pe grinda simplu rezemată; flambajul global al panoului comprimat
 - [ ] Distanțele șuruburilor autoforante din ETA (a1, a3 reduse) ca bibliotecă
 
+## Etapa 6c – clădirea în plan, pe niveluri
+
+Pereții se desenează în plan pe fiecare nivel; programul generează din geometrie datele de calcul
+ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
+
+- [x] E1: niveluri (cotă, înălțime), pereți desenați pe axă (PAECO / compartimentare / timberframe), prindere la capete, pe axa altui perete și la grilă, goluri puse cu click pe perete, noduri colț / T / cruce (`wc-building`), utilizarea fiecărui perete colorată în plan
+- [x] E2: planșee desenate în plan (click în cameră sau dreptunghi, direcția grinzilor), deschiderile găsite din pereții de reazem, reacțiunile transmise automat (capăt la fața panoului PAECO sau pe talpă, reazem intermediar, mai multe planșee pe același perete)
+- [x] E4: pereții de la etaj rezemați automat pe cei de jos (avertisment pentru porțiunile fără perete dedesubt), seismul global cu direcțiile, lățimile planșeelor și înălțimea luate din plan
+- [x] E4b: peretele de sus rezemat pe planșeu (perpendicular: forță pe fiecare grindă; paralel: grinda de sub el verificată separat), grinzi de lemn desenate în plan (pe ele stau pereți și reazemă planșee; reacțiunile ca forțe concentrate pe pereți, cu montanții de sub reazem și strivirea tălpilor), șarpanta / ferma legată de pereții de streașină ai ultimului nivel
+- [x] E3: grinzi metalice în plan (crate `wc-steel`, SR EN 1993-1-1 + NA:2008): IPE / HEA / HEB / UPN / UPE,
+  S235 / S275 / S355, clasa secțiunii (Tab. 5.2), M (6.2.5), V (6.2.6), M+V (6.2.8),
+  flambaj prin încovoiere-răsucire 6.3.2.3 cu curbele și factorul f din NA (Mcr cu 3 factori),
+  săgeți EN 1990 A1.4 (limite de proiect, implicit L/250 și L/300); reacțiunile pe pereți
+- [x] grinzi metalice: țevi RHS / SHS / CHS (EN 10210-2), torsiunea la U (bimoment cu capete furcă),
+  inima la forțe concentrate (EN 1993-1-5 cap. 6, fără rigidizări), capitol în breviar
+
 ## Etapa 7 – breviar de calcul ✅
 
 - [x] Setări generale: firma, adresa, CUI, contact, logo, proiectantul și verificatorul (pentru toate proiectele)
@@ -198,3 +216,25 @@ Agrementul PAECO dă doar geometria și încercări „fără cedare”; în cal
 - [ ] Extras de materiale: piese pe secțiuni și lungimi, volum de lemn (m³), plăci, tije și conectori; util la SF-uri și
       pentru o estimare rapidă a consumului (detaliile de execuție rămân în Allplan)
 - [ ] Axonometrie a șarpantei și a elementelor (în aplicație și în breviar)
+
+## Etapa 9 – idei din cărți (pe rând)
+
+Din *Structural Cross Sections* (Anwar & Najam, 2017) și *The Finite Element Method: Theory, Implementation, and
+Applications* (Larson & Bengzon, 2013).
+
+- [x] Secțiune generală din poligoane, cu mai multe materiale (secțiune transformată, n = E/E_ref), găuri, axe
+      principale, tensiuni la încovoiere oblică (crate `wc-section`)
+- [x] Grinzi îmbinate mecanic, EC5 Anexa B (metoda γ), K_ser / K_u, stările t = 0 și t = ∞ (crate `wc-ec5::jointed`);
+      lățimea activă a plăcii (9.1.2, Tabel 9.1); OSB/3 după EN 12369-1
+- [x] Planșeu din dulapi cu placă OSB prinsă cu tije, lucrând compus: SLU (placă, dulap, forfecare, tijă), săgeți cu
+      fluaj pe materiale, vibrații cu (EI)_ef
+- [x] Rezemare crestată (EC5 6.5.2, k_v) și torsiune (6.1.8), cu interacțiunea torsiune + forfecare (DIN EN 1995-1-1/NA)
+- [x] Diagrama de interacțiune N–M (EC5 6.2.3, 6.2.4, 6.3.2, 6.3.3) în interfață și în breviar
+- [x] Lungimea de flambaj din condițiile de capăt (β) și lungimea efectivă la deversare din EC5 Tabel 6.1
+- [x] Elemente finite: netezirea tensiunilor (proiecție L2) și estimatorul de eroare ZZ la placa 2D din nod
+- [x] Elemente finite: estimatorul ZZ și tensiunea netezită la plăcile shell 3D, rafinare adaptivă (ochiul înjumătățit
+      pe plăcile cu ZZ > 15%, opțional)
+- [ ] (opțional) Triunghiuri pătratice T6 la placa 2D și la lemnul din jurul tijelor; la shell, DKT rămâne cu 3 noduri
+- [x] Analiză modală: f₁ și modurile sub 40 Hz din modelul de placă ortotropă, perioada T₁ a clădirii (C_t·H^(3/4) și 2π√(m/K))
+- [x] Newton în loc de iterația secantă la lunecarea tijelor din nod (tangenta tijelor plafonate + căutare liniară, secanta rămâne rezervă); contactul și betonul sunt deja set activ; plasticitatea plăcii rămâne secantă (tangenta perfect plastică e singulară)
+- [x] Teste de convergență în norma energetică pentru elementele finite (CST oțel și lemn ortotrop: ordinul 1; DKT: ordinul 1 în energie, 2 la săgeată)

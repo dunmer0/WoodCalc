@@ -16,6 +16,7 @@ fn main() {
             l_ef_y: Some(m(4.0)),
             l_ef_z: Some(m(2.0)),
             l_ef_ltb: Some(m(2.0)),
+            ..Default::default()
         },
         bearing: None,
     };

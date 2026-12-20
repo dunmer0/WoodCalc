@@ -36,26 +36,9 @@ impl PanelKind {
 
     /// kmod, Tabel 3.1 (A1). OSB/3 nu e permis în clasa 3: `None`.
     pub fn k_mod(self, sc: ServiceClass, d: LoadDuration) -> Option<f64> {
-        use LoadDuration::*;
         match self {
             PanelKind::Plywood => Some(k_mod(MaterialKind::Solid, sc, d)),
-            PanelKind::Osb3 => match sc {
-                ServiceClass::SC1 => Some(match d {
-                    Permanent => 0.40,
-                    LongTerm => 0.50,
-                    MediumTerm => 0.70,
-                    ShortTerm => 0.90,
-                    Instantaneous => 1.10,
-                }),
-                ServiceClass::SC2 => Some(match d {
-                    Permanent => 0.30,
-                    LongTerm => 0.40,
-                    MediumTerm => 0.55,
-                    ShortTerm => 0.70,
-                    Instantaneous => 0.90,
-                }),
-                ServiceClass::SC3 => None,
-            },
+            PanelKind::Osb3 => wc_materials::panels::k_mod_osb3(sc, d),
         }
     }
 
@@ -98,11 +81,36 @@ pub struct PanelFastenerCapacity {
 }
 
 pub fn panel_fastener_capacity(s: &Sheathing, timber: StrengthClass) -> PanelFastenerCapacity {
+    panel_fastener_capacity_rope(s, timber, false)
+}
+
+/// Ca [`panel_fastener_capacity`], opțional cu efectul de frânghie (EC5 8.2.2(2)): F_ax,Rk/4,
+/// limitat la 15% (cuie netede) … 100% (șuruburi) din partea Johansen. F_ax,Rk = smulgerea din
+/// lemn sau trecerea capului prin placă, luată cu ρk al lemnului (acoperitor față de OSB).
+/// La șuruburile fără ETA trecerea capului se ia ca la cuiele cu profil (fhead,k = 9·(ρk/350)²).
+pub fn panel_fastener_capacity_rope(
+    s: &Sheathing,
+    timber: StrengthClass,
+    rope: bool,
+) -> PanelFastenerCapacity {
     let f = &s.fastener;
     let d = f.d_ef();
     let f_h1 = s.kind.f_h_k(d, s.t, s.rho_k);
     let f_h2 = f_h_k(f, wc_common::units::in_kg_m3(timber.props().rho_k), 0.0);
     let t2 = (f.length - s.t).max(0.0);
+    let fax = if rope {
+        let rho = wc_common::units::in_kg_m3(timber.props().rho_k);
+        let ax = crate::axial::axial_capacity(f, rho, rho, t2, s.t, 90.0, 2.5).f_ax_rk;
+        // șuruburile fără ETA: formula EC5 (8.38) nu are trecerea capului prin placă; se ia ca
+        // la cuiele cu profil, fhead,k = 9·(ρk/350)² N/mm² (8.3.2)
+        if f.kind == crate::fastener::FastenerKind::Screw && !f.is_eta_screw() {
+            ax.min(9.0 * (rho / 350.0).powi(2) * f.head_d().powi(2))
+        } else {
+            ax
+        }
+    } else {
+        0.0
+    };
     let shear = johansen(
         f,
         ShearConfig::TimberSingle {
@@ -111,7 +119,7 @@ pub fn panel_fastener_capacity(s: &Sheathing, timber: StrengthClass) -> PanelFas
             fh1: f_h1,
             fh2: f_h2,
         },
-        0.0,
+        fax,
     );
     PanelFastenerCapacity {
         f_h1,

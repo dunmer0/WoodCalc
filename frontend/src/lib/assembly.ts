@@ -24,6 +24,8 @@ export interface AssemblySpec {
   plate_plastic?: boolean;
   /** Flambajul local al plăcilor FE (lipsă = da) */
   plate_buckling?: boolean;
+  /** rafinare adaptivă după estimatorul ZZ */
+  fe_adaptive?: boolean;
 }
 export type SpacingCheck = "all" | "loaded" | "off";
 export const SPACING_CHECKS: { id: SpacingCheck; label: string }[] = [

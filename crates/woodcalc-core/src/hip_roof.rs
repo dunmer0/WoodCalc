@@ -119,23 +119,6 @@ pub(crate) struct Plan {
     pub hip_slope: f64,
 }
 
-impl Plan {
-    /// Căprior de colț la un colț drept, cu pante egale, care urcă până la distanța `t` de pereți.
-    pub(crate) fn corner(t: f64, slope_deg: f64) -> Plan {
-        let tan = slope_deg.to_radians().tan();
-        let hip_plan = t * 2f64.sqrt();
-        Plan {
-            half: t,
-            tan,
-            height: t * tan,
-            end_run: t,
-            ridge_length: 1.0,
-            hip_plan,
-            hip_slope: (t * tan / hip_plan).atan().to_degrees(),
-        }
-    }
-}
-
 fn plan(inp: &PurlinRoofInput, h: &HipRoof) -> Result<Plan, RoofError> {
     let g = &inp.geometry;
     let half = g.half();
@@ -179,6 +162,10 @@ fn end_input(inp: &PurlinRoofInput, h: &HipRoof, p: &Plan) -> PurlinRoofInput {
     e.outline = None;
     e.panel = None;
     e.collar_wall = None;
+    e.hipped_wind = Some(crate::roof::HippedFace {
+        other_slope_deg: g.slope_deg,
+        near_hip: false,
+    });
     let eg = &mut e.geometry;
     eg.span = 2.0 * p.end_run;
     eg.slope_deg = h.end_slope_deg.unwrap_or(g.slope_deg);
@@ -278,6 +265,17 @@ pub(crate) fn jack_analysis(
         });
     }
     let wind_on = inp.wind.is_some() && (inp.wind_zone.is_some() || inp.wind_all_zones);
+    let mut actions = actions;
+    // înfășurătoarea pe zone: pozițiile ciungului (în patru ape și fâșia L de lângă muchie)
+    let envelope = wind_on && inp.wind_all_zones;
+    if envelope {
+        let mut ji = inp.clone();
+        ji.geometry = g.clone();
+        if let Some(h) = &mut ji.hipped_wind {
+            h.near_hip = true;
+        }
+        crate::roof::rafter_wind_cases(&ji, &beam, &mut actions, &mut loads)?;
+    }
     let mut member = inp.members.rafter.clone();
     member.stability = rafter_stability(&g, &beam, member.stability);
     let el = BeamElement {
@@ -287,7 +285,7 @@ pub(crate) fn jack_analysis(
         tributary_width: Some(m(g.rafter_spacing)),
         self_weight: true,
         auto_snow: inp.auto_snow,
-        auto_wind: wind_on.then(|| ElementWind {
+        auto_wind: (wind_on && !envelope).then(|| ElementWind {
             roof: WindRoof::Duopitch,
             zone: inp.wind_zone.unwrap_or(RoofZone::H),
             area: None,
@@ -300,6 +298,7 @@ pub(crate) fn jack_analysis(
             precamber: m(0.0),
         },
         panel: None,
+        deck: None,
     };
     let a = analyze_beam(&BeamAnalysisInput {
         element: el,
@@ -333,6 +332,8 @@ pub(crate) struct HipLine {
     pub hip_supports: Vec<HipSupport>,
     pub purlin_corner_post: Option<AxialMember>,
     pub ridge_end_post: AxialMember,
+    /// La o muchie din interiorul acoperișului: popul de sub capătul de jos
+    pub bottom_post: Option<AxialMember>,
     pub jack: Option<BeamAnalysis>,
     pub jack_label: String,
     pub jacks: Vec<JackInfo>,
@@ -347,7 +348,12 @@ pub(crate) fn hip_line(
     alpha_e: f64,
     top_name: &str,
     top_count: f64,
+    from: f64,
 ) -> Result<HipLine, RoofError> {
+    // `from` > 0: muchia începe din interiorul acoperișului, la fracțiunea `from` din căpriorul de
+    // colț prelungit până la colțul (virtual) al pereților; ciungii se iau doar pe porțiunea reală,
+    // lungi până la pereți (acoperitor: în realitate unii pornesc dintr-o dolie)
+    let from = from.clamp(0.0, 0.95);
     let g = &inp.geometry;
     let s = g.rafter_spacing;
     let px = g.purlin_x;
@@ -358,8 +364,13 @@ pub(crate) fn hip_line(
     let mut best: Option<(f64, BeamAnalysis, String)> = None;
     let mut hip_actions: Vec<Action> = Vec::new();
     let mut hip_loads: Vec<ElementLoad> = Vec::new();
-    let over = g.overhang.max(0.0) / p.half;
+    let over = if from > 0.0 {
+        0.0
+    } else {
+        g.overhang.max(0.0) / p.half
+    };
     let hip_over = over * p.hip_plan;
+    let x0 = from * p.hip_plan;
     let faces: [(bool, f64, f64, Option<f64>, f64); 2] = [
         // (front, lungimea laturii până la colțul coamei, panta, pana, proiecția apei)
         (false, p.end_run, g.slope_deg, px, p.half),
@@ -375,7 +386,7 @@ pub(crate) fn hip_line(
             }
             let t = pos / side;
             let run = t * depth;
-            if run < 0.15 {
+            if run < 0.15 || t <= from + 1e-9 {
                 continue;
             }
             let label = format!(
@@ -402,7 +413,7 @@ pub(crate) fn hip_line(
                     action: idx,
                     load: LoadSpec::Point {
                         value: v,
-                        x: hip_over + t * p.hip_plan,
+                        x: hip_over + t * p.hip_plan - x0,
                         direction: LoadDirection::GravityLength,
                     },
                 });
@@ -422,11 +433,11 @@ pub(crate) fn hip_line(
 
     // ---------------- Căpriorul de colț ----------------
     let mut xs = vec![0.0];
-    let purlin_t = px.map(|x| x / p.half);
+    let purlin_t = px.map(|x| x / p.half).filter(|t| *t > from + 0.02);
     if let Some(t) = purlin_t {
-        xs.push(t * p.hip_plan);
+        xs.push(t * p.hip_plan - x0);
     }
-    xs.push(p.hip_plan);
+    xs.push(p.hip_plan - x0);
     let spans: Vec<_> = xs.windows(2).map(|w| m(w[1] - w[0])).collect();
     let mut supports = vec![SupportKind::Pinned];
     supports.extend(std::iter::repeat_n(SupportKind::Roller, xs.len() - 1));
@@ -448,6 +459,7 @@ pub(crate) fn hip_line(
         l_ef_y: user.l_ef_y.or(Some(m(longest))),
         l_ef_z: user.l_ef_z.or(Some(m(pitch))),
         l_ef_ltb: user.l_ef_ltb.or(Some(m(longest))),
+        ..user
     };
     if first_permanent(&hip_actions).is_none() {
         let (a, _) = base_actions(inp);
@@ -472,6 +484,7 @@ pub(crate) fn hip_line(
                 precamber: m(0.0),
             },
             panel: None,
+            deck: None,
         },
         actions: hip_actions,
         snow: None,
@@ -485,7 +498,11 @@ pub(crate) fn hip_line(
             .collect()
     };
     let mut hip_supports = vec![HipSupport {
-        name: "Colțul pereților (cosoroabe)".into(),
+        name: if from > 0.0 {
+            "Capătul de jos (nod în interiorul acoperișului)".into()
+        } else {
+            "Colțul pereților (cosoroabe)".into()
+        },
         x: 0.0,
         v_per_action: react(0),
     }];
@@ -499,7 +516,7 @@ pub(crate) fn hip_line(
     let last = xs.len() - 1;
     hip_supports.push(HipSupport {
         name: "Capătul coamei".into(),
-        x: p.hip_plan,
+        x: p.hip_plan - x0,
         v_per_action: react(last),
     });
 
@@ -515,7 +532,15 @@ pub(crate) fn hip_line(
         am.x = xs[k];
         am
     };
-    let purlin_corner_post = px.map(|x| {
+    let bottom_post = (from > 0.0).then(|| {
+        post(
+            "Pop la capătul de jos al muchiei (până la planșeu)",
+            0,
+            1.0,
+            (from * p.height).max(0.1),
+        )
+    });
+    let purlin_corner_post = purlin_t.and(px).map(|x| {
         let height = g.post_height_purlin.unwrap_or(x * p.tan).max(0.1);
         post(
             "Pop în colțul penelor intermediare (din căpriorul de colț)",
@@ -540,6 +565,7 @@ pub(crate) fn hip_line(
         hip_supports,
         purlin_corner_post,
         ridge_end_post,
+        bottom_post,
         jack,
         jack_label,
         jacks,
@@ -588,6 +614,7 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
         jacks,
         hip_over,
         cos_b,
+        ..
     } = hip_line(
         inp,
         &h.hip,
@@ -599,6 +626,7 @@ pub fn analyze_hip(inp: &PurlinRoofInput, h: &HipRoof) -> Result<HipResult, Roof
             "Pop la capătul coamei (din cei 2 căpriori de colț)"
         },
         if pyramid { 4.0 } else { 2.0 },
+        0.0,
     )?;
     let max_utilization = [
         hip.max_utilization,
@@ -744,5 +772,47 @@ mod tests {
         assert!(p.ridge_end_post.name.contains("4"));
         // prea scurt
         assert!(crate::roof::analyze_purlin_roof(&hip_input(6.0, None, false)).is_err());
+    }
+
+    #[test]
+    fn hipped_wind_zones() {
+        use wc_actions::{Action, ActionKind};
+        use wc_loads::wind::{Building, WindSite};
+        use wc_loads::{ImportanceClass, TerrainCategory};
+        let mut inp = hip_input(12.0, Some(45.0), true);
+        inp.wind = Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 6.0,
+            importance: ImportanceClass::II,
+            internal_pressure: true,
+            building: Some(Building {
+                length: 12.0,
+                width: 9.0,
+            }),
+        });
+        inp.actions = vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("W+", ActionKind::Wind).in_group("vânt"),
+            Action::new("W−", ActionKind::Wind).in_group("vânt"),
+        ];
+        inp.wind_all_zones = true;
+        let a = crate::roof::analyze_purlin_roof(&inp).unwrap();
+        // apa lungă: F/G (+H) din vânt, I + K sub vânt, M, N laterale (cu panta frontului)
+        let codes: Vec<&str> = a.rafter_wind.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, ["0°/F", "0°/G", "0°/IK", "90°/M", "90°/N"]);
+        let k = &a.rafter_wind[4].strips[0];
+        // N la 45° (panta frontului): −0,2, nu valoarea de la 35° (−0,27)
+        assert!(
+            (k.wind.cpe.cpe_neg - -0.2).abs() < 1e-9,
+            "{}",
+            k.wind.cpe.cpe_neg
+        );
+        // ciungii au și zona L, pe lângă cele de mai sus
+        let h = a.hip.unwrap();
+        let jack = h.jack.expect("ciung");
+        assert!(jack.actions.iter().any(|x| x.name.contains("90°/L")));
+        assert!(jack.actions.iter().any(|x| x.name.contains("0°/J")));
+        assert!(h.hip.actions.iter().any(|x| x.name.contains("90°/L")));
     }
 }

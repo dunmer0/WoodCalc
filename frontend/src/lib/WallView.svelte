@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallSourceInput } from "./project.svelte";
+  import { defaultFaceLinks, defaultModuleJoint, defaultVierendeel, defaultVierendeelDiagonals, store, upperWallOptions, wallFloorInput, wallFloorsInput, wallSourceInput } from "./project.svelte";
   import WallDrawing from "./WallDrawing.svelte";
   import WallEditor from "./WallEditor.svelte";
   import {
@@ -48,7 +48,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ws) return;
-    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), p.actions, p.snow, p.wind]);
+    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), wallFloorsInput(p, ws.floors), p.actions, p.snow, p.wind]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -68,7 +68,7 @@
     const current = ws;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
+      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
       if (my !== reqSeq) return;
       analysis = r;
       error = "";
@@ -185,6 +185,9 @@
   <FastenerForm bind:fastener={w.racking.hold_down} kinds={["nail_ring", "nail_smooth", "screw", "bolt"]} />
 {/snippet}
   <main class="center">
+    {#if p.building?.walls.some((x) => x.wall === ws.id)}
+      <button class="link back" onclick={() => { store.selectedWall = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
+    {/if}
     <div class="title-row">
       <h1>{w.name}</h1>
       <span class="muted">{dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m{dbl && w.frame?.kind === "double" ? ` · grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări` : ""}</span>
@@ -270,7 +273,23 @@
               <label><span>Montanți pe o față la îmbinarea a două module</span><input type="number" step="1" min="1" max="3" bind:value={w.frame.studs_per_face} /></label>
             {/if}
           </div>
-          {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d), vântul egal pe fețe, fără conlucrare între ele.</p>{/if}
+          {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d). {w.face_links ? "Fețele sunt legate cu șipci: vântul se ia pe montanții ambelor fețe împreună." : "Vântul se împarte egal pe fețe, fără conlucrare între ele."}</p>
+            <label class="check"><input type="checkbox" checked={!!w.face_links} onchange={(e) => (w.face_links = e.currentTarget.checked ? defaultFaceLinks() : null)} /> <span>Șipcile dintre fețe intră în calcul (montanții de la îmbinare lucrează împreună, grindă Vierendeel pe grosime)</span></label>
+            {#if w.face_links}
+              {@const fl = w.face_links}
+              <div class="grid">
+                <label><span>Distanța dintre șipci pe înălțime [m] (gol = ca riglele)</span><input type="number" step="0.05" min="0.1" value={fl.spacing ?? ""} oninput={(e) => (fl.spacing = num(e.currentTarget.value))} /></label>
+                <label><span>Tije la fiecare capăt de șipcă</span><input type="number" step="1" min="1" max="6" bind:value={fl.count} /></label>
+                <label><span>Distanța dintre tije a1 [mm]</span><input type="number" step="5" min="10" bind:value={fl.a1} /></label>
+                <label><span>De la ultima tijă la capătul șipcii a3 [mm]</span><input type="number" step="5" min="10" bind:value={fl.a3} /></label>
+                <label><span>Rigiditatea nodului k_r [kNm/rad] (gol = din tije)</span><input type="number" step="0.5" min="0" value={fl.k_r ?? ""} oninput={(e) => (fl.k_r = num(e.currentTarget.value))} /></label>
+              </div>
+              <label class="check"><input type="checkbox" bind:checked={fl.braced} /> <span>Fețele sunt ținute lateral la fiecare șipcă (flambaj ⊥ perete între șipci). Bifează doar dacă ceva fix oprește ambele fețe să flambeze împreună.</span></label>
+              <label class="check"><input type="checkbox" bind:checked={fl.skip_spacing} /> <span>Distanțele dintre tije sunt din agrementul șurubului (nu se compară cu EC5 Tabel 8.2)</span></label>
+              <MemberForm bind:member={fl.member} {materials} legend="Șipca (b = în lungul montantului, h = grosimea prin care trec tijele)" stability={false} bearing={false} />
+              <FastenerForm bind:fastener={fl.fastener} kinds={["screw", "nail_ring", "nail_smooth"]} />
+            {/if}
+          {/if}
           <h4>Goluri (x de la capătul din stânga)</h4>
           <table class="input small">
             <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th>{#if dbl}<th>buiandrug</th>{/if}<th></th></tr></thead>

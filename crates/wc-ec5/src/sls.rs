@@ -157,6 +157,21 @@ pub fn check_deflection_with_slip(
         .collect();
     let kdef = coef::k_def(inp.material.kind(), inp.service_class);
     let kdef_s = kdef * slip_kdef_factor;
+    let creep = |i: usize, psi: f64| (w_inst[i] - slip[i]) * psi * kdef + slip[i] * psi * kdef_s;
+    check_deflection_general(inp, actions, &w_inst, kdef, &creep)
+}
+
+/// Verificarea săgeților cu fluajul dat pe fiecare acțiune: `w_inst` [mm] pe acțiuni și
+/// `creep(i, ψ)` = partea de fluaj [mm] a acțiunii `i` (ψ = 1 la permanente, ψ₂ la variabile).
+/// La un element dintr-un singur material creep = ψ·k_def·w_inst; la o grindă compusă
+/// creep = w(E/(1+ψ·k_def) pe fiecare material) − w_inst (EC5 2.3.2.2).
+pub fn check_deflection_general(
+    inp: &DeflectionInput,
+    actions: &[Action],
+    w_inst: &[f64],
+    kdef: f64,
+    creep: &dyn Fn(usize, f64) -> f64,
+) -> Vec<CheckResult> {
     let l = in_mm(inp.span);
     let vars: Vec<usize> = (0..actions.len())
         .filter(|&i| !actions[i].kind.is_permanent())
@@ -174,19 +189,17 @@ pub fn check_deflection_with_slip(
         let mut fin = 0.0;
         for (i, a) in actions.iter().enumerate() {
             let w = w_inst[i];
-            let ws = slip[i];
-            let wm = w - ws;
             let psi = a.kind.psi();
             // Grupurile exclusive: în afară de predominantă, se reține doar o acțiune pe grup (cea mai defavorabilă).
             if a.kind.is_permanent() {
                 inst += w;
-                fin += wm * (1.0 + kdef) + ws * (1.0 + kdef_s);
+                fin += w + creep(i, 1.0);
             } else if Some(i) == lead {
                 inst += w;
-                fin += wm * (1.0 + psi.psi2 * kdef) + ws * (1.0 + psi.psi2 * kdef_s);
-            } else if a.exclusive_group.is_none() || !excluded(actions, &w_inst, i, lead) {
+                fin += w + creep(i, psi.psi2);
+            } else if a.exclusive_group.is_none() || !excluded(actions, w_inst, i, lead) {
                 inst += psi.psi0 * w;
-                fin += wm * (psi.psi0 + psi.psi2 * kdef) + ws * (psi.psi0 + psi.psi2 * kdef_s);
+                fin += psi.psi0 * w + creep(i, psi.psi2);
             }
         }
         if best_inst.is_none_or(|(b, _)| inst > b) {

@@ -850,6 +850,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                     precamber: m(0.0),
                 },
                 panel: None,
+                deck: None,
             },
             actions: actions.clone(),
             snow: inp.snow,
@@ -966,6 +967,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                 l_ef_y: Some(m(len)),
                 l_ef_z: Some(lz),
                 l_ef_ltb: chord.then_some(lz),
+                ..Default::default()
             };
             d.bearing = None;
             d

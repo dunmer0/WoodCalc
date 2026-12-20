@@ -33,6 +33,16 @@ fn check_member_forces(
 }
 
 #[tauri::command]
+fn nm_diagram(
+    member: MemberDesign,
+    duration: LoadDuration,
+    axis: woodcalc_core::ec5::interaction::NmAxis,
+    other_moment: f64,
+) -> woodcalc_core::ec5::interaction::NmDiagram {
+    woodcalc_core::ec5::interaction::nm_diagram(&member, duration, axis, other_moment, 60)
+}
+
+#[tauri::command]
 fn check_element_with_actions(input: ElementWithActions) -> Result<ElementReport, String> {
     workflows::check_element_with_actions(&input).map_err(|e| e.to_string())
 }
@@ -147,6 +157,65 @@ fn analyze_building_seismic(
     woodcalc_core::building_seismic::analyze_building_seismic(&input)
 }
 
+#[tauri::command]
+fn analyze_building_plan(
+    input: woodcalc_core::building::PlanInput,
+) -> woodcalc_core::building::PlanAnalysis {
+    woodcalc_core::building::analyze(&input)
+}
+
+#[tauri::command]
+fn building_floor_layouts(
+    input: woodcalc_core::building::FloorsInput,
+) -> Vec<woodcalc_core::building::FloorLayout> {
+    woodcalc_core::building::floor_layouts(&input)
+}
+
+#[tauri::command]
+fn building_room_at(
+    p: woodcalc_core::building::Pt,
+    walls: Vec<woodcalc_core::building::PlanWall>,
+) -> Option<(woodcalc_core::building::Pt, woodcalc_core::building::Pt)> {
+    let refs: Vec<&woodcalc_core::building::PlanWall> = walls.iter().collect();
+    woodcalc_core::building::room_at(p, &refs)
+}
+
+#[tauri::command]
+fn building_stacking(
+    input: woodcalc_core::building::PlanInput,
+) -> woodcalc_core::building::StackAnalysis {
+    woodcalc_core::building::stacking(&input)
+}
+
+#[tauri::command]
+fn building_load_paths(
+    input: woodcalc_core::building::BuildingInput,
+) -> woodcalc_core::building::LoadPaths {
+    woodcalc_core::building::load_paths(&input)
+}
+
+#[tauri::command]
+fn analyze_plan_beam(
+    input: woodcalc_core::plan_beam::PlanBeamInput,
+) -> Result<woodcalc_core::plan_beam::PlanBeamResult, String> {
+    woodcalc_core::plan_beam::analyze_plan_beam(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn analyze_plan_steel_beam(
+    input: woodcalc_core::plan_beam::PlanSteelBeamInput,
+) -> Result<woodcalc_core::plan_beam::PlanSteelBeamResult, String> {
+    woodcalc_core::plan_beam::analyze_plan_steel_beam(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn steel_profiles() -> Vec<String> {
+    woodcalc_core::steel::catalog()
+        .into_iter()
+        .map(|p| p.name)
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -162,6 +231,7 @@ pub fn run() {
             list_materials,
             list_deflection_categories,
             check_member_forces,
+            nm_diagram,
             check_element_with_actions,
             analyze_beam,
             roof_snow,
@@ -180,7 +250,15 @@ pub fn run() {
             shoe_from_model,
             analyze_wall,
             analyze_floor,
-            analyze_building_seismic
+            analyze_building_seismic,
+            analyze_building_plan,
+            building_floor_layouts,
+            building_room_at,
+            building_stacking,
+            building_load_paths,
+            analyze_plan_beam,
+            analyze_plan_steel_beam,
+            steel_profiles
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

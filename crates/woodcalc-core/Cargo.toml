@@ -17,6 +17,8 @@ wc-truss = { path = "../wc-truss" }
 wc-connections = { path = "../wc-connections" }
 wc-nodes = { path = "../wc-nodes" }
 wc-roofgen = { path = "../wc-roofgen" }
+wc-building = { path = "../wc-building" }
+wc-steel = { path = "../wc-steel" }
 
 [dev-dependencies]
 serde_json.workspace = true

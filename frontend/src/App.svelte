@@ -5,6 +5,7 @@
   import ChecksPanel from "./lib/ChecksPanel.svelte";
   import CombosTable from "./lib/CombosTable.svelte";
   import Diagram from "./lib/Diagram.svelte";
+  import NmPanel from "./lib/NmPanel.svelte";
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
   import { exportProject, importProject, persist, store, seismicSite } from "./lib/project.svelte";
@@ -21,6 +22,7 @@
   import AssemblyView from "./lib/AssemblyView.svelte";
   import WallView from "./lib/WallView.svelte";
   import FloorView from "./lib/FloorView.svelte";
+  import BuildingView from "./lib/BuildingView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
@@ -30,7 +32,7 @@
   let analysis = $state<BeamAnalysis | null>(null);
   let analysisError = $state("");
   let selectedCombo = $state<number | null>(null);
-  let tab: "diagrams" | "data" | "combos" = $state("diagrams");
+  let tab: "diagrams" | "data" | "combos" | "nm" = $state("diagrams");
   let directChecks: CheckResult[] = $state([]);
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -104,6 +106,19 @@
     ];
   });
 
+  // punctele N–M: stația determinantă a fiecărei combinații cu aceeași durată ca cea afișată
+  const nmData = $derived.by(() => {
+    if (!analysis || !combo) return null;
+    const dur = combo.combination.duration;
+    const same = analysis.combos.map((c, i) => ({ c, i })).filter(({ c }) => c.combination.duration === dur);
+    return {
+      duration: dur,
+      points: same.map(({ c, i }) => ({ n: c.governing_n, m: c.governing_m, label: c.combination.name, main: i === selectedCombo })),
+      trajectory: combo.diagrams.flat().map((p) => ({ n: p.n, m: p.m })),
+      note: same.length < analysis.combos.length ? `Sunt arătate combinațiile cu aceeași durată ca cea afișată (${same.length} din ${analysis.combos.length}); alege altă combinație ca să vezi celelalte durate.` : "",
+    };
+  });
+
   const sectionText = $derived(
     el ? `${el.beam.member.material} · ${el.beam.member.section.b}×${el.beam.member.section.h} mm · cls. serviciu ${el.beam.member.service_class.slice(2)}${el.beam.tributary_width ? ` · interax ${fmtNum(el.beam.tributary_width)} m` : ""}` : "",
   );
@@ -126,7 +141,7 @@
       <strong>WoodCalc</strong>
       <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
     </div>
-    {#if el && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null}
+    {#if el && !store.buildingOpen && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null}
       <div role="group" aria-label="Mod de calcul" class="segmented">
         <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
         <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
@@ -173,7 +188,9 @@
   <div class="panes">
     <Sidebar />
 
-    {#if store.selectedFloor !== null}
+    {#if store.buildingOpen}
+      <BuildingView />
+    {:else if store.selectedFloor !== null}
       <FloorView {materials} />
     {:else if store.selectedWall !== null}
       <WallView {materials} />
@@ -186,6 +203,9 @@
     {:else}
     <main class="center">
       {#if el}
+        {#if store.project.building?.beams?.some((x) => x.element === el.id)}
+          <button class="link back" onclick={() => { store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii (încărcările grinzii vin din plan)</button>
+        {/if}
         <div class="title-row">
           <h1>{el.beam.name}</h1>
           <span class="muted">{sectionText}</span>
@@ -197,6 +217,7 @@
           <div role="tablist" class="tabs">
             <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Schemă și diagrame</button>
             <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date element</button>
+            <button role="tab" aria-selected={tab === "nm"} class:active={tab === "nm"} onclick={() => (tab = "nm")}>Interacțiune N–M</button>
             <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
           </div>
 
@@ -235,6 +256,17 @@
                 <Diagram title="w_net,fin" unit="mm" invert color="#2e7d4f" fill="#dcefe3" {total} supports={analysis.support_x}
                   series={analysis.sls.map((s) => s.curve.map((p) => ({ x: p.x, y: p.w_fin })))} />
               </div>
+            {/if}
+          {:else if tab === "nm"}
+            {#if nmData}
+              <div class="combo-pick">
+                <label><span>Combinația afișată</span>
+                  <select bind:value={selectedCombo}>
+                    {#each analysis.combos as c, i}<option value={i}>{c.combination.name}{i === analysis.governing ? " ★ determinantă" : ""}</option>{/each}
+                  </select>
+                </label>
+              </div>
+              <NmPanel member={el.beam.member} duration={nmData.duration} points={nmData.points} trajectory={nmData.trajectory} note={nmData.note} />
             {/if}
           {:else}
             <CombosTable combos={analysis.combos} governing={analysis.governing} bind:selected={selectedCombo} />
