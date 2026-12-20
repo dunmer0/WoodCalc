@@ -672,7 +672,15 @@ export interface WallAnalysis {
   actions: Action[]; combinations: Combination[]; loads: WallActionLoad[]; source: WallSourceSummary | null;
   wind: { wind: WallZoneWind; action: number }[]; load_spacing: number | null; members: WallMemberResult[]; linked_studs?: LinkedStuds | null;
   bearings: { name: string; result: SillResult }[]; lintels: LintelResult[]; vierendeels?: { name: string; result: VierendeelResult }[]; racking: RackingResult | null; bracing?: BracingResult | null;
-  joints: RoofJointResult[]; rules: CheckResult[]; notes: string[]; max_utilization: number; ok: boolean;
+  joints: RoofJointResult[]; rules: CheckResult[]; base?: WallBaseReactions; notes: string[]; max_utilization: number; ok: boolean;
+}
+/** Reacțiunile la baza peretelui (pentru fundații), caracteristice pe acțiuni */
+export interface BaseActionReaction { action: number; n: number; n_uplift: number; v: number; m: number; w: number }
+export interface BaseAnchorPair { label: string; x1: number | null; x2: number | null; count: number; t: number[]; v: number[] }
+export interface BaseEnvelopeRow { group: string; extreme: string; combination: string; n: number; v: number; m: number; w: number; points: number[] }
+export interface WallBaseReactions {
+  length: number; height: number; actions: BaseActionReaction[]; points: { name: string; x: number; values: number[] }[];
+  anchors: BaseAnchorPair[]; envelopes: BaseEnvelopeRow[]; notes: string[];
 }
 export const PANEL_KINDS: { id: PanelKind; label: string }[] = [
   { id: "osb3", label: "OSB/3 (EN 300)" },
