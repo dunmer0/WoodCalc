@@ -684,7 +684,7 @@
     <div class="grid2">
       <label class="field"><span>Profil</span>
         <select value={st.profile} onchange={(e) => setProfile((e.currentTarget as HTMLSelectElement).value)}>
-          {#each ["IPE", "HEA", "HEB", "UPN", "UPE"] as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
+          {#each ["IPE", "HEA", "HEB", "UPN", "UPE", "RHS", "SHS", "CHS"] as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
           {#if !profiles.length}<option value={st.profile}>{st.profile}</option>{/if}
         </select>
       </label>
@@ -707,9 +707,13 @@
       <label class="field"><span>Încărcarea e aplicată</span>
         <select bind:value={st.load_position}><option value="top">pe talpa de sus</option><option value="center">în centrul de tăiere</option><option value="bottom">pe talpa de jos</option></select>
       </label>
+      <label class="field"><span>Rezemare la capete [mm]</span><input type="number" step="10" min="20" value={st.bearing ?? 100} onchange={(e) => (st.bearing = Number((e.currentTarget as HTMLInputElement).value) || 100)} /></label>
       <label class="field"><span>Săgeată totală L/</span><input type="number" step="10" min="50" bind:value={st.limit_total} /></label>
       <label class="field"><span>Săgeată variabile L/</span><input type="number" step="10" min="50" bind:value={st.limit_variable} /></label>
     </div>
+    {#if /^UP[NE]/.test(st.profile)}
+      <label class="inline small"><input type="checkbox" checked={st.torsion_restrained ?? false} onchange={(e) => (st.torsion_restrained = (e.currentTarget as HTMLInputElement).checked)} /> răsucirea e împiedicată (două U spate în spate / sarcina prin centrul de tăiere)</label>
+    {/if}
     <p class="small">Deschidere {fmtNum(wallLength(selBeam))} m (simplu rezemată, între capete){sr ? ` · greutate ${fmtNum(sr.analysis.profile.mass, 1)} kg/m · clasa ${sr.analysis.section.class} · fy ${sr.analysis.section.fy}` : ""}</p>
     <div class="group-title">Reazemă pe</div>
     <ul class="legend small">
@@ -734,6 +738,12 @@
       {/each}
       {#each sr.analysis.ltb.filter((t) => !t.skipped) as t}
         <p class="muted small">LTB pe {fmtNum(t.length)} m: C1 {fmtNum(t.c1)}, Mcr {fmtNum(t.mcr, 1)} kNm, λ̄LT {fmtNum(t.lambda)}, curba {t.curve}, χLT {fmtNum(t.chi, 3)} → χLT,mod {fmtNum(t.chi_mod, 3)} (f {fmtNum(t.f, 3)})</p>
+      {/each}
+      {#if sr.analysis.torsion}{@const t = sr.analysis.torsion}
+        <p class="muted small">Torsiune: e {fmtNum(t.e, 0)} mm, bimoment {fmtNum(t.bimoment, 3)} kNm² → moment în talpă {fmtNum(t.m_flange)} / {fmtNum(t.m_flange_rd)} kNm, τt {fmtNum(t.tau_t, 1)} N/mm²</p>
+      {/if}
+      {#each sr.analysis.web as w}
+        <p class="muted small">Inima {w.end ? "la reazem" : "în câmp"}: ss {fmtNum(w.ss, 0)} mm, kF {fmtNum(w.kf)}, λ̄F {fmtNum(w.lambda, 3)}, χF {fmtNum(w.chi, 3)} → FRd {fmtNum(w.f_rd, 1)} kN</p>
       {/each}
       <ul class="legend small">{#each [...sr.analysis.notes, ...sr.notes] as n}<li class="muted">{n}</li>{/each}</ul>
     {/if}

@@ -23,6 +23,10 @@ pub enum Shape {
     I,
     /// U laminat (simetric doar față de axa tare)
     Channel,
+    /// Țeavă rectangulară sau pătrată
+    Rhs,
+    /// Țeavă rotundă
+    Chs,
 }
 
 /// Caracteristicile secțiunii [mm, mm², mm⁴, mm³, mm⁶].
@@ -269,6 +273,7 @@ pub fn catalog() -> Vec<ISection> {
         .iter()
         .map(|&(n, h, b, tw, tf, r)| i_section(n, IDims { h, b, tw, tf, r }))
         .chain((0..CHANNELS.len()).map(channel))
+        .chain(crate::tubes::tubes())
         .collect()
 }
 

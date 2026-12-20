@@ -19,6 +19,7 @@ export interface SteelBeamSpec {
   name: string; profile: string; grade: "S235" | "S275" | "S355"; span: number;
   restraint: { kind: "ends" } | { kind: "spacing"; spacing: number } | { kind: "continuous" };
   load_position: "top" | "center" | "bottom"; self_weight: boolean; limit_total: number; limit_variable: number;
+  bearing?: number; torsion_restrained?: boolean;
   b: number; h: number; lastUtil?: number | null;
 }
 /** Grindă din plan: de lemn (element de calcul `element`) sau metalică (`steel`). */
@@ -399,7 +400,7 @@ export function addPlanSteelBeam(p: Project, level: Level, a: Pt, b: Pt): PlanBe
   const bd = p.building!;
   bd.beams ??= [];
   const n = bd.beams.filter((x) => x.steel).length + 1;
-  const steel: SteelBeamSpec = { name: `Grindă metalică ${level.name} · GM${n}`, profile: "IPE 240", grade: "S235", span: 1, restraint: { kind: "ends" }, load_position: "top", self_weight: true, limit_total: 250, limit_variable: 300, b: 120, h: 240 };
+  const steel: SteelBeamSpec = { name: `Grindă metalică ${level.name} · GM${n}`, profile: "IPE 240", grade: "S235", span: 1, restraint: { kind: "ends" }, load_position: "top", self_weight: true, limit_total: 250, limit_variable: 300, bearing: 100, torsion_restrained: false, b: 120, h: 240 };
   const pb: PlanBeam = { id: uid(), level: level.id, a: { ...a }, b: { ...b }, steel };
   bd.beams.push(pb);
   syncBeam(p, pb);
@@ -503,6 +504,8 @@ export interface SteelBeamAnalysis {
   profile: { name: string; dims: { h: number; b: number; tw: number; tf: number; r: number }; a: number; iy: number; iz: number; wel_y: number; wpl_y: number; it: number; iw: number; av_z: number; mass: number };
   section: { fy: number; epsilon: number; flange_ratio: number; web_ratio: number; class: number; w_y: number; mc_rd: number; av: number; vpl_rd: number };
   self_weight: number; checks: SteelCheck[]; ltb: SteelLtb[];
+  web: { end: boolean; ss: number; kf: number; f_cr: number; ly: number; lambda: number; chi: number; l_eff: number; f_rd: number }[];
+  torsion: { e: number; a: number; m: number; bimoment: number; m_flange: number; m_flange_rd: number; t_support: number; tau_t: number; vpl_t_rd: number } | null;
   envelope: { x: number; m_max: number; m_min: number; v_max: number; v_min: number }[];
   deflection: [number, number][]; max_utilization: number; ok: boolean; notes: string[];
 }
