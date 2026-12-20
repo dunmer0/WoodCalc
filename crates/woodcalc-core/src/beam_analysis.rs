@@ -303,6 +303,8 @@ pub enum AnalysisError {
     Wind(WindError),
     /// Datele panoului Vierendeel nu sunt valide
     Panel(String),
+    /// Altă eroare de date (mesajul e gata de afișat)
+    Invalid(String),
     /// Datele plăcii compuse nu sunt valide
     Deck(String),
     /// Un perete care stă pe element nu se poate calcula
@@ -314,6 +316,7 @@ impl std::fmt::Display for AnalysisError {
         match self {
             AnalysisError::Beam(e) => write!(f, "{e}"),
             AnalysisError::Panel(e) => write!(f, "panou: {e}"),
+            AnalysisError::Invalid(e) => write!(f, "{e}"),
             AnalysisError::Deck(e) => write!(f, "placă compusă: {e}"),
             AnalysisError::Source(e) => write!(f, "{e}"),
             AnalysisError::Statics(e) => write!(f, "{e}"),

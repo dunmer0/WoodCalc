@@ -316,6 +316,16 @@
                 <label><span>Distanța dintre axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={vs.depth} /></label>
                 <label><span>Câmpuri între montanți</span><input type="number" step="1" min="1" max="12" bind:value={vs.panels} /></label>
                 <label><span>Straturi pe fiecare talpă (neîncleiate)</span><input type="number" step="1" min="1" max="3" bind:value={vs.chord_layers} /></label>
+                <label><span>Reazemă pe modulele vecine</span>
+                  <select value={vs.over_modules ? "da" : ""} onchange={(ev) => (vs.over_modules = ev.currentTarget.value ? { left: 0.75, right: 0.75 } : null)}>
+                    <option value="">nu, doar între montanții golului</option>
+                    <option value="da">da, tălpile trec peste module</option>
+                  </select>
+                </label>
+                {#if vs.over_modules}
+                  <label><span>Peste modulul din stânga [m]</span><input type="number" step="0.05" min="0" bind:value={vs.over_modules.left} /></label>
+                  <label><span>Peste modulul din dreapta [m]</span><input type="number" step="0.05" min="0" bind:value={vs.over_modules.right} /></label>
+                {/if}
                 <label><span>Nodurile montant–talpă</span>
                   <select value={vs.joint.kind} onchange={(ev) => { const k = ev.currentTarget.value; vs.joint = k === "spring" ? { kind: "spring", k_r: 50 } : ({ kind: k } as typeof vs.joint); }}>
                     <option value="screwed">semi-rigide, din șuruburi</option>
@@ -349,7 +359,7 @@
                 <h4>Șuruburile diagonalei (în montant, la fiecare capăt)</h4>
                 <FastenerForm bind:fastener={vs.diagonals.fastener} kinds={["screw"]} />
               {/if}
-              <p class="hint">Cu diagonale, buiandrugul devine grindă cu zăbrele cu tălpi continue (la un număr impar de câmpuri, cel din mijloc rămâne fără diagonală). Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
+              <p class="hint">Peste module: tălpile buiandrugului continuă peste modulele de lângă gol (lungimea = de la axa montantului de lângă gol la axa montantului de la capătul modulului), cu montanți și reazeme și acolo; grinda devine continuă pe patru reazeme. Diagonalele rămân doar peste gol. Cu diagonale, buiandrugul devine grindă cu zăbrele cu tălpi continue (la un număr impar de câmpuri, cel din mijloc rămâne fără diagonală). Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
             {/if}
           {/each}
         </fieldset>

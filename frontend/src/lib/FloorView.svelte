@@ -8,7 +8,7 @@
   import PanelGirderForm from "./PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "./panel";
   import { defaultPanelGirder, floorAnalysisInput, store } from "./project.svelte";
-  import { DEFLECTION_CATEGORIES, defaultFastener, fmtNum, pct, utilClass, type CheckResult, type DeckComposite, type FloorAnalysis, type MaterialEntry, type MemberDesign } from "./types";
+  import { DEFLECTION_CATEGORIES, defaultFastener, fmtNum, pct, utilClass, type CheckResult, type DeckComposite, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -25,7 +25,7 @@
   let lastKey = "";
   $effect(() => {
     if (!fs) return;
-    const key = JSON.stringify([floorAnalysisInput(p, fs), p.actions]);
+    const key = JSON.stringify([floorAnalysisInput(p, fs), p.actions, p.snow, p.wind]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
@@ -44,7 +44,6 @@
     const my = ++reqSeq;
     const current = fs;
     try {
-      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const r = await analyzeFloor(floorAnalysisInput(p, current));
       if (my !== reqSeq) return;
       analysis = r;
@@ -223,6 +222,22 @@
           </tbody>
         </table>
         <button class="dashed" onclick={() => f.loads.push({ action: 0, value: 0 })}>+ Încărcare</button>
+      </fieldset>
+      <fieldset>
+        <legend>Popii șarpantei pe planșeu (pe talpă, perpendicular pe grinzi)</legend>
+        <div class="grid">
+          <label><span>Linia de popi</span>
+            <select value={fs.posts ? `${fs.posts.id}|${fs.posts.purlin}` : ""} onchange={(e) => { const v = e.currentTarget.value; if (!v) { fs.posts = null; return; } const [id, purlin] = v.split("|"); fs.posts = { id, purlin: purlin as PostLine, x: fs.posts?.x ?? total / 2 }; }}>
+              <option value="">— fără popi pe planșeu —</option>
+              {#each p.roofs as r}
+                {#if r.roof.geometry.ridge_purlin}<option value="{r.id}|ridge">Pana de coamă: {r.roof.name}</option>{/if}
+                {#if r.roof.geometry.purlin_x != null}<option value="{r.id}|intermediate">Pana intermediară: {r.roof.name}</option><option value="{r.id}|intermediate_right">Pana intermediară din dreapta: {r.roof.name}</option>{/if}
+              {/each}
+            </select>
+          </label>
+          {#if fs.posts}<label><span>Poziția tălpii popilor, x de la reazemul din stânga [m]</span><input type="number" step="0.05" min="0.05" bind:value={fs.posts.x} /></label>{/if}
+        </div>
+        {#if fs.posts}<p class="hint">Forța din popul cel mai încărcat, pe fiecare acțiune a șarpantei, împărțită la lățimea lui aferentă (jumătate din distanțele până la popii vecini), se pune ca încărcare liniară la x (talpa o repartizează pe grinzi). Ajunge și în reacțiunile planșeului, deci și în pereții legați de el.</p>{/if}
       </fieldset>
       <fieldset>
         <legend>Vibrații (EC5 7.3.3, clădiri de locuit)</legend>

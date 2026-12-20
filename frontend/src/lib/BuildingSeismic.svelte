@@ -1,7 +1,7 @@
 <script lang="ts">
   // Seismul global simplificat: masa din elementele proiectului, Fb = c·W, împărțit pe pereți.
   import { analyzeBuildingSeismic, analyzeFloor, analyzeRoof } from "./api";
-  import { seismicSite, store } from "./project.svelte";
+  import { floorInput, seismicSite, store } from "./project.svelte";
   import { buildingHeight } from "./building";
   import { fmtNum, type Action, type BuildingSeismic, type MassSource, type SeismicWallIn } from "./types";
 
@@ -54,7 +54,7 @@
         masses.push({ name: `Șarpantă: ${roof.name}`, actions: acts, vertical, count: rs.seismic_count ?? 0 });
       }
       for (const fs of p.floors) {
-        const a = await analyzeFloor({ ...snap(fs.floor), actions });
+        const a = await analyzeFloor({ ...floorInput(p, fs), posts: null }); // popii intră deja în masa șarpantei
         masses.push({
           name: `Planșeu: ${fs.floor.name}`,
           actions: a.reactions.map((r) => r.action),
