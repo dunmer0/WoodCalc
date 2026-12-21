@@ -1,8 +1,9 @@
 <script lang="ts">
+  import DeckForm from "./DeckForm.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
+  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type DeckModel, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
 
-  let { element = $bindable(), actions, materials, snow = [], wind = null, seismic = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null; seismic?: SeismicDetail | null } = $props();
+  let { element = $bindable(), actions, materials, snow = [], wind = null, seismic = null, deck = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null; seismic?: SeismicDetail | null; deck?: DeckModel | null } = $props();
 
   const SUPPORTS: { id: SupportKind; label: string }[] = [
     { id: "pinned", label: "Articulație" },
@@ -87,6 +88,12 @@
   </fieldset>
 
   <MemberForm bind:member={element.member} {materials} />
+
+  <DeckForm bind:deck={element.deck} names={{ nom: "grindă", art: "grinda", gen: "grinzii" }} legend="Secțiune T: placă OSB prinsă de grindă, lucrând compus (EC5 Anexa B)" />
+  {#if element.deck}
+    {#if !element.tributary_width}<p class="warn small">Dă „Lățime aferentă / interax” la geometrie: fără ea placa nu are lățime activă (b<sub>ef</sub> = b).</p>{/if}
+    {#if deck}<p class="hint">Secțiunea T: b<sub>ef</sub> = {fmtNum(deck.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(deck.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(deck.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(deck.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(deck.ei_joist / 1e9, 0)} kNm² la grinda singură (+{fmtNum((deck.sls_inst.ei_ef / deck.ei_joist - 1) * 100, 0)}%).</p>{/if}
+  {/if}
 
   <fieldset>
     <legend>Încărcări climatice din proiect</legend>

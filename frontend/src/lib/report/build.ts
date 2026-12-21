@@ -94,6 +94,10 @@ function beamBlock(title: string, member: MemberDesign | null, a: BeamAnalysis, 
     lines.push(`Panou Vierendeel pe grosime: ${panelSummary(a.panel)}`, ...a.panel.notes.slice(1));
     groups.push(...panelChecks(a.panel));
   } else if (c) groups.push({ title: `SLU · ${c.combination.name}`, checks: c.report.checks, report: c.report });
+  if (a.deck) {
+    const d = a.deck;
+    lines.push(`Secțiune T cu placă OSB/3 ${f2(d.deck.t, 0)} mm (EC5 Anexa B, metoda γ): tije ⌀${f2(d.deck.fastener.d, 1)}×${f2(d.deck.fastener.length, 0)} la ${d.deck.spacing_max ? `${f2(d.deck.spacing, 0)} mm la reazeme … ${f2(d.deck.spacing_max, 0)} mm la mijloc` : `${f2(d.deck.spacing, 0)} mm`}${d.deck.rows > 1 ? `, ${d.deck.rows} rânduri` : ""} · b_ef = ${f2(d.b_ef, 0)} mm · K_ser = ${f2(d.k_ser, 0)} N/mm · γ₁ = ${f2(d.sls_inst.gamma[0])} · (EI)_ef = ${f2(d.sls_inst.ei_ef / 1e9, 0)} kNm² (grinda singură ${f2(d.ei_joist / 1e9, 0)} kNm²)`);
+  }
   for (const s of a.sls) {
     const part = a.parts[s.part];
     const name = part.kind === "span" ? `deschiderea ${a.parts.filter((p) => p.kind === "span").indexOf(part) + 1} (L = ${f2(part.projected)} m)` : `consola (L = ${f2(part.projected)} m)`;

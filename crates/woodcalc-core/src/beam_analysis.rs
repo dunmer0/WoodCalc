@@ -284,6 +284,9 @@ pub struct BeamAnalysis {
     /// Verificările panoului Vierendeel (tălpi, traverse, noduri)
     #[serde(default)]
     pub panel: Option<PanelResult>,
+    /// Modelul secțiunii T dulap + OSB (EC5 Anexa B), dacă elementul are placă compusă
+    #[serde(default)]
+    pub deck: Option<crate::deck::DeckModel>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -1134,6 +1137,7 @@ pub fn analyze_prepared(
         .max(panel.as_ref().map_or(0.0, |p| p.max_utilization));
     Ok(BeamAnalysis {
         panel,
+        deck: deck_model,
         parts,
         support_x,
         actions,
@@ -1195,6 +1199,59 @@ mod tests {
                 direction: LoadDirection::GravityLength,
             },
         }
+    }
+
+    #[test]
+    fn single_beam_with_osb_deck_works_as_t_section() {
+        use wc_connections::fastener::{Fastener, FastenerKind};
+        let mk = |deck: Option<crate::deck::DeckComposite>| {
+            let mut el = element(BeamModel::simple(m(4.0)), vec![line(0, 0.6), line(1, 1.2)]);
+            el.member.section = RectSection::mm(50.0, 200.0);
+            el.tributary_width = Some(m(0.6));
+            el.sls.category = DeflectionCategory::FloorTimberFinish;
+            el.deck = deck;
+            analyze_beam(&BeamAnalysisInput {
+                element: el,
+                actions: vec![
+                    Action::new("G", ActionKind::Permanent),
+                    Action::new("Q", ActionKind::ImposedResidential),
+                ],
+                snow: None,
+                wind: None,
+                seismic: None,
+            })
+            .unwrap()
+        };
+        let plain = mk(None);
+        assert!(plain.deck.is_none());
+        let r = mk(Some(crate::deck::DeckComposite {
+            t: 18.0,
+            fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
+            spacing: 150.0,
+            spacing_max: None,
+            rows: 1,
+            edge: false,
+        }));
+        let dm = r.deck.as_ref().expect("modelul compus");
+        // b_ef = 50 + min(0,15·4000; 25·18; 600 − 50) = 500 mm
+        assert!((dm.b_ef - 500.0).abs() < 1e-9);
+        assert!(dm.sls_inst.ei_ef > 1.1 * dm.ei_joist);
+        // aceleași eforturi, dar verificările secțiunii T (placa, forța pe tijă) intră în raport
+        let checks = &r.combos[r.governing.unwrap()].report.checks;
+        assert!(checks.iter().any(|c| c.reference.contains("B.10")));
+        let w = |a: &BeamAnalysis| {
+            a.sls
+                .iter()
+                .flat_map(|s| s.checks.iter())
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            w(&r) < w(&plain),
+            "săgeata scade cu placa: {} vs {}",
+            w(&r),
+            w(&plain)
+        );
     }
 
     #[test]
