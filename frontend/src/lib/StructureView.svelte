@@ -12,7 +12,7 @@
   import MembersTable from "./MembersTable.svelte";
   import { store } from "./project.svelte";
   import {
-    addBar, analyzeStructure3d, applyTemplate, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBar, analyzeStructure3d, applyTemplate, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -135,17 +135,40 @@
     const have = new Set(selection.map(key));
     selection = [...selection, ...picks.filter((x) => !have.has(key(x)))];
   }
+  let loadActionPick = $state(0);
+  let shownLoads = $state<number | null>(null);
+  /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
+  function defaultSurfaceLoads(): SurfaceLoad[] {
+    const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
+    const out: SurfaceLoad[] = [];
+    if (a.dead !== null) out.push({ type: "area", action: a.dead, value: 0.5, projected: false });
+    if (a.snow !== null) out.push({ type: "snow", action: a.snow, factor: 1 });
+    for (const [w, cp] of a.wind) out.push({ type: "wind", action: w, cp });
+    return out;
+  }
+  function onSurface(nodes: number[]) {
+    spec!.surfaces.push({ name: `Suprafața ${spec!.surfaces.length + 1}`, nodes, carriers: null, loads: defaultSurfaceLoads() });
+    selection = [{ kind: "surface", index: spec!.surfaces.length - 1 }];
+  }
+  function onLoadPick(pk: Pick) {
+    const a = Math.min(loadActionPick, p.actions.length - 1);
+    if (pk.kind === "node") spec!.node_loads.push({ action: a, node: pk.index, f: [0, 0, -1, 0, 0, 0] });
+    else if (pk.kind === "bar") spec!.bar_loads.push({ action: a, bar: pk.index, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false });
+    selection = [pk];
+    shownLoads = a;
+  }
   function onKey(e: KeyboardEvent) {
     if (tab !== "model") return;
     const t = e.target as HTMLElement;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
     if (e.key === "Escape") { frame?.cancelDraw(); if (tool === "select") selection = []; }
+    else if (e.key === "Enter" && tool === "surface") frame?.finishSurface();
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
     else if (e.key === "Delete" && selection.length) deleteSelected();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box";
+      if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
 
@@ -439,6 +462,8 @@
           <button class:active={tool === "box"} aria-pressed={tool === "box"} title="Selecție cu dreptunghi (R)" onclick={() => (tool = "box")}>Dreptunghi</button>
           <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare (B)" onclick={() => (tool = "bar")}>Desenează bare</button>
           <button class:active={tool === "node"} aria-pressed={tool === "node"} title="Nod nou (N)" onclick={() => (tool = "node")}>Nod</button>
+          <button class:active={tool === "surface"} aria-pressed={tool === "surface"} title="Suprafață de încărcare (F)" onclick={() => (tool = "surface")}>Suprafață</button>
+          <button class:active={tool === "load"} aria-pressed={tool === "load"} title="Încărcare pe nod / bară (L)" onclick={() => (tool = "load")}>Încărcare</button>
         </div>
         <label class="inline small">Plan de lucru
           <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
@@ -454,6 +479,15 @@
           <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
         {/if}
+        {#if tool === "load"}
+          <label class="inline small">Acțiunea <select bind:value={loadActionPick}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></label>
+        {/if}
+        <label class="inline small">Încărcări afișate
+          <select value={shownLoads ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); shownLoads = v < 0 ? null : v; }}>
+            <option value={-1}>niciuna</option>
+            {#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
+          </select>
+        </label>
         {#if tool === "bar" || tool === "node"}
           <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
         {/if}
@@ -462,7 +496,7 @@
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -493,6 +527,17 @@
               <div class="dofs">{#each DOFS as d}<label class="inline"><input type="checkbox" bind:checked={s[d]} /> {d}</label>{/each}</div>
             {/if}
             <p class="muted">Bare în nod: {barsAt(n).map((k) => barName(spec, k)).join(", ") || "niciuna"}</p>
+            {#each spec.node_loads as l, li}
+              {#if l.node === n}
+                <div class="loadrow">
+                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
+                  <span class="muted">F x/y/z [kN]</span>
+                  {#each [0, 1, 2] as q}<input class="num" type="number" step="0.1" bind:value={l.f[q]} />{/each}
+                  <button class="ghost small" aria-label="Șterge forța" onclick={() => spec.node_loads.splice(li, 1)}>✕</button>
+                </div>
+              {/if}
+            {/each}
+            <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
             {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if factors}{@const u = analysis.cases.reduce((a, c, i) => a.map((v, q) => v + (factors[i] ?? 0) * c.displacements[n][q]), [0, 0, 0])}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
           {:else if selNodes.length === 2 && selection.length === 2}
@@ -524,6 +569,17 @@
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
             <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit.</Hint>
+            {#each spec.bar_loads as l, li}
+              {#if l.bar === k}
+                <div class="loadrow">
+                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
+                  <input class="num" type="number" step="0.1" bind:value={l.q1} aria-label="q [kN/m]" /><span class="muted">kN/m pe</span>
+                  <select bind:value={l.dir} aria-label="Direcția">{#each DIRS as d}<option value={d.id}>{d.label}</option>{/each}</select>
+                  <button class="ghost small" aria-label="Șterge încărcarea" onclick={() => spec.bar_loads.splice(li, 1)}>✕</button>
+                </div>
+              {/if}
+            {/each}
+            <button class="outline small" onclick={() => spec.bar_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), bar: k, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })}>+ Încărcare pe bară</button>
             {#if analysis?.bars[k]}<p>Utilizare: <span class="mono {utilClass(analysis.bars[k].max_utilization)}">{pct(analysis.bars[k].max_utilization)}</span>{#if analysis.bars[k].sls.length} · săgeată <span class="mono {utilClass(analysis.bars[k].sls_utilization)}">{pct(analysis.bars[k].sls_utilization)}</span>{/if}</p>{/if}
             <div class="row">
               <label><span>Împarte la (0…1)</span><input type="number" step="0.05" min="0.05" max="0.95" bind:value={splitAt} /></label>
@@ -547,7 +603,16 @@
             {@const f = spec.surfaces[selSurface]}
             <h3>Suprafața „{f.name}”</h3>
             <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
-            <p class="muted">Încărcările se editează în fila „Date”, secțiunea „Suprafețe de încărcare”.</p>
+            <label><span>Nume</span><input bind:value={f.name} /></label>
+            {#each f.loads as l, li}
+              <div class="loadrow">
+                <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
+                <select value={l.type} onchange={(e) => setLoadType(selSurface, li, e.currentTarget.value as SurfaceLoad["type"])} aria-label="Tipul">{#each LOAD_TYPES as t}<option value={t.id}>{t.label}</option>{/each}</select>
+                {#if l.type === "area" || l.type === "normal"}<input class="num" type="number" step="0.05" bind:value={l.value} aria-label="kN/m²" />{:else if l.type === "snow"}<input class="num" type="number" step="0.1" bind:value={l.factor} aria-label="factor" />{:else}<input class="num" type="number" step="0.1" bind:value={l.cp} aria-label="c_p" />{/if}
+                <button class="ghost small" aria-label="Șterge" onclick={() => f.loads.splice(li, 1)}>✕</button>
+              </div>
+            {/each}
+            <button class="outline small" onclick={() => addSurfaceLoad(selSurface)}>+ Încărcare pe suprafață</button>
             <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
           {:else}
@@ -799,6 +864,8 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .toolbar select { min-height: 0; padding: 3px 6px; }
   .spacer { flex: 1; }
+  .loadrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .loadrow select { max-width: 150px; }
   .tf { border-top: 1px solid var(--soft); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
   .tf > :global(*) { margin-top: 6px; }
   h3.sub { font-size: 13px; margin: 10px 0 0; }
