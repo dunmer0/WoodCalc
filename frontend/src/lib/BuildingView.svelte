@@ -543,6 +543,18 @@
       </button>
     {/each}
     <button class="dashed small add-level" onclick={addLevel}>+ Nivel</button>
+    <!-- acoperișul de pe ultimul nivel: la vedere, nu doar în panoul nivelului -->
+    <span class="roof-pick">
+      <label class="inline small">Acoperiș{#if topLevel(p)}{" "}pe {topLevel(p)!.name}{/if}
+        <select value={b.roof ? `${b.roof.kind}:${b.roof.id}` : ""} disabled={!topLevel(p)} title={topLevel(p) ? "" : "Desenează întâi pereții"}
+          onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (!v) { b.roof = null; return; } const [k, id] = v.split(":"); b.roof = { kind: k as "roof" | "truss", id, ridge_x: b.roof?.ridge_x ?? true }; }}>
+          <option value="">{p.roofs.length || p.trusses.length ? "— alege șarpanta / ferma —" : "— adaugă întâi una la Acoperiș (+) —"}</option>
+          {#each p.roofs as r}<option value="roof:{r.id}">Șarpantă: {r.roof.name}</option>{/each}
+          {#each p.trusses as t}<option value="truss:{t.id}">Fermă: {t.truss.name}</option>{/each}
+        </select>
+      </label>
+      {#if b.roof}<button class="small ghost" title="Schimbă direcția coamei" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>coama pe {b.roof.ridge_x ? "X" : "Y"} ⟲</button>{/if}
+    </span>
   </div>
 
   {#if mode === "3d"}
@@ -938,6 +950,8 @@
   .levels { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
   .levels button[role="tab"] { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 12px; }
   .levels button.active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); font-weight: 600; }
+  .roof-pick { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .roof-pick select { min-height: 0; padding: 3px 6px; max-width: 260px; }
   .add-level { flex: none; min-height: 0; padding: 6px 12px; }
   .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .toolbar > button { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 10px; }
