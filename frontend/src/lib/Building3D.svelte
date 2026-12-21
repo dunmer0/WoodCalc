@@ -133,7 +133,29 @@
       const ne = nextElevation(l.id);
       const h = ne != null && ne - top > 0.05 ? ne - top : Math.max(fs.floor.joist.section.h / 1000, 0.1);
       const cy = (pf.a.y + pf.b.y) / 2;
-      boxes.push({ pick: { kind: "floor", id: pf.id, level: l.id }, name: fs.floor.name, util: fs.lastUtil, color: 0xc8a676, utilColor: UTIL_COLOR(fs.lastUtil), a: [pf.a.x, cy], b: [pf.b.x, cy], w: pf.b.y - pf.a.y, z0: top, z1: top + h });
+      const fb = { pick: { kind: "floor" as const, id: pf.id, level: l.id }, name: fs.floor.name, util: fs.lastUtil, utilColor: UTIL_COLOR(fs.lastUtil) };
+      const jb = fs.floor.joist.section.b / 1000, jh = fs.floor.joist.section.h / 1000;
+      if (fs.floor.kind === "joists" && fs.floor.spacing > 0.05) {
+        // grinzile de planșeu la interax, pe direcția deschiderii, cu placa deasupra
+        const deck = Math.max((fs.floor.deck?.t ?? 22) / 1000, 0.012);
+        const [c0, c1] = pf.span_x ? [pf.a.y, pf.b.y] : [pf.a.x, pf.b.x];
+        const n = Math.max(1, Math.ceil((c1 - c0 - jb) / fs.floor.spacing - 1e-6));
+        for (let i = 0; i <= n; i++) {
+          const c = c0 + jb / 2 + ((c1 - c0 - jb) * i) / n;
+          const [a, bb]: [[number, number], [number, number]] = pf.span_x ? [[pf.a.x, c], [pf.b.x, c]] : [[c, pf.a.y], [c, pf.b.y]];
+          boxes.push({ ...fb, color: 0xb98a52, a, b: bb, w: jb, z0: top, z1: top + jh });
+        }
+        boxes.push({ ...fb, color: 0xd8c39a, a: [pf.a.x, cy], b: [pf.b.x, cy], w: pf.b.y - pf.a.y, z0: top + jh, z1: top + jh + deck });
+      } else {
+        boxes.push({ ...fb, color: 0xc8a676, a: [pf.a.x, cy], b: [pf.b.x, cy], w: pf.b.y - pf.a.y, z0: top, z1: top + h });
+        // planșeu din panouri: limitele modulelor pe fața de sus și de jos
+        if (showModules && fs.floor.kind === "panel" && fs.floor.spacing > 0.05) {
+          const [c0, c1] = pf.span_x ? [pf.a.y, pf.b.y] : [pf.a.x, pf.b.x];
+          for (let c = c0 + fs.floor.spacing; c < c1 - 0.05; c += fs.floor.spacing)
+            for (const z of [top - 0.003, top + h + 0.003])
+              lines.push(...(pf.span_x ? [[pf.a.x, c, z], [pf.b.x, c, z]] : [[c, pf.a.y, z], [c, pf.b.y, z]]) as V3[]);
+        }
+      }
     }
     for (const pb of b.beams ?? []) {
       const l = lvl(pb.level);
@@ -398,8 +420,8 @@
 
   const counts = $derived({
     walls: new Set(model.boxes.filter((x) => x.pick.kind === "wall").map((x) => x.pick.id)).size,
-    floors: model.boxes.filter((x) => x.pick.kind === "floor").length,
-    beams: model.boxes.filter((x) => x.pick.kind === "beam").length,
+    floors: new Set(model.boxes.filter((x) => x.pick.kind === "floor").map((x) => x.pick.id)).size,
+    beams: new Set(model.boxes.filter((x) => x.pick.kind === "beam").map((x) => x.pick.id)).size,
   });
 </script>
 
