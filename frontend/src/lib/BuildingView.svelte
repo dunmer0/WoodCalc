@@ -307,7 +307,8 @@
   }
 
   function onUp(e: PointerEvent) {
-    if (drag?.kind === "pan" && !drag.moved && e.button === 0 && tool === "select") selectedId = null;
+    // click pe fundal (fără deplasare) = nimic selectat → panoul „Nivel”
+    if (drag?.kind === "pan" && !drag.moved && e.button === 0 && tool === "select") { selectedId = null; selectedFloorId = null; selectedBeamId = null; }
     drag = null;
     if (tool === "select") hover = null;
   }
@@ -667,7 +668,7 @@
       {/if}
     </svg>
     <div class="hint muted small">
-      {#if tool === "select"}Click pe un perete sau planșeu îl selectează, dublu-click deschide calculul lui; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
+      {#if tool === "select"}Click pe un perete sau planșeu îl selectează, dublu-click deschide calculul lui, click pe fundal arată datele nivelului; trage de capete (colțurile rămân legate) sau de goluri. Rotița = zoom, trage pe fundal = deplasare, Delete = șterge.
       {:else if drawsBeam(tool)}Click la un capăt și la celălalt, de preferat pe axele pereților de reazem. Pe grindă pot sta pereții de la nivelul de sus și poate rezema un planșeu (perpendicular pe grinzile lui).
       {:else if tool === "floor_room"}Click într-o cameră pune un planșeu pe toată camera (între axele pereților). Grinzile merg pe latura scurtă; direcția se schimbă în dreapta.
       {:else if tool === "floor_rect"}Click în două colțuri opuse (se prind de capete și de axele pereților). Folosește-l pentru un planșeu continuu peste mai multe camere.
@@ -911,6 +912,8 @@
         <div class="row"><span class="small">Coama pe direcția <strong>{b.roof.ridge_x ? "X" : "Y"}</strong></span><button class="small" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>Rotește coama</button></div>
         <p class="muted small">Reacțiunile acoperișului merg pe pereții de pe marginile paralele cu coama (stânga = jos / stânga în plan).</p>
       {/if}
+    {:else if topLevel(p)}
+      <p class="muted small">Acoperișul se leagă de ultimul nivel cu pereți ({topLevel(p)!.name}): alege-l sus, lângă niveluri.</p>
     {/if}
 
     <div class="group-title">Pe nivel</div>
