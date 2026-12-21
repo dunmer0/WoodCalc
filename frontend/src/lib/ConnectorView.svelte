@@ -2,6 +2,7 @@
   // Conector metalic gata făcut (colțar, papuc, ancoră, placă): capacitățile din ETA pe direcții.
   import { analyzeConnector } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import ConnectorSketch from "./ConnectorSketch.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import { connectorFromEta, connectorFromProduct, store } from "./project.svelte";
@@ -9,7 +10,7 @@
   import { CONNECTOR_KINDS, CONNECTOR_PRODUCTS, DURATIONS, durationLabel, fmtNum, pct, utilClass, type CheckResult, type ConnectorReport, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const cs = $derived(js?.connector);
   let report = $state<ConnectorReport | null>(null);
   let error = $state("");
@@ -33,7 +34,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     lastKey = "";
   });
@@ -86,6 +87,7 @@
 
 {#if js && cs}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       {#if report}<span class="muted">{report.title}{cs.spec.eta ? ` · ${cs.spec.eta}` : ""}</span>{/if}

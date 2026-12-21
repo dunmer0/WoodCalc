@@ -1,7 +1,7 @@
 <script lang="ts">
   // Fereastra breviarului: ce intră (elemente, capitole, nivel de detaliu), previzualizare și tipărire / PDF.
   import { listMaterials } from "../api";
-  import { store } from "../project.svelte";
+  import { openProject, store } from "../project.svelte";
   import type { MaterialEntry } from "../types";
   import { KIND_LABELS, buildSections, reportItems, usedMaterials, type Section, type SectionKind } from "./build";
   import ReportDocument from "./ReportDocument.svelte";
@@ -143,7 +143,7 @@
 
       <p class="hint">
         Firma, proiectantul și logo-ul se completează în <button class="link small" onclick={() => (store.settingsOpen = true)}>Setări</button>,
-        la fel beneficiarul, numărul și faza proiectului.
+        iar beneficiarul, numărul și faza proiectului în <button class="link small" onclick={() => openProject("info")}>Date proiect</button>.
       </p>
 
       <div class="actions">

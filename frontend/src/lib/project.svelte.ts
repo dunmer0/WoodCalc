@@ -790,7 +790,34 @@ function load(): Project {
   return defaultProject();
 }
 
-export const store = $state({ project: load(), selected: 0, loadsOpen: false, seismicOpen: false, settingsOpen: false, reportOpen: false, selectedRoof: null as number | null, selectedTruss: null as number | null, selectedJoint: null as number | null, selectedWall: null as number | null, selectedFloor: null as number | null, buildingOpen: false });
+/** Ce e deschis în panoul central: planul clădirii sau elementul `index` din lista tipului. */
+export type ViewKind = "building" | "element" | "roof" | "truss" | "joint" | "wall" | "floor";
+export type ProjectTab = "info" | "actions" | "loads" | "seismic";
+
+export const store = $state({
+  project: load(),
+  view: { kind: "element", index: 0 } as { kind: ViewKind; index: number },
+  projectOpen: false,
+  projectTab: "loads" as ProjectTab,
+  settingsOpen: false,
+  reportOpen: false,
+});
+
+/** Deschide un element (sau planul clădirii) în panoul central. */
+export function select(kind: ViewKind, index = 0) {
+  store.view = { kind, index };
+}
+
+/** Indexul elementului deschis, dacă e de tipul cerut. */
+export function selected(kind: ViewKind): number | null {
+  return store.view.kind === kind ? store.view.index : null;
+}
+
+/** Deschide dialogul „Date proiect” la fila cerută. */
+export function openProject(tab: ProjectTab) {
+  store.projectTab = tab;
+  store.projectOpen = true;
+}
 
 export function persist() {
   try {
@@ -813,11 +840,7 @@ export async function importProject(file: File) {
   const p = JSON.parse(await file.text()) as Project;
   if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
   store.project = upgrade(p);
-  store.selected = 0;
-  store.selectedRoof = null;
-  store.selectedTruss = null;
-  store.selectedJoint = null;
-  store.selectedWall = null; store.selectedFloor = null;
+  select("element", 0);
   persist();
 }
 

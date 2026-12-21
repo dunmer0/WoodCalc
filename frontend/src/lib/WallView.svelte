@@ -3,6 +3,7 @@
   import { analyzeWall } from "./api";
   import WallBaseTable from "./WallBaseTable.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -16,7 +17,7 @@
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
-  const ws = $derived(store.project.walls[store.selectedWall ?? 0]);
+  const ws = $derived(store.project.walls[store.view.index]);
   const w = $derived(ws?.wall);
   /** module PAECO cu cadru dublu */
   const dbl = $derived(w?.frame?.kind === "double");
@@ -55,7 +56,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedWall;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -159,7 +160,7 @@
 {#snippet rackingCommon()}
   <div class="grid">
     <label><span>Aria fațadei preluate (vânt ∥ perete) [m²]</span><input type="number" step="0.5" min="0" bind:value={w.racking.facade_area} /></label>
-    <label><span>Forța seismică la partea de sus, AE± [kN] (din „Seism global”)</span><input type="number" step="0.1" min="0" value={w.racking.seismic_force ?? 0} onchange={(e) => (w.racking.seismic_force = Number(e.currentTarget.value) || 0)} /></label>
+    <label><span>Forța seismică la partea de sus, AE± [kN] (din „Date proiect” → Seism global)</span><input type="number" step="0.1" min="0" value={w.racking.seismic_force ?? 0} onchange={(e) => (w.racking.seismic_force = Number(e.currentTarget.value) || 0)} /></label>
     <label><span>Distanța dintre ancorele tălpii [m]</span><input type="number" step="0.1" min="0.2" bind:value={w.racking.anchor_spacing} /></label>
   </div>
   <h4>Forțe orizontale suplimentare la partea superioară [kN]</h4>
@@ -186,17 +187,15 @@
   <FastenerForm bind:fastener={w.racking.hold_down} kinds={["nail_ring", "nail_smooth", "screw", "bolt"]} />
 {/snippet}
   <main class="center">
-    {#if p.building?.walls.some((x) => x.wall === ws.id)}
-      <button class="link back" onclick={() => { store.selectedWall = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
-    {/if}
+    <Crumb />
     <div class="title-row">
       <h1>{w.name}</h1>
       <span class="muted">{dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m{dbl && w.frame?.kind === "double" ? ` · grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări` : ""}</span>
     </div>
     <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Elevație și rezultate</button>
-      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Editor montanți și goluri</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date perete</button>
+      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Montanți și goluri</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
@@ -455,7 +454,7 @@
               </label>
             {/if}
           </div>
-          <p class="hint">h/d din dimensiunile clădirii din „Încărcări proiect” (înălțimea z<sub>e</sub>); fără dimensiuni se ia h/d = 5 (acoperitor). c<sub>pi</sub> = −0,3 la presiune și +0,2 la suctiune.</p>
+          <p class="hint">h/d din dimensiunile clădirii din „Date proiect” (înălțimea z<sub>e</sub>); fără dimensiuni se ia h/d = 5 (acoperitor). c<sub>pi</sub> = −0,3 la presiune și +0,2 la suctiune.</p>
         </fieldset>
 
 {#if !dbl}

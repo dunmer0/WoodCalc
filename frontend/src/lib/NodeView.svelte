@@ -4,6 +4,7 @@
   import Asm3dPanel from "./Asm3dPanel.svelte";
   import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
   import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
@@ -11,7 +12,7 @@
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const ns = $derived(js?.node);
   let report = $state<NodeReport | null>(null);
   let error = $state("");
@@ -43,7 +44,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     asmReport = null;
     asmSpec = null;
@@ -186,6 +187,7 @@
 
 {#if js && ns}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>

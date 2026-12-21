@@ -2,6 +2,7 @@
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
   import { analyzeFloor } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import DeckForm from "./DeckForm.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -13,7 +14,7 @@
   let { materials }: { materials: MaterialEntry[] } = $props();
 
   const p = $derived(store.project);
-  const fs = $derived(p.floors[store.selectedFloor ?? 0]);
+  const fs = $derived(p.floors[store.view.index]);
   const f = $derived(fs?.floor);
   const panel = $derived(f?.kind === "panel");
   let analysis = $state<FloorAnalysis | null>(null);
@@ -31,7 +32,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedFloor;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -103,16 +104,14 @@
 
 {#if fs && f}
   <main class="center">
-    {#if p.building?.floors?.some((x) => x.floor === fs.id)}
-      <button class="link back" onclick={() => { store.selectedFloor = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
-    {/if}
+    <Crumb />
     <div class="title-row">
       <h1>{f.name}</h1>
       <span class="muted">{panel && f.kind === "panel" ? `panou cu cadru dublu · jos ${f.joist.section.b}×${f.joist.section.h}, sus ${f.top.section.b}×${f.top.section.h}, câte ${f.per_face} la îmbinare` : `dulapi ${f.joist.section.b}×${f.joist.section.h}`} · L = {f.spans.map((x) => fmtNum(x)).join(" + ")} m · interax {fmtNum(f.spacing)} m</span>
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date planșeu</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 

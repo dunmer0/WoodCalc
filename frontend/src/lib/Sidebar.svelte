@@ -1,285 +1,183 @@
 <script lang="ts">
+  // Arborele proiectului: date proiect, clădire și 4 categorii de elemente, fiecare cu un singur „+”.
   import { newNode } from "./nodes";
   import { newShoe } from "./shoe";
   import { newAssembly } from "./assembly";
-  import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, removeAction, store } from "./project.svelte";
-  import { ACTION_KINDS, EXPOSURES, fmtNum, pct, seismicCoefficient, utilClass } from "./types";
+  import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, openProject, select, store, type ViewKind } from "./project.svelte";
+  import { fmtNum, pct, utilClass } from "./types";
 
-  let editingActions = $state(false);
   const p = $derived(store.project);
 
-  function addElement(kind: "rafter" | "beam") {
-    const n = p.elements.length + 1;
-    p.elements.push(kind === "rafter" ? newRafter(`Căprior C${n}`) : newBeam(`Grindă G${n}`));
-    store.selected = p.elements.length - 1;
-    store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-    store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
+  type Group = "simple" | "roof" | "walls" | "joints";
+  type Row = { kind: ViewKind; index: number; name: string; util: number | null; tag?: string; note?: string };
+  type AddItem = { label: string; hint: string; add: () => void };
+
+  let collapsed: Record<Group, boolean> = $state({ simple: false, roof: false, walls: false, joints: false });
+  let menu: Group | null = $state(null);
+  let filter = $state("");
+
+  /** Adaugă un element în lista lui și îl deschide. */
+  function push<T>(kind: ViewKind, list: T[], item: T) {
+    list.push(item);
+    select(kind, list.length - 1);
+    menu = null;
   }
-  function removeElement(i: number) {
-    if (p.elements.length <= 1) return;
-    p.elements.splice(i, 1);
-    store.selected = Math.max(0, Math.min(store.selected, p.elements.length - 1));
-  }
-  function addRoof(paeco = false, hip = false, outline = false) {
-    p.roofs.push(outline ? newOutlineRoof(`Șarpantă pe contur Ș${p.roofs.length + 1}`) : paeco ? newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`) : hip ? newHipRoof(`Șarpantă în 4 ape Ș${p.roofs.length + 1}`) : newRoof(`Șarpantă Ș${p.roofs.length + 1}`));
-    store.selectedRoof = p.roofs.length - 1;
-    store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function addTruss(kind: "roof" | "parallel") {
-    p.trusses.push(newTruss(kind, kind === "roof" ? `Fermă F${p.trusses.length + 1}` : `Grindă cu zăbrele Z${p.trusses.length + 1}`));
-    store.selectedTruss = p.trusses.length - 1;
-    store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function removeTruss(i: number) {
-    p.trusses.splice(i, 1);
-    store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function removeRoof(i: number) {
-    p.roofs.splice(i, 1);
-    store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function addJoint() {
-    p.joints.push(newJoint(`Îmbinare Î${p.joints.length + 1}`));
-    store.selectedJoint = p.joints.length - 1;
-    store.selectedWall = null; store.selectedFloor = null;
-    store.selectedRoof = null;
-    store.selectedTruss = null;
-  }
-  function addConnector() {
-    p.joints.push(newConnector(`Conector C${p.joints.filter((j) => j.connector).length + 1}`));
-    store.selectedJoint = p.joints.length - 1;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function addNode() {
-    p.joints.push(newNode(`Nod N${p.joints.filter((j) => j.node).length + 1}`));
-    store.selectedJoint = p.joints.length - 1;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
-  }
-  function addShoe() {
-    p.joints.push(newShoe(`Papuc P${p.joints.filter((j) => j.shoe).length + 1}`));
-    store.selectedJoint = p.joints.length - 1;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
-  }
-  function addAssembly() {
-    p.joints.push(newAssembly(`Piesă metalică M${p.joints.filter((j) => j.assembly).length + 1}`));
-    store.selectedJoint = p.joints.length - 1;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
-  }
-  function removeJoint(i: number) {
-    p.joints.splice(i, 1);
-    store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
+  const count = (pred: (x: (typeof p.joints)[number]) => unknown) => p.joints.filter(pred).length + 1;
   const isPaeco = (w: (typeof p.walls)[number]) => w.wall.frame?.kind === "double" || w.group === "paeco";
-  function addWall(kind: "tf" | "paeco" | "partition" = "tf") {
-    const n = p.walls.filter((w) => (kind === "partition" ? w.group === "paeco" && w.wall.frame?.kind !== "double" : kind === "paeco" ? w.wall.frame?.kind === "double" : !isPaeco(w))).length + 1;
-    p.walls.push(kind === "paeco" ? newPaecoWall(`Panou PAECO PP${n}`) : kind === "partition" ? newPaecoPartition(`Compartimentare PC${n}`) : newWall(`Perete P${n}`));
-    store.selectedWall = p.walls.length - 1; store.selectedFloor = null;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null;
-  }
-  function openBuilding() {
-    store.buildingOpen = true;
-    store.selected = -1;
-    store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null;
-  }
-  function removeWall(i: number) {
-    const id = p.walls[i].id;
-    p.walls.splice(i, 1);
-    if (p.building) p.building.walls = p.building.walls.filter((w) => w.wall !== id);
-    store.selectedWall = null; store.selectedFloor = null;
-  }
-  function addFloor(panel: boolean) {
-    p.floors.push(newFloor(p, `Planșeu PL${p.floors.length + 1}`, panel));
-    store.selectedFloor = p.floors.length - 1;
-    store.selectedWall = null; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null;
-  }
-  function removeFloor(i: number) {
-    p.floors.splice(i, 1);
-    store.selectedFloor = null;
-  }
-  const addAction = () => p.actions.push({ name: `Q${p.actions.length + 1}`, kind: "imposed_residential", duration: null, exclusive_group: null });
-  const sectionLabel = (i: number) => {
-    const s = p.elements[i].beam.member.section;
-    return `${s.b / 10}×${s.h / 10}`;
+  const wallCount = (kind: "tf" | "paeco" | "partition") =>
+    p.walls.filter((w) => (kind === "partition" ? w.group === "paeco" && w.wall.frame?.kind !== "double" : kind === "paeco" ? w.wall.frame?.kind === "double" : !isPaeco(w))).length + 1;
+
+  const ADD: Record<Group, AddItem[]> = {
+    simple: [
+      { label: "Căprior", hint: "grindă înclinată, încărcări pe proiecție", add: () => push("element", p.elements, newRafter(`Căprior C${p.elements.length + 1}`)) },
+      { label: "Grindă", hint: "pe reazeme, cu console, încărcări sau eforturi directe", add: () => push("element", p.elements, newBeam(`Grindă G${p.elements.length + 1}`)) },
+    ],
+    roof: [
+      { label: "Șarpantă pe scaune", hint: "căpriori, pane, popi, clești", add: () => push("roof", p.roofs, newRoof(`Șarpantă Ș${p.roofs.length + 1}`)) },
+      { label: "Șarpantă în 4 ape", hint: "cu coame, dolii și astereală", add: () => push("roof", p.roofs, newHipRoof(`Șarpantă în 4 ape Ș${p.roofs.length + 1}`)) },
+      { label: "Șarpantă pe contur", hint: "plan oarecare, pante pe fiecare latură", add: () => push("roof", p.roofs, newOutlineRoof(`Șarpantă pe contur Ș${p.roofs.length + 1}`)) },
+      { label: "Șarpantă din panouri PAECO", hint: "panouri de acoperiș pe grinzi", add: () => push("roof", p.roofs, newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`)) },
+      { label: "Fermă de acoperiș", hint: "Fink, W, mansardă, cu noduri", add: () => push("truss", p.trusses, newTruss("roof", `Fermă F${p.trusses.length + 1}`)) },
+      { label: "Grindă cu zăbrele", hint: "tălpi paralele: Pratt, Howe, Warren", add: () => push("truss", p.trusses, newTruss("parallel", `Grindă cu zăbrele Z${p.trusses.length + 1}`)) },
+    ],
+    walls: [
+      { label: "Perete timberframe", hint: "montanți, goluri, diafragmă, ancoraje", add: () => push("wall", p.walls, newWall(`Perete P${wallCount("tf")}`)) },
+      { label: "Perete PAECO", hint: "panouri cu paie, două fețe", add: () => push("wall", p.walls, newPaecoWall(`Panou PAECO PP${wallCount("paeco")}`)) },
+      { label: "Compartimentare PAECO", hint: "perete interior din panouri", add: () => push("wall", p.walls, newPaecoPartition(`Compartimentare PC${wallCount("partition")}`)) },
+      { label: "Planșeu din dulapi", hint: "grinzi de planșeu cu placă", add: () => push("floor", p.floors, newFloor(p, `Planșeu PL${p.floors.length + 1}`, false)) },
+      { label: "Planșeu din panouri", hint: "panouri PAECO de planșeu", add: () => push("floor", p.floors, newFloor(p, `Planșeu PL${p.floors.length + 1}`, true)) },
+    ],
+    joints: [
+      { label: "Îmbinare cu tije", hint: "cuie, șuruburi, buloane, EC5 cap. 8", add: () => push("joint", p.joints, newJoint(`Îmbinare Î${p.joints.length + 1}`)) },
+      { label: "Colțar / papuc din catalog (ETA)", hint: "piese metalice cu valori din agremente", add: () => push("joint", p.joints, newConnector(`Conector C${count((j) => j.connector)}`)) },
+      { label: "Nod cu mai multe piese", hint: "placă, tije-arc", add: () => push("joint", p.joints, newNode(`Nod N${count((j) => j.node)}`)) },
+      { label: "Papuc metalic sudat", hint: "plăci, ancore, rigidizări", add: () => push("joint", p.joints, newShoe(`Papuc P${count((j) => j.shoe)}`)) },
+      { label: "Piesă metalică liberă", hint: "editor de plăci 3D", add: () => push("joint", p.joints, newAssembly(`Piesă metalică M${count((j) => j.assembly)}`)) },
+    ],
   };
+
+  const jointKind = (j: (typeof p.joints)[number]) => (j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
+  const sectionLabel = (s: { b: number; h: number }) => `${s.b / 10}×${s.h / 10}`;
+
+  const groups = $derived.by((): { id: Group; title: string; rows: Row[] }[] => [
+    { id: "simple", title: "Elemente simple", rows: p.elements.map((e, i) => ({ kind: "element", index: i, name: e.beam.name, note: sectionLabel(e.beam.member.section), util: e.lastUtil })) },
+    {
+      id: "roof",
+      title: "Acoperiș",
+      rows: [
+        ...p.roofs.map((r, i): Row => ({ kind: "roof", index: i, name: r.roof.name, util: r.lastUtil, tag: r.roof.panel ? "PAECO" : undefined })),
+        ...p.trusses.map((t, i): Row => ({ kind: "truss", index: i, name: t.truss.name, util: t.lastUtil })),
+      ],
+    },
+    {
+      id: "walls",
+      title: "Pereți și planșee",
+      rows: [
+        ...p.walls.map((w, i): Row => ({ kind: "wall", index: i, name: w.wall.name, util: w.lastUtil, tag: isPaeco(w) ? "PAECO" : undefined })),
+        ...p.floors.map((f, i): Row => ({ kind: "floor", index: i, name: f.floor.name, util: f.lastUtil, tag: f.floor.kind === "panel" ? "PAECO" : undefined })),
+      ],
+    },
+    { id: "joints", title: "Îmbinări", rows: p.joints.map((j, i) => ({ kind: "joint", index: i, name: j.name, note: jointKind(j), util: j.lastUtil })) },
+  ]);
+
+  const visible = (r: Row) => !filter || r.name.toLowerCase().includes(filter.toLowerCase());
+  const isActive = (r: Row) => store.view.kind === r.kind && store.view.index === r.index;
+
+  /** Șterge elementul și închide vederea lui dacă era deschisă (indicii din listă se mută). */
+  function remove(r: Row) {
+    const v = store.view;
+    if (r.kind === "element") {
+      if (p.elements.length <= 1) return;
+      p.elements.splice(r.index, 1);
+    } else if (r.kind === "roof") p.roofs.splice(r.index, 1);
+    else if (r.kind === "truss") p.trusses.splice(r.index, 1);
+    else if (r.kind === "joint") p.joints.splice(r.index, 1);
+    else if (r.kind === "floor") p.floors.splice(r.index, 1);
+    else if (r.kind === "wall") {
+      const id = p.walls[r.index].id;
+      p.walls.splice(r.index, 1);
+      if (p.building) p.building.walls = p.building.walls.filter((w) => w.wall !== id);
+    }
+    if (v.kind === r.kind) {
+      if (v.index === r.index) select("element", 0);
+      else if (v.index > r.index) select(r.kind, v.index - 1);
+    }
+  }
+  const canRemove = (r: Row) => r.kind !== "element" || p.elements.length > 1;
 </script>
 
-<!-- orice click în arbore închide planul clădirii, în afară de butonul lui -->
-<nav aria-label="Elemente" class="sidebar" onclickcapture={(e) => { if (!(e.target as HTMLElement).closest("[data-building]")) store.buildingOpen = false; }}>
-  <div class="side-title">Clădire</div>
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") menu = null; }} />
+
+<nav aria-label="Elemente" class="sidebar">
+  <input class="search" type="search" aria-label="Caută element" placeholder="Caută element…" bind:value={filter} />
+
   <div class="tree-row">
-    <button data-building class="tree-item" class:active={store.buildingOpen} onclick={openBuilding}>
+    <button class="tree-item project" onclick={() => openProject("loads")}>
+      <span><strong>Date proiect</strong></span>
+      <span class="muted small">editează</span>
+    </button>
+  </div>
+  <div class="project-summary muted small">
+    s<sub>k</sub> {fmtNum(p.snow.s_k)} · q<sub>b</sub> {fmtNum(p.wind.q_b)} ·
+    {#if p.seismic?.enabled}a<sub>g</sub> {fmtNum(p.seismic.site.a_g)}g{:else}fără seism{/if}
+    · <button class="link small" onclick={() => openProject("actions")}>{p.actions.length} acțiuni</button>
+  </div>
+
+  <div class="side-title spaced">Clădire</div>
+  <div class="tree-row">
+    <button class="tree-item" class:active={store.view.kind === "building"} onclick={() => select("building")}>
       <span>Plan pe niveluri</span>
       <span class="muted small">{p.building?.walls.length ?? 0} pereți</span>
     </button>
   </div>
 
-  <div class="side-title spaced">Structură</div>
-  {#each p.elements as el, i}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null && i === store.selected} onclick={() => { store.selected = i; store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
-        <span>{el.beam.name} · {sectionLabel(i)}</span>
-        {#if el.lastUtil !== null}<span class="mono {utilClass(el.lastUtil)}">{pct(el.lastUtil)}</span>{/if}
+  {#each groups as g}
+    <div class="side-title spaced group-head">
+      <button class="link group-toggle" aria-expanded={!collapsed[g.id]} onclick={() => (collapsed[g.id] = !collapsed[g.id])}>
+        <span aria-hidden="true">{collapsed[g.id] ? "▸" : "▾"}</span> {g.title} <span class="count">{g.rows.length}</span>
       </button>
-      {#if p.elements.length > 1}<button class="small ghost" aria-label="Șterge {el.beam.name}" onclick={() => removeElement(i)}>✕</button>{/if}
+      <button class="outline add" aria-label="Adaugă în {g.title}" aria-expanded={menu === g.id} aria-haspopup="menu" onclick={() => (menu = menu === g.id ? null : g.id)}>+</button>
+      {#if menu === g.id}
+        <div class="add-menu" role="menu" aria-label="Adaugă în {g.title}">
+          {#each ADD[g.id] as a}
+            <button class="tree-item" role="menuitem" onclick={a.add}>
+              <span>{a.label}</span>
+              <span class="muted small">{a.hint}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addElement("rafter")}>+ Căprior</button>
-    <button class="dashed" onclick={() => addElement("beam")}>+ Grindă</button>
-  </div>
-
-  <div class="side-title spaced">Șarpante</div>
-  {#each p.roofs as r, i}
-    {#if !r.roof.panel}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => { store.selectedRoof = i; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
-        <span>{r.roof.name}</span>
-        {#if r.lastUtil !== null}<span class="mono {utilClass(r.lastUtil)}">{pct(r.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {r.roof.name}" onclick={() => removeRoof(i)}>✕</button>
-    </div>
+    {#if !collapsed[g.id]}
+      {#each g.rows.filter(visible) as r (r.kind + r.index)}
+        <div class="tree-row">
+          <button class="tree-item" class:active={isActive(r)} onclick={() => select(r.kind, r.index)}>
+            <span>
+              {r.name}{#if r.note}<span class="muted">{" · "}{r.note}</span>{/if}
+              {#if r.tag}<span class="tag">{r.tag}</span>{/if}
+            </span>
+            {#if r.util !== null}<span class="mono {utilClass(r.util)}">{pct(r.util)}</span>{/if}
+          </button>
+          {#if canRemove(r)}<button class="small ghost" aria-label="Șterge {r.name}" onclick={() => remove(r)}>✕</button>{/if}
+        </div>
+      {:else}
+        {#if !filter}<div class="empty muted small">Niciun element. Adaugă cu „+”.</div>{/if}
+      {/each}
     {/if}
   {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addRoof()}>+ Șarpantă pe scaune</button>
-    <button class="dashed" onclick={() => addRoof(false, true)}>+ Șarpantă în 4 ape</button>
-    <button class="dashed" onclick={() => addRoof(false, false, true)}>+ Șarpantă pe contur</button>
-  </div>
-
-  <div class="side-title spaced">Ferme</div>
-  {#each p.trusses as t, i}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedTruss === i} onclick={() => { store.selectedTruss = i; store.selectedRoof = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
-        <span>{t.truss.name}</span>
-        {#if t.lastUtil !== null}<span class="mono {utilClass(t.lastUtil)}">{pct(t.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {t.truss.name}" onclick={() => removeTruss(i)}>✕</button>
-    </div>
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addTruss("roof")}>+ Fermă de acoperiș</button>
-    <button class="dashed" onclick={() => addTruss("parallel")}>+ Grindă cu zăbrele</button>
-  </div>
-
-  <div class="side-title spaced">Îmbinări</div>
-  {#each p.joints as j, i}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedJoint === i} onclick={() => { store.selectedJoint = i; store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null; store.selectedFloor = null; }}>
-        <span>{j.name}</span>
-        {#if j.lastUtil !== null}<span class="mono {utilClass(j.lastUtil)}">{pct(j.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {j.name}" onclick={() => removeJoint(i)}>✕</button>
-    </div>
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={addJoint}>+ Îmbinare cu tije</button>
-    <button class="dashed" onclick={addConnector}>+ Colțar / papuc (ETA)</button>
-  </div>
-  <div class="side-actions">
-    <button class="dashed" onclick={addNode}>+ Nod cu mai multe piese (placă, tije-arc)</button>
-    <button class="dashed" onclick={addShoe}>+ Papuc metalic sudat (plăci, ancore)</button>
-  </div>
-  <div class="side-actions">
-    <button class="dashed" onclick={addAssembly}>+ Piesă metalică liberă (editor plăci 3D)</button>
-  </div>
-
-  <div class="side-title spaced">Pereți timberframe</div>
-  {#each p.walls as w, i}
-    {#if !isPaeco(w)}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedWall === i} onclick={() => { store.selectedWall = i; store.selectedFloor = null; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; }}>
-        <span>{w.wall.name}</span>
-        {#if w.lastUtil !== null}<span class="mono {utilClass(w.lastUtil)}">{pct(w.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {w.wall.name}" onclick={() => removeWall(i)}>✕</button>
-    </div>
-    {/if}
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addWall("tf")}>+ Perete</button>
-  </div>
-
-  <div class="side-title spaced">Panouri PAECO</div>
-  {#each p.walls as w, i}
-    {#if isPaeco(w)}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedWall === i} onclick={() => { store.selectedWall = i; store.selectedFloor = null; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; }}>
-        <span>{w.wall.name}</span>
-        {#if w.lastUtil !== null}<span class="mono {utilClass(w.lastUtil)}">{pct(w.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {w.wall.name}" onclick={() => removeWall(i)}>✕</button>
-    </div>
-    {/if}
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addWall("paeco")}>+ Perete PAECO</button>
-    <button class="dashed" onclick={() => addWall("partition")}>+ Compartimentare</button>
-  </div>
-  {#each p.floors as f, i}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedFloor === i} onclick={() => { store.selectedFloor = i; store.selectedWall = null; store.selectedRoof = null; store.selectedTruss = null; store.selectedJoint = null; }}>
-        <span>{f.floor.name}</span>
-        {#if f.lastUtil !== null}<span class="mono {utilClass(f.lastUtil)}">{pct(f.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {f.floor.name}" onclick={() => removeFloor(i)}>✕</button>
-    </div>
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addFloor(false)}>+ Planșeu dulapi</button>
-    <button class="dashed" onclick={() => addFloor(true)}>+ Planșeu panouri</button>
-  </div>
-  {#each p.roofs as r, i}
-    {#if r.roof.panel}
-    <div class="tree-row">
-      <button class="tree-item" class:active={store.selectedRoof === i} onclick={() => { store.selectedRoof = i; store.selectedTruss = null; store.selectedJoint = null; store.selectedWall = null; store.selectedFloor = null; }}>
-        <span>{r.roof.name}</span>
-        {#if r.lastUtil !== null}<span class="mono {utilClass(r.lastUtil)}">{pct(r.lastUtil)}</span>{/if}
-      </button>
-      <button class="small ghost" aria-label="Șterge {r.roof.name}" onclick={() => removeRoof(i)}>✕</button>
-    </div>
-    {/if}
-  {/each}
-  <div class="side-actions">
-    <button class="dashed" onclick={() => addRoof(true)}>+ Șarpantă din panouri</button>
-  </div>
-
-  <div class="side-title spaced">
-    <span>Acțiuni (CR 0)</span>
-    <button class="link small" onclick={() => (editingActions = !editingActions)}>{editingActions ? "gata" : "editează"}</button>
-  </div>
-  {#if editingActions}
-    {#each p.actions as a, i}
-      <div class="action-edit">
-        <input aria-label="Nume acțiune" bind:value={a.name} />
-        <select aria-label="Tip acțiune" bind:value={a.kind}>{#each ACTION_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select>
-        <input aria-label="Grup exclusiv" placeholder="grup exclusiv" bind:value={a.exclusive_group} />
-        <button class="small ghost" aria-label="Șterge acțiunea {a.name}" onclick={() => removeAction(i)}>✕</button>
-      </div>
-    {/each}
-    <button class="dashed" onclick={addAction}>+ Acțiune</button>
-  {:else}
-    {#each p.actions as a}
-      <div class="action-row">
-        <span>{a.name}</span>
-        <span class="muted small">{ACTION_KINDS.find((k) => k.id === a.kind)?.label}{a.exclusive_group ? ` · ${a.exclusive_group}` : ""}</span>
-      </div>
-    {/each}
-  {/if}
-
-  <div class="side-title spaced">
-    <span>Încărcări proiect</span>
-    <button class="link small" onclick={() => (store.loadsOpen = true)}>editează</button>
-  </div>
-  <div class="action-row">
-    <span>Zăpadă</span>
-    <span class="muted small">s<sub>k</sub> {fmtNum(p.snow.s_k)} · cls. {p.snow.importance} · {EXPOSURES.find((x) => x.id === p.snow.exposure)?.label.split(" ")[0]}</span>
-  </div>
-  <div class="action-row">
-    <span>Vânt</span>
-    <span class="muted small">q<sub>b</sub> {fmtNum(p.wind.q_b)} · teren {p.wind.terrain} · z<sub>e</sub> {fmtNum(p.wind.z_e, 1)} m</span>
-  </div>
-  <div class="action-row">
-    <span>Seism</span>
-    <span class="muted small">{#if p.seismic?.enabled}a<sub>g</sub> {fmtNum(p.seismic.site.a_g)}g · q {fmtNum(p.seismic.site.q, 1)} · c {fmtNum(seismicCoefficient(p.seismic.site), 3)}{:else}nu se verifică{/if}</span>
-  </div>
 </nav>
+
+<style>
+  .search { margin-bottom: 8px; }
+  .project { background: #efe7dc; }
+  .project-summary { padding: 2px 8px 4px; line-height: 1.6; }
+  .group-head { position: relative; padding-right: 0; }
+  .group-toggle { color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: none; padding: 0; }
+  .count { font-weight: 500; margin-left: 4px; }
+  .add { min-height: 0; border-radius: 6px; width: 26px; height: 24px; padding: 0; line-height: 1; color: var(--ink); font-size: 15px; }
+  .add[aria-expanded="true"] { background: var(--ink, #1d1f23); color: #fff; border-color: var(--ink, #1d1f23); }
+  .add-menu { position: absolute; z-index: 20; top: 100%; left: 8px; right: -150px; background: #fff; border: 1px solid var(--line, #d6d3ce); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); padding: 6px; display: flex; flex-direction: column; text-transform: none; letter-spacing: normal; font-weight: 400; }
+  .add-menu .tree-item { flex: none; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 8px; font-size: 13px; }
+  .tag { font-size: 10px; font-weight: 700; color: #6b4a1f; background: #f3e6d3; border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+  .empty { padding: 4px 8px; }
+</style>

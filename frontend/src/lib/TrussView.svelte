@@ -3,6 +3,7 @@
   import { analyzeTruss } from "./api";
   import NodeFromModel from "./NodeFromModel.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import LoadsTable from "./LoadsTable.svelte";
   import MemberForm from "./MemberForm.svelte";
   import { defaultTrussJoints, defaultTrussType, store, seismicSite } from "./project.svelte";
@@ -16,7 +17,7 @@
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
-  const ts = $derived(store.project.trusses[store.selectedTruss ?? 0]);
+  const ts = $derived(store.project.trusses[store.view.index]);
   let analysis = $state<TrussAnalysis | null>(null);
   let error = $state("");
   let tab: "scheme" | "data" | "joints" = $state("scheme");
@@ -35,7 +36,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedTruss;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -158,6 +159,7 @@
 
 {#if ts && t}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{ts.truss.name}</h1>
       <span class="muted">
@@ -166,8 +168,8 @@
       </span>
     </div>
     <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date fermă</button>
+      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
       <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Noduri ({analysis?.joints?.length ?? 0})</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
@@ -304,7 +306,7 @@
             {#if roof}<label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_wind} /> Vânt din proiect (CR 1-1-4), toate pozițiile</label>{/if}
           </div>
           <p class="hint">
-            Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Încărcări proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
+            Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Date proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
           </p>
           <h4>Încărcări suplimentare pe talpa superioară (x pe orizontală de la reazemul din stânga; streașina din stânga are x negativ)</h4>
           <LoadsTable bind:loads={ts.truss.top_loads} actions={store.project.actions} length={spanOf} />

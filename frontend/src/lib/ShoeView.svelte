@@ -5,6 +5,7 @@
   import Asm3dPanel from "./Asm3dPanel.svelte";
   import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, shoeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import ShoeDrawing from "./ShoeDrawing.svelte";
   import { PLATE_STEELS, type FastenerGroup } from "./nodes";
@@ -13,7 +14,7 @@
   import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const ss = $derived(js?.shoe);
   let report = $state<ShoeReport | null>(null);
   let error = $state("");
@@ -42,7 +43,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     asmReport = null;
     asmSpec = null;
@@ -134,6 +135,7 @@
 
 {#if js && ss}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">papuc sudat · {ss.spec.groups.reduce((s, g) => s + g.rows * g.per_row, 0)} tije{ss.spec.anchors ? ` · ${ss.spec.anchors.positions.length} ancore` : ""}</span>

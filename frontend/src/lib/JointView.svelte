@@ -2,6 +2,7 @@
   // Îmbinare cu tije independentă (EC5 cap. 8): date, schiță, rezultate.
   import { analyzeJoint } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import JointSketch from "./JointSketch.svelte";
@@ -9,7 +10,7 @@
   import { DURATIONS, JOINT_TYPES, PERFORATED_PLATES, RAFTER_TIES, defaultFastener, type CheckResult, type JointReport, type JointType, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   let report = $state<JointReport | null>(null);
   let error = $state("");
 
@@ -29,7 +30,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     lastKey = "";
   });
@@ -103,6 +104,7 @@
 
 {#if js}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       {#if report}<span class="muted">{report.title}</span>{/if}

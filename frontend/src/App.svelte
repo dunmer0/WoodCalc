@@ -8,9 +8,9 @@
   import NmPanel from "./lib/NmPanel.svelte";
   import DirectPanel from "./lib/DirectPanel.svelte";
   import ElementData from "./lib/ElementData.svelte";
-  import { exportProject, importProject, persist, store, seismicSite } from "./lib/project.svelte";
-  import ProjectLoads from "./lib/ProjectLoads.svelte";
-  import BuildingSeismic from "./lib/BuildingSeismic.svelte";
+  import { openProject, persist, store, seismicSite } from "./lib/project.svelte";
+  import ProjectDialog from "./lib/ProjectDialog.svelte";
+  import Crumb from "./lib/Crumb.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import ReportDialog from "./lib/report/ReportDialog.svelte";
   import RoofView from "./lib/RoofView.svelte";
@@ -25,6 +25,7 @@
   import BuildingView from "./lib/BuildingView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
+  import FileMenu from "./lib/FileMenu.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
@@ -34,9 +35,8 @@
   let selectedCombo = $state<number | null>(null);
   let tab: "diagrams" | "data" | "combos" | "nm" = $state("diagrams");
   let directChecks: CheckResult[] = $state([]);
-  let fileInput: HTMLInputElement | undefined = $state();
 
-  const el = $derived(store.project.elements[store.selected]);
+  const el = $derived(store.view.kind === "element" ? store.project.elements[store.view.index] : undefined);
   const total = $derived(analysis ? analysis.parts.reduce((a, p) => a + p.projected, 0) : 0);
   const combo = $derived(analysis && selectedCombo !== null ? analysis.combos[selectedCombo] : null);
 
@@ -59,16 +59,16 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastKey = "";
   $effect(() => {
-    if (!el || el.mode !== "loads" || store.selectedRoof !== null || store.selectedTruss !== null || store.selectedJoint !== null || store.selectedWall !== null || store.selectedFloor !== null) return;
+    if (!el || el.mode !== "loads") return;
     const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 250);
   });
 
-  async function recalc(key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic])) {
+  async function recalc(key = JSON.stringify([el!.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic])) {
     lastKey = key;
-    const current = el;
+    const current = el!;
     try {
       const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
@@ -84,7 +84,7 @@
 
   $effect(() => {
     // la schimbarea elementului selectat, golim rezultatele vechi
-    store.selected;
+    store.view.kind; store.view.index;
     analysis = null;
     lastKey = "";
     directChecks = [];
@@ -123,15 +123,6 @@
     el ? `${el.beam.member.material} · ${el.beam.member.section.b}×${el.beam.member.section.h} mm · cls. serviciu ${el.beam.member.service_class.slice(2)}${el.beam.tributary_width ? ` · interax ${fmtNum(el.beam.tributary_width)} m` : ""}` : "",
   );
 
-  async function onImport(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!f) return;
-    try {
-      await importProject(f);
-    } catch (err) {
-      alert(String(err));
-    }
-  }
 </script>
 
 <div class="app">
@@ -141,32 +132,17 @@
       <strong>WoodCalc</strong>
       <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
     </div>
-    {#if el && !store.buildingOpen && store.selectedRoof === null && store.selectedTruss === null && store.selectedJoint === null && store.selectedWall === null && store.selectedFloor === null}
-      <div role="group" aria-label="Mod de calcul" class="segmented">
-        <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
-        <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
-      </div>
-    {/if}
+    <FileMenu onrecalc={() => { lastKey = ""; if (el) recalc(); }} />
+    <button class="outline" onclick={() => openProject("loads")}>Date proiect</button>
     <div class="spacer"></div>
-    <span class="muted small version" title="Versiunea instalată">
-      {#if updateState.current}v{updateState.current}{/if}
-      <button class="link small" disabled={updateState.checking} onclick={() => checkForUpdate(true)}>
-        {updateState.checking ? "se caută…" : "Caută actualizări"}
-      </button>
-      {#if updateState.message}<span role="status">{updateState.message}</span>{/if}
-    </span>
-    <button class="outline" onclick={() => (store.settingsOpen = true)}>Setări</button>
-    <button class="outline" onclick={() => (store.loadsOpen = true)}>Încărcări proiect</button>
-    <button class="outline" onclick={() => (store.seismicOpen = true)}>Seism global</button>
-    <button class="outline" onclick={() => recalc()}>Recalculează</button>
-    <button class="outline" onclick={() => fileInput?.click()}>Deschide</button>
-    <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onImport} />
-    <button class="outline" onclick={() => (store.reportOpen = true)}>Breviar PDF</button>
-    <button class="dark" onclick={exportProject}>Salvează proiect</button>
+    {#if updateState.current}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}
+    <button class="outline icon" aria-label="Setări" title="Setări" onclick={() => (store.settingsOpen = true)}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+    </button>
+    <button class="dark" onclick={() => (store.reportOpen = true)}>Breviar PDF</button>
   </header>
 
-  <ProjectLoads />
-  <BuildingSeismic />
+  <ProjectDialog />
   <SettingsDialog />
   <ReportDialog />
 
@@ -188,35 +164,38 @@
   <div class="panes">
     <Sidebar />
 
-    {#if store.buildingOpen}
+    {#if store.view.kind === "building"}
       <BuildingView />
-    {:else if store.selectedFloor !== null}
+    {:else if store.view.kind === "floor"}
       <FloorView {materials} />
-    {:else if store.selectedWall !== null}
+    {:else if store.view.kind === "wall"}
       <WallView {materials} />
-    {:else if store.selectedJoint !== null}
-      {#if store.project.joints[store.selectedJoint]?.node}<NodeView {materials} />{:else if store.project.joints[store.selectedJoint]?.shoe}<ShoeView {materials} />{:else if store.project.joints[store.selectedJoint]?.assembly}<AssemblyView {materials} />{:else if store.project.joints[store.selectedJoint]?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
-    {:else if store.selectedTruss !== null}
+    {:else if store.view.kind === "joint"}
+      {@const j = store.project.joints[store.view.index]}
+      {#if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+    {:else if store.view.kind === "truss"}
       <TrussView {materials} />
-    {:else if store.selectedRoof !== null}
+    {:else if store.view.kind === "roof"}
       <RoofView {materials} />
     {:else}
     <main class="center">
       {#if el}
-        {#if store.project.building?.beams?.some((x) => x.element === el.id)}
-          <button class="link back" onclick={() => { store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii (încărcările grinzii vin din plan)</button>
-        {/if}
+        <Crumb />
         <div class="title-row">
           <h1>{el.beam.name}</h1>
           <span class="muted">{sectionText}</span>
         </div>
+        <div role="group" aria-label="Mod de calcul" class="segmented mode">
+          <button class:active={el.mode === "loads"} aria-pressed={el.mode === "loads"} onclick={() => (el.mode = "loads")}>Încărcări + combinații CR 0</button>
+          <button class:active={el.mode === "direct"} aria-pressed={el.mode === "direct"} onclick={() => (el.mode = "direct")}>Eforturi directe</button>
+        </div>
 
         {#if el.mode === "direct"}
-          <DirectPanel bind:el={store.project.elements[store.selected]} actions={store.project.actions} {materials} bind:checks={directChecks} />
+          <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} />
         {:else}
           <div role="tablist" class="tabs">
-            <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Schemă și diagrame</button>
-            <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date element</button>
+            <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Rezultate</button>
+            <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
             <button role="tab" aria-selected={tab === "nm"} class:active={tab === "nm"} onclick={() => (tab = "nm")}>Interacțiune N–M</button>
             <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
           </div>
@@ -224,7 +203,7 @@
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 
           {#if tab === "data"}
-            <ElementData bind:element={store.project.elements[store.selected].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} />
+            <ElementData bind:element={store.project.elements[store.view.index].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} />
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}

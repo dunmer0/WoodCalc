@@ -97,7 +97,7 @@
 
   <fieldset>
     <legend>Încărcări climatice din proiect</legend>
-    <p class="hint">Valorile de bază (s<sub>k</sub>, q<sub>b</sub>, teren, clasă) se dau o singură dată în „Încărcări proiect”; aici alegi doar dacă și unde se aplică.</p>
+    <p class="hint">Valorile de bază (s<sub>k</sub>, q<sub>b</sub>, teren, clasă) se dau o singură dată în „Date proiect”; aici alegi doar dacă și unde se aplică.</p>
     <label class="inline"><input type="checkbox" bind:checked={element.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
     {#if element.auto_snow}{@const d = snow.find((s) => s.auto)}
         <p class="hint mono">
@@ -135,7 +135,7 @@
     {#if element.auto_seismic}
       <p class="hint mono">
         {#if seismic}c = {fmtNum(seismic.coefficient, 3)} · G + 0,4·S = {fmtNum(seismic.weight, 3)} kN/m → q<sub>h</sub> = ±{fmtNum(seismic.q, 3)} kN/m (orizontal, AE+ / AE−)
-        {:else}Activează seismul în „Încărcări proiect”.{/if}
+        {:else}Activează seismul în „Date proiect”.{/if}
       </p>
     {/if}
   </fieldset>

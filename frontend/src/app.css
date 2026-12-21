@@ -42,6 +42,8 @@ button { font-family: inherit; font-size: 13px; cursor: pointer; }
 .segmented button { padding: 8px 14px; border: 0; background: #fff; color: var(--ink); min-height: 36px; }
 .segmented button.active { background: var(--blue); color: #fff; font-weight: 600; }
 .small-seg { display: inline-flex; margin-bottom: 8px; }
+.segmented.mode { display: inline-flex; align-self: flex-start; margin: 4px 0 10px; }
+.outline.icon { padding: 8px 10px; display: inline-flex; align-items: center; }
 .outline { padding: 8px 14px; border: 1px solid #c5ccd4; background: #fff; border-radius: 8px; min-height: 36px; }
 .dark { padding: 8px 14px; border: 0; background: var(--ink); color: #fff; border-radius: 8px; font-weight: 600; min-height: 36px; }
 .banner { background: #fff4e0; color: var(--warn); padding: 8px 20px; border-bottom: 1px solid var(--line); }

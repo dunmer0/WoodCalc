@@ -4,6 +4,7 @@
   import AnchorsForm from "./AnchorsForm.svelte";
   import AssemblyDrawing from "./AssemblyDrawing.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import { analyzeAssembly, grid, mirrorY, PLANES, planeOf, rect, removeMember, removePlate, shoeToAssembly, SPACING_CHECKS, zeroAsm, type AsmPlate, type SpacingCheck, type AssemblyReport } from "./assembly";
   import { PLATE_STEELS, type P2 } from "./nodes";
@@ -12,7 +13,7 @@
   import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const as = $derived(js?.assembly);
   let report = $state<AssemblyReport | null>(null);
   let error = $state("");
@@ -38,7 +39,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     lastKey = "";
     caseIdx = null;
@@ -153,6 +154,7 @@
 
 {#if js && as}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">piesă metalică liberă · {as.spec.plates.length} {as.spec.plates.length === 1 ? "placă" : "plăci"} · {as.spec.members.length} {as.spec.members.length === 1 ? "piesă" : "piese"} de lemn · {as.spec.groups.reduce((s, g) => s + g.points.length, 0)} tije{as.spec.anchors ? ` · ${as.spec.anchors.positions.length} ancore` : ""}</span>

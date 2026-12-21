@@ -2,7 +2,7 @@
   // Creează un nod detaliat (modulul de noduri) dintr-un nod al fermei / șarpantei: piesele,
   // secțiunile, unghiurile, tijele și eforturile pe acțiuni se iau din model.
   import { modelNodeCandidates, nodeFromModel, type ModelSource, type NodeCandidate } from "./nodes";
-  import { newJoint, store } from "./project.svelte";
+  import { newJoint, select, store } from "./project.svelte";
   import { shoeFromModel, shoeJointFromModel } from "./shoe";
 
   let { source }: { source: () => ModelSource } = $props();
@@ -46,8 +46,7 @@
       }
       const p = store.project;
       p.joints.push(j);
-      store.selectedJoint = p.joints.length - 1;
-      store.selectedRoof = null; store.selectedTruss = null; store.selectedWall = null;
+      select("joint", p.joints.length - 1);
       error = "";
     } catch (e) {
       error = String(e);

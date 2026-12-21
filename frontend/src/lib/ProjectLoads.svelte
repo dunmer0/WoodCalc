@@ -4,7 +4,7 @@
   import { store } from "./project.svelte";
   import { DUCTILITY_CLASSES, EXPOSURES, IMPORTANCE_CLASSES, gammaIe, seismicCoefficient, TERRAINS, WIND_ROOFS, fmtNum, type ImportanceClass, type SnowCaseLoad, type WindRoof, type ZoneWind } from "./types";
 
-  let dlg: HTMLDialogElement | undefined = $state();
+  let { active }: { active: boolean } = $props();
   const p = $derived(store.project);
   let a1 = $state(35);
   let a2 = $state(35);
@@ -21,30 +21,20 @@
   }
 
   $effect(() => {
-    if (!store.loadsOpen) return;
+    if (!active) return;
     const site = $state.snapshot(p.wind);
     roofWindZones(site, windRoof, a1 || 0, windArea || 10).then((z) => (zones = z)).catch(() => (zones = []));
   });
 
   $effect(() => {
-    if (!dlg) return;
-    if (store.loadsOpen && !dlg.open) dlg.showModal();
-    if (!store.loadsOpen && dlg.open) dlg.close();
-  });
-
-  $effect(() => {
-    if (!store.loadsOpen) return;
+    if (!active) return;
     const site = $state.snapshot(p.snow);
     const roof = { type: "duopitch" as const, alpha1_deg: a1 || 0, alpha2_deg: a2 || 0 };
     roofSnow(site, roof).then((c) => (cases = c)).catch(() => (cases = []));
   });
 </script>
 
-<dialog bind:this={dlg} class="loads-dialog" aria-label="Încărcări pe proiect" onclose={() => (store.loadsOpen = false)}>
-  <header>
-    <h2>Încărcări pe proiect</h2>
-    <button class="small ghost" aria-label="Închide" onclick={() => (store.loadsOpen = false)}>✕</button>
-  </header>
+<div class="loads">
 
   <fieldset>
     <legend>Construcție</legend>
@@ -174,13 +164,9 @@
       </p>
     {/if}
   </fieldset>
-</dialog>
+</div>
 
 <style>
-  .loads-dialog { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 18px 22px; width: min(760px, 92vw); max-height: 90vh; overflow: auto; }
-  .loads-dialog::backdrop { background: rgb(0 0 0 / 0.25); }
-  .loads-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-  .loads-dialog h2 { margin: 0; font-size: 18px; }
-  .loads-dialog h3 { font-size: 13px; margin: 14px 0 6px; }
-  .loads-dialog fieldset { margin-bottom: 12px; }
+  .loads h3 { font-size: 13px; margin: 14px 0 6px; }
+  .loads fieldset { margin-bottom: 12px; }
 </style>

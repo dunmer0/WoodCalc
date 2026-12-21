@@ -3,6 +3,7 @@
   import { analyzeRoof } from "./api";
   import NodeFromModel from "./NodeFromModel.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
   import PanelGirderForm from "./PanelGirderForm.svelte";
@@ -24,7 +25,7 @@
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
-  const rs = $derived(store.project.roofs[store.selectedRoof ?? 0]);
+  const rs = $derived(store.project.roofs[store.view.index]);
   let analysis = $state<RoofAnalysis | null>(null);
   let error = $state("");
   let tab: "scheme" | "data" | "joints" = $state("scheme");
@@ -42,7 +43,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedRoof;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = "rafter";
@@ -303,13 +304,14 @@
 
 {#if rs}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
       <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : (rs.roof.valley ? `cu dolie (aripă de ${fmtNum(rs.roof.valley.wing_span)} m) · ` : "") + (rs.roof.hip ? `șarpantă în 4 ape · ${fmtNum(g.span)} × ${fmtNum(rs.roof.hip.length)} m · α = ${g.slope_deg}°${rs.roof.hip.end_slope_deg !== null ? `, fronturi ${rs.roof.hip.end_slope_deg}°` : ""} · interax căpriori ${fmtNum(g.rafter_spacing)} m` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`)}</span>
     </div>
     <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date șarpantă</button>
+      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
       <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Îmbinări ({analysis?.joints?.length ?? 0})</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
@@ -489,7 +491,7 @@
               {/each}
             </tbody>
           </table>
-          {#if !analysis.wind_e}<p class="hint">Fără dimensiunile clădirii („Încărcări proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</p>{/if}
+          {#if !analysis.wind_e}<p class="hint">Fără dimensiunile clădirii („Date proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</p>{/if}
         {/if}
         {:else if current?.plate}
           {@const p = current.plate}
@@ -737,7 +739,7 @@
               </select>
             </label>
           </div>
-          {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (în patru ape și pe contur: zonele F … N din Tabel 4.5; zonele pe fâșii, după dimensiunile clădirii din „Încărcări proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
+          {#if rs.roof.wind_all_zones}<p class="hint">Căpriorul se verifică în fiecare poziție de pe acoperiș (în patru ape și pe contur: zonele F … N din Tabel 4.5; zonele pe fâșii, după dimensiunile clădirii din „Date proiect”, la θ = 0° și 90°), cu presiune și cu suctiune, ca ipoteze care se exclud reciproc. Combinațiile CR 0 aleg cea mai defavorabilă, deci același căprior acoperă orice poziție pe acoperiș. Pane, popi și contrafișe primesc toate ipotezele.</p>{/if}
           {#if analysis?.rafter.seismic}{@const sd = analysis.rafter.seismic}<p class="hint">Seism (P100-1 simplificat): c = {fmtNum(sd.coefficient, 3)}, G + 0,4·S = {fmtNum(sd.weight, 3)} kN/m pe căprior → forță orizontală ±{fmtNum(sd.q, 3)} kN/m (AE+ / AE−), în gruparea seismică cu k<sub>mod</sub> instantaneu. Ajunge la pane, cosoroabe și ancore prin reacțiuni.</p>{/if}
           {#if rs.roof.panel}
             <PanelGirderForm bind:girder={rs.roof.panel.girder} {materials} inner />
