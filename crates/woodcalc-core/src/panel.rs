@@ -213,6 +213,9 @@ pub fn panel_model(
         diagonals: None,
         bottom_chord: Some(b.clone()),
         over_modules: None,
+        upper_rows: vec![],
+        bottom_chord_layers: None,
+        mid_chord_layers: None,
     };
     let u = unit_frame(&spec, span)?;
     let l_mm = span * 1000.0;
@@ -448,6 +451,9 @@ pub fn check_posts(
         diagonals: None,
         bottom_chord: None,
         over_modules: None,
+        upper_rows: vec![],
+        bottom_chord_layers: None,
+        mid_chord_layers: None,
     };
     for (c, v_max) in combos {
         let s = v_max / lines / model.v_unit.max(1e-9);
@@ -486,7 +492,8 @@ pub fn check_posts(
         }
         if pg.joint_kind == PanelJointKind::Axial {
             // N din traversă: + întindere (cuplul + întinderea smulg șuruburile)
-            let checks = crate::vierendeel::joint_checks(&vspec, c, pn, pm);
+            let checks =
+                crate::vierendeel::joint_checks(&vspec, c, pn, pm, in_mm(vspec.chord.section.h));
             let u = checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
             if axial_best.as_ref().is_none_or(|b| u > b.max_utilization) {
                 axial_best = Some(crate::vierendeel::VierendeelJointResult {

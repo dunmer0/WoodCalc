@@ -488,7 +488,7 @@ export function defaultVierendeel(depth = 0.85): VierendeelSpec {
     depth: Math.round(Math.max(depth, 0.2) * 100) / 100, panels: 3, chord: m(100, 50), chord_layers: 2, post: m(100, 100),
     joint: { kind: "screwed" },
     screws: { fastener: { kind: "screw", d: 8, length: 200, f_u: 800, predrilled: false }, per_row: 2, lever: 60 },
-    diagonals: null,
+    diagonals: null, upper_rows: [], bottom_chord_layers: null, mid_chord_layers: null,
   };
 }
 
