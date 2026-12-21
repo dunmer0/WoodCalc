@@ -1,39 +1,14 @@
 //! Rezolvarea sistemelor liniare dense (eliminare Gauss cu pivotare parțială).
 //! Structurile din aplicație au cel mult câteva sute de grade de libertate.
 
+use wc_common::math::max_abs;
+
 /// Rezolvă `a · x = b` în loc. Întoarce `None` dacă matricea este singulară
-/// (structură instabilă / mecanism).
+/// (structură instabilă / mecanism). Toleranța pivotului e relativă la cel mai mare
+/// coeficient al matricei (cel puțin 1).
 pub fn solve_dense(a: &mut [Vec<f64>], b: &mut [f64]) -> Option<Vec<f64>> {
-    let n = b.len();
-    let scale = a
-        .iter()
-        .flat_map(|r| r.iter())
-        .fold(0.0f64, |m, v| m.max(v.abs()))
-        .max(1.0);
-    let tol = scale * 1e-12;
-    for col in 0..n {
-        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-        if a[piv][col].abs() < tol {
-            return None;
-        }
-        a.swap(col, piv);
-        b.swap(col, piv);
-        for row in col + 1..n {
-            let f = a[row][col] / a[col][col];
-            if f != 0.0 {
-                for k in col..n {
-                    a[row][k] -= f * a[col][k];
-                }
-                b[row] -= f * b[col];
-            }
-        }
-    }
-    let mut x = vec![0.0; n];
-    for i in (0..n).rev() {
-        let s: f64 = (i + 1..n).map(|k| a[i][k] * x[k]).sum();
-        x[i] = (b[i] - s) / a[i][i];
-    }
-    Some(x)
+    let tol = max_abs(a).max(1.0) * 1e-12;
+    wc_common::math::solve_dense(a, b, tol)
 }
 
 #[cfg(test)]

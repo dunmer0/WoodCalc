@@ -150,7 +150,7 @@ pub struct RoofJoints {
     #[serde(default = "default_collar")]
     pub collar: BoltGroup,
     /// Clești dubli (câte o scândură pe fiecare față a căpriorului, fiecare de b/2)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub collar_double: bool,
     /// Eclisele înnădirii (pe pană sau Gerber): două scânduri laterale de grosime `splice_side_t`;
     /// la petrecere: grupul de buloane care leagă cele două bucăți
@@ -192,7 +192,7 @@ pub struct RafterTie {
     /// Ancore pe căprior la fiecare reazem (1 sau 2, câte una pe fiecare față)
     pub per_rafter: usize,
     /// Și la pana intermediară / de coamă
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub at_purlins: bool,
 }
 
@@ -214,9 +214,6 @@ fn default_tie() -> RafterTie {
     }
 }
 
-fn yes() -> bool {
-    true
-}
 fn default_side_t() -> f64 {
     40.0
 }
@@ -762,12 +759,12 @@ pub enum TrussNodeKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrussJoints {
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub enabled: bool,
     pub node: TrussNodeKind,
     pub fastener: Fastener,
     /// Lunecarea în îmbinări (Kser) inclusă în săgeată
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub slip: bool,
     /// Cel mult atâtea tije pe un rând
     #[serde(default = "default_max_row")]

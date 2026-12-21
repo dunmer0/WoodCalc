@@ -48,29 +48,7 @@ pub struct Solution {
 pub fn solve_dense(mut k: Vec<Vec<f64>>, mut f: Vec<f64>) -> Option<Vec<f64>> {
     let n = f.len();
     let scale = (0..n).map(|i| k[i][i].abs()).fold(0.0, f64::max).max(1e-30);
-    for c in 0..n {
-        let piv = (c..n).max_by(|&i, &j| k[i][c].abs().total_cmp(&k[j][c].abs()))?;
-        if k[piv][c].abs() < 1e-12 * scale {
-            return None;
-        }
-        k.swap(c, piv);
-        f.swap(c, piv);
-        for r in c + 1..n {
-            let m = k[r][c] / k[c][c];
-            if m != 0.0 {
-                for j in c..n {
-                    k[r][j] -= m * k[c][j];
-                }
-                f[r] -= m * f[c];
-            }
-        }
-    }
-    let mut x = vec![0.0; n];
-    for r in (0..n).rev() {
-        let s: f64 = (r + 1..n).map(|j| k[r][j] * x[j]).sum();
-        x[r] = (f[r] - s) / k[r][r];
-    }
-    Some(x)
+    wc_common::math::solve_dense(&mut k, &mut f, 1e-12 * scale)
 }
 
 /// Deplasarea (x, y) a unui punct ca termeni (grad global, coeficient).

@@ -107,10 +107,6 @@ pub fn wind_profile(q_b: f64, terrain: TerrainCategory, z: f64) -> WindProfile {
     }
 }
 
-fn yes() -> bool {
-    true
-}
-
 /// Datele de amplasament pentru vânt (la nivel de proiect).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindSite {
@@ -121,7 +117,7 @@ pub struct WindSite {
     pub z_e: f64,
     pub importance: ImportanceClass,
     /// Se ține cont de presiunea interioară cpi = +0,2 / −0,3 (4.2.9, când nu se poate stabili altfel)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub internal_pressure: bool,
     /// Dimensiunile clădirii în plan, pentru lățimea fâșiilor F/G/J; `None` = fiecare zonă se pune
     /// pe toată bara (acoperitor)

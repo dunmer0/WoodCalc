@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 geo-straight-skeleton = "0.1"
+wc-common = { path = "../wc-common" }
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -1,34 +1,6 @@
 //! Geometrie plană: vectori, poligoane (conturul plăcii), înfășurătoarea convexă.
 
-pub type P2 = [f64; 2];
-
-pub fn add(a: P2, b: P2) -> P2 {
-    [a[0] + b[0], a[1] + b[1]]
-}
-pub fn sub(a: P2, b: P2) -> P2 {
-    [a[0] - b[0], a[1] - b[1]]
-}
-pub fn scale(a: P2, k: f64) -> P2 {
-    [a[0] * k, a[1] * k]
-}
-pub fn dot(a: P2, b: P2) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
-pub fn cross(a: P2, b: P2) -> f64 {
-    a[0] * b[1] - a[1] * b[0]
-}
-pub fn norm(a: P2) -> f64 {
-    a[0].hypot(a[1])
-}
-/// Versorul direcției de unghi `deg` (în grade, trigonometric).
-pub fn dir(deg: f64) -> P2 {
-    let a = deg.to_radians();
-    [a.cos(), a.sin()]
-}
-/// Perpendiculara la stânga.
-pub fn perp(a: P2) -> P2 {
-    [-a[1], a[0]]
-}
+pub use wc_common::geom::{add, cross, dir, dot, norm, perp, polygon_area as area, scale, sub, P2};
 
 /// Punctul e în interiorul poligonului (regula par-impar)?
 pub fn inside(poly: &[P2], p: P2) -> bool {
@@ -152,15 +124,6 @@ pub fn hull_with_margin(pts: &[P2], margin: f64) -> Vec<P2> {
         }
     }
     convex_hull(&all)
-}
-
-/// Aria poligonului (pozitivă în sens trigonometric).
-pub fn area(poly: &[P2]) -> f64 {
-    let n = poly.len();
-    (0..n)
-        .map(|i| cross(poly[i], poly[(i + 1) % n]))
-        .sum::<f64>()
-        / 2.0
 }
 
 #[cfg(test)]

@@ -100,7 +100,7 @@ pub(crate) fn dkt_b(p: [P2; 3], xi: f64, eta: f64) -> [[f64; 9]; 3] {
     bm
 }
 
-fn plane_d(t: f64) -> [[f64; 3]; 3] {
+pub(crate) fn plane_d(t: f64) -> [[f64; 3]; 3] {
     let c = E_STEEL * t / (1.0 - NU_STEEL * NU_STEEL);
     [
         [c, c * NU_STEEL, 0.0],
@@ -195,11 +195,6 @@ pub(crate) fn shell_stress(p: [P2; 3], t: f64, ul: &[f64; 18]) -> [[f64; 3]; 2] 
         }
     }
     out
-}
-
-/// Tensiunea von Mises a unei stări plane.
-pub(crate) fn von_mises(s: [f64; 3]) -> f64 {
-    (s[0] * s[0] - s[0] * s[1] + s[1] * s[1] + 3.0 * s[2] * s[2]).sqrt()
 }
 
 /// Asamblor de triplete pentru o matrice simetrică (doar partea inferioară e păstrată).

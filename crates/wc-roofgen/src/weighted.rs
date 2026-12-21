@@ -10,7 +10,7 @@
 //! coama) se evită deplasând foarte puțin colțurile și direcțiile; la sfârșit nodurile apropiate se
 //! contopesc, așa că rezultatul e cel al conturului nedeplasat.
 
-type V2 = [f64; 2];
+use wc_common::geom::{cross, dot, P2 as V2};
 
 #[derive(Clone, Copy, Debug)]
 struct Line {
@@ -47,13 +47,6 @@ pub struct WeightedSkeleton {
     pub nodes: Vec<[f64; 3]>,
     pub arcs: Vec<(usize, usize, usize, usize)>,
     pub faces: Vec<Vec<usize>>,
-}
-
-fn dot(a: V2, b: V2) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
-fn cross(a: V2, b: V2) -> f64 {
-    a[0] * b[1] - a[1] * b[0]
 }
 
 /// Viteza vârfului dintre dreptele `a` și `b`: n_a·v = w_a, n_b·v = w_b.

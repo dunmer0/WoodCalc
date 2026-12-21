@@ -35,10 +35,6 @@ use crate::roof::{RafterWindCase, RoofError};
 use crate::roof_pair::mirror_load;
 use wc_connections::JointCase;
 
-fn yes() -> bool {
-    true
-}
-
 fn truss_sls() -> DeflectionCategory {
     DeflectionCategory::TrussOtherJoints
 }
@@ -51,19 +47,8 @@ pub struct TrussMembers {
     pub diagonal: MemberDesign,
     pub vertical: MemberDesign,
     /// Clește / grindă de tavan (ferma de mansardă)
-    #[serde(default = "default_collar")]
+    #[serde(default = "crate::roof::default_collar")]
     pub collar: MemberDesign,
-}
-
-fn default_collar() -> MemberDesign {
-    MemberDesign {
-        material: wc_materials::StrengthClass::C24,
-        section: wc_materials::RectSection::mm(80.0, 160.0),
-        service_class: wc_common::ServiceClass::SC2,
-        k_sys: 1.0,
-        stability: Stability::default(),
-        bearing: None,
-    }
 }
 
 impl TrussMembers {
@@ -99,13 +84,13 @@ pub struct TrussInput {
     #[serde(default)]
     pub bottom_loads: Vec<ElementLoad>,
     /// Zăpada din datele proiectului (la fermele de acoperiș: cazurile (i) și (ii))
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub auto_snow: bool,
     /// Vântul din datele proiectului, pe toate zonele (doar fermele de acoperiș)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub auto_wind: bool,
     /// Tălpi continue în noduri; altfel toate nodurile sunt articulate
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub continuous_chords: bool,
     /// Distanța dintre legăturile laterale ale tălpii superioare (pane, șipci cu contravântuiri)
     /// [m]; implicit lungimea barei
@@ -1407,21 +1392,9 @@ fn truss_joints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wc_common::ServiceClass;
+    use crate::panel::tests::md as member;
     use wc_loads::snow::{ExposureCondition, ImportanceClass};
-    use wc_materials::{RectSection, StrengthClass};
     use wc_truss::{ParallelWeb, RoofWeb};
-
-    fn member(b: f64, h: f64) -> MemberDesign {
-        MemberDesign {
-            material: StrengthClass::C24,
-            section: RectSection::mm(b, h),
-            service_class: ServiceClass::SC2,
-            k_sys: 1.0,
-            stability: Stability::default(),
-            bearing: None,
-        }
-    }
 
     fn input(truss: TrussType) -> TrussInput {
         TrussInput {

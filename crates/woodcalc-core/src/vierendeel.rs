@@ -110,7 +110,7 @@ pub struct VierendeelSpec {
     /// Un strat al tălpii (b = lățimea pe grosimea peretelui, h = înălțimea în elevație)
     pub chord: MemberDesign,
     /// Straturi neîncleiate pe fiecare talpă
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub chord_layers: usize,
     /// Montantul (grupul de pe o față): b în planul peretelui, h pe grosimea lui
     pub post: MemberDesign,
@@ -137,10 +137,6 @@ pub struct VierendeelSpec {
 pub struct OverModules {
     pub left: f64,
     pub right: f64,
-}
-
-fn one() -> usize {
-    1
 }
 
 /// Eforturile maxime într-un nod montant–talpă.
@@ -829,21 +825,9 @@ pub(crate) fn joint_checks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::tests::md_sc1 as md;
     use wc_actions::{combinations, ActionKind};
-    use wc_common::ServiceClass;
     use wc_connections::FastenerKind;
-    use wc_materials::{RectSection, StrengthClass};
-
-    fn md(b: f64, h: f64) -> MemberDesign {
-        MemberDesign {
-            material: StrengthClass::C24,
-            section: RectSection::mm(b, h),
-            service_class: ServiceClass::SC1,
-            k_sys: 1.0,
-            stability: Stability::default(),
-            bearing: None,
-        }
-    }
 
     fn spec(joint: VierendeelJoint) -> VierendeelSpec {
         VierendeelSpec {

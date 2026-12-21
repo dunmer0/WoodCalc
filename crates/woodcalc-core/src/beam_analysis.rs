@@ -21,7 +21,7 @@ use wc_statics::{
 };
 
 /// Accelerația gravitațională folosită pentru greutatea proprie.
-const GRAVITY: f64 = 9.81;
+use wc_common::GRAVITY;
 
 /// Valoarea unei încărcări, așa cum o introduce utilizatorul.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -59,13 +59,9 @@ pub enum LoadSpec {
     Snow {
         #[serde(default)]
         alpha_deg: Option<f64>,
-        #[serde(default = "one_f")]
+        #[serde(default = "wc_common::defaults::one")]
         factor: f64,
     },
-}
-
-fn one_f() -> f64 {
-    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -80,12 +76,8 @@ pub struct SlsOptions {
     pub category: DeflectionCategory,
     #[serde(default)]
     pub provisional: bool,
-    #[serde(with = "serde_mm", default = "zero_mm")]
+    #[serde(with = "serde_mm", default = "wc_common::defaults::zero_length")]
     pub precamber: Length,
-}
-
-fn zero_mm() -> Length {
-    mm(0.0)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

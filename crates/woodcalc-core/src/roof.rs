@@ -35,10 +35,6 @@ use crate::sill::{check_post_on_sill, SillResult};
 use crate::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
 
-fn yes() -> bool {
-    true
-}
-
 fn default_brace_angle() -> f64 {
     45.0
 }
@@ -58,7 +54,7 @@ pub struct RoofGeometry {
     #[serde(default)]
     pub purlin_x: Option<f64>,
     /// Există pană de coamă (sprijinită pe popi)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub ridge_purlin: bool,
     /// Distanța dintre scaune (popi) în lungul penei
     pub frame_spacing: f64,
@@ -116,7 +112,7 @@ pub struct RoofGeometry {
     #[serde(default = "default_batten_spacing")]
     pub batten_spacing: Option<f64>,
     /// Popii reazemă pe tălpi de lemn (se verifică strivirea tălpii sub pop)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub post_sills: bool,
     /// Căpriorii sunt fixați pe pana intermediară (chertați, bătuți în cuie): pana preia și
     /// componenta orizontală, iar capetele popilor se țin transversal (clești / contrafișe)
@@ -290,7 +286,7 @@ fn default_wall_plate() -> MemberDesign {
     }
 }
 
-fn default_collar() -> MemberDesign {
+pub(crate) fn default_collar() -> MemberDesign {
     MemberDesign {
         material: wc_materials::StrengthClass::C24,
         section: wc_materials::RectSection::mm(2.0 * 40.0, 160.0),
@@ -323,7 +319,7 @@ pub struct PurlinRoofInput {
     /// Alte încărcări pe căprior (aceleași tipuri ca la grinzi)
     #[serde(default)]
     pub rafter_loads: Vec<ElementLoad>,
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub auto_snow: bool,
     /// Zona de vânt pentru căprior (implicit H); `None` = fără vânt automat
     #[serde(default)]
@@ -396,8 +392,7 @@ fn panel_face_input(inp: &PurlinRoofInput, p: &RoofPanel) -> PurlinRoofInput {
     f.panel = None;
     f.geometry.rafter_spacing = inp.geometry.rafter_spacing / 2.0;
     let r = &inp.members.rafter;
-    f.members.rafter.section =
-        wc_materials::RectSection::new(r.section.b * p.per_face.max(1) as f64, r.section.h);
+    f.members.rafter.section = r.section.widened(p.per_face.max(1) as f64);
     f
 }
 
@@ -1447,7 +1442,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             let mut gd = gd.clone();
             gd.lines = (*per_face).max(1);
             let mut c = inp.members.collar.clone();
-            c.section = wc_materials::RectSection::new(c.section.b * 2.0, c.section.h);
+            c.section = c.section.widened(2.0);
             (Some(gd), c)
         }
         _ => (None, inp.members.collar.clone()),
@@ -1486,10 +1481,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
     };
     let mut rafter_member = inp.members.rafter.clone();
     if let Some(gd) = &panel_girder {
-        rafter_member.section = wc_materials::RectSection::new(
-            rafter_member.section.b * gd.lines as f64,
-            rafter_member.section.h,
-        );
+        rafter_member.section = rafter_member.section.widened(gd.lines as f64);
     }
     rafter_member.stability = rafter_stability(g, &rafter_beam, rafter_member.stability);
     let rafter_el = |name: &str, loads: Vec<ElementLoad>, auto: bool| BeamElement {
@@ -2523,19 +2515,8 @@ fn ridge_collars(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use wc_common::ServiceClass;
-    use wc_materials::{RectSection, StrengthClass};
-
-    fn member(b: f64, h: f64) -> MemberDesign {
-        MemberDesign {
-            material: StrengthClass::C24,
-            section: RectSection::mm(b, h),
-            service_class: ServiceClass::SC2,
-            k_sys: 1.0,
-            stability: Stability::default(),
-            bearing: None,
-        }
-    }
+    use crate::panel::tests::md as member;
+    use wc_materials::StrengthClass;
 
     pub(crate) fn input(g: RoofGeometry) -> PurlinRoofInput {
         PurlinRoofInput {

@@ -55,17 +55,7 @@ use crate::truss::{analyze_truss, TrussInput};
 use crate::vierendeel::{analyze_vierendeel, VierendeelResult, VierendeelSpec};
 use crate::wall_base::{base_reactions, BaseCtx, BaseRacking, WallBaseReactions};
 
-const GRAVITY: f64 = 9.81;
-
-fn yes() -> bool {
-    true
-}
-fn one() -> usize {
-    1
-}
-fn two() -> usize {
-    2
-}
+use wc_common::GRAVITY;
 
 /// Secțiunile elementelor peretelui. La montanți `b` e în planul peretelui, `h` pe grosimea
 /// lui (încovoierea din vânt e după axa tare). La tălpi `b` e lățimea (grosimea peretelui),
@@ -96,10 +86,10 @@ pub struct WallOpening {
     /// Înălțimea golului, de la talpa inferioară la buiandrug [m]
     pub height: f64,
     /// Montanți întregi de fiecare parte (king)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub king_studs: usize,
     /// Montanți scurți sub buiandrug, de fiecare parte (jack)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub jack_studs: usize,
     /// Buiandrug din module (tălpi continue + montanți) calculat ca grindă Vierendeel în locul
     /// grinzii simple
@@ -159,7 +149,7 @@ pub struct WallPointLoad {
     /// Poziția de la capătul din stânga al peretelui [m]
     pub x: f64,
     /// Montanții de sub reazem (pe o față)
-    #[serde(default = "two")]
+    #[serde(default = "wc_common::defaults::two_usize")]
     pub studs: usize,
     /// Forța pe acțiuni [kN], caracteristică
     pub values: Vec<WallActionValue>,
@@ -231,7 +221,7 @@ pub struct WallSheathing {
     pub second: Option<SecondFace>,
     /// Tijele celor două fețe au module de lunecare apropiate: la plăci diferite se adaugă
     /// 75% din capacitatea fețe mai slabe, altfel 50% (EC5 9.2.4.2(7), metoda A)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub similar_slip: bool,
 }
 
@@ -268,7 +258,7 @@ pub enum WallFrame {
         /// Grosimea panoului (de la fața exterioară a unui cadru la cealaltă) [mm]
         thickness: f64,
         /// Montanți pe o față la îmbinarea dintre două module (2 = dublați)
-        #[serde(default = "two")]
+        #[serde(default = "wc_common::defaults::two_usize")]
         studs_per_face: usize,
     },
 }
@@ -292,11 +282,11 @@ pub struct WallBracing {
     /// Lățimea panoului contravântuit, între axele montanților [m]
     pub panel_width: f64,
     /// Fețe contravântuite pe fiecare panou (1 sau 2)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub faces: usize,
     /// Diagonale pe înălțimea panoului, în zig-zag între rigle (1 = o diagonală pe toată
     /// înălțimea). Panoul lucrează ca o grindă cu zăbrele în consolă: montanții sunt tălpile.
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub bays: usize,
     /// Tijele de la fiecare capăt al diagonalei (șuruburi pentru lemn / cuie pentru bandă)
     pub fastener: Fastener,
@@ -345,7 +335,7 @@ pub struct BracingResult {
 /// Diafragma peretelui (șaiba) și ancorajele.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WallRacking {
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub enabled: bool,
     #[serde(default)]
     pub method: RackingMethod,
@@ -389,7 +379,7 @@ pub struct WallInput {
     #[serde(default)]
     pub studs: Option<Vec<f64>>,
     /// Montanți la capetele panourilor (preiau compresiunea din răsturnare)
-    #[serde(default = "two")]
+    #[serde(default = "wc_common::defaults::two_usize")]
     pub end_studs: usize,
     pub sheathing: WallSheathing,
     /// Sistemul constructiv (timberframe / module cu cadru dublu)
@@ -430,7 +420,7 @@ pub struct WallInput {
     #[serde(default)]
     pub point_loads: Vec<WallPointLoad>,
     /// Vântul pe perete din datele proiectului (CR 1-1-4, zonele A–E)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub auto_wind: bool,
     /// Zona de vânt; `None` = toate zonele, ca ipoteze exclusive (montantul acoperă orice poziție)
     #[serde(default)]
@@ -441,7 +431,7 @@ pub struct WallInput {
     #[serde(default = "lintel_sls")]
     pub lintel_sls: DeflectionCategory,
     /// Talpa superioară din câte straturi (1 sau 2), neîncleiate: fiecare preia 1/n din eforturi
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub top_plate_layers: usize,
     /// Căpriorii / fermele / grinzile reazemă direct deasupra montanților: talpa superioară nu se
     /// încovoaie
@@ -665,15 +655,6 @@ struct SourceLoads {
     lever: f64,
 }
 
-/// Greutatea proprie a unei bare [kN/m].
-fn weight_per_m(m: &MemberDesign) -> f64 {
-    in_m(m.section.b)
-        * in_m(m.section.h)
-        * wc_common::units::in_kg_m3(m.material.props().rho_mean)
-        * GRAVITY
-        / 1000.0
-}
-
 fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallError> {
     match src {
         WallSource::RoofPosts { roof, purlin } => {
@@ -773,10 +754,10 @@ pub fn self_weight_line(wall: &WallInput) -> f64 {
     };
     let layers = wall.top_plate_layers.clamp(1, 3) as f64;
     wall.dead_load * wall.height
-        + weight_per_m(&wall.members.stud) * wall.height * per_pos / wall.stud_spacing
+        + wall.members.stud.weight_per_m() * wall.height * per_pos / wall.stud_spacing
         + faces
-            * (weight_per_m(&wall.members.top_plate) * layers
-                + weight_per_m(&wall.members.bottom_plate))
+            * (wall.members.top_plate.weight_per_m() * layers
+                + wall.members.bottom_plate.weight_per_m())
 }
 
 /// Încărcarea liniară verticală de la baza unui perete, pe acțiuni [kN/m]: tot ce e pe talpa lui
@@ -912,26 +893,6 @@ fn with_stability(member: &MemberDesign, l_y: f64, l_z: Option<f64>) -> MemberDe
     m2
 }
 
-fn multiplied(member: &MemberDesign, n: usize) -> MemberDesign {
-    let mut m2 = member.clone();
-    m2.section = RectSection::new(member.section.b * n.max(1) as f64, member.section.h);
-    m2
-}
-
-fn rule(
-    reference: &str,
-    title: &str,
-    utilization: f64,
-    values: Vec<wc_common::Value>,
-) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization,
-        values,
-    }
-}
-
 /// Datele comune pentru ancorajele peretelui (diafragmă din plăci sau diagonale).
 struct AnchorCtx<'a> {
     inp: &'a WallInput,
@@ -976,7 +937,7 @@ fn anchorage(
         combos,
     } = *c;
     // montantul de capăt: compresiunea din răsturnare + vânt pe s/2
-    let end = multiplied(st, inp.end_studs);
+    let end = st.widened(inp.end_studs);
     members.push(envelope(
         "Montant de capăt de panou".into(),
         format!(
@@ -1497,7 +1458,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     let double = faces_n > 1.0;
     // greutatea pe grupul de montanți al unei fețe [kN/m de înălțime]
     let wall_g = inp.dead_load * s / faces_n + stud_w * per_face as f64;
-    let st_g = multiplied(st, per_face);
+    let st_g = st.widened(per_face);
 
     // ---------------- montantul curent ----------------
     let a_top = load_spacing.map_or(s, |a| a.max(s));
@@ -1686,7 +1647,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let n = pl.studs.max(1);
         // forța pe o față (la cadrul dublu se împarte pe fețe ca restul încărcării de sus)
         let n_pt: Vec<f64> = (0..na).map(|a| p[a] * share + n_top[a]).collect();
-        let group = multiplied(st, n);
+        let group = st.widened(n);
         members.push(envelope(
             format!("Montanți sub {} (x = {:.2} m)", pl.name, pl.x),
             format!(
@@ -1766,7 +1727,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let r: Vec<f64> = q.iter().map(|q| q * span / 2.0).collect();
         // montanții scurți: reacțiunea buiandrugului
         let nj = o.jack_studs.max(1);
-        let jack = multiplied(st, nj);
+        let jack = st.widened(nj);
         let jack_n: Vec<DesignForces> = r
             .iter()
             .map(|x| DesignForces {
@@ -1787,7 +1748,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         // montanții întregi de lângă gol: vântul de pe jumătate din gol
         let nk = o.king_studs.max(1);
         let trib = s / 2.0 + o.width / 2.0;
-        let king = multiplied(st, nk);
+        let king = st.widened(nk);
         let n_k: Vec<f64> = loads.iter().map(|l| l.q_top * s / 2.0 * share).collect();
         let n_face_k: Vec<f64> = loads.iter().map(|l| l.q_face * s / 2.0).collect();
         let q_k: Vec<f64> = loads.iter().map(|l| l.w * trib / faces_n).collect();
@@ -1844,11 +1805,9 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                 }
             }
             w += groups.iter().map(|x| x.1).sum::<f64>();
-            rules.push(rule(
+            rules.push(CheckResult::new(
                 "EC5 7.2 / NB Tabel 7.3",
-                &format!(
-                    "Săgeata buiandrugului Vierendeel · {nm} (Σ acțiuni, instantanee) ≤ L/300"
-                ),
+                format!("Săgeata buiandrugului Vierendeel · {nm} (Σ acțiuni, instantanee) ≤ L/300"),
                 w / (span * 1000.0 / 300.0),
                 vec![
                     v("w_inst", w, "mm"),
@@ -2698,7 +2657,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     v("s", sh.spacing, "mm"),
                     v("fețe", faces.len() as f64, ""),
                 ]);
-                vec![rule(
+                vec![CheckResult::new(
                     "EC5 9.2.4.2 (9.20)–(9.22)",
                     "Diafragma peretelui (metoda A): Fv,Ed ≤ Fv,Rd",
                     u,
@@ -2713,7 +2672,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     v("ks", k_s.unwrap_or(0.0), ""),
                     v("fețe", faces.len() as f64, ""),
                 ]);
-                vec![rule(
+                vec![CheckResult::new(
                     "EC5 9.2.4.3 (9.24)–(9.30), A1",
                     "Diafragma peretelui (metoda B): Fv,Ed ≤ Fv,Rd",
                     u,
@@ -2756,7 +2715,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     // ---------------- reguli de alcătuire ----------------
     // NP 005 5.3.1.2(3) leagă distanța de dimensiunile plăcilor de pe fețe: doar la pereții placați
     if sheathed {
-        rules.push(rule(
+        rules.push(CheckResult::new(
             "NP 005 5.3.1.2(3)",
             "Distanța dintre montanți ≤ 65 cm",
             s / 0.65,
@@ -2767,7 +2726,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         .iter()
         .map(|m| in_mm(m.section.b).min(in_mm(m.section.h)))
         .fold(f64::INFINITY, f64::min);
-    rules.push(rule(
+    rules.push(CheckResult::new(
         "NP 005 5.3.1.2(4)",
         "Dimensiunea minimă a montanților și tălpilor ≥ 45 mm",
         45.0 / min_dim,
@@ -2783,7 +2742,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             }
         }
         let t_min = faces.iter().map(|f| f.0.t).fold(f64::INFINITY, f64::min);
-        rules.push(rule(
+        rules.push(CheckResult::new(
             "EC5 9.2.4.2(11)",
             "Voalarea plăcii din forfecare: b_net / t ≤ 100",
             b_net / t_min / 100.0,
@@ -2795,9 +2754,9 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             } else {
                 150.0
             };
-            rules.push(rule(
+            rules.push(CheckResult::new(
                 "EC5 10.8.2(1)",
-                &format!(
+                format!(
                     "Distanța dintre tije pe marginile plăcii{}",
                     if faces.len() > 1 {
                         format!(" (fața {})", k + 1)
@@ -2873,23 +2832,11 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::tests::md_sc1 as md;
     use wc_common::units::{in_kn, in_knm};
-    use wc_common::ServiceClass;
     use wc_connections::panel::PanelKind;
     use wc_loads::wind::{Building, TerrainCategory};
     use wc_loads::ImportanceClass;
-    use wc_materials::StrengthClass;
-
-    fn md(b: f64, h: f64) -> MemberDesign {
-        MemberDesign {
-            material: StrengthClass::C24,
-            section: RectSection::mm(b, h),
-            service_class: ServiceClass::SC1,
-            k_sys: 1.0,
-            stability: Stability::default(),
-            bearing: None,
-        }
-    }
 
     fn wall() -> WallInput {
         WallInput {
@@ -3949,8 +3896,8 @@ mod tests {
             wall: Box::new(up.clone()),
         });
         let r = analyze_wall(&low).unwrap();
-        let g_self = weight_per_m(&up.members.stud) * 2.5 * 4.0 / 1.0
-            + 2.0 * (weight_per_m(&up.members.top_plate) + weight_per_m(&up.members.bottom_plate));
+        let g_self = up.members.stud.weight_per_m() * 2.5 * 4.0 / 1.0
+            + 2.0 * (up.members.top_plate.weight_per_m() + up.members.bottom_plate.weight_per_m());
         let gi = r.actions.iter().position(|a| a.name == "G").unwrap();
         let si = r.actions.iter().position(|a| a.name == "S").unwrap();
         assert!((r.loads[gi].q_top - (5.0 + 20.0 + g_self)).abs() < 1e-9);

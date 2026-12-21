@@ -122,26 +122,13 @@ pub fn k_ef(f: &Fastener, n: usize, a1: f64, alpha_deg: f64) -> f64 {
         } else {
             &[(7.0, 0.7), (10.0, 0.85), (14.0, 1.0)]
         };
-        let kef = interp(pts, r);
+        let kef = wc_common::math::interp_table(pts, r);
         nn.powf(kef)
     } else {
         nn.min(nn.powf(0.9) * (a1 / (13.0 * d)).powf(0.25))
     };
     let t = (alpha_deg.abs().min(90.0)) / 90.0;
     (nef0 + (nn - nef0) * t) / nn
-}
-
-fn interp(pts: &[(f64, f64)], x: f64) -> f64 {
-    if x <= pts[0].0 {
-        return pts[0].1;
-    }
-    for w in pts.windows(2) {
-        if x <= w[1].0 {
-            let t = (x - w[0].0) / (w[1].0 - w[0].0);
-            return w[0].1 + t * (w[1].1 - w[0].1);
-        }
-    }
-    pts[pts.len() - 1].1
 }
 
 #[cfg(test)]

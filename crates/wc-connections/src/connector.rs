@@ -87,7 +87,7 @@ pub struct ConnectorSpec {
     /// Grosimea tablei [mm]
     pub plate_t: f64,
     /// Numărul de conectori care lucrează împreună (ex. 2 colțare, câte unul pe fiecare față)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub count: usize,
     pub flanges: Vec<ConnectorFlange>,
     pub capacities: Vec<DeclaredCapacity>,
@@ -97,10 +97,6 @@ pub struct ConnectorSpec {
     /// Referința agrementului (ex. "ETA-22/0631")
     #[serde(default)]
     pub eta: String,
-}
-
-fn one() -> usize {
-    1
 }
 
 /// O ipoteză: forțele de calcul pe fiecare direcție, pentru tot grupul de conectori [kN].

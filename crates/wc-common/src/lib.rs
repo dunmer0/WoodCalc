@@ -1,6 +1,12 @@
 //! Tipuri comune folosite de toate crate-urile WoodCalc.
 
+pub mod defaults;
+pub mod geom;
+pub mod math;
 pub mod units;
+
+/// Accelerația gravitațională folosită în toate calculele [m/s²].
+pub const GRAVITY: f64 = 9.81;
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +62,18 @@ pub fn v(symbol: &str, value: f64, unit: &str) -> Value {
     }
 }
 
+/// Rata de utilizare efort / capacitate: 0 fără efort, infinit pentru o capacitate nulă
+/// sub un efort pozitiv.
+pub fn utilization(effect: f64, resistance: f64) -> f64 {
+    if resistance > 0.0 {
+        effect / resistance
+    } else if effect > 0.0 {
+        f64::INFINITY
+    } else {
+        0.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckResult {
     /// Referința din normă, ex. "EC5 6.1.6 (6.11)"
@@ -67,6 +85,33 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
+    pub fn new(
+        reference: impl Into<String>,
+        title: impl Into<String>,
+        utilization: f64,
+        values: Vec<Value>,
+    ) -> Self {
+        Self {
+            reference: reference.into(),
+            title: title.into(),
+            utilization,
+            values,
+        }
+    }
+    /// Ca `new`, dar o utilizare nedefinită (NaN) devine 0.
+    pub fn new_or_zero(
+        reference: impl Into<String>,
+        title: impl Into<String>,
+        utilization: f64,
+        values: Vec<Value>,
+    ) -> Self {
+        let u = if utilization.is_nan() {
+            0.0
+        } else {
+            utilization
+        };
+        Self::new(reference, title, u, values)
+    }
     pub fn ok(&self) -> bool {
         self.utilization <= 1.0 + 1e-9
     }

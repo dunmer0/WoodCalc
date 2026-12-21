@@ -7,11 +7,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use crate::geometry::P2;
-
-fn area(p: [P2; 3]) -> f64 {
-    0.5 * ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]))
-        .abs()
-}
+use wc_common::geom::triangle_area;
 
 /// Proiecția L² a unui câmp constant pe triunghiuri (3 componente) pe funcții liniare continue.
 /// Rezolvă M x = b cu gradient conjugat precondiționat diagonal (M e bine condiționată).
@@ -21,7 +17,7 @@ pub fn l2_project(nodes: &[P2], tris: &[[usize; 3]], elem: &[[f64; 3]]) -> Vec<[
     let mut b = vec![[0.0; 3]; n];
     let areas: Vec<f64> = tris
         .iter()
-        .map(|t| area([nodes[t[0]], nodes[t[1]], nodes[t[2]]]))
+        .map(|t| triangle_area([nodes[t[0]], nodes[t[1]], nodes[t[2]]]))
         .collect();
     for (e, t) in tris.iter().enumerate() {
         let a = areas[e];
@@ -136,7 +132,7 @@ pub fn zz_estimate(
     let mut norm = Vec::with_capacity(tris.len());
     let (mut e2, mut s2) = (0.0, 0.0);
     for (k, t) in tris.iter().enumerate() {
-        let a = area([nodes[t[0]], nodes[t[1]], nodes[t[2]]]);
+        let a = triangle_area([nodes[t[0]], nodes[t[1]], nodes[t[2]]]);
         // regula celor 3 mijloace de latură, exactă pentru polinoame de gradul 2
         let mut ek = 0.0;
         let mut sk = 0.0;

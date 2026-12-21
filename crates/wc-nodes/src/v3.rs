@@ -1,38 +1,6 @@
 //! Vectori 3D simpli pentru piesele metalice din plăci.
 
-pub type V3 = [f64; 3];
-
-pub fn add3(a: V3, b: V3) -> V3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-pub fn sub3(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-pub fn scale3(a: V3, k: f64) -> V3 {
-    [a[0] * k, a[1] * k, a[2] * k]
-}
-pub fn dot3(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-pub fn cross3(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-pub fn norm3(a: V3) -> f64 {
-    dot3(a, a).sqrt()
-}
-/// Versorul lui `a` (sau `fallback` pentru vectorul nul).
-pub fn unit3(a: V3, fallback: V3) -> V3 {
-    let n = norm3(a);
-    if n > 1e-12 {
-        scale3(a, 1.0 / n)
-    } else {
-        fallback
-    }
-}
+pub use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 
 /// Un reper ortonormat: originea, axele u, v în plan și normala n = u × v.
 #[derive(Debug, Clone, Copy, PartialEq)]

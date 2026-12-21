@@ -12,6 +12,7 @@ use std::f64::consts::PI;
 use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL, NU_STEEL};
 use crate::geometry::P2;
 use crate::shell::{cst_b, dkt_b};
+use wc_common::geom::triangle_area;
 
 const L: f64 = 100.0;
 const NONE: usize = usize::MAX;
@@ -40,11 +41,6 @@ fn at(p: [P2; 3], xi: f64, eta: f64) -> P2 {
 fn tri(mesh: &PlateMesh, t: usize) -> [P2; 3] {
     let t3 = mesh.tris[t];
     [mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]]
-}
-
-fn area(p: [P2; 3]) -> f64 {
-    0.5 * ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]))
-        .abs()
 }
 
 fn on_edge(p: P2) -> (bool, bool) {
@@ -237,7 +233,7 @@ fn dkt_errors(hs: &[f64]) -> Vec<(f64, f64, f64)> {
             let mut f = vec![0.0; n];
             for e in 0..mesh.tris.len() {
                 let p = tri(&mesh, e);
-                let ar = area(p);
+                let ar = triangle_area(p);
                 let dof = |r: usize| map[3 * mesh.tris[e][r / 3] + r % 3];
                 for &(xi, eta) in &[(0.5, 0.0), (0.5, 0.5), (0.0, 0.5)] {
                     let bm = dkt_b(p, xi, eta);
@@ -273,7 +269,7 @@ fn dkt_errors(hs: &[f64]) -> Vec<(f64, f64, f64)> {
             let (mut err, mut tot) = (0.0, 0.0);
             for e in 0..mesh.tris.len() {
                 let p = tri(&mesh, e);
-                let ar = area(p);
+                let ar = triangle_area(p);
                 let mut ue = [0.0; 9];
                 for r in 0..9 {
                     let i = map[3 * mesh.tris[e][r / 3] + r % 3];

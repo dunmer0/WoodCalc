@@ -13,8 +13,8 @@
 
 use super::*;
 use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
-use crate::recovery::{l2_project, zz_estimate};
-use crate::shell::{shell_k_local, shell_stress, von_mises, Triplets};
+use crate::recovery::{l2_project, von_mises, zz_estimate};
+use crate::shell::{shell_k_local, shell_stress, Triplets};
 
 const NONE: usize = usize::MAX;
 
@@ -1159,9 +1159,9 @@ impl ShellModel {
             }
             let name = &sp.plates[pl].name;
             if sp.plate_plastic {
-                ch.push(check(
+                ch.push(CheckResult::new_or_zero(
                     "EN 1993-1-1 6.2.1, 6.2.9 (Ilyushin)",
-                    &format!("{name}: secțiunea plăcii, membrană + încovoiere (FE shell, elastic-plastic)"),
+                    format!("{name}: secțiunea plăcii, membrană + încovoiere (FE shell, elastic-plastic)"),
                     // după curgere φ rămâne ≈ 1: placa e plastificată local, deformația decide
                     if yielded && phi <= 1.05 { phi.min(1.0) } else { phi },
                     vec![
@@ -1174,9 +1174,9 @@ impl ShellModel {
                     ],
                 ));
                 if yielded {
-                    ch.push(check(
+                    ch.push(CheckResult::new_or_zero(
                         "EN 1993-1-5 C.8 (1)",
-                        &format!("{name}: deformația plastică (FE shell)"),
+                        format!("{name}: deformația plastică (FE shell)"),
                         ratio(eps, EPS_PL_LIM),
                         vec![
                             v("ε_pl,max", eps * 100.0, "%"),
@@ -1185,9 +1185,9 @@ impl ShellModel {
                     ));
                 }
             } else {
-                ch.push(check(
+                ch.push(CheckResult::new_or_zero(
                     "EN 1993-1-1 6.2.1 (6.1)",
-                    &format!("{name}: tensiunea von Mises (element finit shell, elastic)"),
+                    format!("{name}: tensiunea von Mises (element finit shell, elastic)"),
                     ratio(best, fyd),
                     vec![
                         v("σ_vm,max", best, "N/mm²"),
@@ -1204,9 +1204,9 @@ impl ShellModel {
             let pc = &sp.plates[c];
             let fwr = fillet_rd(pc.weld_a, sp.f_u);
             let lap = pr.welds[c].iter().any(|(tt, w)| *tt == t && w.lap);
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "EN 1993-1-8 4.5.3.3",
-                &format!(
+                format!(
                     "Sudura {} pe {} ({}, efort din FE)",
                     pc.name,
                     sp.plates[t].name,
@@ -1261,7 +1261,7 @@ impl ShellModel {
             pts.push((self.meshes[i].nodes[n], (s * 100.0).round() / 100.0));
         }
         if c_force > 0.0 {
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "EN 1993-1-8 6.2.5",
                 "Strivirea betonului sub placă (presiunea maximă, FE elastic)",
                 ratio(sigma_max, fjd),
@@ -1315,9 +1315,9 @@ impl ShellModel {
                         worst = (u, *t, vs);
                     }
                 }
-                ch.push(check(
+                ch.push(CheckResult::new_or_zero(
                     "SR EN 1992-4 (7.55)",
-                    &format!("Ancora cea mai solicitată ({})", a.label),
+                    format!("Ancora cea mai solicitată ({})", a.label),
                     worst.0,
                     vec![
                         v("N_Ed", worst.1, "kN"),
@@ -1440,7 +1440,7 @@ pub(super) fn buckling_cases(
         } else {
             (0.0, 1.0, if a_ult.is_finite() { 1.0 / a_ult } else { 0.0 })
         };
-        let ch = check(
+        let ch = CheckResult::new_or_zero(
             "EN 1993-1-1 5.2.1, 6.3.1.2 (curba c) · EN 1993-1-5 Anexa C",
             "Flambajul local al plăcilor (analiză liniară de flambaj pe FE shell)",
             u,

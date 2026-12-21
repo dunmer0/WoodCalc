@@ -224,10 +224,10 @@ pub struct Bearing {
     #[serde(with = "serde_mm")]
     pub length: Length,
     /// Majorarea lungimii de contact (max 30 mm pe fiecare parte, EC5 6.1.5(1)) [mm, total]
-    #[serde(with = "serde_mm", default = "zero_length")]
+    #[serde(with = "serde_mm", default = "wc_common::defaults::zero_length")]
     pub extension: Length,
     /// kc,90 (1.0 implicit; 1.5 / 1.75 pentru reazeme discrete conform 6.1.5(4))
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub k_c90: f64,
     /// Crestătura grinzii în dreptul reazemului (EC5 6.5.2)
     #[serde(default)]
@@ -286,25 +286,35 @@ pub fn torsion_stress_rect(s: &RectSection, t: f64) -> f64 {
     t.abs() * (3.0 + 1.8 * small / big) / (big * small * small)
 }
 
-fn one() -> f64 {
-    1.0
-}
-fn zero_length() -> Length {
-    mm(0.0)
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemberDesign {
     pub material: StrengthClass,
     pub section: RectSection,
     pub service_class: ServiceClass,
     /// ksys, EC5 6.6 (1.0 implicit, 1.1 pentru sisteme de elemente similare)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub k_sys: f64,
     #[serde(default)]
     pub stability: Stability,
     #[serde(default)]
     pub bearing: Option<Bearing>,
+}
+
+impl MemberDesign {
+    /// Același element din `n` piese alăturate (secțiunea de `n` ori mai lată, minim 1).
+    pub fn widened(&self, n: usize) -> Self {
+        let mut m = self.clone();
+        m.section = self.section.widened(n.max(1) as f64);
+        m
+    }
+    /// Greutatea proprie pe metru liniar [kN/m].
+    pub fn weight_per_m(&self) -> f64 {
+        in_m(self.section.b)
+            * in_m(self.section.h)
+            * wc_common::units::in_kg_m3(self.material.props().rho_mean)
+            * wc_common::GRAVITY
+            / 1000.0
+    }
 }
 
 /// Rezistențele de calcul folosite (în JSON: N/mm²).

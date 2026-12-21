@@ -34,7 +34,7 @@ pub struct SeismicSite {
     #[serde(default = "beta0")]
     pub beta0: f64,
     /// Factorul de corecție λ (masa modală efectivă)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub lambda: f64,
     /// Coeficientul seismic dat direct (suprascrie calculul)
     #[serde(default)]
@@ -43,9 +43,6 @@ pub struct SeismicSite {
 
 fn beta0() -> f64 {
     2.5
-}
-fn one() -> f64 {
-    1.0
 }
 
 impl ImportanceClass {
