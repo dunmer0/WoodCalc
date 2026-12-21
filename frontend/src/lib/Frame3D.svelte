@@ -9,7 +9,7 @@
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
-  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load";
+  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace";
   /** Planul de lucru: orizontal la z = value, sau vertical la x = value / y = value */
   export type WorkPlane = { kind: "z" | "x" | "y"; value: number };
   /** Un punct prins: un nod existent, un punct pe o bară (t de la nodul i) sau un punct liber */
@@ -35,6 +35,9 @@
     onsurface,
     onload,
     loadAction = null,
+    postTop = 0,
+    onpost,
+    onview,
   }: {
     spec: StructureSpec;
     analysis?: Structure3dAnalysis | null;
@@ -58,6 +61,12 @@
     onload?: (p: Pick) => void;
     /** Acțiunea ale cărei încărcări se desenează (săgeți) */
     loadAction?: number | null;
+    /** Cota vârfului stâlpului (previzualizarea uneltei „Stâlp”; baza = planul de lucru) */
+    postTop?: number;
+    /** Stâlpi în punctele (x, y) date: un click sau toate punctele grilei dintr-un dreptunghi */
+    onpost?: (pts: [number, number][]) => void;
+    /** S-a ales o vedere (Sus / Față / Lateral / Izometric) */
+    onview?: (k: "iso" | "top" | "front" | "side") => void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -74,6 +83,10 @@
   let start: SnapPoint | null = null;
   let surf: number[] = [];
   let hover: SnapPoint | null = null;
+  /** Uneltele care desenează bare în lanț */
+  const chainTool = (t: Tool) => t === "bar" || t === "beam";
+  /** Uneltele care prind puncte (cu marcaj și etichetă) */
+  const snapTool = (t: Tool) => chainTool(t) || t === "node" || t === "surface" || t === "load" || t === "post" || t === "brace";
   let boxRect = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const raycaster = new THREE.Raycaster();
   let pickables: THREE.Object3D[] = [];
@@ -279,7 +292,7 @@
     }
 
     if (loadAction !== null) drawLoads(loadAction, size);
-    if (grid && tool !== "select" && tool !== "load" && tool !== "surface") drawGrid(grid);
+    if (grid && tool !== "select" && tool !== "load" && tool !== "surface" && tool !== "brace") drawGrid(grid);
     const box = new THREE.Box3().setFromObject(root);
     if (!box.isEmpty()) {
       box.getCenter(bounds.c);
@@ -459,6 +472,46 @@
     return { p, kind: "free" };
   }
 
+  /**
+   * Punctul prins pentru unealta curentă: „Stâlp” și „Grindă” lucrează pe nivelul planului (un nod
+   * de pe alt nivel dă doar x, y); cu Shift, bara în lucru rămâne pe axa X, Y sau Z cea mai apropiată.
+   */
+  function snapFor(e: MouseEvent): SnapPoint | null {
+    let sp = snapAt(e);
+    if (tool === "brace") {
+      if (sp?.node === undefined) return null;
+      // în vederea de sus baza și vârful stâlpului se suprapun: se ia nodul cel mai de sus de sub cursor
+      const [sx, sy] = toScreen(sp.p);
+      let k = sp.node;
+      spec.nodes.forEach((n, i) => { const [x, y] = toScreen(nodeV(n)); if (Math.hypot(x - sx, y - sy) < 4 && n.z > spec.nodes[k].z) k = i; });
+      return { p: nodeV(spec.nodes[k]), node: k, kind: "node" };
+    }
+    if (sp && (tool === "post" || tool === "beam") && Math.abs(sp.p[2] - plane.value) > 1e-6) sp = { p: [sp.p[0], sp.p[1], plane.value], kind: "grid" };
+    if (sp && start && chainTool(tool) && e.shiftKey) sp = lockAxis(sp);
+    return sp;
+  }
+  function lockAxis(sp: SnapPoint): SnapPoint {
+    if (!start) return sp;
+    const d = sub(sp.p, start.p);
+    const ax = [0, 1, 2].reduce((m, k) => (Math.abs(d[k]) > Math.abs(d[m]) ? k : m), 0);
+    const p: V3 = [...start.p];
+    p[ax] = sp.p[ax];
+    const on = sp.node !== undefined && Math.hypot(...sub(sp.p, p)) < 1e-3;
+    return on ? sp : { p, kind: "free" };
+  }
+  /** Bara în lucru continuă pe direcția cursorului cu lungimea tastată L [m] */
+  export function placeLength(L: number) {
+    if (!start || !hover || !(L > 0) || !chainTool(tool)) return false;
+    const d = sub(hover.p, start.p), m = Math.hypot(...d);
+    if (m < 1e-6) return false;
+    const p = add(start.p, scale(d, L / m)).map((x) => round(x, 4)) as V3;
+    const n = ondraw?.(start, { p, kind: "free" });
+    start = n !== undefined && n >= 0 ? { p, node: n, kind: "node" } : null;
+    hover = start;
+    drawPreview();
+    return true;
+  }
+
   const SNAP_COLOR = { node: 0x2f7fe0, grid: 0x3f7fc8, mid: 0xd08a1e, onbar: 0xc0392b, free: 0x6b7684 } as const;
   const SNAP_LABEL = { node: "nod", grid: "grilă", mid: "mijlocul barei", onbar: "pe bară", free: "punct liber" } as const;
   function drawPreview() {
@@ -471,14 +524,20 @@
       l.renderOrder = 19;
       preview.add(l);
     }
-    if (tool === "bar" || tool === "node" || (tool === "surface" && hover)) {
+    if (tool === "post" && hover) {
+      const top: V3 = [hover.p[0], hover.p[1], postTop];
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([v3(hover.p), v3(top)]), new THREE.LineBasicMaterial({ color: 0x2f7fe0, depthTest: false }));
+      l.renderOrder = 19;
+      preview.add(l);
+    }
+    if (chainTool(tool) || tool === "node" || tool === "post" || tool === "brace" || (tool === "surface" && hover)) {
       if (hover) {
         const mk = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: SNAP_COLOR[hover.kind], depthTest: false }));
         mk.renderOrder = 20;
         mk.position.copy(v3(hover.p));
         preview.add(mk);
       }
-      if (start && tool === "bar") {
+      if (start && chainTool(tool)) {
         const a = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: 0x2f7fe0, depthTest: false }));
         a.position.copy(v3(start.p));
         a.renderOrder = 20;
@@ -518,6 +577,7 @@
     camera.updateProjectionMatrix();
     controls.update();
     render();
+    onview?.(k);
   }
 
   function hit(e: MouseEvent): THREE.Object3D | null {
@@ -535,17 +595,38 @@
   let downAt: { x: number; y: number } | null = null;
   function onDown(e: PointerEvent) {
     downAt = { x: e.clientX, y: e.clientY };
-    if (tool === "box" && e.button === 0) {
+    if ((tool === "box" || tool === "post") && e.button === 0) {
       const r = host.getBoundingClientRect();
       boxRect = { x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top };
     }
   }
   function onUp(e: PointerEvent) {
-    if (e.button === 2 && tool === "bar" && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4) { cancelDraw(); downAt = null; return; }
+    if (e.button === 2 && chainTool(tool) && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 4) { cancelDraw(); downAt = null; return; }
     if (!downAt || e.button !== 0) return;
     const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
     downAt = null;
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (tool === "post" && boxRect && moved) {
+      const r = boxRect;
+      boxRect = null;
+      const [ax, bx] = [Math.min(r.x0, r.x1), Math.max(r.x0, r.x1)], [ay, by] = [Math.min(r.y0, r.y1), Math.max(r.y0, r.y1)];
+      const pts = (grid ? gridPoints(grid) : []).filter((p) => { const [x, y] = toScreen(p); return x >= ax && x <= bx && y >= ay && y <= by; });
+      if (pts.length) onpost?.(pts.map((p) => [p[0], p[1]] as [number, number]));
+      return;
+    }
+    if (tool === "post") {
+      boxRect = null;
+      if (moved) return;
+      const sp = snapFor(e);
+      if (sp) onpost?.([[sp.p[0], sp.p[1]]]);
+      return;
+    }
+    if (tool === "brace") {
+      if (moved) return;
+      const sp = snapFor(e);
+      if (sp?.node !== undefined) onnode?.(sp);
+      return;
+    }
     if (tool === "box" && boxRect) {
       const r = boxRect;
       boxRect = null;
@@ -560,8 +641,8 @@
       return;
     }
     if (moved) return;
-    if (tool === "bar") {
-      const sp = snapAt(e);
+    if (chainTool(tool)) {
+      const sp = snapFor(e);
       if (!sp) return;
       if (!start) start = sp;
       else if (Math.hypot(...sub(sp.p, start.p)) > 1e-3) {
@@ -598,17 +679,17 @@
     onpick?.(h ? (h.userData.pick as Pick) : null, additive);
   }
   function onHover(e: PointerEvent) {
-    if (tool === "box" && boxRect && e.buttons) {
+    if ((tool === "box" || tool === "post") && boxRect && e.buttons) {
       const r = host.getBoundingClientRect();
       boxRect = { ...boxRect, x1: e.clientX - r.left, y1: e.clientY - r.top };
       return;
     }
-    if ((tool === "bar" || tool === "node" || tool === "surface" || tool === "load") && !e.buttons) {
-      hover = snapAt(e);
+    if (snapTool(tool) && !e.buttons) {
+      hover = snapFor(e);
       drawPreview();
       const r = host.getBoundingClientRect();
       if (hover) {
-        const L = start && tool === "bar" ? Math.hypot(...sub(hover.p, start.p)) : null;
+        const L = start && chainTool(tool) ? Math.hypot(...sub(hover.p, start.p)) : null;
         tip = { x: e.clientX - r.left + 14, y: e.clientY - r.top + 14, text: `${SNAP_LABEL[hover.kind]}${hover.node !== undefined ? ` ${hover.node + 1}` : ""} · (${fmtNum(hover.p[0])}; ${fmtNum(hover.p[1])}; ${fmtNum(hover.p[2])})${L !== null ? ` · L = ${fmtNum(L)} m` : ""}` };
       } else tip = null;
       return;
@@ -662,19 +743,20 @@
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointermove", onHover);
     el.addEventListener("pointerleave", () => { tip = null; hover = null; drawPreview(); });
-    el.addEventListener("contextmenu", (e) => { if (tool === "bar") e.preventDefault(); });
+    el.addEventListener("contextmenu", (e) => { if (chainTool(tool)) e.preventDefault(); });
     rebuild();
   });
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads);
+    analysis; display; factors; selection; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads);
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru
   $effect(() => {
     const t = tool;
-    if (controls) controls.enabled = t !== "box";
+    // la dreptunghi și la stâlpi, trasul cu stânga desenează; rotița și click dreapta rămân pentru vedere
+    if (controls) controls.mouseButtons.LEFT = t === "box" || t === "post" ? null : THREE.MOUSE.ROTATE;
     untrack(() => { start = null; hover = null; drawPreview(); });
   });
 
@@ -697,7 +779,7 @@
     <button class="small ghost" onclick={() => preset("side")}>Lateral</button>
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
-  <div class="hint muted small">{#if tool === "bar"}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Click dreapta sau Esc = termină lanțul. Prinde noduri, grila, mijlocul și punctele barelor.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Axe: roșu X, verde Y, albastru Z.{/if}</div>
+  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Axe: roșu X, verde Y, albastru Z.{/if}</div>
 </div>
 
 <style>

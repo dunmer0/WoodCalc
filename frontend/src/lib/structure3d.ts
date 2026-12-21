@@ -399,3 +399,77 @@ export const rotateZ = (deg: number, cx: number, cy: number) => (p: V3): V3 => {
   const x = p[0] - cx, y = p[1] - cy;
   return [cx + co * x - si * y, cy + si * x + co * y, p[2]];
 };
+
+/** Nodul din p: unul existent, unul nou pe o bară care trece prin p (bara se împarte) sau unul liber. */
+export function nodeOnStructure(s: StructureSpec, p: V3): number {
+  const k = s.nodes.findIndex((n) => Math.abs(n.x - p[0]) < TOL && Math.abs(n.y - p[1]) < TOL && Math.abs(n.z - p[2]) < TOL);
+  if (k >= 0) return k;
+  for (let b = 0; b < s.bars.length; b++) {
+    const pi = nodeV(s.nodes[s.bars[b].i]), d = sub(nodeV(s.nodes[s.bars[b].j]), pi);
+    const L2 = dot(d, d);
+    if (L2 < 1e-9) continue;
+    const t = dot(sub(p, pi), d) / L2;
+    if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(add(pi, scale(d, t)), p)) < TOL) return splitBar(s, b, t);
+  }
+  return nodeAt(s, p);
+}
+
+/**
+ * Adaugă bara a–b împărțită la nodurile existente care stau pe ea (de ex. capetele stâlpilor sub o
+ * grindă). Articulațiile din `proto` rămân doar la capetele lanțului; în nodurile intermediare bara e continuă.
+ */
+export function addBarThrough(s: StructureSpec, proto: SBar): number[] {
+  const pa = nodeV(s.nodes[proto.i]), d = sub(nodeV(s.nodes[proto.j]), pa);
+  const L2 = dot(d, d);
+  if (L2 < 1e-9) return [];
+  const mids = s.nodes
+    .map((n, k) => ({ k, t: dot(sub(nodeV(n), pa), d) / L2 }))
+    .filter(({ k, t }) => k !== proto.i && k !== proto.j && t > 1e-6 && t < 1 - 1e-6 && norm(sub(nodeV(s.nodes[k]), add(pa, scale(d, t)))) < TOL)
+    .sort((x, y) => x.t - y.t)
+    .map((x) => x.k);
+  const chain = [proto.i, ...mids, proto.j];
+  const out: number[] = [];
+  for (let c = 0; c + 1 < chain.length; c++) {
+    const b: SBar = { ...structuredClone(proto), i: chain[c], j: chain[c + 1], hinge_i: c === 0 && proto.hinge_i, hinge_j: c === chain.length - 2 && proto.hinge_j };
+    const k = addBar(s, b);
+    if (k >= 0) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * Contrafișe la nodul n: de pe stâlpul de sub nod (bară aproape verticală, cu celălalt capăt mai jos)
+ * spre fiecare grindă aproape orizontală din nod, la distanța a [m] de nod pe amândouă (45°).
+ * Barele se împart în punctele de prindere; contrafișele sunt articulate la capete. Întoarce barele noi.
+ */
+export function addBraces(s: StructureSpec, n: number, a: number, section: number): number[] {
+  const at = (k: number) => { const b = s.bars[k]; const o = b.i === n ? b.j : b.i; const d = sub(nodeV(s.nodes[o]), nodeV(s.nodes[n])); return { k, d, L: norm(d) }; };
+  const incident = () => s.bars.map((b, k) => (b.i === n || b.j === n ? at(k) : null)).filter((x): x is { k: number; d: V3; L: number } => x !== null);
+  const post = incident().find((x) => x.L > a + 1e-6 && x.d[2] < 0 && -x.d[2] / x.L > 0.99);
+  if (!post || a <= 0) return [];
+  const dirs = incident().filter((x) => x.L > a + 1e-6 && Math.abs(x.d[2]) / x.L < 0.2).map((x) => unit(x.d));
+  if (!dirs.length) return [];
+  const pointOn = (x: { k: number; d: V3; L: number }) => {
+    const p = add(nodeV(s.nodes[n]), scale(x.d, a / x.L));
+    const e = s.nodes.findIndex((q) => norm(sub(nodeV(q), p)) < TOL);
+    if (e >= 0) return e;
+    const b = s.bars[x.k];
+    return splitBar(s, x.k, b.i === n ? a / x.L : 1 - a / x.L);
+  };
+  const pp = pointOn(post);
+  const out: number[] = [];
+  for (const u of dirs) {
+    const beam = incident().find((x) => x.L > a - 1e-6 && dot(unit(x.d), u) > 0.999);
+    if (!beam) continue;
+    const pb = pointOn(beam);
+    const k = addBar(s, newBar(section, pp, pb, true));
+    if (k >= 0) out.push(k);
+  }
+  return out;
+}
+
+/** Indicele grupei cu numele dat (fără diferență de litere), altfel `fallback`. */
+export const sectionByName = (s: StructureSpec, name: string, fallback = 0) => {
+  const k = s.sections.findIndex((g) => g.name.toLowerCase().startsWith(name.toLowerCase()));
+  return k >= 0 ? k : Math.min(fallback, s.sections.length - 1);
+};

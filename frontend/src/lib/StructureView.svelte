@@ -15,7 +15,7 @@
   import Hint from "./Hint.svelte";
   import { store } from "./project.svelte";
   import {
-    addBar, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBar, addBarThrough, addBraces, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -99,8 +99,26 @@
   let tool = $state<Tool>("select");
   let planeKind = $state<WorkPlane["kind"]>("z");
   let planeValue = $state(0);
-  const plane = $derived<WorkPlane>({ kind: planeKind, value: planeValue });
   const grid = $derived(spec ? gridOf(spec) : null);
+  // stâlpi și grinzi: nivelurile de jos și de sus (implicit cel mai jos / cel mai sus nivel al grilei)
+  let postBaseSet = $state<number | null>(null);
+  let postTopSet = $state<number | null>(null);
+  const levels = $derived(grid?.levels ?? [0]);
+  const postBase = $derived(postBaseSet ?? levels[0]);
+  const postTop = $derived(postTopSet ?? (levels[levels.length - 1] > postBase + 0.1 ? levels[levels.length - 1] : round(postBase + 2.6, 3)));
+  const plane = $derived<WorkPlane>(tool === "post" ? { kind: "z", value: postBase } : tool === "beam" ? { kind: "z", value: postTop } : { kind: planeKind, value: planeValue });
+  let postSectionSet = $state<number | null>(null);
+  let beamSectionSet = $state<number | null>(null);
+  let braceSectionSet = $state<number | null>(null);
+  const postSection = $derived(spec ? postSectionSet ?? sectionByName(spec, "Stâlp") : 0);
+  const beamSection = $derived(spec ? beamSectionSet ?? sectionByName(spec, "Grind") : 0);
+  const braceSection = $derived(spec ? braceSectionSet ?? sectionByName(spec, "Contrafi") : 0);
+  let postSupport = $state<"pinned" | "fixed" | "free">("pinned");
+  let postHingeTop = $state(true);
+  let beamHinged = $state(true);
+  let braceLen = $state(0.6);
+  let lenText = $state("");
+  let lenEl = $state<HTMLInputElement | null>(null);
   const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
   let snapStep = $state(0.1);
   let drawSection = $state(0);
@@ -125,10 +143,46 @@
     }
     const ib = resolvePoint(b);
     if (ia === ib) return ib;
-    addBar(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
+    if (tool === "beam") addBarThrough(spec!, newBar(beamSection, ia, ib, beamHinged));
+    else addBar(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
     return ib;
   }
+  /** Stâlpi verticali de la bază la vârf în punctele (x, y) */
+  function onPost(pts: [number, number][]) {
+    if (!spec || postTop <= postBase + 1e-3) { error = "Vârful stâlpului trebuie să fie mai sus decât baza."; return; }
+    const made: number[] = [];
+    for (const [x, y] of pts) {
+      const a = nodeOnStructure(spec, [x, y, postBase]);
+      const b = nodeOnStructure(spec, [x, y, postTop]);
+      const bar = newBar(postSection, a, b, false);
+      bar.hinge_j = postHingeTop;
+      made.push(...addBarThrough(spec, bar));
+      if (postSupport !== "free" && !supportOf(a) && Math.abs(postBase - levels[0]) < 1e-6) setPreset(a, postSupport);
+    }
+    error = "";
+    selection = made.map((k) => ({ kind: "bar" as const, index: k }));
+  }
+  function onBraceNode(n: number) {
+    const made = addBraces(spec!, n, braceLen, braceSection);
+    if (!made.length) { error = `Nodul ${n + 1}: contrafișele au nevoie de un stâlp sub nod și de cel puțin o grindă orizontală, amândouă mai lungi de ${fmtNum(braceLen)} m.`; return; }
+    error = "";
+    selection = made.map((k) => ({ kind: "bar" as const, index: k }));
+  }
+  function onView(k: "iso" | "top" | "front" | "side") {
+    if (k === "iso" || !grid) return;
+    const kind: WorkPlane["kind"] = k === "top" ? "z" : k === "front" ? "y" : "x";
+    if (kind === planeKind) return;
+    planeKind = kind;
+    const vals = kind === "z" ? grid.levels : kind === "x" ? grid.xs : grid.ys;
+    planeValue = vals[0] ?? 0;
+  }
+  function typeLength() {
+    const L = Number(lenText.replace(",", "."));
+    if (frame?.placeLength(L)) lenText = "";
+    lenEl?.blur();
+  }
   function onNodeTool(sp: SnapPoint) {
+    if (tool === "brace") { if (sp.node !== undefined) onBraceNode(sp.node); return; }
     const n = resolvePoint(sp);
     selection = [{ kind: "node", index: n }];
   }
@@ -172,7 +226,8 @@
     else if (e.key === "Delete" && selection.length) deleteSelected();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
+      if ((tool === "bar" || tool === "beam") && /^[0-9]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
+      if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
 
@@ -472,11 +527,31 @@
         <div role="group" aria-label="Unealta" class="segmented">
           <button class:active={tool === "select"} aria-pressed={tool === "select"} title="Selectează (S)" onclick={() => (tool = "select")}>Selectează</button>
           <button class:active={tool === "box"} aria-pressed={tool === "box"} title="Selecție cu dreptunghi (R)" onclick={() => (tool = "box")}>Dreptunghi</button>
-          <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare (B)" onclick={() => (tool = "bar")}>Desenează bare</button>
+          <button class:active={tool === "post"} aria-pressed={tool === "post"} title="Stâlpi verticali (P)" onclick={() => (tool = "post")}>Stâlp</button>
+          <button class:active={tool === "beam"} aria-pressed={tool === "beam"} title="Grinzi pe stâlpi (G)" onclick={() => (tool = "beam")}>Grindă</button>
+          <button class:active={tool === "brace"} aria-pressed={tool === "brace"} title="Contrafișe la un nod (C)" onclick={() => (tool = "brace")}>Contrafișe</button>
+          <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare oarecare (B)" onclick={() => (tool = "bar")}>Bară</button>
           <button class:active={tool === "node"} aria-pressed={tool === "node"} title="Nod nou (N)" onclick={() => (tool = "node")}>Nod</button>
           <button class:active={tool === "surface"} aria-pressed={tool === "surface"} title="Suprafață de încărcare (F)" onclick={() => (tool = "surface")}>Suprafață</button>
           <button class:active={tool === "load"} aria-pressed={tool === "load"} title="Încărcare pe nod / bară (L)" onclick={() => (tool = "load")}>Încărcare</button>
         </div>
+        {#if tool === "post" || tool === "beam"}
+          {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
+          <label class="inline small">{tool === "post" ? "Vârf" : "Nivel"} <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+          {@const cur = tool === "post" ? postSection : beamSection}
+          <label class="inline small">Secțiune <select value={cur} onchange={(e) => { const v = Number(e.currentTarget.value); if (tool === "post") postSectionSet = v; else beamSectionSet = v; }}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
+          {#if tool === "post"}
+            <label class="inline small">Reazem la bază <select bind:value={postSupport}><option value="pinned">articulat</option><option value="fixed">încastrat</option><option value="free">niciunul</option></select></label>
+            <label class="inline small"><input type="checkbox" bind:checked={postHingeTop} /> articulat sus</label>
+          {:else}
+            <label class="inline small"><input type="checkbox" bind:checked={beamHinged} /> articulată în punctele apăsate</label>
+          {/if}
+        {:else if tool === "brace"}
+          <label class="inline small">Distanța pe stâlp și pe grindă <input class="num" type="number" step="0.05" min="0.1" bind:value={braceLen} /> m</label>
+          <label class="inline small">Secțiune <select value={braceSection} onchange={(e) => (braceSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+        {:else}
         <label class="inline small">Plan de lucru
           <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
             <option value="z">nivel (z =)</option><option value="x">ax X (x =)</option><option value="y">ax Y (y =)</option>
@@ -487,10 +562,14 @@
           </select>
           <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
         </label>
+        {/if}
         {#if tool === "bar"}
           <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
           <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
+        {/if}
+        {#if tool === "bar" || tool === "beam"}
+          <label class="inline small" title="Tastează lungimea și apasă Enter: bara continuă pe direcția cursorului">L <input class="num" bind:this={lenEl} bind:value={lenText} placeholder="m" onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
         {/if}
         {#if tool === "load"}
           <label class="inline small">Acțiunea <select bind:value={loadActionPick}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></label>
@@ -501,7 +580,7 @@
             {#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
           </select>
         </label>
-        {#if tool === "bar" || tool === "node"}
+        {#if tool === "bar" || tool === "node" || tool === "post" || tool === "beam"}
           <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
         {/if}
         <span class="spacer"></span>
@@ -509,12 +588,21 @@
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
             <p class="muted">Click pe un nod, o bară sau o suprafață. Shift + click adaugă la selecție: două noduri se pot lega cu o bară nouă, trei sau mai multe formează o suprafață de încărcare.</p>
             <label class="inline"><input type="checkbox" bind:checked={showSurfaces} /> arată suprafețele</label>
+            {#if grid}
+              <h3>Grila de desenare</h3>
+              <div class="xyz grid3">
+                <label><span>Axe X [m]</span><input value={fmtList(grid.xs)} onchange={(e) => setGrid("xs", e.currentTarget.value)} aria-label="Axe X" /></label>
+                <label><span>Axe Y [m]</span><input value={fmtList(grid.ys)} onchange={(e) => setGrid("ys", e.currentTarget.value)} aria-label="Axe Y" /></label>
+                <label><span>Niveluri [m]</span><input value={fmtList(grid.levels)} onchange={(e) => setGrid("levels", e.currentTarget.value)} aria-label="Niveluri" /></label>
+              </div>
+              <p class="muted">Valori despărțite cu spațiu, de ex. „0 3 6”. Stâlpii se pun pe intersecții, de la nivelul de jos la cel de sus.</p>
+            {/if}
             <h3>Nod nou</h3>
             <div class="xyz">
               <label><span>x [m]</span><input type="number" step="0.05" bind:value={newNode.x} /></label>
@@ -875,6 +963,7 @@
   .props { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 300px); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .xyz.grid3 { grid-template-columns: 1fr; }
   .xyz input { width: 100%; }
   .dofs { display: flex; flex-wrap: wrap; gap: 4px 10px; }
   .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
