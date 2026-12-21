@@ -157,11 +157,18 @@
     count: 4,
     panel_fix: { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false } as Fastener, per_row: 3, end_t: 50 },
   });
+  // utilizarea pe piese, după numele verificărilor din rezultate (montanții, tălpile cu strivirea lor, buiandrugii)
+  const wallUtil = (test: (name: string) => boolean, extra: number[] = []) => {
+    if (!analysis) return null;
+    const u = [...analysis.members.filter((m) => test(m.name)).map((m) => m.max_utilization), ...analysis.bearings.filter((b) => test(b.name)).map((b) => b.result.max_utilization), ...extra];
+    return u.length ? Math.max(...u) : null;
+  };
+  const own = (n: string) => !/vierendeel|buiandrug|cleștele/i.test(n);
   const memberRows = $derived.by((): MemberRow[] => [
-    { key: "stud", label: "Montanți", note: "b în planul peretelui; k_sys 1,1 cu placare", member: w.members.stud, stability: false },
-    { key: "top_plate", label: "Talpa superioară", note: "b = lățimea, h = grosimea", member: w.members.top_plate, stability: false },
-    { key: "bottom_plate", label: "Talpa inferioară", note: "b = lățimea, h = grosimea", member: w.members.bottom_plate, stability: false },
-    { key: "lintel", label: "Buiandrugi", member: w.members.lintel, stability: false },
+    { key: "stud", label: "Montanți", note: "b în planul peretelui; k_sys 1,1 cu placare", member: w.members.stud, stability: false, util: wallUtil((n) => n.startsWith("Montan") && own(n)) },
+    { key: "top_plate", label: "Talpa superioară", note: "b = lățimea, h = grosimea", member: w.members.top_plate, stability: false, util: wallUtil((n) => /^Talp[ăa] superioar/.test(n) && own(n)) },
+    { key: "bottom_plate", label: "Talpa inferioară", note: "b = lățimea, h = grosimea", member: w.members.bottom_plate, stability: false, util: wallUtil((n) => /^Talp[ăa] inferioar/.test(n) && own(n)) },
+    { key: "lintel", label: "Buiandrugi", member: w.members.lintel, stability: false, util: wallUtil(() => false, analysis?.lintels.map((l) => l.max_utilization) ?? []) },
   ]);
   const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
   const num = (v: string) => (v === "" ? null : Number(v));
