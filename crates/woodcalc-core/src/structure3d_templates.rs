@@ -85,7 +85,7 @@ pub struct TemplateModel {
     pub surfaces: Vec<Surface>,
 }
 
-fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>) -> SectionGroup {
+pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>) -> SectionGroup {
     SectionGroup {
         name: name.into(),
         member: MemberDesign {
@@ -100,13 +100,13 @@ fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>) -> Section
     }
 }
 
-struct Builder {
-    nodes: Vec<Node>,
-    bars: Vec<StructBar>,
+pub(crate) struct Builder {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) bars: Vec<StructBar>,
 }
 
 impl Builder {
-    fn node(&mut self, x: f64, y: f64, z: f64) -> usize {
+    pub(crate) fn node(&mut self, x: f64, y: f64, z: f64) -> usize {
         if let Some(k) = self.nodes.iter().position(|n| {
             (n.x - x).abs() < 1e-6 && (n.y - y).abs() < 1e-6 && (n.z - z).abs() < 1e-6
         }) {
@@ -115,7 +115,7 @@ impl Builder {
         self.nodes.push(Node { x, y, z });
         self.nodes.len() - 1
     }
-    fn bar(
+    pub(crate) fn bar(
         &mut self,
         name: String,
         i: usize,
@@ -140,7 +140,7 @@ impl Builder {
     }
     /// O grindă continuă între nodurile date (sortate în lungul ei), cu articulații la nodurile
     /// din `hinged` (capetele pe stâlpi).
-    fn chain(&mut self, name: &str, pts: &[usize], section: usize, hinged_ends: bool) {
+    pub(crate) fn chain(&mut self, name: &str, pts: &[usize], section: usize, hinged_ends: bool) {
         for w in 0..pts.len().saturating_sub(1) {
             let hi = hinged_ends && w == 0;
             let hj = hinged_ends && w == pts.len() - 2;
@@ -160,14 +160,14 @@ impl Builder {
     }
 }
 
-fn sorted_unique(mut v: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
+pub(crate) fn sorted_unique(mut v: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
     v.retain(|x| *x >= lo - 1e-9 && *x <= hi + 1e-9);
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
     v
 }
 
-fn roof_loads(a: &TemplateActions, dead: f64) -> Vec<SurfaceLoad> {
+pub(crate) fn roof_loads(a: &TemplateActions, dead: f64) -> Vec<SurfaceLoad> {
     let mut out = Vec::new();
     if let Some(g) = a.dead {
         if dead > 0.0 {

@@ -1,7 +1,7 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
@@ -103,6 +103,24 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   spec.surfaces = m.surfaces;
   spec.bar_loads = [];
   spec.node_loads = [];
+}
+
+/**
+ * Structura spațială a unei șarpante pe scaune (două ape), pusă ca model liber: căpriori, pane,
+ * popi, contrafișe și clești pe axe, cu încărcările pe cele două ape (c_p de vânt din `spec.template`).
+ */
+export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) {
+  const acts = templateActions(actions, spec.template.cp_pressure, spec.template.cp_suction);
+  const m = await invoke<TemplateModel>("structure3d_from_roof", { roof: { ...roof, actions, snow, wind, seismic: null }, actions: acts });
+  spec.nodes = m.nodes;
+  spec.bars = m.bars;
+  spec.sections = m.sections;
+  spec.supports = m.supports;
+  spec.surfaces = m.surfaces;
+  spec.bar_loads = [];
+  spec.node_loads = [];
+  spec.grid = undefined;
+  spec.template.kind = "free";
 }
 
 export const defaultGarage = (): GarageParams => ({

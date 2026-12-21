@@ -173,3 +173,55 @@ fn gazebo_hexagon_equilibrium() {
         inp.bars[r.governing_bar.unwrap()].name
     );
 }
+
+fn roof_fixture(name: &str) -> crate::roof::PurlinRoofInput {
+    let s = match name {
+        "braces" => include_str!("../../tests/fixtures/roof_braces.json"),
+        _ => include_str!("../../tests/fixtures/roof_collar.json"),
+    };
+    serde_json::from_str(s).unwrap()
+}
+
+fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
+    let t = crate::structure3d_roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
+    let inp = input(t);
+    let r = analyze_structure3d(&inp).unwrap();
+    let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
+    let g = sum_fz(&r, 0);
+    let exp = r.self_weight + roof.dead_load * area;
+    assert!((g - exp).abs() < 1e-3 * exp, "{label}: G {g} vs {exp}");
+    assert!(r.surfaces.iter().all(|s| !s.lost), "{label}");
+    assert!(r.max_utilization.is_finite(), "{label}");
+    eprintln!(
+        "{label}: {} noduri, {} bare, u max {:.2} la {}, avertizări {:?}",
+        inp.nodes.len(),
+        inp.bars.len(),
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name,
+        r.warnings
+    );
+}
+
+#[test]
+fn roof_with_ridge_purlin_and_braces_converts() {
+    roof_equilibrium(&roof_fixture("braces"), "pană de coamă + contrafișe");
+}
+
+#[test]
+fn roof_with_ridge_hinge_and_collar_converts() {
+    roof_equilibrium(&roof_fixture("collar"), "articulație la coamă + clești");
+}
+
+#[test]
+fn roof_with_intermediate_purlins_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.geometry.ridge_purlin = false;
+    roof.geometry.ridge_hinge = true;
+    roof.geometry.overhang = 0.5;
+    roof.geometry.frame_bays = 3;
+    roof.geometry.frame_spacing = 3.5;
+    roof.geometry.post_height_ridge = None;
+    roof.geometry.rafter_joint = crate::roof::RafterJoint::OverPurlin;
+    roof_equilibrium(&roof, "pane intermediare + înnădire pe pană");
+}

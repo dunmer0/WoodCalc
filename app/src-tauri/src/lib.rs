@@ -28,6 +28,14 @@ fn structure3d_garage(
 }
 
 #[tauri::command]
+fn structure3d_from_roof(
+    roof: PurlinRoofInput,
+    actions: woodcalc_core::structure3d_templates::TemplateActions,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_roof::from_purlin_roof(&roof, &actions)
+}
+
+#[tauri::command]
 fn structure3d_gazebo(
     params: woodcalc_core::structure3d_templates::GazeboParams,
 ) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
@@ -290,7 +298,8 @@ pub fn run() {
             steel_profiles,
             analyze_structure3d,
             structure3d_garage,
-            structure3d_gazebo
+            structure3d_gazebo,
+            structure3d_from_roof
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");
