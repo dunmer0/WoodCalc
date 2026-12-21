@@ -97,6 +97,7 @@ pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>)
             bearing: None,
         },
         sls,
+        pieces: 1,
     }
 }
 

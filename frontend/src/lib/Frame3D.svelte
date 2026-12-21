@@ -5,7 +5,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-  import { add, barAxes, type Grid, barName, combined, nodeV, round, scale, sub, type Station, type Structure3dAnalysis, type StructureSpec, type V3 } from "./structure3d";
+  import { add, barAxes, groupB, type Grid, barName, combined, nodeV, round, scale, sub, type Station, type Structure3dAnalysis, type StructureSpec, type V3 } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
@@ -142,7 +142,7 @@
       const g = spec.sections[b.section];
       const [ex, ey, ez] = barAxes(pi, pj, b.roll_deg);
       const L = Math.hypot(...sub(pj, pi));
-      const bw = (g?.member.section.b ?? 100) / 1000, hh = (g?.member.section.h ?? 100) / 1000;
+      const bw = groupB(g) / 1000, hh = (g?.member.section.h ?? 100) / 1000;
       const util = analysis?.bars[k] ? Math.max(analysis.bars[k].max_utilization, analysis.bars[k].sls_utilization) : null;
       const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
       const geo = new THREE.BoxGeometry(L, bw, hh);

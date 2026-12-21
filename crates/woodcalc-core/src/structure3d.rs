@@ -35,10 +35,28 @@ use wc_materials::coefficients as coef;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SectionGroup {
     pub name: String,
+    /// Materialul și secțiunea unei piese (b = lățimea unei piese)
     pub member: MemberDesign,
     /// Categoria pentru limita săgeții (NB Tabel 7.3); `None` = fără verificarea săgeții
     #[serde(default)]
     pub sls: Option<DeflectionCategory>,
+    /// Piese alăturate (lipite pe fețele b, legate între ele): secțiunea de calcul e n·b × h;
+    /// rigiditatea la torsiune e suma pieselor
+    #[serde(default = "one_piece")]
+    pub pieces: usize,
+}
+
+fn one_piece() -> usize {
+    1
+}
+
+impl SectionGroup {
+    /// Piesa de calcul: n piese alăturate = o secțiune n·b × h
+    pub fn design(&self) -> MemberDesign {
+        let mut md = self.member.clone();
+        md.section.b *= self.pieces.max(1) as f64;
+        md
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,7 +313,7 @@ impl std::error::Error for Structure3dError {}
 
 fn member_of(inp: &Structure3dInput, b: usize, l: f64) -> MemberDesign {
     let bar = &inp.bars[b];
-    let mut md = inp.sections[bar.section].member.clone();
+    let mut md = inp.sections[bar.section].design();
     md.stability = Stability {
         l_ef_y: Some(m(bar.beta_y.max(0.01) * l)),
         l_ef_z: Some(m(bar.beta_z.max(0.01) * l)),
@@ -344,7 +362,8 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             .sections
             .get(b.section)
             .ok_or(Structure3dError::BadSection { bar: k })?;
-        let s = g.member.section;
+        let s = g.design().section;
+        let piece = g.member.section;
         let p = g.member.material.props();
         bars.push(wc_frame3d::Bar {
             i: b.i,
@@ -354,7 +373,8 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             area: wc_common::units::in_mm2(s.area()),
             iy: wc_common::units::in_mm4(s.i_y()),
             iz: wc_common::units::in_mm4(s.i_z()),
-            it: wc_common::units::in_mm4(s.i_tor()),
+            // piesele alăturate se răsucesc fiecare în parte
+            it: wc_common::units::in_mm4(piece.i_tor()) * g.pieces.max(1) as f64,
             kappa: 5.0 / 6.0,
             hinge_i: b.hinge_i,
             hinge_j: b.hinge_j,
@@ -765,7 +785,7 @@ pub fn analyze_structure3d(
         match inp.actions.iter().position(|a| a.kind.is_permanent()) {
             Some(g) => {
                 for (b, bar) in inp.bars.iter().enumerate() {
-                    let w = inp.sections[bar.section].member.weight_per_m();
+                    let w = inp.sections[bar.section].design().weight_per_m();
                     self_weight += w * lengths[b];
                     cases[g].bar_loads.push(BarLoad {
                         bar: b,

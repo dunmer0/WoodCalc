@@ -454,3 +454,46 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         .fold(0.0, f64::max);
     assert!(sls_ser < sls_u, "{sls_ser} vs {sls_u}");
 }
+
+#[test]
+fn side_by_side_pieces_act_as_one_section() {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let one = input(garage(&p).unwrap());
+    let mut two = one.clone();
+    for g in two.sections.iter_mut() {
+        g.member.section.b /= 2.0;
+        g.pieces = 2;
+    }
+    let (m1, m2) = (frame_model(&one).unwrap(), frame_model(&two).unwrap());
+    for (a, b) in m1.bars.iter().zip(&m2.bars) {
+        assert!(
+            (a.area - b.area).abs() < 1e-6
+                && (a.iy - b.iy).abs() < 1e-3
+                && (a.iz - b.iz).abs() < 1e-3
+        );
+        assert!(b.it < a.it, "torsiunea pe piese");
+    }
+    let (r1, r2) = (
+        analyze_structure3d(&one).unwrap(),
+        analyze_structure3d(&two).unwrap(),
+    );
+    assert!((r1.self_weight - r2.self_weight).abs() < 1e-9);
+    // fără torsiune semnificativă, utilizările sunt practic aceleași
+    assert!(
+        (r1.max_utilization - r2.max_utilization).abs() < 0.05,
+        "{} vs {}",
+        r1.max_utilization,
+        r2.max_utilization
+    );
+}

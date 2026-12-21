@@ -33,6 +33,7 @@ fn sec(name: &str, m: &MemberDesign, sls: Option<DeflectionCategory>) -> Section
             ..m.clone()
         },
         sls,
+        pieces: 1,
     }
 }
 

@@ -9,12 +9,13 @@
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
   import EndJoint from "./EndJoint.svelte";
+  import SectionsEditor from "./SectionsEditor.svelte";
+  import Modal from "./Modal.svelte";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
-  import MembersTable from "./MembersTable.svelte";
   import { store } from "./project.svelte";
   import {
-    addBar, analyzeStructure3d, applyTemplate, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBar, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -139,6 +140,7 @@
   }
   let loadActionPick = $state(0);
   let shownLoads = $state<number | null>(null);
+  let sectionsOpen = $state(false);
   /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
   function defaultSurfaceLoads(): SurfaceLoad[] {
     const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
@@ -286,6 +288,12 @@
 
   let newNode = $state({ x: 0, y: 0, z: 0 });
   let newSection = $state(0);
+  // după ștergerea unei secțiuni, alegerile rămân în listă
+  $effect(() => {
+    const n = spec?.sections.length ?? 0;
+    if (drawSection >= n) drawSection = 0;
+    if (newSection >= n) newSection = 0;
+  });
   let newHinges = $state(true);
   let splitAt = $state(0.5);
 
@@ -480,7 +488,8 @@
           <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
         </label>
         {#if tool === "bar"}
-          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>
+          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
         {/if}
         {#if tool === "load"}
@@ -546,7 +555,7 @@
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
           {:else if selNodes.length === 2 && selection.length === 2}
             <h3>Bară nouă între nodurile {selNodes[0] + 1} și {selNodes[1] + 1}</h3>
-            <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {g.member.section.b}×{g.member.section.h}</option>{/each}</select></label>
+            <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
             <label class="inline"><input type="checkbox" bind:checked={newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
             <button class="dark small" onclick={connect}>Leagă cu o bară</button>
             <button class="outline small" onclick={surfaceFromNodes} disabled>Suprafață (cel puțin 3 noduri)</button>
@@ -561,7 +570,8 @@
             <h3>{barName(spec, k)}</h3>
             <label><span>Nume</span><input bind:value={b.name} placeholder="Bara {k + 1}" /></label>
             <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(len(b))} m</p>
-            <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {g.member.section.b}×{g.member.section.h}</option>{/each}</select></label>
+            <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
             <EndJoint bar={b} end="i" node={b.i + 1} />
             <EndJoint bar={b} end="j" node={b.j + 1} />
             <label class="inline"><input type="checkbox" bind:checked={b.tension_only} /> doar întinsă (tirant / contravântuire: iese din lucru la compresiune)</label>
@@ -724,21 +734,7 @@
         </DataSection>
 
         <DataSection id="s3-sec" n={2} title="Secțiuni">
-          <MembersTable {materials} rows={spec.sections.map((g, k) => ({ key: `g${k}`, label: g.name, member: g.member, util: groupUtil(k), stability: false }))} />
-          <table class="small">
-            <thead><tr><th>Grupa</th><th>Săgeata se verifică pentru</th><th>Bare</th><th></th></tr></thead>
-            <tbody>
-              {#each spec.sections as g, k}
-                <tr>
-                  <td><input bind:value={g.name} aria-label="Numele grupei" /></td>
-                  <td><select value={g.sls ?? ""} onchange={(e) => (g.sls = e.currentTarget.value || null)}><option value="">fără săgeată (stâlpi, contrafișe)</option>{#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}</select></td>
-                  <td class="mono">{spec.bars.filter((b) => b.section === k).length}</td>
-                  <td><button class="ghost small" disabled={spec.bars.some((b) => b.section === k)} title="Se poate șterge doar o grupă fără bare" onclick={() => { spec.sections.splice(k, 1); for (const b of spec.bars) if (b.section > k) b.section--; }}>✕</button></td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <button class="outline small" onclick={() => spec.sections.push({ name: `Grupa ${spec.sections.length + 1}`, member: structuredClone($state.snapshot(spec.sections[0]?.member)) ?? spec.sections[0]?.member, sls: null })} disabled={!spec.sections.length}>+ Grupă de secțiune</button>
+          <SectionsEditor {spec} {materials} util={groupUtil} />
         </DataSection>
 
         <DataSection id="s3-nodes" n={3} title="Noduri și reazeme">
@@ -861,6 +857,7 @@
     {/if}
   </main>
   <ChecksPanel {groups} />
+  {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}
 {/if}
 
 <style>

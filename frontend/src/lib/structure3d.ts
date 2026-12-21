@@ -20,7 +20,12 @@ export interface SBar {
 /** Translații [kN/mm], rotiri [kNm/rad] */
 export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
 export type DeflectionCategoryId = string;
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null }
+/** Grupa de secțiuni: `member` = o piesă; `pieces` piese alăturate pe fețele b (secțiune n·b × h) */
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number }
+/** Lățimea totală a secțiunii (piese alăturate) [mm] */
+export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
+/** Eticheta scurtă: „2×50×200 C24” */
+export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
 export type SurfaceLoad =
   | { type: "area"; action: number; value: number; projected: boolean }
   | { type: "snow"; action: number; factor: number }
@@ -249,6 +254,7 @@ export function removeActionFromStructure(s: StructureSpec, i: number) {
 }
 
 // ---------- modelare liberă ----------
+export const newMember = (b: number, h: number, material = "C24") => ({ ...member(b, h), material }) as MemberDesign;
 const member = (b: number, h: number) => ({
   material: "C24", section: { b, h }, service_class: "SC2" as const, k_sys: 1,
   stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null }, bearing: null,
