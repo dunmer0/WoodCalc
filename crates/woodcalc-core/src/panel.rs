@@ -28,7 +28,7 @@ use crate::joints::RoofJointResult;
 use crate::vierendeel::{unit_frame, VierendeelJoint, VierendeelSpec};
 use crate::wall::WallMemberResult;
 
-const GRAVITY: f64 = 9.81;
+use wc_common::GRAVITY;
 
 /// Datele panoului. Talpa de sus = `BeamElement.member` (toate piesele de la îmbinare).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub struct PanelGirder {
     /// Grosimea totală a panoului (de la fața tălpii de sus la fața tălpii de jos) [mm]
     pub thickness: f64,
     /// Piese pe fiecare talpă la îmbinarea modulelor (fiecare cu traversele ei)
-    #[serde(default = "two")]
+    #[serde(default = "wc_common::defaults::two_usize")]
     pub lines: usize,
     /// O piesă a tălpii de jos, dacă diferă de cea de sus (planșeu: dulap mai înalt)
     #[serde(default)]
@@ -50,7 +50,7 @@ pub struct PanelGirder {
     pub joint_kind: PanelJointKind,
     /// Tijele din fiecare capăt de traversă
     pub fastener: Fastener,
-    #[serde(default = "two")]
+    #[serde(default = "wc_common::defaults::two_usize")]
     pub count: usize,
     /// Lateral: distanța dintre tije, în lungul traversei; axial: distanța dintre cele două
     /// rânduri de șuruburi, în lungul tălpii (brațul cuplului) [mm]
@@ -81,20 +81,10 @@ pub enum PanelJointKind {
     Lateral,
 }
 
-fn two() -> usize {
-    2
-}
-
 /// O piesă (din `lines`) a unei tălpi date ca grup.
 fn one_piece(md: &MemberDesign, lines: usize) -> MemberDesign {
     let mut p = md.clone();
     p.section = RectSection::new(md.section.b / lines.max(1) as f64, md.section.h);
-    p
-}
-
-fn grouped(md: &MemberDesign, lines: usize) -> MemberDesign {
-    let mut p = md.clone();
-    p.section = RectSection::new(md.section.b * lines.max(1) as f64, md.section.h);
     p
 }
 
@@ -340,7 +330,7 @@ pub fn equivalent_stiffness(
 fn chord_designs(pg: &PanelGirder, top: &MemberDesign) -> (MemberDesign, MemberDesign) {
     let (_, b) = top_bottom(pg, top);
     let mut t = top.clone();
-    let mut bb = grouped(&b, pg.lines);
+    let mut bb = b.widened(pg.lines);
     for c in [&mut t, &mut bb] {
         c.stability.l_ef_y = Some(m(pg.post_spacing));
         c.stability.l_ef_ltb = Some(m(pg.post_spacing));
@@ -602,6 +592,13 @@ pub(crate) mod tests {
             k_sys: 1.0,
             stability: Stability::default(),
             bearing: None,
+        }
+    }
+    /// Ca `md`, în clasa de exploatare 1.
+    pub(crate) fn md_sc1(b: f64, h: f64) -> MemberDesign {
+        MemberDesign {
+            service_class: ServiceClass::SC1,
+            ..md(b, h)
         }
     }
 

@@ -116,7 +116,7 @@ pub enum MemberLoad {
         q_start: LineLoad,
         #[serde(with = "serde_kn_per_m")]
         q_end: LineLoad,
-        #[serde(with = "serde_m", default = "zero_len")]
+        #[serde(with = "serde_m", default = "wc_common::defaults::zero_length")]
         a: Length,
         #[serde(with = "serde_opt_m", default)]
         b: Option<Length>,
@@ -130,10 +130,6 @@ pub enum MemberLoad {
         at: Length,
         direction: LoadDirection,
     },
-}
-
-fn zero_len() -> Length {
-    m(0.0)
 }
 
 impl MemberLoad {

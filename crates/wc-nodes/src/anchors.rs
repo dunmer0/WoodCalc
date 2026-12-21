@@ -3,7 +3,7 @@
 //! forfecare, interacțiunile (7.54) și (7.55). Unități: N, mm, N/mm²; forțele în kN la interfață.
 
 use serde::{Deserialize, Serialize};
-use wc_common::{v, CheckResult, Value};
+use wc_common::{v, CheckResult};
 
 use crate::geometry::P2;
 use crate::steel::{anchor_rd, AnchorDesign};
@@ -113,15 +113,6 @@ pub struct GroupResult {
     pub notes: Vec<String>,
 }
 
-fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization: u,
-        values,
-    }
-}
-
 fn ratio(e: f64, r: f64) -> f64 {
     if e <= 0.0 {
         0.0
@@ -171,7 +162,7 @@ pub fn check_group(
     let n_max = load.tensions.iter().cloned().fold(0.0, f64::max);
     let bn_s = ratio(n_max, r.n_rd_s);
     let bv_s = ratio(v_each, r.v_rd_s);
-    checks.push(check(
+    checks.push(CheckResult::new(
         "SR EN 1992-4 7.2.1.3, 7.2.2.3, (7.54)",
         "Ancora: cedarea oțelului (N–V)",
         bn_s * bn_s + bv_s * bv_s,
@@ -197,7 +188,7 @@ pub fn check_group(
         if let Some(p) = r.n_rd_p {
             let u = ratio(n_max, p);
             bn_c = bn_c.max(u);
-            checks.push(check(
+            checks.push(CheckResult::new(
                 "SR EN 1992-4 7.2.1.5 / 7.2.1.6",
                 "Ancora: smulgere / aderență (ETA)",
                 u,
@@ -220,7 +211,7 @@ pub fn check_group(
         let n_rd_c = n0_rk_c * (a_c / a0) * ps * pe / g_mc;
         let u = ratio(n_grp, n_rd_c);
         bn_c = bn_c.max(u);
-        checks.push(check(
+        checks.push(CheckResult::new(
             "SR EN 1992-4 7.2.1.4 (7.1)",
             "Grupul: cedarea conului de beton",
             u,
@@ -257,7 +248,7 @@ pub fn check_group(
                     / g_mc;
                 let u = ratio(n_grp, n_rd_sp);
                 bn_c = bn_c.max(u);
-                checks.push(check(
+                checks.push(CheckResult::new(
                     "SR EN 1992-4 7.2.1.7 (7.23)",
                     "Grupul: despicarea betonului",
                     u,
@@ -290,7 +281,7 @@ pub fn check_group(
         let v_rd_cp = des.k8 * n_rk_c_all / g_mc;
         let u = ratio(v_tot, v_rd_cp);
         bv_c = bv_c.max(u);
-        checks.push(check(
+        checks.push(CheckResult::new(
             "SR EN 1992-4 7.2.2.4 (7.39)",
             "Grupul: pryout (smulgerea betonului din spate)",
             u,
@@ -329,9 +320,9 @@ pub fn check_group(
             };
             let c1 = positions.iter().map(dist).fold(f64::INFINITY, f64::min);
             if c1 <= 0.0 {
-                checks.push(check(
+                checks.push(CheckResult::new(
                     "SR EN 1992-4 7.2.2.5",
-                    &format!("Ancorele în afara marginii {label}"),
+                    format!("Ancorele în afara marginii {label}"),
                     f64::INFINITY,
                     vec![v("c1", c1, "mm")],
                 ));
@@ -395,9 +386,9 @@ pub fn check_group(
             let v_rd_c = v0 * (a_cv / a0_cv) * ps_v * ph_v * pa_v / 1.5;
             let u = ratio(v_tot, v_rd_c);
             bv_c = bv_c.max(u);
-            checks.push(check(
+            checks.push(CheckResult::new(
                 "SR EN 1992-4 7.2.2.5 (7.40)",
-                &format!("Grupul: cedarea marginii {label} la forfecare"),
+                format!("Grupul: cedarea marginii {label} la forfecare"),
                 u,
                 vec![
                     v("V_Ed", v_tot, "kN"),
@@ -414,7 +405,7 @@ pub fn check_group(
     }
     if n_grp > 0.0 || v_tot > 0.0 {
         let u = bn_c.powf(1.5) + bv_c.powf(1.5);
-        checks.push(check(
+        checks.push(CheckResult::new(
             "SR EN 1992-4 (7.55)",
             "Grupul: interacțiunea N–V în beton",
             u,
@@ -422,7 +413,7 @@ pub fn check_group(
         ));
     }
     if des.h_min > 0.0 && block.h > 0.0 && block.h < des.h_min {
-        checks.push(check(
+        checks.push(CheckResult::new(
             "ETA",
             "Grosimea betonului ≥ h_min",
             ratio(des.h_min, block.h),

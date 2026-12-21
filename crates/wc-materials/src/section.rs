@@ -55,6 +55,10 @@ impl RectSection {
         let r = ratio(t / d);
         d * t * t * t * (1.0 / 3.0 - 0.21 * r * (1.0 - r.powi(4) / 12.0))
     }
+    /// Secțiunea de `n` ori mai lată (piese alăturate lucrând împreună).
+    pub fn widened(&self, n: f64) -> Self {
+        Self::new(self.b * n, self.h)
+    }
     /// Dimensiunea maximă a secțiunii
     pub fn max_dim(&self) -> Length {
         if self.b >= self.h {

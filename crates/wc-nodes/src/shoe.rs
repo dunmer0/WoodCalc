@@ -15,7 +15,8 @@
 //! - plăcile laterale → sudurile de colț pe placa de bază → placa de bază → ancore / beton.
 
 use serde::{Deserialize, Serialize};
-use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
+use wc_common::utilization;
+use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
 use wc_materials::coefficients::{gamma_m, k_mod};
 use wc_materials::StrengthClass;
 
@@ -29,19 +30,6 @@ use crate::steel::{
     anchor_interaction, anchor_rd, bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, AnchorDesign,
     AnchorKind, AnchorRd,
 };
-
-fn default_fy() -> f64 {
-    235.0
-}
-fn default_fu() -> f64 {
-    360.0
-}
-fn default_true() -> bool {
-    true
-}
-fn default_slip() -> f64 {
-    10.0
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShoeMember {
@@ -128,9 +116,9 @@ pub struct ShoeSpec {
     pub base: BasePlate,
     #[serde(default)]
     pub gussets: Option<Gussets>,
-    #[serde(default = "default_fy")]
+    #[serde(default = "crate::defaults::fy")]
     pub f_y: f64,
-    #[serde(default = "default_fu")]
+    #[serde(default = "crate::defaults::fu")]
     pub f_u: f64,
     /// Grosimea sudurii de colț a plăcilor laterale pe placa de bază [mm]
     pub weld_a: f64,
@@ -139,9 +127,9 @@ pub struct ShoeSpec {
     pub groups: Vec<FastenerGroup>,
     #[serde(default)]
     pub anchors: Option<Anchors>,
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub plastic: bool,
-    #[serde(default = "default_slip")]
+    #[serde(default = "crate::defaults::slip")]
     pub slip_limit: f64,
 }
 
@@ -220,25 +208,6 @@ pub struct ShoeReport {
     pub governing: Option<usize>,
     pub max_utilization: f64,
     pub notes: Vec<String>,
-}
-
-fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization: if u.is_nan() { 0.0 } else { u },
-        values,
-    }
-}
-
-fn ratio(e: f64, r: f64) -> f64 {
-    if r > 0.0 {
-        e / r
-    } else if e > 0.0 {
-        f64::INFINITY
-    } else {
-        0.0
-    }
 }
 
 /// Axele piesei în planul x–z: axa e (dinspre placă spre piesă) și perpendiculara n.
@@ -525,7 +494,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
     let fx0 = foot_x.iter().cloned().fold(f64::INFINITY, f64::min);
     let fx1 = foot_x.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     if fx0 < bx0 - 1e-6 || fx1 > bx1 + 1e-6 {
-        geometry.push(check(
+        geometry.push(CheckResult::new_or_zero(
             "papuc",
             "Plăcile laterale stau pe placa de bază",
             f64::INFINITY,
@@ -534,7 +503,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
     }
     let y_out = sp.member.b / 2.0 + sp.side.t;
     if y_out > bp.width / 2.0 + 1e-6 {
-        geometry.push(check(
+        geometry.push(CheckResult::new_or_zero(
             "papuc",
             "Plăcile laterale încap pe lățimea plăcii de bază",
             f64::INFINITY,
@@ -565,7 +534,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         .filter(|b| !crate::geometry::inside(&so, b.p))
         .count();
     if outside > 0 {
-        geometry.push(check(
+        geometry.push(CheckResult::new_or_zero(
             "papuc",
             "Tijele sunt pe plăcile laterale",
             f64::INFINITY,
@@ -600,10 +569,10 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
             let fc0d = kmod * fc0k / gm_t;
             let fc90d = kmod * fc90k / gm_t;
             let fca = fc0d / (fc0d / fc90d * theta.sin().powi(2) + theta.cos().powi(2));
-            timber.push(check(
+            timber.push(CheckResult::new_or_zero(
                 "EC5 6.2.2 (6.16)",
                 "Compresiunea pe capătul piesei (contact pe placa de bază)",
-                ratio(sigma, fca),
+                utilization(sigma, fca),
                 vec![
                     v("F_c", -contact, "kN"),
                     v("A", a, "mm²"),
@@ -640,14 +609,14 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         } else {
             f64::INFINITY
         };
-        steel.push(check(
+        steel.push(CheckResult::new_or_zero(
             "SR EN 1993-1-8 4.5.3.3",
             if gx.is_empty() {
                 "Sudura plăcii laterale pe placa de bază (2 cordoane)"
             } else {
                 "Sudura plăcii laterale și a rigidizărilor pe placa de bază"
             },
-            ratio(fw, fwr),
+            utilization(fw, fwr),
             vec![
                 v("a", sp.weld_a, "mm"),
                 v("L", l_weld, "mm"),
@@ -672,14 +641,14 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
             let i_s: f64 = parts.iter().map(|p| p.2 + p.0 * (p.1 - yc).powi(2)).sum();
             let y_far = (yc - (y_out - t)).max(y_out + if gx.is_empty() { 0.0 } else { gw } - yc);
             let sigma = mm * y_far / i_s.max(1e-9);
-            steel.push(check(
+            steel.push(CheckResult::new_or_zero(
                 "SR EN 1993-1-1 6.2.5",
                 if gx.is_empty() {
                     "Încovoierea plăcii laterale din forța transversală"
                 } else {
                     "Încovoierea plăcii laterale cu rigidizări din forța transversală"
                 },
-                ratio(sigma, sp.f_y),
+                utilization(sigma, sp.f_y),
                 vec![
                     v("V_lat", c.forces.v_lat, "kN"),
                     v("z", z_arm, "mm"),
@@ -705,10 +674,10 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                 .map(|l| (l.1 - ycw).abs() + if l.2 > 0.0 { gw / 2.0 } else { 0.0 })
                 .fold(0.0, f64::max);
             let fw2 = (c.forces.v_lat.abs() * 1000.0 / lw).hypot(mm * yfw / iw.max(1e-9));
-            steel.push(check(
+            steel.push(CheckResult::new_or_zero(
                 "SR EN 1993-1-8 4.5.3.3",
                 "Sudura plăcii laterale din forța transversală",
-                ratio(fw2, fwr),
+                utilization(fw2, fwr),
                 vec![v("F_w,Ed", fw2, "N/mm"), v("F_w,Rd", fwr, "N/mm")],
             ));
         }
@@ -738,10 +707,10 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                 let a_g = 2.0 * gx.len() as f64 * (gt + 2.0 * cc) * g_ext.max(0.0);
                 let a_eff = (fx1b - fx0b).max(0.0) * wy + a_g;
                 let sigma = -fz / a_eff.max(1e-9);
-                base.push(check(
+                base.push(CheckResult::new_or_zero(
                     "SR EN 1993-1-8 6.2.5",
                     "Strivirea betonului sub placa de bază",
-                    ratio(sigma, fjd),
+                    utilization(sigma, fjd),
                     vec![
                         v("F_c", -fz / 1000.0, "kN"),
                         v("c", cc, "mm"),
@@ -814,9 +783,9 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                         .enumerate()
                         .map(|(i, &t)| (anchor_interaction(t, n_rd, v_each, v_rd), i))
                         .fold((0.0, 0), |m, x| if x.0 > m.0 { x } else { m });
-                    base.push(check(
+                    base.push(CheckResult::new_or_zero(
                         "SR EN 1992-4 7.2.3 (7.55)",
-                        &format!("Ancora cea mai solicitată{label} (N–V)"),
+                        format!("Ancora cea mai solicitată{label} (N–V)"),
                         u,
                         vec![
                             v("N_Ed", tensions[ai], "kN"),
@@ -875,10 +844,10 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
                         l_eff_row(m, e_edge.max(0.0), trib)
                     };
                     let ts = t_stub(leff, bp.t, sp.f_y, m, e_edge.max(0.0), 1, n_rd * 1000.0);
-                    base.push(check(
+                    base.push(CheckResult::new_or_zero(
                         "SR EN 1993-1-8 6.2.4 (T-stub)",
                         "Placa de bază întinsă în dreptul ancorei",
-                        ratio(t * 1000.0, ts.f_t_rd),
+                        utilization(t * 1000.0, ts.f_t_rd),
                         vec![
                             v("F_T,Ed", t, "kN"),
                             v("m", ts.m, "mm"),

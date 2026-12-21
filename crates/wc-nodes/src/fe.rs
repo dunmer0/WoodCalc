@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::{Body, PointMap};
 use crate::geometry::{inside, P2};
+use crate::shell::{cst_b, plane_d};
 
 pub const E_STEEL: f64 = 210_000.0;
 pub const NU_STEEL: f64 = 0.3;
@@ -173,32 +174,6 @@ fn snap_to_outline(outline: &[P2], nodes: &mut Vec<P2>, tris: &mut Vec<[usize; 3
         }
     }
     *nodes = out;
-}
-
-/// Matricea B (3×6) și aria unui triunghi CST.
-fn cst_b(p: [P2; 3]) -> ([[f64; 6]; 3], f64) {
-    let [a, b, c] = p;
-    let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-    let area = det / 2.0;
-    let by = [b[1] - c[1], c[1] - a[1], a[1] - b[1]];
-    let cx = [c[0] - b[0], a[0] - c[0], b[0] - a[0]];
-    let mut bm = [[0.0; 6]; 3];
-    for k in 0..3 {
-        bm[0][2 * k] = by[k] / det;
-        bm[1][2 * k + 1] = cx[k] / det;
-        bm[2][2 * k] = cx[k] / det;
-        bm[2][2 * k + 1] = by[k] / det;
-    }
-    (bm, area)
-}
-
-fn d_matrix() -> [[f64; 3]; 3] {
-    let c = E_STEEL / (1.0 - NU_STEEL * NU_STEEL);
-    [
-        [c, c * NU_STEEL, 0.0],
-        [c * NU_STEEL, c, 0.0],
-        [0.0, 0.0, c * (1.0 - NU_STEEL) / 2.0],
-    ]
 }
 
 /// Matrice simetrică în format „skyline” pe rânduri (partea inferioară), cu factorizare LDLᵀ.
@@ -374,7 +349,7 @@ impl FePlate {
             first[ndof + a] = s.iter().map(|&n| 2 * n).min().unwrap_or(ndof + a);
         }
         let mut kpp = Skyline::new(first);
-        let dm = d_matrix();
+        let dm = plane_d(1.0);
         for t3 in &mesh.tris {
             let (bm, area) = cst_b([mesh.nodes[t3[0]], mesh.nodes[t3[1]], mesh.nodes[t3[2]]]);
             let area = area.abs();
@@ -475,7 +450,7 @@ impl FePlate {
 
     /// Tensiunile (σx, σy, τxy) pe fiecare triunghi [N/mm²].
     pub fn stresses(&self, u: &[f64]) -> Vec<[f64; 3]> {
-        let dm = d_matrix();
+        let dm = plane_d(1.0);
         self.mesh
             .tris
             .iter()

@@ -3968,6 +3968,7 @@ dependencies = [
  "geo-straight-skeleton",
  "serde",
  "serde_json",
+ "wc-common",
 ]
 
 [[package]]
@@ -3995,6 +3996,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wc-actions",
+ "wc-common",
 ]
 
 [[package]]

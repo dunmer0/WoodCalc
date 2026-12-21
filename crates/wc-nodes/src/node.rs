@@ -11,6 +11,7 @@
 //!   trigonometric. La reazem se raportează în aceeași convenție forțele necesare echilibrului.
 
 use serde::{Deserialize, Serialize};
+use wc_common::utilization;
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
 use wc_connections::axial::GAMMA_M2;
 use wc_connections::slip::k_ser;
@@ -30,19 +31,6 @@ use crate::solver::{solve, Load, Solution, Spring};
 
 /// γM0 pentru oțelul plăcii (SR EN 1993-1-1 6.1).
 pub const GAMMA_M0: f64 = 1.0;
-
-fn default_true() -> bool {
-    true
-}
-fn default_slip() -> f64 {
-    10.0
-}
-fn default_fy() -> f64 {
-    235.0
-}
-fn default_fu() -> f64 {
-    360.0
-}
 
 /// Poziția plăcii față de piese.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,9 +53,9 @@ pub struct NodePlate {
     pub position: PlatePosition,
     /// Grosimea unei plăci [mm]
     pub t: f64,
-    #[serde(default = "default_fy")]
+    #[serde(default = "crate::defaults::fy")]
     pub f_y: f64,
-    #[serde(default = "default_fu")]
+    #[serde(default = "crate::defaults::fu")]
     pub f_u: f64,
     /// Conturul [mm], coordonate globale. Gol = generat automat în jurul găurilor.
     #[serde(default)]
@@ -168,10 +156,10 @@ pub struct NodeSpec {
     pub bearing: usize,
     pub service_class: ServiceClass,
     /// Redistribuire plastică între tije (doar tijele cu mod de cedare ductil)
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub plastic: bool,
     /// Lunecarea ultimă admisă a unei tije plasticizate [mm]
-    #[serde(default = "default_slip")]
+    #[serde(default = "crate::defaults::slip")]
     pub slip_limit: f64,
 }
 
@@ -283,37 +271,9 @@ pub struct NodeReport {
     pub plate_mesh: Option<PlateMesh>,
 }
 
-fn check(reference: &str, title: &str, utilization: f64, values: Vec<Value>) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization: if utilization.is_nan() {
-            0.0
-        } else {
-            utilization
-        },
-        values,
-    }
-}
-
-fn ratio(e: f64, r: f64) -> f64 {
-    if r > 0.0 {
-        e / r
-    } else if e > 0.0 {
-        f64::INFINITY
-    } else {
-        0.0
-    }
-}
-
 /// Unghiul 0…90° dintre o direcție (versor) și fibrele de unghi `grain_deg`.
 fn grain_angle(d: P2, grain_deg: f64) -> f64 {
-    let a = d[1].atan2(d[0]).to_degrees();
-    let mut x = (a - grain_deg).rem_euclid(180.0);
-    if x > 90.0 {
-        x = 180.0 - x;
-    }
-    x
+    wc_common::geom::fold_to_grain(d[1].atan2(d[0]).to_degrees() - grain_deg)
 }
 
 /// Diametrul găurii în placa de oțel (SR EN 1090-2: +1 mm până la M14, +2 până la M24, apoi +3).
@@ -574,18 +534,18 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     for (mi, mm, g) in all_groups {
         if let Link::Timber { target, .. } = g.link {
             if target >= nm || target == mi {
-                geometry.push(check(
+                geometry.push(CheckResult::new_or_zero(
                     "nod",
-                    &format!("{}: piesa-țintă a tijelor nu există", mm.name),
+                    format!("{}: piesa-țintă a tijelor nu există", mm.name),
                     f64::INFINITY,
                     vec![],
                 ));
                 continue;
             }
         } else if !has_plate {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "nod",
-                &format!(
+                format!(
                     "{}: tijele se prind de placă, dar nodul nu are placă",
                     mm.name
                 ),
@@ -702,9 +662,9 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
     for (mi, c) in connected.iter().enumerate() {
         if !c {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "nod",
-                &format!(
+                format!(
                     "{}: piesa nu e legată de reazem (fără tije sau lanț întrerupt)",
                     spec.members[mi].name
                 ),
@@ -746,7 +706,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             .filter(|&b| !inside(&outline, bolts[b].p))
             .collect();
         if !outside.is_empty() {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "nod",
                 "Găurile cad în interiorul plăcii",
                 f64::INFINITY,
@@ -761,26 +721,26 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         let g = &pg.group;
         let ext = (g.rows.max(1) as f64 - 1.0) * g.a2 / 2.0 + g.offset.abs();
         if ext >= m.h / 2.0 {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "EC5 8.5.1",
-                &format!("{}: rândurile încap pe înălțimea piesei", m.name),
+                format!("{}: rândurile încap pe înălțimea piesei", m.name),
                 f64::INFINITY,
                 vec![v("h", m.h, "mm"), v("extindere", 2.0 * ext, "mm")],
             ));
         }
         if !m.continuous && g.a3 <= 0.0 {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "EC5 8.5.1",
-                &format!("{}: prima tijă e după capătul piesei", m.name),
+                format!("{}: prima tijă e după capătul piesei", m.name),
                 f64::INFINITY,
                 vec![v("a3", g.a3, "mm")],
             ));
         }
         if let (true, Some(p)) = (pg.steel, &spec.plate) {
             if pg.position == Some(PlatePosition::Slot) && p.t + 2.0 >= m.b {
-                geometry.push(check(
+                geometry.push(CheckResult::new_or_zero(
                     "nod",
-                    &format!("{}: fanta pentru placă încape în grosimea piesei", m.name),
+                    format!("{}: fanta pentru placă încape în grosimea piesei", m.name),
                     f64::INFINITY,
                     vec![v("b", m.b, "mm"), v("t + 2", p.t + 2.0, "mm")],
                 ));
@@ -1054,7 +1014,7 @@ fn run_case(
             alpha1: am,
             alpha2: at,
             rd: rd / 1000.0,
-            utilization: ratio(fa, rd),
+            utilization: utilization(fa, rd),
             plastic: sol.plastic[si],
             slip: norm(sol.slip[si]),
             mode,
@@ -1072,7 +1032,7 @@ fn run_case(
         })
         .collect();
     if sol.mechanism {
-        member_checks[bearing.min(nm - 1)].checks.push(check(
+        member_checks[bearing.min(nm - 1)].checks.push(CheckResult::new_or_zero(
             "nod",
             "Nodul e mecanism (piesă prinsă cu o singură tijă sau încărcare peste capacitatea plastică)",
             f64::INFINITY,
@@ -1084,15 +1044,17 @@ fn run_case(
     let collapse = !sol.mechanism
         && (sol.residual > 1e-2 || (spec.plastic && slip_max > 50.0 * spec.slip_limit.max(1.0)));
     if collapse {
-        member_checks[bearing.min(nm - 1)].checks.push(check(
-            "nod (redistribuire plastică)",
-            "Colaps plastic: tijele ajunse la Fv,Rd nu mai pot echilibra încărcarea",
-            1.0 + sol.residual,
-            vec![
-                v("dezechilibru", sol.residual * 100.0, "%"),
-                v("δ_max", slip_max.min(1e4), "mm"),
-            ],
-        ));
+        member_checks[bearing.min(nm - 1)]
+            .checks
+            .push(CheckResult::new_or_zero(
+                "nod (redistribuire plastică)",
+                "Colaps plastic: tijele ajunse la Fv,Rd nu mai pot echilibra încărcarea",
+                1.0 + sol.residual,
+                vec![
+                    v("dezechilibru", sol.residual * 100.0, "%"),
+                    v("δ_max", slip_max.min(1e4), "mm"),
+                ],
+            ));
     }
     let mut plate_checks = Vec::new();
     let mut steel_bolt = vec![false; bolts.len()];
@@ -1137,15 +1099,15 @@ fn run_case(
         if n_pl > 0 {
             vals.push(v("tije plastice", n_pl as f64, ""));
         }
-        member_checks[mi].checks.push(check(
-            &format!("EC5 8.2 ({})", wb.mode),
+        member_checks[mi].checks.push(CheckResult::new_or_zero(
+            format!("EC5 8.2 ({})", wb.mode),
             "Capacitatea laterală a tijei celei mai solicitate",
             wb.utilization,
             vals,
         ));
         if spec.plastic && n_pl > 0 && !collapse {
             let s_max = range().map(|b| bolt_res[b].slip).fold(0.0, f64::max);
-            member_checks[mi].checks.push(check(
+            member_checks[mi].checks.push(CheckResult::new_or_zero(
                 "nod (redistribuire plastică)",
                 "Lunecarea tijelor plasticizate",
                 s_max / spec.slip_limit.max(1e-9),
@@ -1208,9 +1170,12 @@ fn run_case(
         push("a2", g.a2, need[1], rows > 1);
         push(a3_lab, g.a3, need[2], !m.continuous);
         push(a4_lab, a4_have, need[3], true);
-        member_checks[mi]
-            .checks
-            .push(check(ms_table, "Distanțe minime în piesă", u_sp, vals));
+        member_checks[mi].checks.push(CheckResult::new_or_zero(
+            ms_table,
+            "Distanțe minime în piesă",
+            u_sp,
+            vals,
+        ));
 
         // 3. despicarea piesei (8.1.4)
         let b_tot = m.b * pieces[mi] as f64;
@@ -1256,10 +1221,10 @@ fn run_case(
             let d0 = hole_timber(f);
             let a_net = (m.h - rows as f64 * d0).max(0.0) * (m.b - slot) * pieces[mi] as f64;
             let ft = kmod * wc_common::units::in_n_mm2(props.f_t0_k) / gamma_m(m.material.kind());
-            member_checks[mi].checks.push(check(
+            member_checks[mi].checks.push(CheckResult::new_or_zero(
                 "EC5 6.1.2, 5.2(3)",
                 "Întinderea pe secțiunea netă a piesei",
-                ratio(n_g / a_net.max(1e-9), ft),
+                utilization(n_g / a_net.max(1e-9), ft),
                 vec![
                     v("N", n_g / 1000.0, "kN"),
                     v("A_net", a_net, "mm²"),
@@ -1290,10 +1255,10 @@ fn run_case(
             let fvk = wc_common::units::in_n_mm2(props.f_v_k);
             let rk = (1.5 * a_t * ftk).max(0.7 * a_v * fvk);
             let rd = kmod * rk / GAMMA_M_CONNECTIONS;
-            member_checks[mi].checks.push(check(
+            member_checks[mi].checks.push(CheckResult::new_or_zero(
                 "EC5 Anexa A (A.1)",
                 "Ruperea în bloc a lemnului din dreptul tijelor",
-                ratio(n_g, rd),
+                utilization(n_g, rd),
                 vec![
                     v("N", n_g / 1000.0, "kN"),
                     v("A_net,t", a_t, "mm²"),
@@ -1320,10 +1285,10 @@ fn run_case(
                 };
                 let fv_rd = 0.6 * f.f_u * a / GAMMA_M2;
                 let fmax = range().map(|b| norm(sol.force[b])).fold(0.0, f64::max) / planes;
-                plate_checks.push(check(
+                plate_checks.push(CheckResult::new_or_zero(
                     "SR EN 1993-1-8 Tabel 3.4",
-                    &format!("{}: forfecarea tijei (pe plan)", m.name),
-                    ratio(fmax, fv_rd),
+                    format!("{}: forfecarea tijei (pe plan)", m.name),
+                    utilization(fmax, fv_rd),
                     vec![
                         v("F_v,Ed", fmax / 1000.0, "kN"),
                         v("A", a, "mm²"),
@@ -1372,7 +1337,7 @@ fn run_case(
                 let k1 = (2.8 * e2 / d0 - 1.7).clamp(0.0, 2.5);
                 let fb_rd = k1 * ab * p.f_u * f.d * p.t / GAMMA_M2;
                 let fe = fa / n_plates;
-                let u = ratio(fe, fb_rd);
+                let u = utilization(fe, fb_rd);
                 if worst.as_ref().is_none_or(|w| u > w.0) {
                     let mut vals = vec![
                         v("F_b,Ed", fe / 1000.0, "kN"),
@@ -1392,9 +1357,9 @@ fn run_case(
                 }
             }
             if let Some((u, vals)) = worst {
-                plate_checks.push(check(
+                plate_checks.push(CheckResult::new_or_zero(
                     "SR EN 1993-1-8 Tabel 3.4",
-                    &format!("{}: strivirea găurii în placă", m.name),
+                    format!("{}: strivirea găurii în placă", m.name),
                     u,
                     vals,
                 ));
@@ -1413,10 +1378,10 @@ fn run_case(
                 let fsum = range().fold([0.0; 2], |acc, b| add(acc, sol.force[b]));
                 let ned = norm(fsum);
                 let rd = (a_g * p.f_y / GAMMA_M0).min(0.9 * a_n * p.f_u / GAMMA_M2);
-                plate_checks.push(check(
+                plate_checks.push(CheckResult::new_or_zero(
                     "SR EN 1993-1-1 6.2.3",
-                    &format!("{}: secțiunea plăcii la prima coloană de tije", m.name),
-                    ratio(ned, rd),
+                    format!("{}: secțiunea plăcii la prima coloană de tije", m.name),
+                    utilization(ned, rd),
                     vec![
                         v("F_Ed", ned / 1000.0, "kN"),
                         v("L", l, "mm"),
@@ -1473,10 +1438,10 @@ fn run_case(
             .map(|s| (crate::recovery::von_mises(*s) * 10.0).round() / 10.0)
             .collect();
         let f_d = p.f_y / GAMMA_M0;
-        plate_checks.push(check(
+        plate_checks.push(CheckResult::new_or_zero(
             "SR EN 1993-1-1 6.2.1 (6.1), MEF",
             "Placa (elemente finite): tensiunea von Mises în afara găurilor",
-            ratio(far, f_d),
+            utilization(far, f_d),
             vec![
                 v("σ_vm,max", far, "N/mm²"),
                 v("σ_vm la găuri", near, "N/mm²"),
@@ -1555,10 +1520,10 @@ fn splitting(
     let rk = 14.0 * b * (he / (1.0 - he / h)).sqrt();
     let rd = kmod * rk / GAMMA_M_CONNECTIONS;
     let fe = fy.abs() * share;
-    Some(check(
+    Some(CheckResult::new_or_zero(
         "EC5 8.1.4 (8.4)",
-        &format!("Despicarea {name} (forță ⊥ fibre)"),
-        ratio(fe, rd),
+        format!("Despicarea {name} (forță ⊥ fibre)"),
+        utilization(fe, rd),
         vec![
             v("F_v,Ed", fe / 1000.0, "kN"),
             v("he", he, "mm"),

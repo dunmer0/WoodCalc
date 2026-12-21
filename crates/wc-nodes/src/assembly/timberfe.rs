@@ -347,9 +347,9 @@ impl TimberFe {
         }
         let note = "element finit, elastic";
         let ch = vec![
-            check(
+            CheckResult::new_or_zero(
                 "EC5 6.1.2 / 6.1.4",
-                &format!("Lemnul în zona tijelor: σ în lungul fibrelor ({note})"),
+                format!("Lemnul în zona tijelor: σ în lungul fibrelor ({note})"),
                 ratio(worst[0], ft0).max(ratio(worst[1], fc0)),
                 vec![
                     v("σt,0,d", worst[0], "N/mm²"),
@@ -360,9 +360,9 @@ impl TimberFe {
                     v("ft,90,d", ft90, "N/mm²"),
                 ],
             ),
-            check(
+            CheckResult::new_or_zero(
                 "EC5 6.1.7",
-                &format!("Lemnul în zona tijelor: forfecare ({note})"),
+                format!("Lemnul în zona tijelor: forfecare ({note})"),
                 ratio(worst[3], fv),
                 vec![v("τd", worst[3], "N/mm²"), v("kcr·fv,d", fv, "N/mm²")],
             ),

@@ -39,9 +39,6 @@ pub enum LateralRestraint {
     Continuous,
 }
 
-fn t() -> bool {
-    true
-}
 fn l250() -> f64 {
     250.0
 }
@@ -61,7 +58,7 @@ pub struct SteelBeam {
     pub restraint: LateralRestraint,
     #[serde(default)]
     pub load_position: LoadPosition,
-    #[serde(default = "t")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub self_weight: bool,
     /// Limita săgeții totale (combinația caracteristică) L / …
     #[serde(default = "l250")]
@@ -245,16 +242,6 @@ fn combine(
     (0..n)
         .map(|i| c.factors.iter().zip(eff).map(|(f, e)| f * pick(e)[i]).sum())
         .collect()
-}
-
-fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
-    match xs.iter().position(|&a| a >= x) {
-        Some(0) | None => ys[if x <= xs[0] { 0 } else { ys.len() - 1 }],
-        Some(k) => {
-            let t = (x - xs[k - 1]) / (xs[k] - xs[k - 1]).max(1e-12);
-            ys[k - 1] + t * (ys[k] - ys[k - 1])
-        }
-    }
 }
 
 fn check(
@@ -522,7 +509,7 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
         let mut seg_res = Vec::new();
         let mut worst = 0.0f64;
         for &(a, bb) in &segs {
-            let at = |f: f64| interp(&xs, &m, a + f * (bb - a));
+            let at = |f: f64| wc_common::math::interp_xy(&xs, &m, a + f * (bb - a));
             let in_seg: Vec<f64> = xs
                 .iter()
                 .zip(&m)

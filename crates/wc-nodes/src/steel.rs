@@ -136,7 +136,7 @@ pub struct AnchorDesign {
     pub f_uk: f64,
     pub f_yk: f64,
     /// Beton fisurat (k1 = 7,7) sau nefisurat (k1 = 11,0)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub cracked: bool,
     /// γinst din ETA (siguranța montajului), 1,0–1,4
     #[serde(default = "gi")]
@@ -194,12 +194,8 @@ pub struct AnchorDesign {
     pub psi0_sus: f64,
     /// αsus = N_Ed,sus / N_Ed: partea de lungă durată a întinderii (permanente + cvasipermanente).
     /// Implicit 1 (acoperitor: toată întinderea e de lungă durată).
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub alpha_sus: f64,
-}
-
-fn one() -> f64 {
-    1.0
 }
 
 impl Default for AnchorDesign {
@@ -284,9 +280,6 @@ impl AnchorDesign {
             self.c_cr_sp
         }
     }
-}
-fn yes() -> bool {
-    true
 }
 fn gi() -> f64 {
     1.2

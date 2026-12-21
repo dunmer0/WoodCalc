@@ -185,7 +185,7 @@ pub fn analyze_building_seismic(inp: &BuildingSeismicInput) -> BuildingSeismic {
         }
     }
     let period = fundamental_period(
-        weight / 9.81,
+        weight / wc_common::GRAVITY,
         inp.height,
         inp.stiffness_x,
         inp.stiffness_y,
@@ -202,7 +202,7 @@ pub fn analyze_building_seismic(inp: &BuildingSeismicInput) -> BuildingSeismic {
     BuildingSeismic {
         masses,
         weight,
-        mass: weight / 9.81,
+        mass: weight / wc_common::GRAVITY,
         coefficient: c,
         base_shear: fb,
         walls,

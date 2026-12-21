@@ -17,6 +17,7 @@ use geo_straight_skeleton::Skeleton;
 
 pub mod weighted;
 use serde::{Deserialize, Serialize};
+use wc_common::geom::{dist, polygon_area as area};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,21 +82,6 @@ pub struct GeneratedRoof {
     pub purlin_rings: Vec<Vec<[f64; 2]>>,
     pub area_plan: f64,
     pub area_true: f64,
-}
-
-fn area(poly: &[[f64; 2]]) -> f64 {
-    let n = poly.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum::<f64>()
-        / 2.0
-}
-
-fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 /// Distanța cu semn de la punct la dreapta unui perete (pozitivă spre interior, sens trigonometric).

@@ -346,11 +346,7 @@ pub fn fastener_shear(s: &JointSpec, alpha1: f64, alpha2: f64) -> FastenerShear 
 
 /// Unghiul (0…90°) dintre o direcție și fibrele unei piese.
 fn grain_angle(dir_rad: f64, grain_rad: f64) -> f64 {
-    let mut a = (dir_rad - grain_rad).to_degrees().rem_euclid(180.0);
-    if a > 90.0 {
-        a = 180.0 - a;
-    }
-    a
+    wc_common::geom::fold_to_grain((dir_rad - grain_rad).to_degrees())
 }
 
 /// Pozițiile tijelor dintr-o față, față de centrul grupului [mm].
@@ -365,15 +361,6 @@ pub fn positions(rows: usize, per_row: usize, a1: f64, a2: f64) -> Vec<(f64, f64
         }
     }
     out
-}
-
-fn check(reference: &str, title: &str, utilization: f64, values: Vec<Value>) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization,
-        values,
-    }
 }
 
 /// Verifică îmbinarea pentru ipotezele date.
@@ -425,9 +412,9 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             {
                 let rho = wc_common::units::in_kg_m3(m.material.props().rho_k);
                 let t_min = (7.0 * d).max((13.0 * d - 30.0) * rho / 400.0);
-                geometry.push(check(
+                geometry.push(CheckResult::new(
                     "EC5 8.3.1.2(6) (8.18)",
-                    &format!("Grosimea minimă fără găuri pregătite ({name})"),
+                    format!("Grosimea minimă fără găuri pregătite ({name})"),
                     t_min / m.t.max(1e-9),
                     vec![v("t", m.t, "mm"), v("t_min", t_min, "mm")],
                 ));
@@ -444,7 +431,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
         } else {
             6.0
         };
-        geometry.push(check(
+        geometry.push(CheckResult::new(
             "EC5 8.3.1.2 / 8.3.2(7)",
             "Pătrunderea în piesa din vârf",
             need * d / ctx.th.t_pen.max(1e-9),
@@ -455,7 +442,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
         ));
     }
     if a4 <= 0.0 {
-        geometry.push(check(
+        geometry.push(CheckResult::new(
             "EC5 8.5.1",
             "Rândurile încap pe înălțimea piesei 1",
             f64::INFINITY,
@@ -470,7 +457,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
     let (cap0, _, _) = ctx.shear(0.0, s.angle_deg);
     if s.seismic {
         let u = GAMMA_RD * cap0.ductile / cap0.brittle;
-        geometry.push(check(
+        geometry.push(CheckResult::new(
             "NP 005-2022 4.5.1 (4.4)",
             "Ierarhizare: cedarea ductilă (tija) înaintea celei fragile (lemnul)",
             if u.is_finite() { u } else { 0.0 },
@@ -500,7 +487,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
         );
         let mut checks = Vec::new();
         if mm.abs() > 0.0 && ip <= 0.0 {
-            checks.push(check(
+            checks.push(CheckResult::new(
                 "EC5 8.1",
                 "Momentul cere cel puțin două tije",
                 f64::INFINITY,
@@ -562,8 +549,8 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             vals.push(v("βsd", BETA_SD, ""));
         }
         vals.push(v("Fv,Rd", rd / 1000.0, "kN"));
-        checks.push(check(
-            &format!(
+        checks.push(CheckResult::new(
+            format!(
                 "EC5 8.2 ({})",
                 cap.modes
                     .iter()
@@ -598,7 +585,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             if n_axial < 1.0 {
                 vals.push(v("nef/n", n_axial, ""));
             }
-            checks.push(check(
+            checks.push(CheckResult::new(
                 &ctx.axial.reference,
                 if f.kind == FastenerKind::Bolt {
                     "Strivirea lemnului sub șaibă"
@@ -609,7 +596,7 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
                 vals,
             ));
             if ctx.axial.steel_rd > 0.0 {
-                checks.push(check(
+                checks.push(CheckResult::new(
                     "SR EN 1993-1-8 Tabel 3.4",
                     "Ruperea tijei la întindere",
                     fe / ctx.axial.steel_rd,
@@ -626,7 +613,12 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
                 } else {
                     (u_ax * u_ax + u_lat * u_lat, "EC5 8.3.3 (8.29) / 8.7.3")
                 };
-                checks.push(check(r, "Interacțiune axial + lateral", u, vec![]));
+                checks.push(CheckResult::new(
+                    r,
+                    "Interacțiune axial + lateral",
+                    u,
+                    vec![],
+                ));
             }
         }
 
@@ -638,9 +630,9 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             let he = he.min(h * 0.999);
             let rk = 14.0 * b * (he / (1.0 - he / h)).sqrt();
             let rdv = kmod * rk / gm;
-            Some(check(
+            Some(CheckResult::new(
                 "EC5 8.1.4 (8.4)",
-                &format!("Despicarea {name} (forță ⊥ fibre)"),
+                format!("Despicarea {name} (forță ⊥ fibre)"),
                 f90 / rdv,
                 vec![
                     v("F_v,Ed", f90 / 1000.0, "kN"),
@@ -692,19 +684,24 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             vals.push(v(&format!("{name},min"), need, "mm"));
         }
         if s.skip_spacing {
-            checks.push(check(
+            checks.push(CheckResult::new(
                 "agrement producător (ETA)",
                 "Distanțe între găuri date de piesa metalică",
                 0.0,
                 vec![],
             ));
         } else {
-            checks.push(check(ms.table, "Distanțe minime (piesa 1)", u_sp, vals));
+            checks.push(CheckResult::new(
+                ms.table,
+                "Distanțe minime (piesa 1)",
+                u_sp,
+                vals,
+            ));
         }
         if let Some(st) = &s.strap {
             let f = c.n.hypot(c.v) * 1000.0;
             let rd = st.n_rd();
-            checks.push(check(
+            checks.push(CheckResult::new(
                 "SR EN 1993-1-1 6.2.3",
                 "Întinderea benzii metalice (secțiunea netă)",
                 if rd > 0.0 { f / rd } else { f64::INFINITY },

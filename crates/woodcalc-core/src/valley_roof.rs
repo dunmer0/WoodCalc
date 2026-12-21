@@ -26,17 +26,13 @@ use crate::roof::{
     axial_member, first_permanent, geo_err, AxialMember, PurlinRoofInput, RoofError,
 };
 
-fn one() -> usize {
-    1
-}
-
 /// Aripa care formează dolia.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ValleyRoof {
     /// Deschiderea aripii, între axele pereților ei [m]; cel mult deschiderea acoperișului principal
     pub wing_span: f64,
     /// Numărul de dolii (1 = acoperiș în L, 2 = în T); toate sunt la fel
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub valleys: usize,
     /// Căpriorul de dolie
     pub valley: MemberDesign,

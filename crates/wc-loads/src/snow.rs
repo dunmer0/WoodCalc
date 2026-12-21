@@ -59,16 +59,12 @@ pub struct SnowSite {
     pub importance: ImportanceClass,
     pub exposure: ExposureCondition,
     /// Ct (1,0 în afara cazurilor speciale aprobate, 4.1(15))
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub c_t: f64,
     /// Există parazăpezi / atic / obstacole care împiedică alunecarea zăpezii:
     /// coeficienții de formă nu se iau mai mici de 0,8 (5.1(2), 5.2(3))
     #[serde(default)]
     pub snow_guards: bool,
-}
-
-fn one() -> f64 {
-    1.0
 }
 
 impl SnowSite {

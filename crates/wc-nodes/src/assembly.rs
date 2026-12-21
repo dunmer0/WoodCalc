@@ -15,7 +15,7 @@
 //! Unități în interior: N, mm, Nmm. La granița JSON: kN, kNm, mm.
 
 use serde::{Deserialize, Serialize};
-use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
+use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
 use wc_connections::axial::{axial_capacity, GAMMA_M2};
 use wc_connections::fastener::{Fastener, FastenerKind};
 use wc_connections::joint::{fastener_shear, JointMember, JointSpec, JointType};
@@ -37,18 +37,6 @@ mod timberfe;
 
 fn default_weld() -> f64 {
     4.0
-}
-fn default_fy() -> f64 {
-    235.0
-}
-fn default_fu() -> f64 {
-    360.0
-}
-fn default_true() -> bool {
-    true
-}
-fn default_slip() -> f64 {
-    10.0
 }
 fn default_length() -> f64 {
     600.0
@@ -133,21 +121,21 @@ pub struct AssemblySpec {
     pub anchors: Option<Anchors>,
     #[serde(default)]
     pub anchor_plate: usize,
-    #[serde(default = "default_fy")]
+    #[serde(default = "crate::defaults::fy")]
     pub f_y: f64,
-    #[serde(default = "default_fu")]
+    #[serde(default = "crate::defaults::fu")]
     pub f_u: f64,
     pub service_class: ServiceClass,
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub plastic: bool,
-    #[serde(default = "default_slip")]
+    #[serde(default = "crate::defaults::slip")]
     pub slip_limit: f64,
     /// Plăcile în element finit (shell: membrană + încovoiere), legate prin suduri; altfel
     /// piesa metalică e un corp rigid
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub fe: bool,
     /// Lemnul din zona tijelor în element finit (ortotrop, în plan)
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub fe_timber: bool,
     /// Piesa-reazem: e ținută fix și preia eforturile neechilibrate; piesa metalică devine
     /// liberă (nod de fermă / șarpantă). Lipsă = piesa metalică e fixă sau stă pe ancore.
@@ -157,10 +145,10 @@ pub struct AssemblySpec {
     #[serde(default)]
     pub spacing: SpacingCheck,
     /// Plăcile FE elastic-perfect plastice (altfel elastice)
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub plate_plastic: bool,
     /// Flambajul local al plăcilor FE (analiză liniară de flambaj)
-    #[serde(default = "default_true")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub plate_buckling: bool,
     /// Rafinare adaptivă: plăcile cu eroarea estimată (ZZ) peste 15% se recalculează cu ochiul
     /// înjumătățit (de cel mult două ori)
@@ -299,15 +287,6 @@ fn round4(x: f64) -> f64 {
     }
     let m = 10f64.powi(3 - x.abs().log10().floor() as i32);
     (x * m).round() / m
-}
-
-fn check(reference: &str, title: &str, u: f64, values: Vec<Value>) -> CheckResult {
-    CheckResult {
-        reference: reference.into(),
-        title: title.into(),
-        utilization: if u.is_nan() { 0.0 } else { u },
-        values,
-    }
 }
 
 fn ratio(e: f64, r: f64) -> f64 {
@@ -622,9 +601,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
 
     for p in &sp.plates {
         if p.outline.len() < 3 || plate_area(p) < 1.0 || p.t <= 0.0 {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "placă",
-                &format!("{}: conturul are cel puțin 3 colțuri și grosime", p.name),
+                format!("{}: conturul are cel puțin 3 colțuri și grosime", p.name),
                 f64::INFINITY,
                 vec![],
             ));
@@ -648,9 +627,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         if ok {
             depth[i] = d;
         } else {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "placă",
-                &format!(
+                format!(
                     "{}: placa-părinte nu există sau sudurile fac un cerc",
                     sp.plates[i].name
                 ),
@@ -668,9 +647,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         while let Some(p) = anc {
             let w = find_weld(&sp.plates[i], &frames[i], &sp.plates[p], &frames[p]);
             if Some(p) == sp.plates[i].parent && w.cordons.is_empty() {
-                geometry.push(check(
+                geometry.push(CheckResult::new_or_zero(
                     "sudură",
-                    &format!(
+                    format!(
                         "{}: nicio muchie nu stă pe fața plăcii {} (sudura lipsește)",
                         sp.plates[i].name, sp.plates[p].name
                     ),
@@ -714,9 +693,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
     let mut fx: Vec<Fx> = Vec::new();
     for (gi, g) in sp.groups.iter().enumerate() {
         if g.plate >= np || g.member >= nm {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "tije",
-                &format!("Grupul {}: placa sau piesa nu există", gi + 1),
+                format!("Grupul {}: placa sau piesa nu există", gi + 1),
                 f64::INFINITY,
                 vec![],
             ));
@@ -738,9 +717,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
             AsmLayout::Single => (JointType::SteelSingle { plate_t: pl.t }, 1.0, None),
             AsmLayout::Through { plate2 } => {
                 if plate2 >= np || plate2 == g.plate {
-                    geometry.push(check(
+                    geometry.push(CheckResult::new_or_zero(
                         "tije",
-                        &format!("Grupul {}: a doua placă nu există", gi + 1),
+                        format!("Grupul {}: a doua placă nu există", gi + 1),
                         f64::INFINITY,
                         vec![],
                     ));
@@ -792,9 +771,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
         for &pt in &g.points {
             let p = fr.to_global(pt);
             if !inside(&pl.outline, pt) {
-                geometry.push(check(
+                geometry.push(CheckResult::new_or_zero(
                     "tije",
-                    &format!("{}: o tijă e în afara plăcii", pl.name),
+                    format!("{}: o tijă e în afara plăcii", pl.name),
                     f64::INFINITY,
                     vec![v("u", pt[0], "mm"), v("v", pt[1], "mm")],
                 ));
@@ -804,9 +783,9 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
                 let f2 = &frames[p2];
                 let den = dot3(nrm, f2.n);
                 if den.abs() < 1e-6 {
-                    geometry.push(check(
+                    geometry.push(CheckResult::new_or_zero(
                         "tije",
-                        &format!("Grupul {}: plăcile nu sunt paralele", gi + 1),
+                        format!("Grupul {}: plăcile nu sunt paralele", gi + 1),
                         f64::INFINITY,
                         vec![],
                     ));
@@ -857,7 +836,7 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
     // ---- contactele ----
     for c in &sp.contacts {
         if c.member >= nm || c.plate >= np {
-            geometry.push(check(
+            geometry.push(CheckResult::new_or_zero(
                 "contact",
                 "Contactul are o piesă sau o placă inexistentă",
                 f64::INFINITY,
@@ -1987,13 +1966,13 @@ fn run_case_with(
                 vals.push(v("F_ax,Ed", fax_max, "kN"));
                 vals.push(v("F_ax,Rd", rax / 1000.0, "kN"));
             }
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 if axial_kind && g.layout == AsmLayout::Single {
                     "EC5 8.2.3, 8.7.3"
                 } else {
                     "EC5 8.2.3"
                 },
-                &format!("{title}: tija cea mai solicitată"),
+                format!("{title}: tija cea mai solicitată"),
                 u,
                 vals,
             ));
@@ -2055,9 +2034,9 @@ fn run_case_with(
                 }
             }
             if !sv.is_empty() {
-                ch.push(check(
+                ch.push(CheckResult::new_or_zero(
                     "EC5 Tabel 8.2–8.6",
-                    &format!("{title}: distanțe minime"),
+                    format!("{title}: distanțe minime"),
                     us,
                     sv,
                 ));
@@ -2076,9 +2055,9 @@ fn run_case_with(
             let fc0d = kmods[mi] * wc_common::units::in_n_mm2(props.f_c0_k) / gm_t;
             let fc90d = kmods[mi] * wc_common::units::in_n_mm2(props.f_c90_k) / gm_t;
             let fca = fc0d / (fc0d / fc90d * th.sin().powi(2) + th.cos().powi(2));
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "EC5 6.2.2 (6.16)",
-                &format!("Capătul piesei apasă pe {}", sp.plates[cpl].name),
+                format!("Capătul piesei apasă pe {}", sp.plates[cpl].name),
                 ratio(sigma, fca),
                 vec![
                     v("F_c", fc / 1000.0, "kN"),
@@ -2121,7 +2100,7 @@ fn run_case_with(
             let an = m.b * m.h - worst;
             let ft = kmods[mi] * wc_common::units::in_n_mm2(props.f_t0_k) / gm_t;
             let s = nf_ * 1000.0 / an.max(1.0);
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "EC5 6.1.2",
                 "Întinderea pe secțiunea netă",
                 ratio(s, ft),
@@ -2134,7 +2113,7 @@ fn run_case_with(
             ));
         }
         if max_slip > sp.slip_limit {
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "nod",
                 "Lunecarea tijelor plasticizate",
                 ratio(max_slip, sp.slip_limit),
@@ -2183,9 +2162,9 @@ fn run_case_with(
             }
         }
         if !ub_vals.is_empty() {
-            steel_checks.push(check(
+            steel_checks.push(CheckResult::new_or_zero(
                 "EN 1993-1-8 Tabel 3.4",
-                &format!("{}: strivirea găurilor", pl.name),
+                format!("{}: strivirea găurilor", pl.name),
                 ub,
                 ub_vals,
             ));
@@ -2258,9 +2237,9 @@ fn run_case_with(
             }
         }
         let lap = pr.welds[c].iter().any(|(t, wd)| *t == p && wd.lap);
-        steel_checks.push(check(
+        steel_checks.push(CheckResult::new_or_zero(
             "EN 1993-1-8 4.5.3.3",
-            &format!(
+            format!(
                 "Sudura {}{} pe {} ({})",
                 sp.plates[c].name,
                 if others.is_empty() {
@@ -2321,9 +2300,9 @@ fn run_case_with(
                 }
             }
             for (y, vm, sn, st) in per {
-                steel_checks.push(check(
+                steel_checks.push(CheckResult::new_or_zero(
                     "EN 1993-1-1 6.2.1 (6.1)",
-                    &format!(
+                    format!(
                         "{}: secțiunea plăcii la sudura pe {}",
                         sp.plates[y].name, sp.plates[p].name
                     ),
@@ -2407,7 +2386,7 @@ fn run_case_with(
         utilization = f64::INFINITY;
         groups.push((
             "Echilibru".into(),
-            vec![check(
+            vec![CheckResult::new_or_zero(
                 "nod",
                 "Piesele sunt ținute (fără mecanism)",
                 f64::INFINITY,
@@ -2522,7 +2501,7 @@ fn base_plate(
     let ka = 210_000.0 * crate::steel::stress_area(a.d) / (des_h + pl.t);
     for p in &a.positions {
         if !inside(&pl.outline, *p) {
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "ancore",
                 "Ancorele sunt pe placa de bază",
                 f64::INFINITY,
@@ -2612,7 +2591,7 @@ fn base_plate(
         })
         .collect();
     if !ok {
-        ch.push(check(
+        ch.push(CheckResult::new_or_zero(
             "EN 1993-1-8 6.2.5",
             "Placa de bază e în echilibru pe beton și ancore",
             f64::INFINITY,
@@ -2621,7 +2600,7 @@ fn base_plate(
         return (ch, pts);
     }
     if c_force > 0.0 {
-        ch.push(check(
+        ch.push(CheckResult::new_or_zero(
             "EN 1993-1-8 6.2.5",
             "Strivirea betonului sub placă (presiunea maximă, elastic)",
             ratio(sigma_max, fjd),
@@ -2662,9 +2641,9 @@ fn base_plate(
             let nn = a.positions.len().max(1) as f64;
             let vs = shear[0].hypot(shear[1]) / nn;
             let tmax = tensions.iter().cloned().fold(0.0, f64::max);
-            ch.push(check(
+            ch.push(CheckResult::new_or_zero(
                 "SR EN 1992-4 (7.55)",
-                &format!("Ancora cea mai solicitată ({})", a.label),
+                format!("Ancora cea mai solicitată ({})", a.label),
                 crate::steel::anchor_interaction(tmax, n_rd, vs, v_rd),
                 vec![
                     v("N_Ed", tmax, "kN"),
@@ -2714,7 +2693,7 @@ fn base_plate(
         }
     }
     if !tv.is_empty() {
-        ch.push(check(
+        ch.push(CheckResult::new_or_zero(
             "EN 1993-1-8 6.2.4",
             "Placa de bază la încovoiere în jurul ancorei (T-stub)",
             ut,

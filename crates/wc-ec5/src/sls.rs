@@ -116,15 +116,11 @@ pub struct DeflectionInput {
     #[serde(default)]
     pub provisional: bool,
     /// Contrasăgeata w_c [mm în JSON]
-    #[serde(with = "serde_mm", default = "zero_mm")]
+    #[serde(with = "serde_mm", default = "wc_common::defaults::zero_length")]
     pub precamber: Length,
     /// Limita l / w_inst pentru combinația caracteristică (NB Tabel 7.2 RO, implicit 300 / 150 consolă)
     #[serde(default)]
     pub inst_limit: Option<f64>,
-}
-
-fn zero_mm() -> Length {
-    wc_common::units::mm(0.0)
 }
 
 /// Verifică săgețile pentru acțiunile date și săgețile instantanee produse de fiecare

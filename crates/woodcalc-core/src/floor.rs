@@ -17,7 +17,6 @@ use wc_common::units::{in_kn, in_m, m};
 use wc_common::{v, CheckResult};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::MemberDesign;
-use wc_materials::RectSection;
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
 
 use crate::beam_analysis::{
@@ -25,7 +24,7 @@ use crate::beam_analysis::{
     LoadSpec, SlsOptions,
 };
 
-const GRAVITY: f64 = 9.81;
+use wc_common::GRAVITY;
 
 /// Alcătuirea planșeului.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,17 +36,13 @@ pub enum FloorKind {
     /// `per_face` piese pe fiecare față la îmbinarea modulelor
     Panel {
         top: MemberDesign,
-        #[serde(default = "two")]
+        #[serde(default = "wc_common::defaults::two_usize")]
         per_face: usize,
         /// Fețele lucrează împreună ca grindă Vierendeel pe grosime (traversele = montanți);
         /// `None` = fețe fără conlucrare, încărcarea împărțită după EI
         #[serde(default)]
         girder: Option<Box<crate::panel::PanelGirder>>,
     },
-}
-
-fn two() -> usize {
-    2
 }
 
 /// O încărcare pe suprafață [kN/m²] pe o acțiune.
@@ -235,21 +230,6 @@ pub struct FloorAnalysis {
     pub ok: bool,
 }
 
-fn multiplied(member: &MemberDesign, n: usize) -> MemberDesign {
-    let mut m2 = member.clone();
-    m2.section = RectSection::new(member.section.b * n.max(1) as f64, member.section.h);
-    m2
-}
-
-/// Greutatea proprie a unei piese [kN/m].
-fn weight_per_m(md: &MemberDesign) -> f64 {
-    in_m(md.section.b)
-        * in_m(md.section.h)
-        * wc_common::units::in_kg_m3(md.material.props().rho_mean)
-        * GRAVITY
-        / 1000.0
-}
-
 /// EI [Nm²] al unei grinzi (E0,mean).
 fn ei(md: &MemberDesign) -> f64 {
     let e = wc_common::units::in_n_mm2(md.material.props().e0_mean) * 1e6;
@@ -259,17 +239,7 @@ fn ei(md: &MemberDesign) -> f64 {
 
 /// b din a (EC5 Figura 7.2, dreapta recomandată prin punctele (0,5;150) (1;120) (2;80) (4;50)).
 pub fn b_from_a(a: f64) -> f64 {
-    let pts = [(0.5, 150.0), (1.0, 120.0), (2.0, 80.0), (4.0, 50.0)];
-    if a <= pts[0].0 {
-        return pts[0].1;
-    }
-    for w in pts.windows(2) {
-        let ((a0, b0), (a1, b1)) = (w[0], w[1]);
-        if a <= a1 {
-            return b0 + (b1 - b0) * (a - a0) / (a1 - a0);
-        }
-    }
-    pts[3].1
+    wc_common::math::interp_table(&[(0.5, 150.0), (1.0, 120.0), (2.0, 80.0), (4.0, 50.0)], a)
 }
 
 pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
@@ -495,7 +465,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         );
         let el = BeamElement {
             name: format!("Panou ({n} piese pe fiecare față la îmbinare)"),
-            member: multiplied(top, n),
+            member: top.widened(n),
             beam: beam.clone(),
             tributary_width: Some(m(s)),
             self_weight: true,
@@ -544,7 +514,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         // încărcării (după EI), ca fețele să aibă aceeași săgeată
         let sw_total: f64 = groups_spec
             .iter()
-            .map(|(_, md, n)| weight_per_m(md) * *n as f64)
+            .map(|(_, md, n)| md.weight_per_m() * *n as f64)
             .sum();
         let mut groups = Vec::new();
         for ((name, md, n), e) in groups_spec.iter().zip(&eis) {
@@ -563,7 +533,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
             }
             let el = BeamElement {
                 name: name.clone(),
-                member: multiplied(md, *n),
+                member: md.widened(*n),
                 beam: beam.clone(),
                 tributary_width: Some(m(s * share)),
                 self_weight: g_action.is_none(),
@@ -583,7 +553,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
                 // grinda de sub un perete paralel: tot interaxul pe o singură linie de grinzi
                 along_template = Some(BeamElement {
                     tributary_width: Some(m(s)),
-                    member: multiplied(md, *n),
+                    member: md.widened(*n),
                     ..el.clone()
                 });
             }
@@ -818,21 +788,8 @@ pub fn floor_support_reaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::tests::md_sc1 as md;
     use wc_actions::ActionKind;
-    use wc_common::ServiceClass;
-    use wc_ec5::Stability;
-    use wc_materials::StrengthClass;
-
-    fn md(b: f64, h: f64) -> MemberDesign {
-        MemberDesign {
-            material: StrengthClass::C24,
-            section: RectSection::mm(b, h),
-            service_class: ServiceClass::SC1,
-            k_sys: 1.0,
-            stability: Stability::default(),
-            bearing: None,
-        }
-    }
 
     #[test]
     fn roof_posts_on_the_floor() {

@@ -44,15 +44,11 @@ pub struct DeckComposite {
     #[serde(default)]
     pub spacing_max: Option<f64>,
     /// Rânduri de tije pe grindă (pasul efectiv = pasul / rânduri)
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one_usize")]
     pub rows: usize,
     /// Grindă de margine (placă doar pe o parte, EC5 9.13)
     #[serde(default)]
     pub edge: bool,
-}
-
-fn one() -> usize {
-    1
 }
 
 impl DeckComposite {
