@@ -7,6 +7,7 @@
   import Crumb from "./Crumb.svelte";
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
+  import DxfImport from "./DxfImport.svelte";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
   import MembersTable from "./MembersTable.svelte";
@@ -356,7 +357,7 @@
   ];
 
   const dataSections = $derived([
-    { id: "s3-tpl", label: "Șablon" },
+    { id: "s3-tpl", label: "Șablon / DXF" },
     { id: "s3-sec", label: "Secțiuni", count: spec?.sections.length ?? 0 },
     { id: "s3-nodes", label: "Noduri și reazeme", count: spec?.nodes.length ?? 0 },
     { id: "s3-bars", label: "Bare", count: spec?.bars.length ?? 0 },
@@ -667,7 +668,7 @@
       </div>
     {:else}
       <DataLayout sections={dataSections}>
-        <DataSection id="s3-tpl" n={1} title="Șablon">
+        <DataSection id="s3-tpl" n={1} title="Șablon sau import DXF">
           <div role="group" class="segmented small-seg">
             <button class:active={spec.template.kind === "garage"} onclick={() => (spec.template.kind = "garage")}>Garaj / copertină</button>
             <button class:active={spec.template.kind === "gazebo"} onclick={() => (spec.template.kind = "gazebo")}>Foișor</button>
@@ -707,6 +708,8 @@
           <Hint>Șablonul pune învelitoarea pe prima acțiune permanentă, zăpada din proiect pe prima acțiune de zăpadă și vântul pe acțiunile de vânt (W+ cu c_p la presiune, W− la suctiune). c_p sunt valori nete orientative pentru copertine (SR EN 1991-1-4, 7.3); verifică-le pentru cazul tău.</Hint>
           <button class="dark small" onclick={regenerate} disabled={tplBusy}>{spec.bars.length ? "Generează din nou din șablon" : "Generează din șablon"}</button>
           {/if}
+          <h3 class="sub">Import din DXF</h3>
+          <DxfImport {spec} surfaceLoads={defaultSurfaceLoads} onimported={() => { selection = []; }} />
           <h3 class="sub">Axe și niveluri (grila de desenare)</h3>
           {#if grid}
             <div class="grid">
