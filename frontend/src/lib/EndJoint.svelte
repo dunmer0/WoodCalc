@@ -60,7 +60,7 @@
       </div>
       <p class="muted small">Kser = {Math.round(kser)} N/mm pe tijă și plan · k rot = {kRot.toFixed(1)} kNm/rad · lunecare {kAx.toFixed(1)} kN/mm</p>
       <button class="outline small" onclick={() => (bar[key] = { ...springs, ry: Math.round(kRot * 10) / 10, rz: Math.round(kRot * 10) / 10, ux: Math.round(kAx * 10) / 10 })}>Folosește valorile</button>
-      <Hint>Kser din EC5 Tabel 7.1 (dornuri, buloane fără joc): ρm^1,5·d/23 pe tijă și plan de forfecare; la oțel–lemn se poate dubla (7.1(3)). Rigiditatea la rotire Σ Kser·r², cu r distanța de la centrul grupului la fiecare tijă (aici aceeași pentru toate). Pentru SLU, EC5 2.2.2 cere Ku = 2/3·Kser; valorile de aici sunt de serviciu.</Hint>
+      <Hint>Kser din EC5 Tabel 7.1 (dornuri, buloane fără joc): ρm^1,5·d/23 pe tijă și plan de forfecare; la oțel–lemn se poate dubla (7.1(3)). Rigiditatea la rotire Σ Kser·r², cu r distanța de la centrul grupului la fiecare tijă (aici aceeași pentru toate). Se introduc valorile de serviciu (Kser): calculul ia Kser la săgeți și Ku = 2/3·Kser la SLU (EC5 2.2.2), pentru eforturi.</Hint>
     </details>
   {/if}
 </div>

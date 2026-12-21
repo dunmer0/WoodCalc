@@ -349,3 +349,108 @@ fn tension_only_x_bracing_per_combination() {
         assert!(r.bars[b].forces.n.value >= -1e-6, "{:?}", r.bars[b].forces);
     }
 }
+
+#[test]
+fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
+    // grindă de 4 m dublu încastrată prin arcuri k ry la ambele capete, q pe G
+    let sections = garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Monopitch,
+        slope_deg: 10.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.0,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
+    .sections;
+    let l = 4.0;
+    let k = 300.0; // kNm/rad
+    let springs = EndSprings {
+        ry: Some(k),
+        ..Default::default()
+    };
+    let bar = StructBar {
+        name: String::new(),
+        i: 0,
+        j: 1,
+        section: 1,
+        hinge_i: false,
+        hinge_j: false,
+        roll_deg: 0.0,
+        beta_y: 1.0,
+        beta_z: 1.0,
+        ltb_braced: true,
+        end_i: springs,
+        end_j: springs,
+        tension_only: false,
+    };
+    let t = TemplateModel {
+        nodes: vec![
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: l,
+                y: 0.0,
+                z: 0.0,
+            },
+        ],
+        bars: vec![bar],
+        sections,
+        supports: vec![Support::fixed(0), Support::fixed(1)],
+        surfaces: vec![],
+    };
+    let mut inp = input(t);
+    inp.self_weight = false;
+    let q = 2.0;
+    inp.bar_loads = vec![StructBarLoad {
+        action: 0,
+        bar: 0,
+        q1: -q,
+        q2: None,
+        a: 0.0,
+        b: None,
+        dir: Dir::Z,
+        projected: false,
+    }];
+    let r = analyze_structure3d(&inp).unwrap();
+    let md = &inp.sections[1].member;
+    let ei = wc_common::units::in_n_mm2(md.material.props().e0_mean)
+        * 1e3
+        * wc_common::units::in_mm4(md.section.i_y())
+        * 1e-12;
+    let m_end = |kk: f64| q * l * l / 12.0 / (1.0 + 2.0 * ei / (kk * l));
+    // momentele (diagrame, SLU) cu Ku = 2/3·Kser
+    let m0 = r.cases[0].bars[0].stations[0].my.abs();
+    assert!(
+        (m0 - m_end(k * 2.0 / 3.0)).abs() < 1e-6,
+        "{m0} vs {}",
+        m_end(k * 2.0 / 3.0)
+    );
+    // săgeata (SLS) cu Kser: mai mică decât cu Ku
+    let sls_ser = r.bars[0]
+        .sls
+        .iter()
+        .map(|c| c.values[0].value)
+        .fold(0.0, f64::max);
+    let mut inp_u = inp.clone();
+    let ku = EndSprings {
+        ry: Some(k * 2.0 / 3.0),
+        ..Default::default()
+    }; // Kser mai mic: săgeata crește
+    inp_u.bars[0].end_i = ku;
+    inp_u.bars[0].end_j = ku;
+    let r_u = analyze_structure3d(&inp_u).unwrap();
+    let sls_u = r_u.bars[0]
+        .sls
+        .iter()
+        .map(|c| c.values[0].value)
+        .fold(0.0, f64::max);
+    assert!(sls_ser < sls_u, "{sls_ser} vs {sls_u}");
+}

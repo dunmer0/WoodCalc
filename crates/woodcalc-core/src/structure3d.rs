@@ -66,7 +66,8 @@ pub struct StructBar {
     #[serde(default)]
     pub ltb_braced: bool,
     /// Îmbinări semi-rigide: arcurile capetelor, în axele locale (None = rigid, 0 = eliberat);
-    /// translații [kN/mm], rotiri [kNm/rad]. Articulația (`hinge_*`) are prioritate pe My, Mz.
+    /// translații [kN/mm], rotiri [kNm/rad], cu valorile de serviciu Kser (la SLU se iau
+    /// 2/3, EC5 2.2.2). Articulația (`hinge_*`) are prioritate pe My, Mz.
     #[serde(default)]
     pub end_i: EndSprings,
     #[serde(default)]
@@ -233,7 +234,8 @@ pub struct ReactionEnvelope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Structure3dAnalysis {
     pub combos: Vec<Combination>,
-    /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată
+    /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
+    /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
     pub cases: Vec<CaseResult>,
     pub bars: Vec<BarCheck>,
     pub max_utilization: f64,
@@ -306,7 +308,35 @@ fn member_of(inp: &Structure3dInput, b: usize, l: f64) -> MemberDesign {
     md
 }
 
-/// Modelul FE (fără încărcări) pentru structura dată.
+fn has_springs(e: &EndSprings) -> bool {
+    [e.ux, e.uy, e.uz, e.rx, e.ry, e.rz]
+        .iter()
+        .any(|k| k.is_some_and(|k| k > 0.0))
+}
+
+/// Modelul pentru SLU: arcurile îmbinărilor cu Ku = 2/3·Kser (EC5 2.2.2); rigid și eliberat
+/// rămân la fel.
+fn uls_model(m: &Model) -> Model {
+    let ku = |e: EndSprings| {
+        let f = |k: Option<f64>| k.map(|k| k * 2.0 / 3.0);
+        EndSprings {
+            ux: f(e.ux),
+            uy: f(e.uy),
+            uz: f(e.uz),
+            rx: f(e.rx),
+            ry: f(e.ry),
+            rz: f(e.rz),
+        }
+    };
+    let mut o = m.clone();
+    for b in o.bars.iter_mut() {
+        b.end_i = ku(b.end_i);
+        b.end_j = ku(b.end_j);
+    }
+    o
+}
+
+/// Modelul FE (fără încărcări) pentru structura dată, cu rigiditățile de serviciu (Kser).
 pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
     let mut bars = Vec::with_capacity(inp.bars.len());
     for (k, b) in inp.bars.iter().enumerate() {
@@ -839,32 +869,59 @@ pub fn analyze_structure3d(
     // bare doar întinse: fiecare acțiune și fiecare combinație SLU se calculează separat, cu
     // barele comprimate scoase din lucru (fără suprapunere de efecte)
     let nonlinear = inp.bars.iter().any(|b| b.tension_only);
-    let (results, case_slack, combo_results, combo_slack) = if nonlinear {
-        let per = wc_frame3d::solve_tension_only(&model, &cases, &cases).map_err(ferr)?;
+    // îmbinări semi-rigide: la SLU lunecarea Ku = 2/3·Kser (EC5 2.2.2), la SLS Kser
+    let semi = inp
+        .bars
+        .iter()
+        .any(|b| has_springs(&b.end_i) || has_springs(&b.end_j));
+    let model_u = if semi {
+        uls_model(&model)
+    } else {
+        model.clone()
+    };
+    let (results, results_sls, case_slack, combo_results, combo_slack) = if nonlinear {
+        let per = wc_frame3d::solve_tension_only(&model_u, &cases, &cases).map_err(ferr)?;
+        let per_s = if semi {
+            Some(wc_frame3d::solve_tension_only(&model, &cases, &cases).map_err(ferr)?)
+        } else {
+            None
+        };
         let combo_cases: Vec<LoadCase> = combos
             .iter()
             .map(|c| scaled_sum(&cases, &c.factors))
             .collect();
-        let per_c = wc_frame3d::solve_tension_only(&model, &combo_cases, &cases).map_err(ferr)?;
-        if per.iter().chain(&per_c).any(|r| !r.converged) {
-            warnings.push("Barele doar întinse nu s-au stabilizat în 30 de iterații într-o combinație: rezultatele ei sunt aproximative.".into());
+        let per_c = wc_frame3d::solve_tension_only(&model_u, &combo_cases, &cases).map_err(ferr)?;
+        if per
+            .iter()
+            .chain(&per_c)
+            .chain(per_s.iter().flatten())
+            .any(|r| !r.converged)
+        {
+            warnings.push("Barele doar întinse nu s-au stabilizat într-o combinație: rezultatele ei sunt aproximative.".into());
         }
         let case_slack: Vec<Vec<usize>> = per.iter().map(|r| r.slack.clone()).collect();
         let combo_slack: Vec<Vec<usize>> = per_c.iter().map(|r| r.slack.clone()).collect();
         (
             per.into_iter().map(|r| r.result).collect::<Vec<_>>(),
+            per_s.map(|v| v.into_iter().map(|r| r.result).collect::<Vec<_>>()),
             case_slack,
             Some(per_c.into_iter().map(|r| r.result).collect::<Vec<_>>()),
             combo_slack,
         )
     } else {
         (
-            wc_frame3d::solve(&model, &cases).map_err(ferr)?,
+            wc_frame3d::solve(&model_u, &cases).map_err(ferr)?,
+            if semi {
+                Some(wc_frame3d::solve(&model, &cases).map_err(ferr)?)
+            } else {
+                None
+            },
             Vec::new(),
             None,
             Vec::new(),
         )
     };
+    let results_sls = results_sls.as_ref().unwrap_or(&results);
 
     // SLU
     let mut bars_out = Vec::with_capacity(inp.bars.len());
@@ -947,7 +1004,7 @@ pub fn analyze_structure3d(
             for s in 0..ns {
                 for comp in 0..2 {
                     for sign in [-1.0, 1.0] {
-                        let w: Vec<f64> = results
+                        let w: Vec<f64> = results_sls
                             .iter()
                             .map(|c| {
                                 let st = &c.bars[b].stations;
@@ -969,7 +1026,7 @@ pub fn analyze_structure3d(
                         let u = chk.iter().map(|c| c.utilization).fold(0.0, f64::max);
                         if u > sls_u || sls.is_empty() {
                             sls_u = u;
-                            sls_x = results[0].bars[b].stations[s].x;
+                            sls_x = results_sls[0].bars[b].stations[s].x;
                             sls = chk
                                 .into_iter()
                                 .map(|mut c| {
