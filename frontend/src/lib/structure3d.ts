@@ -328,6 +328,7 @@ export function transformSelection(
       s.nodes[n] = { x: round(p[0]), y: round(p[1]), z: round(p[2]) };
     }
     mergeNodes(s);
+    connectAll(s);
     return [];
   }
   const added: number[] = [];
@@ -362,7 +363,10 @@ export function transformSelection(
     prev = next;
     pos = npos;
   }
-  return added;
+  // copiile care ating structura existentă se leagă de ea (indicii barelor se schimbă la împărțire)
+  const objs = added.map((k) => s.bars[k]);
+  connectAll(s);
+  return objs.map((o) => s.bars.indexOf(o)).filter((k) => k >= 0);
 }
 
 /** Contopește nodurile suprapuse (1 mm) și șterge barele nule sau dublate. */
@@ -473,3 +477,81 @@ export const sectionByName = (s: StructureSpec, name: string, fallback = 0) => {
   const k = s.sections.findIndex((g) => g.name.toLowerCase().startsWith(name.toLowerCase()));
   return k >= 0 ? k : Math.min(fallback, s.sections.length - 1);
 };
+
+/**
+ * Adaugă bara `proto` legată de restul structurii: barele existente pe care le atinge sau le
+ * încrucișează (în toleranța de 1 mm) se împart într-un nod comun, iar bara nouă se împarte la toate
+ * nodurile de pe ea. Barele împărțite rămân continue în nodul nou. Întoarce barele noi.
+ */
+export function addBarConnected(s: StructureSpec, proto: SBar): number[] {
+  const pa = nodeV(s.nodes[proto.i]), pb = nodeV(s.nodes[proto.j]);
+  const d1 = sub(pb, pa);
+  if (dot(d1, d1) < 1e-9) return [];
+  for (let guard = 0; guard < 1000; guard++) {
+    let hit: { k: number; u: number } | null = null;
+    for (let k = 0; k < s.bars.length && !hit; k++) {
+      const b = s.bars[k];
+      if (b.i === proto.i || b.i === proto.j || b.j === proto.i || b.j === proto.j) continue;
+      const q = nodeV(s.nodes[b.i]), d2 = sub(nodeV(s.nodes[b.j]), q);
+      const a11 = dot(d1, d1), a22 = dot(d2, d2), a12 = dot(d1, d2);
+      const det = a11 * a22 - a12 * a12;
+      if (a22 < 1e-9 || det < 1e-9 * a11 * a22) continue; // paralele
+      const r = sub(q, pa);
+      const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det;
+      const u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
+      if (t < -1e-9 || t > 1 + 1e-9 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) < TOL) hit = { k, u };
+    }
+    if (!hit) break;
+    splitBar(s, hit.k, hit.u);
+  }
+  return addBarThrough(s, proto);
+}
+
+/**
+ * Leagă toate barele între ele: o bară pe care stă un nod se împarte în acel nod, iar două bare care
+ * se încrucișează se împart amândouă într-un nod comun (toleranța 1 mm). Barele rămân continue.
+ */
+export function connectAll(s: StructureSpec) {
+  const onBar = (k: number): number | null => {
+    const b = s.bars[k], pi = nodeV(s.nodes[b.i]), d = sub(nodeV(s.nodes[b.j]), pi), L2 = dot(d, d);
+    if (L2 < 1e-9) return null;
+    for (let n = 0; n < s.nodes.length; n++) {
+      if (n === b.i || n === b.j) continue;
+      const t = dot(sub(nodeV(s.nodes[n]), pi), d) / L2;
+      if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(add(pi, scale(d, t)), nodeV(s.nodes[n]))) < TOL) return n;
+    }
+    return null;
+  };
+  /** Bara k împărțită la nodul n (care stă pe ea) */
+  const splitAtNode = (k: number, n: number) => {
+    const b = s.bars[k];
+    const t = norm(sub(nodeV(s.nodes[n]), nodeV(s.nodes[b.i]))) / norm(sub(nodeV(s.nodes[b.j]), nodeV(s.nodes[b.i])));
+    const m = splitBar(s, k, t);
+    // nodul nou al împărțirii se înlocuiește cu nodul existent
+    for (const x of s.bars) { if (x.i === m) x.i = n; if (x.j === m) x.j = n; }
+    removeNode(s, m);
+  };
+  let guard = 0;
+  for (let k = 0; k < s.bars.length && guard < 100000; guard++) {
+    const n = onBar(k);
+    if (n !== null) { splitAtNode(k, n); continue; }
+    // încrucișări cu barele de după k
+    const b = s.bars[k], pa = nodeV(s.nodes[b.i]), d1 = sub(nodeV(s.nodes[b.j]), pa);
+    let crossed = false;
+    for (let o = k + 1; o < s.bars.length && !crossed; o++) {
+      const c = s.bars[o];
+      if (c.i === b.i || c.i === b.j || c.j === b.i || c.j === b.j) continue;
+      const q = nodeV(s.nodes[c.i]), d2 = sub(nodeV(s.nodes[c.j]), q);
+      const a11 = dot(d1, d1), a22 = dot(d2, d2), a12 = dot(d1, d2), det = a11 * a22 - a12 * a12;
+      if (a11 < 1e-9 || a22 < 1e-9 || det < 1e-9 * a11 * a22) continue;
+      const r = sub(q, pa);
+      const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det, u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
+      if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) >= TOL) continue;
+      splitBar(s, k, t); // nodul nou stă pe bara o: se împarte la pasul ei
+      crossed = true;
+    }
+    if (!crossed) k++;
+  }
+}

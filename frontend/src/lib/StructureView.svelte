@@ -15,7 +15,7 @@
   import Hint from "./Hint.svelte";
   import { store } from "./project.svelte";
   import {
-    addBar, addBarThrough, addBraces, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBarConnected, addBraces, connectAll, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -118,6 +118,7 @@
   let beamHinged = $state(true);
   let braceLen = $state(0.6);
   let lenText = $state("");
+  let linkMsg = $state("");
   let lenEl = $state<HTMLInputElement | null>(null);
   const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
   let snapStep = $state(0.1);
@@ -129,7 +130,7 @@
   function resolvePoint(sp: SnapPoint): number {
     if (sp.node !== undefined) return sp.node;
     if (sp.bar) return splitBar(spec!, sp.bar.index, sp.bar.t);
-    return nodeAt(spec!, sp.p);
+    return nodeOnStructure(spec!, sp.p);
   }
   function onDraw(a: SnapPoint, b: SnapPoint): number {
     const ia = resolvePoint(a);
@@ -143,8 +144,8 @@
     }
     const ib = resolvePoint(b);
     if (ia === ib) return ib;
-    if (tool === "beam") addBarThrough(spec!, newBar(beamSection, ia, ib, beamHinged));
-    else addBar(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
+    if (tool === "beam") addBarConnected(spec!, newBar(beamSection, ia, ib, beamHinged));
+    else addBarConnected(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
     return ib;
   }
   /** Stâlpi verticali de la bază la vârf în punctele (x, y) */
@@ -156,7 +157,7 @@
       const b = nodeOnStructure(spec, [x, y, postTop]);
       const bar = newBar(postSection, a, b, false);
       bar.hinge_j = postHingeTop;
-      made.push(...addBarThrough(spec, bar));
+      made.push(...addBarConnected(spec, bar));
       if (postSupport !== "free" && !supportOf(a) && Math.abs(postBase - levels[0]) < 1e-6) setPreset(a, postSupport);
     }
     error = "";
@@ -353,15 +354,15 @@
   let splitAt = $state(0.5);
 
   function addNode() {
-    spec!.nodes.push({ x: round(newNode.x), y: round(newNode.y), z: round(newNode.z) });
-    selection = [{ kind: "node", index: spec!.nodes.length - 1 }];
+    const n = nodeOnStructure(spec!, [round(newNode.x), round(newNode.y), round(newNode.z)]);
+    selection = [{ kind: "node", index: n }];
   }
   function connect() {
     const [a, b] = selNodes;
     if (a === undefined || b === undefined || a === b) return;
     const bar: SBar = { name: "", i: a, j: b, section: Math.min(newSection, spec!.sections.length - 1), hinge_i: newHinges, hinge_j: newHinges, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false };
-    spec!.bars.push(bar);
-    selection = [{ kind: "bar", index: spec!.bars.length - 1 }];
+    const made = addBarConnected(spec!, bar);
+    selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
   function deleteSelected() {
     if (!spec) return;
@@ -594,6 +595,8 @@
             <h3>Model</h3>
             <p class="muted">Click pe un nod, o bară sau o suprafață. Shift + click adaugă la selecție: două noduri se pot lega cu o bară nouă, trei sau mai multe formează o suprafață de încărcare.</p>
             <label class="inline"><input type="checkbox" bind:checked={showSurfaces} /> arată suprafețele</label>
+            <button class="small outline" onclick={() => { const n = spec!.bars.length; connectAll(spec!); linkMsg = spec!.bars.length > n ? `Am legat ${spec!.bars.length - n} intersecții.` : "Toate barele erau deja legate."; }} title="Împarte barele în nodurile care stau pe ele și la încrucișări">Leagă barele la intersecții</button>
+            {#if linkMsg}<p class="muted">{linkMsg}</p>{/if}
             {#if grid}
               <h3>Grila de desenare</h3>
               <div class="xyz grid3">

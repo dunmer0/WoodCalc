@@ -1,6 +1,6 @@
 // Import DXF (ASCII) pentru structurile 3D: LINE, LWPOLYLINE, POLYLINE (2D/3D) → bare,
 // 3DFACE → suprafețe de încărcare. Coordonatele se scalează din unitățile desenului în metri.
-import { addBar, mergeNodes, newBar, nodeAt, nodeV, round, sub, type StructureSpec, type V3 } from "./structure3d";
+import { addBar, connectAll, mergeNodes, newBar, nodeAt, nodeV, round, sub, type StructureSpec, type V3 } from "./structure3d";
 
 export interface DxfLine { a: V3; b: V3; layer: string }
 export interface DxfFace { pts: V3[]; layer: string }
@@ -206,6 +206,7 @@ export function importDxf(s: StructureSpec, d: DxfData, o: DxfImportOptions): { 
     }
   }
   mergeNodes(s);
+  connectAll(s);
   if (o.baseSupports && s.nodes.length) {
     const used = new Set(s.bars.flatMap((b) => [b.i, b.j]));
     const zmin = Math.min(...s.nodes.filter((_, k) => used.has(k)).map((n) => n.z));
