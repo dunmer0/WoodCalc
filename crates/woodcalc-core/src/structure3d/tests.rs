@@ -1,0 +1,175 @@
+use super::*;
+use crate::structure3d_templates::{
+    garage, gazebo, GarageParams, GarageRoof, GazeboParams, TemplateActions, TemplateModel,
+};
+use wc_actions::ActionKind;
+use wc_loads::snow::{ExposureCondition, ImportanceClass};
+use wc_loads::wind::TerrainCategory;
+
+fn actions() -> Vec<Action> {
+    vec![
+        Action::new("G", ActionKind::Permanent),
+        Action::new("S", ActionKind::Snow),
+        Action::new("W+", ActionKind::Wind).in_group("vânt"),
+        Action::new("W−", ActionKind::Wind).in_group("vânt"),
+    ]
+}
+
+fn tpl_actions() -> TemplateActions {
+    TemplateActions {
+        dead: Some(0),
+        snow: Some(1),
+        wind: vec![(2, 0.3), (3, -0.6)],
+    }
+}
+
+fn input(t: TemplateModel) -> Structure3dInput {
+    Structure3dInput {
+        name: "test".into(),
+        nodes: t.nodes,
+        bars: t.bars,
+        sections: t.sections,
+        supports: t.supports,
+        surfaces: t.surfaces,
+        bar_loads: vec![],
+        point_loads: vec![],
+        node_loads: vec![],
+        self_weight: true,
+        actions: actions(),
+        snow: Some(SnowSite {
+            s_k: 2.0,
+            importance: ImportanceClass::III,
+            exposure: ExposureCondition::Normal,
+            c_t: 1.0,
+            snow_guards: false,
+        }),
+        wind: Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 4.0,
+            importance: ImportanceClass::III,
+            internal_pressure: false,
+            building: None,
+        }),
+        segments: None,
+    }
+}
+
+fn sum_fz(r: &Structure3dAnalysis, action: usize) -> f64 {
+    r.reactions.iter().map(|x| x.per_action[action][2]).sum()
+}
+
+#[test]
+fn garage_duopitch_equilibrium() {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let inp = input(garage(&p).unwrap());
+    let t0 = std::time::Instant::now();
+    let r = analyze_structure3d(&inp).unwrap();
+    let dt = t0.elapsed();
+    let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
+    let proj = 6.0 * 3.5;
+    assert!(
+        (area - proj / 25f64.to_radians().cos()).abs() < 1e-6,
+        "{area}"
+    );
+    let g = sum_fz(&r, 0);
+    assert!(
+        (g - (r.self_weight + 0.5 * area)).abs() < 1e-3 * g,
+        "G {g} vs {}",
+        r.self_weight + 0.5 * area
+    );
+    let s = sum_fz(&r, 1);
+    let s_exp = 0.8 * 2.0 * proj;
+    assert!((s - s_exp).abs() < 1e-3 * s_exp, "S {s} vs {s_exp}");
+    // purtătoarele sunt căpriorii
+    for sf in &r.surfaces {
+        assert!(
+            sf.carriers
+                .iter()
+                .all(|&b| inp.bars[b].name.starts_with("Căprior")),
+            "{:?}",
+            sf.carriers
+        );
+    }
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    eprintln!(
+        "garaj: {} noduri, {} bare, {} combinații, {:?}, u max {:.2} la {}",
+        inp.nodes.len(),
+        inp.bars.len(),
+        r.combos.len(),
+        dt,
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name
+    );
+    for (k, b) in r.bars.iter().enumerate().filter(|(k, _)| k % 7 == 0) {
+        eprintln!(
+            "  {:28} SLU {:.2} SLS {:.2}",
+            inp.bars[k].name, b.max_utilization, b.sls_utilization
+        );
+    }
+}
+
+#[test]
+fn garage_monopitch_runs() {
+    let p = GarageParams {
+        length: 5.0,
+        width: 3.0,
+        height: 2.4,
+        roof: GarageRoof::Monopitch,
+        slope_deg: 8.0,
+        post_spacing: 2.5,
+        rafter_spacing: 0.6,
+        brace: 0.5,
+        roof_dead: 0.3,
+        actions: tpl_actions(),
+    };
+    let inp = input(garage(&p).unwrap());
+    let r = analyze_structure3d(&inp).unwrap();
+    let s = sum_fz(&r, 1);
+    assert!((s - 0.8 * 2.0 * 15.0).abs() < 0.05, "{s}");
+}
+
+#[test]
+fn gazebo_hexagon_equilibrium() {
+    let p = GazeboParams {
+        sides: 6,
+        radius: 2.0,
+        height: 2.4,
+        slope_deg: 30.0,
+        brace: 0.5,
+        roof_dead: 0.6,
+        actions: tpl_actions(),
+    };
+    let inp = input(gazebo(&p).unwrap());
+    let r = analyze_structure3d(&inp).unwrap();
+    let proj = 1.5 * 3f64.sqrt() * 4.0; // aria hexagonului cu raza 2
+    let s = sum_fz(&r, 1);
+    assert!((s - 0.8 * 2.0 * proj).abs() < 1e-3 * s, "{s}");
+    // fiecare față își dă încărcarea pe cei doi căpriori de colț și pe cosoroabă
+    assert!(r.surfaces.iter().all(|sf| sf.carriers.len() >= 3));
+    // inelul (cosoroaba) e întins de împingerea căpriorilor
+    let ring_n = r.cases[1]
+        .bars
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| inp.bars[*k].name.starts_with("Cosoroabă"))
+        .map(|(_, b)| b.stations[0].n)
+        .fold(f64::MAX, f64::min);
+    assert!(ring_n > 0.0, "cosoroaba ar trebui întinsă: {ring_n}");
+    eprintln!(
+        "foișor: u max {:.2} la {}",
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name
+    );
+}

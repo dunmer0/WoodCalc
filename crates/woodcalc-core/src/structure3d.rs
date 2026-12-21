@@ -1,0 +1,1009 @@
+//! Structuri spațiale libere din bare de lemn (garaje pe stâlpi, foișoare, copertine…).
+//!
+//! Flux de calcul:
+//! 1. modelul: noduri, bare (cu secțiuni pe grupe, articulații la capete, rotirea secțiunii),
+//!    reazeme pe grade de libertate;
+//! 2. încărcări pe acțiunile proiectului: greutatea proprie a barelor (la prima acțiune permanentă),
+//!    suprafețe care își împart încărcarea pe barele din planul lor (permanentă, zăpadă CR 1-1-3
+//!    cu μ1 după panta suprafeței, vânt CR 1-1-4 cu c_p dat, presiune normală), încărcări pe bare
+//!    și în noduri;
+//! 3. calcul static spațial cu element finit de bară (`wc-frame3d`), câte o dată pe acțiune;
+//! 4. combinațiile SLU CR 0 prin suprapunere și verificările EC5 (cap. 6) pe fiecare bară, în
+//!    stațiile cele mai solicitate; SLS: săgeata fiecărei bare față de coarda ei (sau a consolei).
+//!
+//! Împărțirea încărcării unei suprafețe: fiecare punct al suprafeței merge la cea mai apropiată
+//! bară purtătoare din planul ei. Implicit purtătoarele sunt barele paralele cele mai numeroase
+//! pe drepte distincte (căpriorii, dacă sunt cel puțin 3), altfel toate barele din plan (de ex. la un foișor, fața
+//! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
+
+use serde::{Deserialize, Serialize};
+use wc_actions::{combinations, Action, Combination};
+use wc_common::geom::{cross3, dot3, norm3, scale3, sub3, unit3, V3};
+use wc_common::units::{kn, knm, m};
+use wc_common::CheckResult;
+use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
+use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
+use wc_frame3d::{
+    BarLoad, BarPoint, CaseResult, Dir, LoadCase, Model, Node, NodeLoad, Station, Support,
+};
+use wc_loads::snow::{mu1, SnowSite};
+use wc_loads::wind::WindSite;
+use wc_materials::coefficients as coef;
+
+/// O grupă de secțiuni (stâlpi, grinzi, contrafișe…).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionGroup {
+    pub name: String,
+    pub member: MemberDesign,
+    /// Categoria pentru limita săgeții (NB Tabel 7.3); `None` = fără verificarea săgeții
+    #[serde(default)]
+    pub sls: Option<DeflectionCategory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructBar {
+    /// Eticheta barei (ex. „Stâlp 3”); goală = „Bara n”
+    #[serde(default)]
+    pub name: String,
+    pub i: usize,
+    pub j: usize,
+    /// Indicele grupei de secțiuni
+    pub section: usize,
+    #[serde(default)]
+    pub hinge_i: bool,
+    #[serde(default)]
+    pub hinge_j: bool,
+    /// Rotirea secțiunii în jurul axei barei [°] (0: h pe verticală, la stâlpi h pe X)
+    #[serde(default)]
+    pub roll_deg: f64,
+    /// Coeficienții lungimii de flambaj față de lungimea barei, pe y-y (în planul lui h) și z-z
+    #[serde(default = "wc_common::defaults::one")]
+    pub beta_y: f64,
+    #[serde(default = "wc_common::defaults::one")]
+    pub beta_z: f64,
+    /// Bara e legată lateral continuu (fără deversare)
+    #[serde(default)]
+    pub ltb_braced: bool,
+}
+
+/// Încărcare pe o suprafață [kN/m²].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SurfaceLoad {
+    /// Verticală în jos, pe aria suprafeței (sau pe proiecția orizontală, cu `projected`)
+    Area {
+        action: usize,
+        value: f64,
+        #[serde(default)]
+        projected: bool,
+    },
+    /// Zăpada din datele proiectului: s = μ1(α)·γIs·Ce·Ct·sk·`factor`, pe proiecție
+    Snow {
+        action: usize,
+        #[serde(default = "wc_common::defaults::one")]
+        factor: f64,
+    },
+    /// Vântul din datele proiectului: w = qp(ze)·c_p, perpendicular pe suprafață
+    /// (c_p > 0 apasă suprafața, < 0 o suge)
+    Wind { action: usize, cp: f64 },
+    /// Presiune perpendiculară pe suprafață (> 0 apasă) [kN/m²]
+    Normal { action: usize, value: f64 },
+}
+
+impl SurfaceLoad {
+    fn action(&self) -> usize {
+        match *self {
+            SurfaceLoad::Area { action, .. }
+            | SurfaceLoad::Snow { action, .. }
+            | SurfaceLoad::Wind { action, .. }
+            | SurfaceLoad::Normal { action, .. } => action,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Surface {
+    pub name: String,
+    /// Conturul (noduri, în ordine); trebuie să fie plan
+    pub nodes: Vec<usize>,
+    /// Barele care preiau încărcarea; `None` = alese automat
+    #[serde(default)]
+    pub carriers: Option<Vec<usize>>,
+    #[serde(default)]
+    pub loads: Vec<SurfaceLoad>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructBarLoad {
+    pub action: usize,
+    pub bar: usize,
+    /// [kN/m] la `a`
+    pub q1: f64,
+    /// [kN/m] la `b` (implicit = q1)
+    #[serde(default)]
+    pub q2: Option<f64>,
+    #[serde(default)]
+    pub a: f64,
+    #[serde(default)]
+    pub b: Option<f64>,
+    pub dir: Dir,
+    #[serde(default)]
+    pub projected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructPointLoad {
+    pub action: usize,
+    pub bar: usize,
+    pub f: f64,
+    pub at: f64,
+    pub dir: Dir,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructNodeLoad {
+    pub action: usize,
+    pub node: usize,
+    pub f: [f64; 6],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Structure3dInput {
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub bars: Vec<StructBar>,
+    pub sections: Vec<SectionGroup>,
+    pub supports: Vec<Support>,
+    #[serde(default)]
+    pub surfaces: Vec<Surface>,
+    #[serde(default)]
+    pub bar_loads: Vec<StructBarLoad>,
+    #[serde(default)]
+    pub point_loads: Vec<StructPointLoad>,
+    #[serde(default)]
+    pub node_loads: Vec<StructNodeLoad>,
+    #[serde(default = "wc_common::defaults::yes")]
+    pub self_weight: bool,
+    pub actions: Vec<Action>,
+    #[serde(default)]
+    pub snow: Option<SnowSite>,
+    #[serde(default)]
+    pub wind: Option<WindSite>,
+    /// Elemente finite pe bară (implicit 8)
+    #[serde(default)]
+    pub segments: Option<usize>,
+}
+
+/// Cum s-a împărțit o suprafață.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceInfo {
+    /// Aria [m²]
+    pub area: f64,
+    /// Panta față de orizontală [°]
+    pub slope_deg: f64,
+    /// Normala (orientată în sus)
+    pub normal: V3,
+    pub carriers: Vec<usize>,
+    /// Zăpada pe proiecție, la factorul 1 [kN/m²]
+    pub snow: Option<f64>,
+    /// qp(ze) [kN/m²]
+    pub qp: Option<f64>,
+    /// Partea din arie care nu a ajuns pe nicio bară (nu există purtătoare)
+    pub lost: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarCheck {
+    pub length: f64,
+    pub max_utilization: f64,
+    /// Combinația SLU determinantă (indice în `combos`)
+    pub combo: usize,
+    /// Stația determinantă [m de la nodul i]
+    pub x: f64,
+    pub forces: DesignForces,
+    pub report: MemberReport,
+    pub sls: Vec<CheckResult>,
+    pub sls_utilization: f64,
+    /// Stația cu săgeata determinantă
+    pub sls_x: f64,
+    /// Bară în consolă (un capăt liber): săgeata absolută față de capătul rezemat, limita la 2·l
+    pub cantilever: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReactionEnvelope {
+    pub node: usize,
+    /// max / min pe combinațiile SLU, pe componente (Fx, Fy, Fz, Mx, My, Mz)
+    pub max: [f64; 6],
+    pub min: [f64; 6],
+    /// Valorile caracteristice pe acțiuni
+    pub per_action: Vec<[f64; 6]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Structure3dAnalysis {
+    pub combos: Vec<Combination>,
+    /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată
+    pub cases: Vec<CaseResult>,
+    pub bars: Vec<BarCheck>,
+    pub max_utilization: f64,
+    pub governing_bar: Option<usize>,
+    pub reactions: Vec<ReactionEnvelope>,
+    pub surfaces: Vec<SurfaceInfo>,
+    /// Greutatea proprie a barelor [kN]
+    pub self_weight: f64,
+    /// Încărcările generate, pe acțiuni (pentru desen): bara, a, b, q pe componente globale [kN/m]
+    pub loads: Vec<Vec<DrawnLoad>>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrawnLoad {
+    pub bar: usize,
+    pub a: f64,
+    pub b: f64,
+    /// Încărcarea pe metru de bară, vector global [kN/m] (medie pe interval)
+    pub q: V3,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Structure3dError {
+    Empty,
+    BadSection { bar: usize },
+    BadAction { what: String },
+    BadSurface { surface: usize, why: String },
+    Frame(String),
+}
+
+impl std::fmt::Display for Structure3dError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Structure3dError::Empty => write!(f, "structura nu are bare"),
+            Structure3dError::BadSection { bar } => {
+                write!(f, "bara {} are o grupă de secțiune inexistentă", bar + 1)
+            }
+            Structure3dError::BadAction { what } => {
+                write!(f, "{what} folosește o acțiune care nu există în proiect")
+            }
+            Structure3dError::BadSurface { surface, why } => {
+                write!(f, "suprafața {}: {why}", surface + 1)
+            }
+            Structure3dError::Frame(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl std::error::Error for Structure3dError {}
+
+fn member_of(inp: &Structure3dInput, b: usize, l: f64) -> MemberDesign {
+    let bar = &inp.bars[b];
+    let mut md = inp.sections[bar.section].member.clone();
+    md.stability = Stability {
+        l_ef_y: Some(m(bar.beta_y.max(0.01) * l)),
+        l_ef_z: Some(m(bar.beta_z.max(0.01) * l)),
+        l_ef_ltb: if bar.ltb_braced { None } else { Some(m(l)) },
+        beta_y: None,
+        beta_z: None,
+        ltb_case: None,
+    };
+    md.bearing = None;
+    md
+}
+
+/// Modelul FE (fără încărcări) pentru structura dată.
+pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
+    let mut bars = Vec::with_capacity(inp.bars.len());
+    for (k, b) in inp.bars.iter().enumerate() {
+        let g = inp
+            .sections
+            .get(b.section)
+            .ok_or(Structure3dError::BadSection { bar: k })?;
+        let s = g.member.section;
+        let p = g.member.material.props();
+        bars.push(wc_frame3d::Bar {
+            i: b.i,
+            j: b.j,
+            e: wc_common::units::in_n_mm2(p.e0_mean),
+            g: wc_common::units::in_n_mm2(p.g_mean),
+            area: wc_common::units::in_mm2(s.area()),
+            iy: wc_common::units::in_mm4(s.i_y()),
+            iz: wc_common::units::in_mm4(s.i_z()),
+            it: wc_common::units::in_mm4(s.i_tor()),
+            kappa: 5.0 / 6.0,
+            hinge_i: b.hinge_i,
+            hinge_j: b.hinge_j,
+            roll_deg: b.roll_deg,
+        });
+    }
+    Ok(Model {
+        nodes: inp.nodes.clone(),
+        bars,
+        supports: inp.supports.clone(),
+        segments: inp.segments.unwrap_or(8).clamp(2, 40),
+    })
+}
+
+// ---------- suprafețe ----------
+
+struct Plane {
+    o: V3,
+    n: V3,
+    u: V3,
+    v: V3,
+}
+
+impl Plane {
+    fn to2(&self, p: V3) -> [f64; 2] {
+        let d = sub3(p, self.o);
+        [dot3(d, self.u), dot3(d, self.v)]
+    }
+    fn dist(&self, p: V3) -> f64 {
+        dot3(sub3(p, self.o), self.n)
+    }
+}
+
+fn plane_of(pts: &[V3]) -> Option<(Plane, f64)> {
+    // normala Newell
+    let mut n = [0.0; 3];
+    for k in 0..pts.len() {
+        let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let area = 0.5 * norm3(n);
+    if area < 1e-6 {
+        return None;
+    }
+    let mut n = scale3(n, 0.5 / area);
+    if n[2] < -1e-9 {
+        n = scale3(n, -1.0);
+    }
+    let z = [0.0, 0.0, 1.0];
+    let u = if n[2].abs() > 0.9999 {
+        [1.0, 0.0, 0.0]
+    } else {
+        unit3(cross3(z, n), [1.0, 0.0, 0.0])
+    };
+    let v = cross3(n, u);
+    let c = scale3(
+        pts.iter()
+            .fold([0.0; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]),
+        1.0 / pts.len() as f64,
+    );
+    Some((Plane { o: c, n, u, v }, area))
+}
+
+fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    for k in 0..n {
+        let (a, b) = (poly[k], poly[(k + n - 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            c = !c;
+        }
+    }
+    c
+}
+
+fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l2 = d[0] * d[0] + d[1] * d[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let q = [a[0] + t * d[0] - p[0], a[1] + t * d[1] - p[1]];
+    ((q[0] * q[0] + q[1] * q[1]).sqrt(), t)
+}
+
+/// Barele din planul suprafeței care intră în contur (capetele la cel mult 2 cm de plan).
+fn bars_in_surface(inp: &Structure3dInput, pl: &Plane, poly: &[[f64; 2]]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (k, b) in inp.bars.iter().enumerate() {
+        let (pi, pj) = (inp.nodes[b.i].v(), inp.nodes[b.j].v());
+        if pl.dist(pi).abs() > 0.02 || pl.dist(pj).abs() > 0.02 {
+            continue;
+        }
+        let (a, c) = (pl.to2(pi), pl.to2(pj));
+        // în contur sau pe marginea lui: un punct de pe bară la cel mult 2 cm de contur
+        let on = (0..=10).any(|s| {
+            let t = s as f64 / 10.0;
+            let p = [a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])];
+            inside(poly, p)
+                || (0..poly.len())
+                    .any(|e| seg_dist(p, poly[e], poly[(e + 1) % poly.len()]).0 < 0.02)
+        });
+        // o bară doar atinsă într-un colț nu contează: cere ca mijlocul să fie în contur sau pe margine
+        let mid = [(a[0] + c[0]) / 2.0, (a[1] + c[1]) / 2.0];
+        let mid_ok = inside(poly, mid)
+            || (0..poly.len()).any(|e| seg_dist(mid, poly[e], poly[(e + 1) % poly.len()]).0 < 0.02);
+        if on && mid_ok {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Purtătoarele implicite: grupul de bare paralele pe cele mai multe drepte distincte (cel puțin 3,
+/// ca un rând de căpriori), altfel toate barele din plan.
+fn auto_carriers(inp: &Structure3dInput, cands: &[usize]) -> Vec<usize> {
+    let dir = |k: usize| {
+        let b = &inp.bars[k];
+        unit3(
+            sub3(inp.nodes[b.j].v(), inp.nodes[b.i].v()),
+            [1.0, 0.0, 0.0],
+        )
+    };
+    // numărul de drepte distincte dintr-un grup de bare paralele (o grindă împărțită în mai
+    // multe bare e o singură dreaptă)
+    let lines = |g: &[usize]| {
+        let mut reps: Vec<usize> = Vec::new();
+        for &k in g {
+            let p = inp.nodes[inp.bars[k].i].v();
+            let same = reps.iter().any(|&r| {
+                let a = inp.nodes[inp.bars[r].i].v();
+                let d = dir(r);
+                let w = sub3(p, a);
+                norm3(sub3(w, scale3(d, dot3(w, d)))) < 0.01
+            });
+            if !same {
+                reps.push(k);
+            }
+        }
+        reps.len()
+    };
+    let mut best: Vec<usize> = Vec::new();
+    let mut best_lines = 0;
+    for &k in cands {
+        let d = dir(k);
+        let g: Vec<usize> = cands
+            .iter()
+            .copied()
+            .filter(|&q| dot3(dir(q), d).abs() > 0.996)
+            .collect();
+        let nl = lines(&g);
+        if nl > best_lines {
+            best_lines = nl;
+            best = g;
+        }
+    }
+    if best_lines >= 3 {
+        best
+    } else {
+        cands.to_vec()
+    }
+}
+
+const BINS: usize = 16;
+
+/// Încărcările unei suprafețe, pe acțiuni. Întoarce informația despre suprafață.
+fn surface_loads(
+    inp: &Structure3dInput,
+    si: usize,
+    cases: &mut [LoadCase],
+    drawn: &mut [Vec<DrawnLoad>],
+) -> Result<SurfaceInfo, Structure3dError> {
+    let s = &inp.surfaces[si];
+    let bad = |why: &str| Structure3dError::BadSurface {
+        surface: si,
+        why: why.into(),
+    };
+    if s.nodes.len() < 3 {
+        return Err(bad("conturul are mai puțin de 3 noduri"));
+    }
+    if s.nodes.iter().any(|&n| n >= inp.nodes.len()) {
+        return Err(bad("un nod al conturului nu există"));
+    }
+    let pts: Vec<V3> = s.nodes.iter().map(|&n| inp.nodes[n].v()).collect();
+    let (pl, area) = plane_of(&pts).ok_or_else(|| bad("conturul are arie nulă"))?;
+    if pts.iter().any(|&p| pl.dist(p).abs() > 0.02) {
+        return Err(bad("nodurile conturului nu sunt în același plan"));
+    }
+    let poly: Vec<[f64; 2]> = pts.iter().map(|&p| pl.to2(p)).collect();
+    let carriers: Vec<usize> = match &s.carriers {
+        Some(c) => c.iter().copied().filter(|&k| k < inp.bars.len()).collect(),
+        None => auto_carriers(inp, &bars_in_surface(inp, &pl, &poly)),
+    };
+    let cos_a = pl.n[2].abs();
+    let slope = cos_a.clamp(0.0, 1.0).acos().to_degrees();
+    let snow = inp
+        .snow
+        .map(|site| site.roof_load(mu1(slope, site.snow_guards)));
+    let qp = inp.wind.map(|w| w.profile().qp);
+    let info = |lost| SurfaceInfo {
+        area,
+        slope_deg: slope,
+        normal: pl.n,
+        carriers: carriers.clone(),
+        snow,
+        qp,
+        lost,
+    };
+    if carriers.is_empty() {
+        return Ok(info(!s.loads.is_empty()));
+    }
+    if s.loads.is_empty() {
+        return Ok(info(false));
+    }
+    // aria aferentă fiecărei bare, pe intervale în lungul ei
+    let segs: Vec<([f64; 2], [f64; 2], f64)> = carriers
+        .iter()
+        .map(|&k| {
+            let b = &inp.bars[k];
+            let (a, c) = (inp.nodes[b.i].v(), inp.nodes[b.j].v());
+            (pl.to2(a), pl.to2(c), norm3(sub3(c, a)))
+        })
+        .collect();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in &poly {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    let h = (area / 20000.0).sqrt().max(0.01);
+    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
+    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
+    let (hx, hy) = ((x1 - x0) / nx as f64, (y1 - y0) / ny as f64);
+    let mut bins = vec![[0.0_f64; BINS]; carriers.len()];
+    let mut total = 0.0;
+    for ix in 0..nx {
+        for iy in 0..ny {
+            let p = [x0 + (ix as f64 + 0.5) * hx, y0 + (iy as f64 + 0.5) * hy];
+            if !inside(&poly, p) {
+                continue;
+            }
+            let mut best = (f64::MAX, 0usize, 0.0);
+            for (k, (a, c, _)) in segs.iter().enumerate() {
+                let (d, t) = seg_dist(p, *a, *c);
+                if d < best.0 - 1e-9 {
+                    best = (d, k, t);
+                }
+            }
+            let bin = ((best.2 * BINS as f64) as usize).min(BINS - 1);
+            bins[best.1][bin] += hx * hy;
+            total += hx * hy;
+        }
+    }
+    // corecția ariei (grila aproximează conturul)
+    let corr = if total > 0.0 { area / total } else { 1.0 };
+    for ld in &s.loads {
+        let a = ld.action();
+        if a >= cases.len() {
+            return Err(Structure3dError::BadAction {
+                what: format!("suprafața {}", si + 1),
+            });
+        }
+        // vectorul forței pe unitatea de arie a suprafeței [kN/m²], global
+        let f: V3 = match *ld {
+            SurfaceLoad::Area {
+                value, projected, ..
+            } => [0.0, 0.0, -value * if projected { cos_a } else { 1.0 }],
+            SurfaceLoad::Snow { factor, .. } => match snow {
+                Some(sv) => [0.0, 0.0, -sv * factor * cos_a],
+                None => continue,
+            },
+            SurfaceLoad::Wind { cp, .. } => match qp {
+                Some(q) => scale3(pl.n, -q * cp),
+                None => continue,
+            },
+            SurfaceLoad::Normal { value, .. } => scale3(pl.n, -value),
+        };
+        for (k, &bar) in carriers.iter().enumerate() {
+            let l = segs[k].2;
+            let dl = l / BINS as f64;
+            for (q, &da) in bins[k].iter().enumerate() {
+                if da <= 0.0 {
+                    continue;
+                }
+                let w = da * corr / dl;
+                let (ba, bb) = (q as f64 * dl, (q + 1) as f64 * dl);
+                let qv = scale3(f, w);
+                for (c, dir) in [(0usize, Dir::X), (1, Dir::Y), (2, Dir::Z)] {
+                    if qv[c].abs() > 1e-12 {
+                        cases[a].bar_loads.push(BarLoad {
+                            bar,
+                            q1: qv[c],
+                            q2: qv[c],
+                            a: ba,
+                            b: Some(bb),
+                            dir,
+                            projected: false,
+                        });
+                    }
+                }
+                drawn[a].push(DrawnLoad {
+                    bar,
+                    a: ba,
+                    b: bb,
+                    q: qv,
+                });
+            }
+        }
+    }
+    Ok(info(false))
+}
+
+// ---------- combinații și verificări ----------
+
+fn combine(cases: &[CaseResult], factors: &[f64], b: usize, s: usize) -> Station {
+    let mut o = Station::default();
+    for (a, c) in cases.iter().enumerate() {
+        let f = factors.get(a).copied().unwrap_or(0.0);
+        if f == 0.0 {
+            continue;
+        }
+        let x = &c.bars[b].stations[s];
+        o.x = x.x;
+        o.n += f * x.n;
+        o.vy += f * x.vy;
+        o.vz += f * x.vz;
+        o.t += f * x.t;
+        o.my += f * x.my;
+        o.mz += f * x.mz;
+        for k in 0..3 {
+            o.u[k] += f * x.u[k];
+        }
+        o.w[0] += f * x.w[0];
+        o.w[1] += f * x.w[1];
+    }
+    o.x = cases[0].bars[b].stations[s].x;
+    o
+}
+
+fn forces_of(s: &Station) -> DesignForces {
+    DesignForces {
+        n: kn(s.n),
+        m_y: knm(s.my),
+        m_z: knm(s.mz),
+        v_z: kn(s.vz),
+        v_y: kn(s.vy),
+        m_x: knm(s.t),
+    }
+}
+
+pub fn analyze_structure3d(
+    inp: &Structure3dInput,
+) -> Result<Structure3dAnalysis, Structure3dError> {
+    if inp.bars.is_empty() {
+        return Err(Structure3dError::Empty);
+    }
+    let model = frame_model(inp)?;
+    let na = inp.actions.len();
+    let mut cases: Vec<LoadCase> = vec![LoadCase::default(); na];
+    let mut drawn: Vec<Vec<DrawnLoad>> = vec![Vec::new(); na];
+    let mut warnings = Vec::new();
+    let lengths: Vec<f64> = (0..inp.bars.len())
+        .map(|b| {
+            let bar = &inp.bars[b];
+            if bar.i >= inp.nodes.len() || bar.j >= inp.nodes.len() {
+                0.0
+            } else {
+                norm3(sub3(inp.nodes[bar.j].v(), inp.nodes[bar.i].v()))
+            }
+        })
+        .collect();
+
+    // greutatea proprie
+    let mut self_weight = 0.0;
+    if inp.self_weight {
+        match inp.actions.iter().position(|a| a.kind.is_permanent()) {
+            Some(g) => {
+                for (b, bar) in inp.bars.iter().enumerate() {
+                    let w = inp.sections[bar.section].member.weight_per_m();
+                    self_weight += w * lengths[b];
+                    cases[g].bar_loads.push(BarLoad {
+                        bar: b,
+                        q1: -w,
+                        q2: -w,
+                        a: 0.0,
+                        b: None,
+                        dir: Dir::Z,
+                        projected: false,
+                    });
+                    drawn[g].push(DrawnLoad {
+                        bar: b,
+                        a: 0.0,
+                        b: lengths[b],
+                        q: [0.0, 0.0, -w],
+                    });
+                }
+            }
+            None => warnings.push(
+                "Nu există nicio acțiune permanentă: greutatea proprie nu s-a adăugat.".into(),
+            ),
+        }
+    }
+    // suprafețe
+    let mut surfaces = Vec::new();
+    for si in 0..inp.surfaces.len() {
+        let info = surface_loads(inp, si, &mut cases, &mut drawn)?;
+        if info.lost {
+            warnings.push(format!(
+                "Suprafața „{}” nu are bare purtătoare în planul ei: încărcarea ei nu s-a aplicat.",
+                inp.surfaces[si].name
+            ));
+        }
+        surfaces.push(info);
+    }
+    if inp.surfaces.iter().any(|s| {
+        s.loads
+            .iter()
+            .any(|l| matches!(l, SurfaceLoad::Snow { .. }))
+    }) && inp.snow.is_none()
+    {
+        warnings.push(
+            "Lipsesc datele de zăpadă ale proiectului: zăpada de pe suprafețe nu s-a aplicat."
+                .into(),
+        );
+    }
+    if inp.surfaces.iter().any(|s| {
+        s.loads
+            .iter()
+            .any(|l| matches!(l, SurfaceLoad::Wind { .. }))
+    }) && inp.wind.is_none()
+    {
+        warnings.push(
+            "Lipsesc datele de vânt ale proiectului: vântul de pe suprafețe nu s-a aplicat.".into(),
+        );
+    }
+    // încărcări directe
+    for l in &inp.bar_loads {
+        if l.action >= na {
+            return Err(Structure3dError::BadAction {
+                what: format!("o încărcare pe bara {}", l.bar + 1),
+            });
+        }
+        cases[l.action].bar_loads.push(BarLoad {
+            bar: l.bar,
+            q1: l.q1,
+            q2: l.q2.unwrap_or(l.q1),
+            a: l.a,
+            b: l.b,
+            dir: l.dir,
+            projected: l.projected,
+        });
+    }
+    for l in &inp.point_loads {
+        if l.action >= na {
+            return Err(Structure3dError::BadAction {
+                what: format!("o forță pe bara {}", l.bar + 1),
+            });
+        }
+        cases[l.action].bar_points.push(BarPoint {
+            bar: l.bar,
+            f: l.f,
+            at: l.at,
+            dir: l.dir,
+        });
+    }
+    for l in &inp.node_loads {
+        if l.action >= na {
+            return Err(Structure3dError::BadAction {
+                what: format!("o forță în nodul {}", l.node + 1),
+            });
+        }
+        cases[l.action].node_loads.push(NodeLoad {
+            node: l.node,
+            f: l.f,
+        });
+    }
+
+    let results =
+        wc_frame3d::solve(&model, &cases).map_err(|e| Structure3dError::Frame(e.to_string()))?;
+
+    // SLU
+    let combos = combinations::uls(&inp.actions);
+    let mut bars_out = Vec::with_capacity(inp.bars.len());
+    // capete libere: nod cu o singură bară și fără reazem
+    let mut degree = vec![0usize; inp.nodes.len()];
+    for b in &inp.bars {
+        degree[b.i] += 1;
+        degree[b.j] += 1;
+    }
+    let supported: Vec<bool> = (0..inp.nodes.len())
+        .map(|n| inp.supports.iter().any(|s| s.node == n))
+        .collect();
+    let free = |n: usize| degree[n] == 1 && !supported[n];
+    #[allow(clippy::needless_range_loop)]
+    for b in 0..inp.bars.len() {
+        let md = member_of(inp, b, lengths[b]);
+        let sec = md.section;
+        let (a_, wy, wz) = (
+            wc_common::units::in_mm2(sec.area()),
+            wc_common::units::in_mm3(sec.w_y()),
+            wc_common::units::in_mm3(sec.w_z()),
+        );
+        let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
+        let mut best: Option<(f64, usize, Station, MemberReport)> = None;
+        for (ci, c) in combos.iter().enumerate() {
+            let st: Vec<Station> = (0..ns)
+                .map(|s| combine(&results, &c.factors, b, s))
+                .collect();
+            // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim
+            let sigma =
+                |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
+            let mut cand: Vec<usize> = Vec::new();
+            let mut push_max = |f: &dyn Fn(&Station) -> f64| {
+                if let Some((k, _)) = st
+                    .iter()
+                    .enumerate()
+                    .max_by(|x, y| f(x.1).partial_cmp(&f(y.1)).unwrap())
+                {
+                    if !cand.contains(&k) {
+                        cand.push(k);
+                    }
+                }
+            };
+            push_max(&sigma);
+            push_max(&|s: &Station| s.vz.hypot(s.vy));
+            push_max(&|s: &Station| -s.n);
+            push_max(&|s: &Station| s.t.abs());
+            for k in cand {
+                let rep = check_member(&md, &forces_of(&st[k]), c.duration);
+                if best.as_ref().is_none_or(|x| rep.max_utilization > x.0) {
+                    best = Some((rep.max_utilization, ci, st[k], rep));
+                }
+            }
+        }
+        let cantilever = free(inp.bars[b].i) || free(inp.bars[b].j);
+        // SLS
+        let (mut sls, mut sls_u, mut sls_x) = (Vec::new(), 0.0, 0.0);
+        if let Some(cat) = inp.sections[inp.bars[b].section].sls {
+            let kdef = coef::k_def(md.material.kind(), md.service_class);
+            let dinp = DeflectionInput {
+                material: md.material,
+                service_class: md.service_class,
+                section: md.section,
+                scheme: if cantilever {
+                    BeamScheme::Cantilever
+                } else {
+                    BeamScheme::SimplySupported
+                },
+                span: m(lengths[b]),
+                category: cat,
+                provisional: false,
+                precamber: m(0.0),
+                inst_limit: None,
+            };
+            let r = model_axes(&model, b);
+            let fixed_end_i = !free(inp.bars[b].i);
+            for s in 0..ns {
+                for comp in 0..2 {
+                    for sign in [-1.0, 1.0] {
+                        let w: Vec<f64> = results
+                            .iter()
+                            .map(|c| {
+                                let st = &c.bars[b].stations;
+                                let v = if cantilever {
+                                    let base = if fixed_end_i {
+                                        st[0].u
+                                    } else {
+                                        st[st.len() - 1].u
+                                    };
+                                    dot3(sub3(st[s].u, base), r[comp + 1])
+                                } else {
+                                    st[s].w[comp]
+                                };
+                                sign * v
+                            })
+                            .collect();
+                        let creep = |i: usize, psi: f64| psi * kdef * w[i];
+                        let chk = check_deflection_general(&dinp, &inp.actions, &w, kdef, &creep);
+                        let u = chk.iter().map(|c| c.utilization).fold(0.0, f64::max);
+                        if u > sls_u || sls.is_empty() {
+                            sls_u = u;
+                            sls_x = results[0].bars[b].stations[s].x;
+                            sls = chk
+                                .into_iter()
+                                .map(|mut c| {
+                                    c.title = format!(
+                                        "{} · pe {}",
+                                        c.title,
+                                        if comp == 1 {
+                                            "direcția h"
+                                        } else {
+                                            "direcția b"
+                                        }
+                                    );
+                                    c
+                                })
+                                .collect();
+                        }
+                    }
+                }
+            }
+        }
+        let (u, ci, st, rep) = match best {
+            Some(x) => x,
+            None => {
+                let rep = check_member(
+                    &md,
+                    &DesignForces::default(),
+                    wc_common::LoadDuration::Permanent,
+                );
+                (rep.max_utilization, 0, Station::default(), rep)
+            }
+        };
+        bars_out.push(BarCheck {
+            length: lengths[b],
+            max_utilization: u,
+            combo: ci,
+            x: st.x,
+            forces: forces_of(&st),
+            report: rep,
+            sls,
+            sls_utilization: sls_u,
+            sls_x,
+            cantilever,
+        });
+    }
+    let (max_utilization, governing_bar) = bars_out
+        .iter()
+        .enumerate()
+        .map(|(k, b)| (b.max_utilization.max(b.sls_utilization), k))
+        .fold((0.0, None), |acc, (u, k)| {
+            if u > acc.0 || acc.1.is_none() {
+                (u, Some(k))
+            } else {
+                acc
+            }
+        });
+
+    // reacțiuni
+    let reactions = inp
+        .supports
+        .iter()
+        .enumerate()
+        .map(|(si, s)| {
+            let per_action: Vec<[f64; 6]> = results.iter().map(|r| r.reactions[si].f).collect();
+            let mut mx = [f64::MIN; 6];
+            let mut mn = [f64::MAX; 6];
+            for c in &combos {
+                for q in 0..6 {
+                    let v: f64 = per_action
+                        .iter()
+                        .zip(&c.factors)
+                        .map(|(r, f)| r[q] * f)
+                        .sum();
+                    mx[q] = mx[q].max(v);
+                    mn[q] = mn[q].min(v);
+                }
+            }
+            if combos.is_empty() {
+                mx = [0.0; 6];
+                mn = [0.0; 6];
+            }
+            ReactionEnvelope {
+                node: s.node,
+                max: mx,
+                min: mn,
+                per_action,
+            }
+        })
+        .collect();
+
+    Ok(Structure3dAnalysis {
+        combos,
+        cases: results,
+        bars: bars_out,
+        max_utilization,
+        governing_bar,
+        reactions,
+        surfaces,
+        self_weight,
+        loads: drawn,
+        warnings,
+    })
+}
+
+fn model_axes(model: &Model, b: usize) -> [[f64; 3]; 3] {
+    wc_frame3d::bar_axes(model, b).unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+}
+
+#[cfg(test)]
+mod tests;

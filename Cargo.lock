@@ -3933,6 +3933,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-frame3d"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wc-common",
+]
+
+[[package]]
 name = "wc-loads"
 version = "0.1.0"
 dependencies = [
@@ -4539,6 +4548,7 @@ dependencies = [
  "wc-common",
  "wc-connections",
  "wc-ec5",
+ "wc-frame3d",
  "wc-loads",
  "wc-materials",
  "wc-nodes",

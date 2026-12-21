@@ -24,6 +24,7 @@
   import WallView from "./lib/WallView.svelte";
   import FloorView from "./lib/FloorView.svelte";
   import BuildingView from "./lib/BuildingView.svelte";
+  import StructureView from "./lib/StructureView.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import FileMenu from "./lib/FileMenu.svelte";
@@ -168,6 +169,8 @@
 
     {#if store.view.kind === "building"}
       <BuildingView />
+    {:else if store.view.kind === "structure"}
+      <StructureView {materials} />
     {:else if store.view.kind === "floor"}
       <FloorView {materials} />
     {:else if store.view.kind === "wall"}

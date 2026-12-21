@@ -14,6 +14,27 @@ use woodcalc_core::wall::{self, WallAnalysis, WallInput};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
 #[tauri::command]
+fn analyze_structure3d(
+    input: woodcalc_core::structure3d::Structure3dInput,
+) -> Result<woodcalc_core::structure3d::Structure3dAnalysis, String> {
+    woodcalc_core::structure3d::analyze_structure3d(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn structure3d_garage(
+    params: woodcalc_core::structure3d_templates::GarageParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_templates::garage(&params)
+}
+
+#[tauri::command]
+fn structure3d_gazebo(
+    params: woodcalc_core::structure3d_templates::GazeboParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_templates::gazebo(&params)
+}
+
+#[tauri::command]
 fn list_materials() -> Vec<MaterialEntry> {
     catalog::materials()
 }
@@ -266,7 +287,10 @@ pub fn run() {
             building_load_paths,
             analyze_plan_beam,
             analyze_plan_steel_beam,
-            steel_profiles
+            steel_profiles,
+            analyze_structure3d,
+            structure3d_garage,
+            structure3d_gazebo
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

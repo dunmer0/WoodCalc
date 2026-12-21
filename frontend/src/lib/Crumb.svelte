@@ -4,7 +4,7 @@
 
   const p = $derived(store.project);
   const v = $derived(store.view);
-  const CATEGORY = { building: "Clădire", element: "Elemente simple", roof: "Acoperiș", truss: "Acoperiș", wall: "Pereți și planșee", floor: "Pereți și planșee", joint: "Îmbinări" } as const;
+  const CATEGORY = { building: "Clădire", element: "Elemente simple", roof: "Acoperiș", truss: "Acoperiș", wall: "Pereți și planșee", floor: "Pereți și planșee", joint: "Îmbinări", structure: "Structuri 3D" } as const;
 
   /** Id-ul elementului deschis, ca să vedem dacă e pus în planul clădirii. */
   const fromPlan = $derived.by(() => {

@@ -1,0 +1,13 @@
+[package]
+name = "wc-frame3d"
+description = "Cadre spațiale cu element finit de bară (6 grade de libertate pe nod) pentru WoodCalc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+
+[dev-dependencies]
+serde_json.workspace = true
