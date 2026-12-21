@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Ancorele în beton ale unei plăci de bază: catalogul M12–M22, rezistența calculată după
   // SR EN 1992-4 sau dată din ETA, blocul de beton (margini), pozițiile.
   import { ANCHOR_PRODUCTS, ANCHOR_SIZES, ANCHOR_STEELS, anchorGrid, catalogAnchor, type Anchors } from "./shoe";
@@ -52,7 +53,7 @@
   {/if}
   <button class="small" onclick={applyCatalog}>Pune ancora din catalog</button>
 </div>
-<p class="hint">Sursa: {product.source}.{#if range} h<sub>ef</sub> implicit 8·d; ETA admite {range[0]}–{range[1]} mm (h<sub>min</sub> se recalculează la „Pune ancora”).{/if}</p>
+<Hint>Sursa: {product.source}.{#if range} h<sub>ef</sub> implicit 8·d; ETA admite {range[0]}–{range[1]} mm (h<sub>min</sub> se recalculează la „Pune ancora”).{/if}</Hint>
 <div class="grid">
   <label><span>Denumire</span><input bind:value={anchors.label} /></label>
   <label><span>Diametru [mm]</span><input type="number" min="6" bind:value={anchors.d} /></label>
@@ -67,7 +68,7 @@
     <label><span>Margine y− [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[2]} /></label>
     <label><span>Margine y+ [mm]</span><input type="number" min="0" step="10" bind:value={cb.edges[3]} /></label>
   </div>
-  <p class="hint">Marginile se dau ca distanță de la {origin} până la fața betonului; 0 = departe. La o centură, de obicei marginile y± (lățimea centurii) și grosimea.</p>
+  <Hint>Marginile se dau ca distanță de la {origin} până la fața betonului; 0 = departe. La o centură, de obicei marginile y± (lățimea centurii) și grosimea.</Hint>
 {:else}
   <button class="small" onclick={() => (anchors.concrete = { h: 0, edges: [0, 0, 0, 0] })}>Dă marginile betonului</button>
 {/if}
@@ -107,7 +108,7 @@
     <label class="inline"><input type="checkbox" bind:checked={d.c_cr_sp_by_h} /> c<sub>cr,sp</sub> după h (regula ETA a chimicelor)</label>
     <label><span>h<sub>min</sub> (din ETA) [mm]</span><input type="number" min="0" step="10" bind:value={d.h_min} /></label>
   </div>
-  <p class="hint">Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pe tot grupul, cu marginile betonului: conul, despicarea (dacă dai c<sub>cr,sp</sub>), pryout-ul și cedarea marginii la forfecare. Valorile din catalog sunt cele din ETA-ul produsului (sursa e scrisă mai sus și în raport); la alt produs completează-le din ETA-ul lui.{#if d.source} <b>Sursa:</b> {d.source}.{/if}</p>
+  <Hint>Se calculează oțelul (A<sub>s</sub>·f<sub>uk</sub>), conul de beton (k<sub>1</sub>·√f<sub>ck</sub>·h<sub>ef</sub><sup>1,5</sup>), smulgerea / aderența din ETA și pryout-ul, pe tot grupul, cu marginile betonului: conul, despicarea (dacă dai c<sub>cr,sp</sub>), pryout-ul și cedarea marginii la forfecare. Valorile din catalog sunt cele din ETA-ul produsului (sursa e scrisă mai sus și în raport); la alt produs completează-le din ETA-ul lui.{#if d.source} <b>Sursa:</b> {d.source}.{/if}</Hint>
 {:else}
   <div class="grid">
     <label><span>N<sub>Rd</sub> pe ancoră (ETA) [kN]</span><input type="number" min="0" step="0.1" bind:value={anchors.n_rd} /></label>

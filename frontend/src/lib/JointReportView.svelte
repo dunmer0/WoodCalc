@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Rezultatul unei îmbinări: mărimi, modurile Johansen, ipotezele cele mai defavorabile, note.
   import { durationLabel, fmtNum, pct, utilClass, type JointReport } from "./types";
 
@@ -39,8 +40,8 @@
       </tbody>
     </table>
   </div>
-  {#if report.cases.length > maxCases}<p class="hint">Se arată {maxCases} din {report.cases.length} ipoteze (cele mai defavorabile).</p>{/if}
-  {#each report.notes as n}<p class="hint">{n}</p>{/each}
+  {#if report.cases.length > maxCases}<Hint>Se arată {maxCases} din {report.cases.length} ipoteze (cele mai defavorabile).</Hint>{/if}
+  {#each report.notes as n}<Hint>{n}</Hint>{/each}
 </div>
 
 <style>

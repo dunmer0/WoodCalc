@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Mod „eforturi directe”: eforturi caracteristice pe acțiuni (cu combinații CR 0)
   // sau direct eforturi de calcul pentru o singură clasă de durată.
   import { checkElementWithActions, checkMemberForces } from "./api";
@@ -63,7 +64,7 @@
       <button role="radio" aria-checked={perAction} class:active={perAction} onclick={() => (perAction = true)}>Caracteristice pe acțiuni</button>
       <button role="radio" aria-checked={!perAction} class:active={!perAction} onclick={() => (perAction = false)}>De calcul (o combinație)</button>
     </div>
-    <p class="hint">N pozitiv = întindere. M în kNm, forțe în kN.</p>
+    <Hint>N pozitiv = întindere. M în kNm, forțe în kN.</Hint>
     {#if perAction}
       <table class="input">
         <thead><tr><th>Acțiune</th><th>N</th><th>M<sub>y</sub></th><th>M<sub>z</sub></th><th>V<sub>z</sub></th><th>V<sub>y</sub></th><th>T (M<sub>x</sub>)</th></tr></thead>

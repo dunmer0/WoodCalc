@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Editorul fermei desenate: noduri și bare, cu mouse-ul sau în tabele.
   import { fmtNum, TRUSS_ROLES, type CustomTruss, type TrussRole, type TrussType } from "./types";
 
@@ -151,11 +152,11 @@
     </label>
     <label><span>Pas grilă [m]</span><input type="number" step="0.05" min="0" bind:value={snap} /></label>
   </div>
-  <p class="hint">
+  <Hint>
     {#if mode === "select"}Trage nodurile ca să le muți; click pe un nod sau o bară pentru proprietăți; tasta Delete șterge.
     {:else if mode === "node"}Click pe desen adaugă un nod (pe grilă).
     {:else}Click pe noduri unul după altul: fiecare click leagă nodul de cel anterior (click pe gol creează și nodul). Esc oprește lanțul.{/if}
-  </p>
+  </Hint>
 
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -229,7 +230,7 @@
       <button class="ghost small" onclick={() => deleteBar(selBar!)}>Șterge bara</button>
     </div>
   {/if}
-  <p class="hint">Automat: zăbrelele sunt articulate, iar tălpile și cleștele trec continuu peste nodurile în care continuă în linie dreaptă (la reazem și la coamă rezultă articulații). Reazemele se pun din nod („Reazem”), oricâte: fix (triunghi, blochează și orizontal) sau simplu (triunghi cu linie, doar vertical); cel puțin două, dintre care cel puțin unul fix.</p>
+  <Hint>Automat: zăbrelele sunt articulate, iar tălpile și cleștele trec continuu peste nodurile în care continuă în linie dreaptă (la reazem și la coamă rezultă articulații). Reazemele se pun din nod („Reazem”), oricâte: fix (triunghi, blochează și orizontal) sau simplu (triunghi cu linie, doar vertical); cel puțin două, dintre care cel puțin unul fix.</Hint>
 
   <details>
     <summary>Tabel noduri și bare ({truss.nodes.length} noduri, {truss.bars.length} bare)</summary>

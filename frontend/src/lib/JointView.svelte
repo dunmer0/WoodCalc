@@ -1,7 +1,11 @@
 <script lang="ts">
+  import DataLayout from "./DataLayout.svelte";
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Îmbinare cu tije independentă (EC5 cap. 8): date, schiță, rezultate.
   import { analyzeJoint } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import JointSketch from "./JointSketch.svelte";
@@ -9,7 +13,7 @@
   import { DURATIONS, JOINT_TYPES, PERFORATED_PLATES, RAFTER_TIES, defaultFastener, type CheckResult, type JointReport, type JointType, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   let report = $state<JointReport | null>(null);
   let error = $state("");
 
@@ -29,7 +33,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     lastKey = "";
   });
@@ -99,25 +103,34 @@
     ];
   });
   const solids = $derived(materials);
+  let jtab: "results" | "data" = $state("results");
 </script>
 
 {#if js}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       {#if report}<span class="muted">{report.title}</span>{/if}
     </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
+    </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    <figure class="panel">
+    <figure class="panel" use:expandable>
       <figcaption class="muted small">Stânga: în planul îmbinării, piesa 1 orizontală (fibrele în lungul ei), piesa 2 la unghiul α, tijele grupului centrat pe înălțimea piesei 1, cu distanțele a1…a4. N acționează în lungul piesei 1, V perpendicular, M în centrul grupului. Dreapta: secțiune prin tijă, cu grosimile t1 / t2 din formulele Johansen și planurile de forfecare.</figcaption>
       <JointSketch spec={js.spec} />
     </figure>
 
+    {#if jtab === "results"}
     {#if report}<JointReportView {report} />{/if}
 
-    <div class="form-stack">
-      <fieldset>
+    {/if}
+    {#if jtab === "data"}
+    <DataLayout sections={[{ id: "jt-s1", label: "Alcătuire" }, { id: "jt-s2", label: "Piese" }, { id: "jt-s3", label: "Dispunerea tijelor (în piesa 1)" }, { id: "jt-s4", label: "Eforturi" }]}>
+      <fieldset id="jt-s1" class="sec">
         <legend>Alcătuire</legend>
         <div class="grid">
           <label><span>Nume</span><input bind:value={js.name} /></label>
@@ -154,13 +167,13 @@
               <label><span>f<sub>u</sub> tablă [N/mm²]</span><input type="number" min="200" bind:value={js.spec.strap.f_u} /></label>
             {/if}
           </div>
-          <p class="hint">Conectorii gata făcuți se verifică aici prin cuiele de pe o latură (EC5 8.9, placă subțire) și prin întinderea tablei; pentru colțare și papuci de grindă (îndoirea piesei) valorile din ETA-ul producătorului rămân determinante. Plăcuțele custom (verificare de oțel EC3) sunt pe roadmap.</p>
+          <Hint>Conectorii gata făcuți se verifică aici prin cuiele de pe o latură (EC5 8.9, placă subțire) și prin întinderea tablei; pentru colțare și papuci de grindă (îndoirea piesei) valorile din ETA-ul producătorului rămân determinante. Plăcuțele custom (verificare de oțel EC3) sunt pe roadmap.</Hint>
         {/if}
         <h4>Tija</h4>
         <FastenerForm bind:fastener={js.spec.fastener} />
       </fieldset>
 
-      <fieldset>
+      <fieldset id="jt-s2" class="sec">
         <legend>Piese</legend>
         <div class="grid">
           <label><span>{t1Label}: material</span>
@@ -182,7 +195,7 @@
         {/if}
       </fieldset>
 
-      <fieldset>
+      <fieldset id="jt-s3" class="sec">
         <legend>Dispunerea tijelor (în piesa 1)</legend>
         <div class="grid">
           <label><span>Rânduri (⊥ fibre)</span><input type="number" min="1" max="20" bind:value={js.spec.rows} /></label>
@@ -191,10 +204,10 @@
           <label><span>a<sub>2</sub> între rânduri [mm]</span><input type="number" min="0" bind:value={js.spec.a2} /></label>
           <label><span>a<sub>3</sub> până la capăt [mm]</span><input type="number" min="0" bind:value={js.spec.a3} /></label>
         </div>
-        <p class="hint">Grupul e centrat pe înălțimea piesei 1, deci distanța la margine a<sub>4</sub> = (h − (rânduri − 1)·a<sub>2</sub>)/2. Distanțele se compară cu minimele EC5 (Tabel 8.2 cuie, 8.4 buloane, 8.5 dorni) la unghiul forței, cu capătul și marginea considerate solicitate.</p>
+        <Hint>Grupul e centrat pe înălțimea piesei 1, deci distanța la margine a<sub>4</sub> = (h − (rânduri − 1)·a<sub>2</sub>)/2. Distanțele se compară cu minimele EC5 (Tabel 8.2 cuie, 8.4 buloane, 8.5 dorni) la unghiul forței, cu capătul și marginea considerate solicitate.</Hint>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="jt-s4" class="sec">
         <legend>Eforturi</legend>
         <div role="group" aria-label="Mod eforturi" class="segmented">
           <button class:active={js.mode === "actions"} aria-pressed={js.mode === "actions"} onclick={() => (js.mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
@@ -236,9 +249,10 @@
           </table>
           <button class="dashed" onclick={() => js.direct.push({ name: `Ipoteza ${js.direct.length + 1}`, duration: "short_term", n: 0, v: 0, m: 0, f_ax: 0 })}>+ Ipoteză</button>
         {/if}
-        <p class="hint">N în lungul fibrelor piesei 1, V perpendicular pe ele (în planul îmbinării), M în centrul grupului, F<sub>ax</sub> forța de întindere totală în tije. Toate forțele sunt pe întreaga îmbinare (la „ambele fețe”, pe ambele fețe împreună).</p>
+        <Hint>N în lungul fibrelor piesei 1, V perpendicular pe ele (în planul îmbinării), M în centrul grupului, F<sub>ax</sub> forța de întindere totală în tije. Toate forțele sunt pe întreaga îmbinare (la „ambele fețe”, pe ambele fețe împreună).</Hint>
       </fieldset>
-    </div>
+    </DataLayout>
+    {/if}
   </main>
   <ChecksPanel {groups} />
 {/if}

@@ -1,9 +1,13 @@
 <script lang="ts">
+  import DataLayout from "./DataLayout.svelte";
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Piesa metalică liberă: plăci plane oarecare în spațiu, sudate între ele, piese de lemn prinse
   // cu tije prin plăci, ancore în beton sub o placă. Șabloanele de papuc sunt puncte de plecare.
   import AnchorsForm from "./AnchorsForm.svelte";
   import AssemblyDrawing from "./AssemblyDrawing.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import { analyzeAssembly, grid, mirrorY, PLANES, planeOf, rect, removeMember, removePlate, shoeToAssembly, SPACING_CHECKS, zeroAsm, type AsmPlate, type SpacingCheck, type AssemblyReport } from "./assembly";
   import { PLATE_STEELS, type P2 } from "./nodes";
@@ -12,7 +16,7 @@
   import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const as = $derived(js?.assembly);
   let report = $state<AssemblyReport | null>(null);
   let error = $state("");
@@ -38,7 +42,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     lastKey = "";
     caseIdx = null;
@@ -140,6 +144,7 @@
     as!.spec.anchors = on ? { ...catalogAnchor(0, 16), positions: [[-100, -80], [100, -80], [100, 80], [-100, 80]], n_rd: 0, v_rd: 0, f_ck: 20, concrete: { h: 0, edges: [0, 0, 0, 0] } } : null;
   }
   const memberName = (i: number) => as?.spec.members[i]?.name ?? `piesa ${i + 1}`;
+  let jtab: "results" | "data" = $state("results");
 </script>
 
 {#snippet vec(label: string, v: V3, step = 5)}
@@ -153,13 +158,18 @@
 
 {#if js && as}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">piesă metalică liberă · {as.spec.plates.length} {as.spec.plates.length === 1 ? "placă" : "plăci"} · {as.spec.members.length} {as.spec.members.length === 1 ? "piesă" : "piese"} de lemn · {as.spec.groups.reduce((s, g) => s + g.points.length, 0)} tije{as.spec.anchors ? ` · ${as.spec.anchors.positions.length} ancore` : ""}</span>
     </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
+    </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    <figure class="panel">
+    <figure class="panel" use:expandable>
       <figcaption class="muted small">Axele globale: z în sus. Fiecare placă e un plan (origine, axele u, v), cu conturul în axele ei; grosimea e de o parte și de alta a planului. Sudurile se găsesc singure: muchiile unei plăci care stau pe fața plăcii-părinte.</figcaption>
       <AssemblyDrawing spec={as.spec} {report} {result} {selected} />
       {#if report && report.cases.length}
@@ -174,6 +184,7 @@
       {/if}
     </figure>
 
+    {#if jtab === "results"}
     {#if report && result}
       <section class="panel">
         <h3>Forțele pe tije · {result.name}</h3>
@@ -205,12 +216,14 @@
           <thead><tr><th>Placa</th><th>Buc.</th></tr></thead>
           <tbody>{#each report.items as it}<tr><td>{it.label}</td><td class="mono">{it.count}</td></tr>{/each}</tbody>
         </table>
-        {#each [...(as.notes ?? []), ...report.notes] as n}<p class="hint">{n}</p>{/each}
+        {#each [...(as.notes ?? []), ...report.notes] as n}<Hint>{n}</Hint>{/each}
       </section>
     {/if}
 
-    <div class="form-stack">
-      <fieldset>
+    {/if}
+    {#if jtab === "data"}
+    <DataLayout sections={[{ id: "as-s1", label: "Pornește de la" }, { id: "as-s2", label: "General" }, { id: "as-s6", label: "Piesele de lemn" }, { id: "as-s7", label: "Plăcile" }, { id: "as-s8", label: "Tijele" }, { id: "as-s3", label: "Contact (capătul piesei apasă pe placă)" }, { id: "as-s4", label: "Ancore în beton" }, { id: "as-s5", label: "Eforturi în piese, la capătul lor" }]}>
+      <fieldset id="as-s1" class="sec">
         <legend>Pornește de la</legend>
         <div class="grid">
           <label><span>Șablon sau papuc existent</span>
@@ -221,10 +234,10 @@
           </label>
           <button class="small" onclick={loadSource}>Încarcă (înlocuiește plăcile)</button>
         </div>
-        <p class="hint">Papucul se transformă în plăci libere (placă de bază, plăci laterale, rigidizări), tije și ancore, pe care apoi le poți muta, adăuga sau șterge.</p>
+        <Hint>Papucul se transformă în plăci libere (placă de bază, plăci laterale, rigidizări), tije și ancore, pe care apoi le poți muta, adăuga sau șterge.</Hint>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="as-s2" class="sec">
         <legend>General</legend>
         <div class="grid">
           <label><span>Nume</span><input bind:value={js.name} /></label>
@@ -250,7 +263,7 @@
         </div>
       </fieldset>
 
-      <h3 class="section">Piesele de lemn</h3>
+      <h3 class="section sec" id="as-s6">Piesele de lemn</h3>
       {#each as.spec.members as m, mi}
         <fieldset>
           <legend>{m.name}</legend>
@@ -270,7 +283,7 @@
       {/each}
       <button class="dashed" onclick={addMember}>+ Piesă de lemn</button>
 
-      <h3 class="section">Plăcile</h3>
+      <h3 class="section sec" id="as-s7">Plăcile</h3>
       {#each as.spec.plates as p, pi}
         <details class="plate" open={selected === pi} ontoggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) selected = pi; else if (selected === pi) selected = null; }}>
           <summary><b>{p.name}</b> <span class="muted small">PL{p.t} · {p.parent === null ? "rădăcină" : `sudată pe ${as.spec.plates[p.parent]?.name ?? "?"}`}</span></summary>
@@ -314,7 +327,7 @@
       {/each}
       <button class="dashed" onclick={addPlate}>+ Placă</button>
 
-      <h3 class="section">Tijele</h3>
+      <h3 class="section sec" id="as-s8">Tijele</h3>
       {#each as.spec.groups as g, gi}
         <fieldset>
           <legend>Grupul {gi + 1}: {FASTENER_KINDS.find((k) => k.id === g.fastener.kind)?.label ?? g.fastener.kind} Ø{g.fastener.d}</legend>
@@ -360,7 +373,7 @@
       {/each}
       <button class="dashed" onclick={addGroup}>+ Grup de tije</button>
 
-      <fieldset>
+      <fieldset id="as-s3" class="sec">
         <legend>Contact (capătul piesei apasă pe placă)</legend>
         {#each as.spec.contacts as c, ci}
           <div class="grid">
@@ -370,10 +383,10 @@
           </div>
         {/each}
         <button class="small" onclick={() => as!.spec.contacts.push({ member: 0, plate: 0 })}>+ Contact</button>
-        <p class="hint">Contactul preia doar compresiune, perpendicular pe placă (fără frecare); capătul piesei se consideră tăiat paralel cu placa.</p>
+        <Hint>Contactul preia doar compresiune, perpendicular pe placă (fără frecare); capătul piesei se consideră tăiat paralel cu placa.</Hint>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="as-s4" class="sec">
         <legend>Ancore în beton</legend>
         <label class="inline"><input type="checkbox" checked={!!as.spec.anchors} onchange={(e) => setAnchors(e.currentTarget.checked)} /> O placă stă pe beton, cu ancore</label>
         {#if as.spec.anchors}
@@ -382,19 +395,19 @@
               <select bind:value={as.spec.anchor_plate}>{#each as.spec.plates as q, qi}{#if q.parent === null}<option value={qi}>{q.name}</option>{/if}{/each}</select>
             </label>
           </div>
-          <p class="hint">Normala plăcii (u × v) trebuie să arate dinspre beton spre piesă (la placa orizontală: în sus).</p>
+          <Hint>Normala plăcii (u × v) trebuie să arate dinspre beton spre piesă (la placa orizontală: în sus).</Hint>
           <AnchorsForm anchors={as.spec.anchors} origin="originea plăcii de pe beton, în axele ei u, v" axes="u v" />
         {/if}
       </fieldset>
 
-      <fieldset>
+      <fieldset id="as-s5" class="sec">
         <legend>Eforturi în piese, la capătul lor</legend>
         <div role="group" aria-label="Mod eforturi" class="segmented">
           <button class:active={js.mode === "actions"} aria-pressed={js.mode === "actions"} onclick={() => (js.mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
           <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
         </div>
         {#if js.mode === "actions"}
-          {#if as.actions}<p class="hint">Acțiunile vin din papucul din care a fost creată piesa. <button class="small ghost" onclick={() => { as!.actions = undefined; as!.forces = []; }}>Folosește acțiunile proiectului</button></p>{/if}
+          {#if as.actions}<Hint>Acțiunile vin din papucul din care a fost creată piesa. <button class="small ghost" onclick={() => { as!.actions = undefined; as!.forces = []; }}>Folosește acțiunile proiectului</button></Hint>{/if}
           <table class="input">
             <thead><tr><th>Acțiunea</th><th>Piesa</th><th>N [kN]</th><th>V [kN]</th><th>V<sub>b</sub> [kN]</th><th>M [kNm]</th><th>M<sub>b</sub> [kNm]</th></tr></thead>
             <tbody>
@@ -442,9 +455,10 @@
           </table>
           <button class="dashed" onclick={() => as!.direct.push({ name: `Ipoteza ${as!.direct.length + 1}`, duration: "short_term", forces: as!.spec.members.map(() => zeroAsm()) })}>+ Ipoteză</button>
         {/if}
-        <p class="hint">Forța pe care piesa o dă nodului, la capătul ei: N în lungul axei (&lt; 0 compresiune, apasă spre nod), V după direcția înălțimii h, V<sub>b</sub> după lățimea b (axa × h), M în jurul lui b (în planul lui h), M<sub>b</sub> în jurul lui h.</p>
+        <Hint>Forța pe care piesa o dă nodului, la capătul ei: N în lungul axei (&lt; 0 compresiune, apasă spre nod), V după direcția înălțimii h, V<sub>b</sub> după lățimea b (axa × h), M în jurul lui b (în planul lui h), M<sub>b</sub> în jurul lui h.</Hint>
       </fieldset>
-    </div>
+    </DataLayout>
+    {/if}
   </main>
   <ChecksPanel {groups} />
 {/if}

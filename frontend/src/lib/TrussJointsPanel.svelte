@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Nodurile fermei: plăci de oțel cu tije, număr de tije necesar pe fiecare bară, lunecarea.
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
@@ -32,7 +34,7 @@
       <label class="inline"><input type="checkbox" bind:checked={joints.seismic} /> Îmbinări disipative (NP 005)</label>
     </div>
     <FastenerForm bind:fastener={joints.fastener} kinds={joints.node.kind === "nailed_plates" ? ["nail_ring", "nail_smooth", "screw"] : ["bolt", "dowel"]} />
-    <p class="hint">Fiecare bară care se termină într-un nod are grupul ei de tije, încărcat cu forța axială de la capăt. O talpă continuă prin nod are un singur grup, care preia rezultanta zăbrelelor (înclinată față de fibre). Rândurile încap pe înălțimea barei la distanțele minime EC5 (oțel-lemn), iar numărul de tije pe rând este cel mai mic care trece. La săgeată, fiecare bară primește lunecarea grupurilor de la capete (EC5 Tabel 7.1, × 2 la oțel-lemn).</p>
+    <Hint>Fiecare bară care se termină într-un nod are grupul ei de tije, încărcat cu forța axială de la capăt. O talpă continuă prin nod are un singur grup, care preia rezultanta zăbrelelor (înclinată față de fibre). Rândurile încap pe înălțimea barei la distanțele minime EC5 (oțel-lemn), iar numărul de tije pe rând este cel mai mic care trece. La săgeată, fiecare bară primește lunecarea grupurilor de la capete (EC5 Tabel 7.1, × 2 la oțel-lemn).</Hint>
   </fieldset>
 </div>
 
@@ -57,7 +59,7 @@
   </table>
   {#if cur}
     <h3 class="sub">{cur.label}</h3>
-    {#if cur.spec}<figure class="panel"><JointSketch spec={cur.spec} label={cur.label} /></figure>{/if}
+    {#if cur.spec}<figure class="panel" use:expandable><JointSketch spec={cur.spec} label={cur.label} /></figure>{/if}
     <JointReportView report={cur.report} maxCases={5} />
   {/if}
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import { defaultDeck, type DeckComposite } from "./types";
 
@@ -23,6 +24,6 @@
       <label class="inline"><input type="checkbox" bind:checked={deck.edge} /> {cap(names.nom)} de margine (placă pe o singură parte)</label>
     </div>
     <FastenerForm bind:fastener={deck.fastener} kinds={["nail_ring", "nail_smooth", "screw"]} />
-    <p class="hint">Lățimea activă a plăcii: b<sub>ef</sub> = b + min(0,15·ℓ; 25·t; interax − b) (EC5 9.1.2). La SLU K<sub>u</sub> = 2/3·K<sub>ser</sub>, verificat la t = 0 și t = ∞. Cu pas variabil, γ se ia cu s_ef = 0,75·s_min + 0,25·s_max (EC5 9.1.3), iar forța pe tijă cu pasul local, care crește liniar de la s_min (V maxim) la s_max (V = 0). Placa ține {names.art} lateral (fără flambaj lateral). Greutatea plăcii trebuie pusă în încărcările permanente.</p>
+    <Hint>Lățimea activă a plăcii: b<sub>ef</sub> = b + min(0,15·ℓ; 25·t; interax − b) (EC5 9.1.2). La SLU K<sub>u</sub> = 2/3·K<sub>ser</sub>, verificat la t = 0 și t = ∞. Cu pas variabil, γ se ia cu s_ef = 0,75·s_min + 0,25·s_max (EC5 9.1.3), iar forța pe tijă cu pasul local, care crește liniar de la s_min (V maxim) la s_max (V = 0). Placa ține {names.art} lateral (fără flambaj lateral). Greutatea plăcii trebuie pusă în încărcările permanente.</Hint>
   {/if}
 </fieldset>

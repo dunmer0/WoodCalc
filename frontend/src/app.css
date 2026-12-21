@@ -42,6 +42,8 @@ button { font-family: inherit; font-size: 13px; cursor: pointer; }
 .segmented button { padding: 8px 14px; border: 0; background: #fff; color: var(--ink); min-height: 36px; }
 .segmented button.active { background: var(--blue); color: #fff; font-weight: 600; }
 .small-seg { display: inline-flex; margin-bottom: 8px; }
+.segmented.mode { display: inline-flex; align-self: flex-start; margin: 4px 0 10px; }
+.outline.icon { padding: 8px 10px; display: inline-flex; align-items: center; }
 .outline { padding: 8px 14px; border: 1px solid #c5ccd4; background: #fff; border-radius: 8px; min-height: 36px; }
 .dark { padding: 8px 14px; border: 0; background: var(--ink); color: #fff; border-radius: 8px; font-weight: 600; min-height: 36px; }
 .banner { background: #fff4e0; color: var(--warn); padding: 8px 20px; border-bottom: 1px solid var(--line); }
@@ -49,7 +51,7 @@ button { font-family: inherit; font-size: 13px; cursor: pointer; }
 .version { display: flex; gap: 6px; align-items: center; max-width: 340px; }
 
 .panes { display: flex; flex-wrap: wrap; flex: 1; gap: 1px; background: var(--line); }
-.sidebar { flex: 1 1 240px; max-width: 290px; background: var(--panel); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.sidebar { position: relative; flex: 0 0 var(--side-w, 270px); max-width: none; background: var(--panel); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .side-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 8px 8px; display: flex; justify-content: space-between; align-items: center; }
 .side-title.spaced { padding-top: 18px; }
 .tree-row { display: flex; gap: 4px; align-items: center; }
@@ -82,7 +84,7 @@ button { font-family: inherit; font-size: 13px; cursor: pointer; }
 .diagram figcaption { font-size: 12px; font-weight: 600; display: flex; justify-content: space-between; margin-bottom: 4px; }
 .diagram svg { width: 100%; height: auto; display: block; }
 
-.checks { flex: 1 1 300px; max-width: 370px; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.checks { position: relative; flex: 0 0 var(--checks-w, 340px); max-width: none; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .checks-head { display: flex; justify-content: space-between; align-items: center; }
 .checks-head h2 { margin: 0; font-size: 15px; }
 .pill { font-size: 12px; font-weight: 600; color: #fff; padding: 4px 8px; border-radius: 999px; }
@@ -127,5 +129,15 @@ table.combos tr.sel td { box-shadow: inset 0 -2px 0 var(--blue); }
 .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
 h4 { margin: 12px 0 4px; font-size: 13px; }
 @media (max-width: 760px) {
-  .sidebar, .checks { max-width: none; }
+  .sidebar, .checks { flex-basis: 100%; }
 }
+
+/* figuri care se pot mări (acțiunea expandable) */
+.expandable { position: relative; }
+.expand-btn { position: absolute; top: 8px; right: 8px; z-index: 2; background: #fff !important; border: 1px solid var(--line) !important; border-radius: 6px; padding: 3px 8px; font-size: 12px; color: var(--ink) !important; opacity: 0.85; }
+.expand-btn:hover { opacity: 1; }
+.expandable.expanded { position: fixed; inset: 12px; z-index: 100; margin: 0; overflow: auto; background: #fff; box-shadow: 0 10px 40px rgb(0 0 0 / 0.3); }
+.expandable.expanded svg { width: 100%; height: auto; max-height: calc(100vh - 90px); }
+body.has-expanded::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); z-index: 99; }
+.empty-start { max-width: 620px; margin: 40px auto; text-align: center; }
+.empty-start h1 { font-size: 22px; }

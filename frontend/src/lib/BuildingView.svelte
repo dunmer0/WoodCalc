@@ -8,7 +8,7 @@
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
-  import { defaultVierendeel, store } from "./project.svelte";
+  import { defaultVierendeel, select as openView, store } from "./project.svelte";
   import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
 
@@ -343,22 +343,19 @@
     if (!selected) return;
     const i = p.walls.findIndex((w) => w.id === selected.wall);
     if (i < 0) return;
-    store.buildingOpen = false;
-    store.selectedWall = i;
+    openView("wall", i);
   }
   function openBeam() {
     if (!selBeam) return;
     const i = p.elements.findIndex((e) => e.id === selBeam.element);
     if (i < 0) return;
-    store.buildingOpen = false;
-    store.selected = i;
+    openView("element", i);
   }
   function openFloor() {
     if (!selFloor) return;
     const i = p.floors.findIndex((f) => f.id === selFloor.floor);
     if (i < 0) return;
-    store.buildingOpen = false;
-    store.selectedFloor = i;
+    openView("floor", i);
   }
   function addLevel() {
     const l = newLevel(b);
@@ -901,7 +898,7 @@
     {#each analysis?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
     {#each stackWarnings as wtxt}<p class="warn small">{wtxt}</p>{/each}
     <p class="small">{levelFloors.length} planșee peste nivel</p>
-    <p class="muted small">Pereții de pe nivelul de sus se leagă singuri de cei de dedesubt (încărcările lor și forța orizontală coboară pe talpa superioară). Direcția X / Y a fiecărui perete și lățimea planșeelor merg direct în „Seism global”. Urmează grinzile metalice (EC3).</p>
+    <p class="muted small">Pereții de pe nivelul de sus se leagă singuri de cei de dedesubt (încărcările lor și forța orizontală coboară pe talpa superioară). Direcția X / Y a fiecărui perete și lățimea planșeelor merg direct în „Date proiect” → Seism global. Urmează grinzile metalice (EC3).</p>
   {/if}
 </aside>
 

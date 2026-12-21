@@ -1,10 +1,15 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Ferme de acoperiș și grinzi cu zăbrele: date, schemă cu eforturi, verificările fiecărei bare.
   import { analyzeTruss } from "./api";
   import NodeFromModel from "./NodeFromModel.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import DataLayout from "./DataLayout.svelte";
+  import DataSection from "./DataSection.svelte";
+  import MembersTable, { type MemberRow } from "./MembersTable.svelte";
+  import Crumb from "./Crumb.svelte";
   import LoadsTable from "./LoadsTable.svelte";
-  import MemberForm from "./MemberForm.svelte";
   import { defaultTrussJoints, defaultTrussType, store, seismicSite } from "./project.svelte";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
@@ -16,7 +21,7 @@
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
-  const ts = $derived(store.project.trusses[store.selectedTruss ?? 0]);
+  const ts = $derived(store.project.trusses[store.view.index]);
   let analysis = $state<TrussAnalysis | null>(null);
   let error = $state("");
   let tab: "scheme" | "data" | "joints" = $state("scheme");
@@ -35,7 +40,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedTruss;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -113,6 +118,19 @@
         }).filter((x) => x !== null)
       : [],
   );
+  // piesele fermei pe roluri, cu utilizarea barei celei mai solicitate din fiecare rol
+  const roleUtil = (role: string) => byRole.find((r) => r.role.id === role)?.b.max_utilization ?? null;
+  const memberRows = $derived.by((): MemberRow[] => {
+    const m = ts.truss.members;
+    const rows: MemberRow[] = [
+      { key: "top_chord", label: "Talpă superioară", member: m.top_chord, util: roleUtil("top_chord"), stability: false },
+      { key: "bottom_chord", label: "Talpă inferioară", member: m.bottom_chord, util: roleUtil("bottom_chord"), stability: false },
+      { key: "diagonal", label: "Diagonale", member: m.diagonal, util: roleUtil("diagonal"), stability: false },
+      { key: "vertical", label: "Montanți", member: m.vertical, util: roleUtil("vertical"), stability: false },
+    ];
+    if (hasCollar) rows.push({ key: "collar", label: "Clește / grindă de tavan", member: m.collar, util: roleUtil("collar"), stability: false });
+    return rows;
+  });
 
   $effect(() => {
     if (ts && !ts.truss.joints) ts.truss.joints = defaultTrussJoints();
@@ -158,6 +176,7 @@
 
 {#if ts && t}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{ts.truss.name}</h1>
       <span class="muted">
@@ -166,8 +185,8 @@
       </span>
     </div>
     <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Schemă și rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date fermă</button>
+      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
       <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Noduri ({analysis?.joints?.length ?? 0})</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
@@ -194,7 +213,7 @@
             </select>
           </label>
         </div>
-        <figure class="panel">
+        <figure class="panel" use:expandable>
           <figcaption class="muted small">
             {#if view === "n"}Albastru = întindere, roșu = compresiune (grosimea ∝ |N|).{:else if view === "m"}Momentul pe tălpi, pe fibra întinsă.{:else}Culoarea = utilizarea maximă (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).{/if}
             Click pe o bară pentru verificări. Greutate proprie fermă {fmtNum(analysis.self_weight)} kN.
@@ -240,17 +259,18 @@
           </tbody>
         </table>
         {#if bar}
-          <p class="hint">{bar.name}, eforturi axiale caracteristice pe acțiuni (la mijlocul barei, + întindere):
+          <Hint>{bar.name}, eforturi axiale caracteristice pe acțiuni (la mijlocul barei, + întindere):
             {#each bar.n_per_action as n, a}{a ? " · " : ""}{analysis.actions[a]?.name}: {fmtNum(n)} kN{/each}
-          </p>
+          </Hint>
         {/if}
         {#if analysis.wind_cases.length}
-          <p class="hint">Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga. Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</p>
+          <Hint>Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga. Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</Hint>
         {/if}
-        <p class="hint">Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. {ts.truss.joints?.enabled && ts.truss.joints.slip ? "Săgeata include lunecarea în noduri (Kser, vezi „Noduri”)." : "Săgeata nu include lunecarea în noduri."}</p>
+        <Hint>Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. {ts.truss.joints?.enabled && ts.truss.joints.slip ? "Săgeata include lunecarea în noduri (Kser, vezi „Noduri”)." : "Săgeata nu include lunecarea în noduri."}</Hint>
       {/if}
     {:else}
-      <div class="form-stack">
+      <DataLayout sections={[{ id: "truss-geo", label: "Tip și geometrie" }, { id: "truss-members", label: "Piese", count: memberRows.length }, { id: "truss-loads", label: "Încărcări" }, { id: "truss-opt", label: "Stabilitate și săgeată" }]}>
+        <DataSection id="truss-geo" n={1} title="Tip și geometrie">
         <fieldset>
           <legend>Tip și geometrie</legend>
           <div class="grid">
@@ -294,7 +314,14 @@
             <TrussEditor bind:truss={ts.truss.truss} />
           {/if}
         </fieldset>
+        </DataSection>
 
+        <DataSection id="truss-members" n={2} title="Piese">
+          <MembersTable rows={memberRows} {materials} />
+          <Hint>Fiecare rol (tălpi, diagonale, montanți) are aceeași secțiune pe toată ferma; utilizarea e a barei celei mai solicitate. Lungimile de flambaj vin din noduri și din legăturile laterale (secțiunea 4).</Hint>
+        </DataSection>
+
+        <DataSection id="truss-loads" n={3} title="Încărcări">
         <fieldset>
           <legend>Încărcări</legend>
           <div class="grid">
@@ -303,15 +330,17 @@
             <label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
             {#if roof}<label class="inline"><input type="checkbox" bind:checked={ts.truss.auto_wind} /> Vânt din proiect (CR 1-1-4), toate pozițiile</label>{/if}
           </div>
-          <p class="hint">
-            Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Încărcări proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
-          </p>
+          <Hint>
+            Greutatea proprie a barelor se adaugă automat. {roof ? "Zăpada: cazul (i) μ1 pe ambele ape și cazul (ii) 0,5·μ1 pe apa din stânga; vântul pe zone și fâșii (dimensiunile clădirii din „Date proiect”), θ = 0° și 90°." : "Zăpada: μ1 pentru acoperiș plan (α = 0°). Vântul pe acoperiș plan nu e încă automat: adaugă-l mai jos pe acțiunea de vânt (suctiune = valoare negativă, perpendicular)."}
+          </Hint>
           <h4>Încărcări suplimentare pe talpa superioară (x pe orizontală de la reazemul din stânga; streașina din stânga are x negativ)</h4>
           <LoadsTable bind:loads={ts.truss.top_loads} actions={store.project.actions} length={spanOf} />
           <h4>Încărcări suplimentare pe talpa inferioară (x de la reazemul din stânga){hasCollar ? ", de exemplu planșeul mansardei" : ""}</h4>
           <LoadsTable bind:loads={ts.truss.bottom_loads} actions={store.project.actions} length={spanOf} />
         </fieldset>
+        </DataSection>
 
+        <DataSection id="truss-opt" n={4} title="Stabilitate și săgeată">
         <fieldset>
           <legend>Stabilitate și săgeată</legend>
           <div class="grid">
@@ -321,15 +350,11 @@
               <select bind:value={ts.truss.sls_category}>{#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}</select>
             </label>
           </div>
-          <p class="hint">Flambaj în planul fermei: lungimea barei (între noduri). Din plan: distanța dintre legăturile laterale (pane, șipci prinse de contravântuiri, tavan); aceeași distanță se ia și pentru deversarea tălpilor. Zăbrelele: lungimea barei pe ambele direcții.</p>
+          <Hint>Flambaj în planul fermei: lungimea barei (între noduri). Din plan: distanța dintre legăturile laterale (pane, șipci prinse de contravântuiri, tavan); aceeași distanță se ia și pentru deversarea tălpilor. Zăbrelele: lungimea barei pe ambele direcții.</Hint>
         </fieldset>
 
-        <MemberForm bind:member={ts.truss.members.top_chord} {materials} legend="Talpă superioară" stability={false} bearing={false} />
-        <MemberForm bind:member={ts.truss.members.bottom_chord} {materials} legend="Talpă inferioară" stability={false} bearing={false} />
-        <MemberForm bind:member={ts.truss.members.diagonal} {materials} legend="Diagonale" stability={false} bearing={false} />
-        <MemberForm bind:member={ts.truss.members.vertical} {materials} legend="Montanți" stability={false} bearing={false} />
-        {#if hasCollar}<MemberForm bind:member={ts.truss.members.collar} {materials} legend="Clește / grindă de tavan" stability={false} bearing={false} />{/if}
-      </div>
+        </DataSection>
+      </DataLayout>
     {/if}
   </main>
 

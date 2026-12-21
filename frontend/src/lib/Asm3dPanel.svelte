@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Rezultatul motorului 3D (plăci shell, lemn FE) pentru un nod din model sau un papuc:
   // vederea WebGL, ipoteza afișată, forțele pe tije și extrasul de plăci.
   import AssemblyDrawing from "./AssemblyDrawing.svelte";
@@ -49,7 +50,7 @@
         {/each}
       </tbody>
     </table>
-    <p class="hint">◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit.</p>
+    <Hint>◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit.</Hint>
   </section>
   <section class="panel">
     <h3>Extras plăci · {fmtNum(report.mass, 1)} kg</h3>
@@ -57,7 +58,7 @@
       <thead><tr><th>Placa</th><th>Buc.</th></tr></thead>
       <tbody>{#each report.items as it}<tr><td>{it.label}</td><td class="mono">{it.count}</td></tr>{/each}</tbody>
     </table>
-    {#each [...notes, ...report.notes] as n}<p class="hint">{n}</p>{/each}
+    {#each [...notes, ...report.notes] as n}<Hint>{n}</Hint>{/each}
   </section>
 {/if}
 

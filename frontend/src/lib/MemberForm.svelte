@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   import { END_CONDITIONS, LOAD_LEVELS, LTB_SUPPORTS, fmtNum, ltbEffective, type LtbSupport, type MaterialEntry, type MemberDesign } from "./types";
   import NotchSketch from "./NotchSketch.svelte";
 
@@ -58,16 +59,16 @@
     <label><span>k<sub>sys</sub></span><input type="number" step="0.05" min="1" max="1.1" bind:value={member.k_sys} /></label>
   </div>
   {#if selected}
-    <p class="hint">
+    <Hint>
       f<sub>m,k</sub> = {selected.props.f_m_k} · f<sub>c,0,k</sub> = {selected.props.f_c0_k} ·
       f<sub>v,k</sub> = {selected.props.f_v_k} · E<sub>0,05</sub> = {selected.props.e0_05} N/mm² ·
       ρ<sub>k</sub> = {selected.props.rho_k} kg/m³
-    </p>
+    </Hint>
   {/if}
 
   {#if stability}
   <h4>Stabilitate ({autoStability ? "gol = automat" : "gol = blocat"})</h4>
-  {#if autoStability}<p class="hint">{autoStability}</p>{/if}
+  {#if autoStability}<Hint>{autoStability}</Hint>{/if}
   <div class="grid">
     <label><span>L<sub>y</sub> flambaj în planul h [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_y} /></label>
     <label><span>L<sub>z</sub> flambaj în planul b [m]</span><input type="number" step="0.1" bind:value={member.stability.l_ef_z} /></label>
@@ -101,15 +102,15 @@
     {/if}
   </div>
   {#if lf(member.stability.l_ef_y, member.stability.beta_y) || lf(member.stability.l_ef_z, member.stability.beta_z) || (member.stability.ltb_case && member.stability.l_ef_ltb !== null)}
-    <p class="hint">
+    <Hint>
       {lf(member.stability.l_ef_y, member.stability.beta_y).replace("Lf", "Lf,y")}{lf(member.stability.l_ef_y, member.stability.beta_y) && lf(member.stability.l_ef_z, member.stability.beta_z) ? " · " : ""}{lf(member.stability.l_ef_z, member.stability.beta_z).replace("Lf", "Lf,z")}
       {#if member.stability.ltb_case && member.stability.l_ef_ltb !== null} · ℓ<sub>ef</sub> deversare = {fmtNum(ltbEffective(member.stability.l_ef_ltb, member.section.h, member.stability.ltb_case))} m{/if}
       {#if autoStability} · cu câmpul de lungime gol, β se aplică lungimii calculate automat{/if}
-    </p>
+    </Hint>
   {/if}
-  <p class="hint">β teoretic (Euler) pentru încastrări perfecte; la îmbinări din lemn încastrarea e rar perfectă, alege „alt β” pentru o valoare mai mare.</p>
+  <Hint>β teoretic (Euler) pentru încastrări perfecte; la îmbinări din lemn încastrarea e rar perfectă, alege „alt β” pentru o valoare mai mare.</Hint>
   {:else}
-  <p class="hint">Lungimea de flambaj = lungimea barei (calculată din geometrie).</p>
+  <Hint>Lungimea de flambaj = lungimea barei (calculată din geometrie).</Hint>
   {/if}
 
   {#if bearing}

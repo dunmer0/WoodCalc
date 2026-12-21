@@ -1,19 +1,14 @@
 <script lang="ts">
-  // Setări: firma și proiectantul (generale, pentru toate proiectele) și datele de identificare ale proiectului.
+  import Hint from "./Hint.svelte";
+  // Setări generale (aceleași pentru toate proiectele): firma și proiectantul, versiunea aplicației.
+  import Modal from "./Modal.svelte";
   import { store } from "./project.svelte";
   import { readLogo, saveSettings, settings } from "./report/settings.svelte";
+  import { checkForUpdate, updateState } from "./updater.svelte";
 
-  let dlg: HTMLDialogElement | undefined = $state();
-  let tab: "company" | "project" = $state("project");
+  let tab: "company" | "app" = $state("company");
   let logoError = $state("");
   const s = $derived(settings.value);
-  const info = $derived(store.project.info);
-
-  $effect(() => {
-    if (!dlg) return;
-    if (store.settingsOpen && !dlg.open) dlg.showModal();
-    if (!store.settingsOpen && dlg.open) dlg.close();
-  });
   $effect(() => {
     JSON.stringify(settings.value);
     saveSettings();
@@ -31,33 +26,19 @@
   }
 </script>
 
-<dialog bind:this={dlg} class="settings-dialog" aria-label="Setări" onclose={() => (store.settingsOpen = false)}>
-  <header>
-    <h2>Setări</h2>
-    <button class="small ghost" aria-label="Închide" onclick={() => (store.settingsOpen = false)}>✕</button>
-  </header>
+<Modal bind:open={store.settingsOpen} title="Setări" width={720}>
   <div role="tablist" class="tabs">
-    <button role="tab" aria-selected={tab === "project"} class:active={tab === "project"} onclick={() => (tab = "project")}>Date proiect</button>
     <button role="tab" aria-selected={tab === "company"} class:active={tab === "company"} onclick={() => (tab = "company")}>Firmă și proiectant</button>
+    <button role="tab" aria-selected={tab === "app"} class:active={tab === "app"} onclick={() => (tab = "app")}>Aplicație</button>
   </div>
 
-  {#if tab === "project"}
-    <p class="hint">Se salvează cu proiectul și apar pe coperta și în antetul breviarului.</p>
-    <div class="grid two">
-      <label><span>Nume scurt (în aplicație și în numele fișierului)</span><input bind:value={store.project.name} /></label>
-      <label><span>Număr proiect</span><input bind:value={info.number} placeholder="ex. 24/2026" /></label>
-      <label class="wide"><span>Denumirea obiectivului</span><input bind:value={info.title} placeholder="ex. Locuință P+M, șarpantă din lemn" /></label>
-      <label class="wide"><span>Beneficiar</span><input bind:value={info.beneficiary} /></label>
-      <label class="wide"><span>Amplasament</span><input bind:value={info.location} /></label>
-      <label><span>Faza</span>
-        <input list="phases" bind:value={info.phase} />
-        <datalist id="phases"><option value="SF"></option><option value="DALI"></option><option value="DTAC"></option><option value="PT"></option><option value="DDE"></option><option value="PT + DDE"></option></datalist>
-      </label>
-      <label><span>Data</span><input type="date" bind:value={info.date} /></label>
-      <label class="wide"><span>Partea / specialitatea</span><input bind:value={info.part} /></label>
-    </div>
+  {#if tab === "app"}
+    <p>Versiunea instalată: <strong>{updateState.current ? `v${updateState.current}` : "—"}</strong></p>
+    <button class="outline" disabled={updateState.checking} onclick={() => checkForUpdate(true)}>{updateState.checking ? "se caută…" : "Caută actualizări"}</button>
+    {#if updateState.message}<p role="status" class="muted small">{updateState.message}</p>{/if}
+    <Hint>Datele proiectului (nume, beneficiar, amplasament) sunt în „Date proiect” → Identificare.</Hint>
   {:else}
-    <p class="hint">Setări generale: rămân aceleași pentru toate proiectele de pe acest calculator.</p>
+    <Hint>Setări generale: rămân aceleași pentru toate proiectele de pe acest calculator.</Hint>
     <div class="grid two">
       <label class="wide"><span>Firma</span><input bind:value={s.company} /></label>
       <label class="wide"><span>Adresa</span><input bind:value={s.address} /></label>
@@ -77,13 +58,9 @@
       {#if logoError}<span class="bad small">{logoError}</span>{/if}
     </div>
   {/if}
-</dialog>
+</Modal>
 
 <style>
-  .settings-dialog { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 18px 22px; width: min(720px, 92vw); max-height: 90vh; overflow: auto; }
-  .settings-dialog::backdrop { background: rgb(0 0 0 / 0.25); }
-  .settings-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-  .settings-dialog h2 { margin: 0; font-size: 18px; }
   .grid.two { grid-template-columns: 1fr 1fr; }
   .wide { grid-column: 1 / -1; }
   .logo-row { display: flex; align-items: center; gap: 16px; margin-top: 12px; flex-wrap: wrap; }

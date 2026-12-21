@@ -1,10 +1,14 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
   import { analyzeFloor } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import DataLayout from "./DataLayout.svelte";
+  import DataSection from "./DataSection.svelte";
+  import MembersTable, { type MemberRow } from "./MembersTable.svelte";
+  import Crumb from "./Crumb.svelte";
   import DeckForm from "./DeckForm.svelte";
   import Diagram from "./Diagram.svelte";
-  import MemberForm from "./MemberForm.svelte";
   import PanelGirderForm from "./PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "./panel";
   import { defaultPanelGirder, floorAnalysisInput, store } from "./project.svelte";
@@ -13,7 +17,7 @@
   let { materials }: { materials: MaterialEntry[] } = $props();
 
   const p = $derived(store.project);
-  const fs = $derived(p.floors[store.selectedFloor ?? 0]);
+  const fs = $derived(p.floors[store.view.index]);
   const f = $derived(fs?.floor);
   const panel = $derived(f?.kind === "panel");
   let analysis = $state<FloorAnalysis | null>(null);
@@ -31,7 +35,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedFloor;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -99,20 +103,25 @@
   const combo = $derived(g0 && g0.governing !== null ? g0.combos[g0.governing] : null);
   const total = $derived(f ? f.spans.reduce((a, b) => a + b, 0) : 0);
   const actionName = (i: number) => p.actions[i]?.name ?? "?";
+  const memberRows = $derived.by((): MemberRow[] => {
+    const rows: MemberRow[] = [
+      { key: "joist", label: panel ? "Piesă a feței de jos" : "Dulap", note: panel ? "50×150 / 50×200" : "", member: f.joist, stability: false, bearing: true },
+    ];
+    if (f.kind === "panel") rows.push({ key: "top", label: "Piesă a feței de sus", member: f.top, stability: false });
+    return rows;
+  });
 </script>
 
 {#if fs && f}
   <main class="center">
-    {#if p.building?.floors?.some((x) => x.floor === fs.id)}
-      <button class="link back" onclick={() => { store.selectedFloor = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
-    {/if}
+    <Crumb />
     <div class="title-row">
       <h1>{f.name}</h1>
       <span class="muted">{panel && f.kind === "panel" ? `panou cu cadru dublu · jos ${f.joist.section.b}×${f.joist.section.h}, sus ${f.top.section.b}×${f.top.section.h}, câte ${f.per_face} la îmbinare` : `dulapi ${f.joist.section.b}×${f.joist.section.h}`} · L = {f.spans.map((x) => fmtNum(x)).join(" + ")} m · interax {fmtNum(f.spacing)} m</span>
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date planșeu</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
@@ -137,11 +146,11 @@
         </table>
         {#if analysis.vibration}
           {@const vb = analysis.vibration}
-          <p class="hint">Vibrații: m = {fmtNum(vb.mass, 0)} kg/m² · (EI)<sub>l</sub> = {fmtNum(vb.ei_l / 1000, 0)} kNm²/m · f<sub>1</sub> = {fmtNum(vb.f1, 1)} Hz{vb.f1_plate ? ` (placă ortotropă pe contur: ${fmtNum(vb.f1_plate, 1)} Hz, ${vb.n40_plate} moduri sub 40 Hz)` : ""} · w/F = {fmtNum(vb.w, 2)} mm/kN (k<sub>dist</sub> = {fmtNum(vb.k_dist, 2)}){vb.v !== null ? ` · v = ${fmtNum(vb.v * 1000, 1)} ≤ ${fmtNum((vb.v_lim ?? 0) * 1000, 1)} mm/(Ns²)` : ""}</p>
+          <Hint>Vibrații: m = {fmtNum(vb.mass, 0)} kg/m² · (EI)<sub>l</sub> = {fmtNum(vb.ei_l / 1000, 0)} kNm²/m · f<sub>1</sub> = {fmtNum(vb.f1, 1)} Hz{vb.f1_plate ? ` (placă ortotropă pe contur: ${fmtNum(vb.f1_plate, 1)} Hz, ${vb.n40_plate} moduri sub 40 Hz)` : ""} · w/F = {fmtNum(vb.w, 2)} mm/kN (k<sub>dist</sub> = {fmtNum(vb.k_dist, 2)}){vb.v !== null ? ` · v = ${fmtNum(vb.v * 1000, 1)} ≤ ${fmtNum((vb.v_lim ?? 0) * 1000, 1)} mm/(Ns²)` : ""}</Hint>
         {/if}
         {#if analysis.deck}
           {@const d = analysis.deck}
-          <p class="hint">Grindă compusă dulap + OSB: b<sub>ef</sub> = {fmtNum(d.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(d.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(d.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(d.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(d.ei_joist / 1e9, 0)} kNm² la dulapul singur (+{fmtNum((d.sls_inst.ei_ef / d.ei_joist - 1) * 100, 0)}%).</p>
+          <Hint>Grindă compusă dulap + OSB: b<sub>ef</sub> = {fmtNum(d.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(d.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(d.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(d.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(d.ei_joist / 1e9, 0)} kNm² la dulapul singur (+{fmtNum((d.sls_inst.ei_ef / d.ei_joist - 1) * 100, 0)}%).</Hint>
         {/if}
         {#if combo && g0}
           <div class="diagrams">
@@ -160,10 +169,12 @@
             {#each analysis.reactions as r}<tr><td>{r.action.name}</td><td class="mono">{fmtNum(r.left)}</td><td class="mono">{fmtNum(r.right)}</td></tr>{/each}
           </tbody>
         </table>
-        {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
-        {#each analysis.groups as g}{#if g.analysis.panel}<p class="hint">{panelSummary(g.analysis.panel)}</p>{#each g.analysis.panel.notes.slice(1) as n}<p class="hint">{n}</p>{/each}{/if}{/each}
+        {#each analysis.notes as n}<Hint>{n}</Hint>{/each}
+        {#each analysis.groups as g}{#if g.analysis.panel}<Hint>{panelSummary(g.analysis.panel)}</Hint>{#each g.analysis.panel.notes.slice(1) as n}<Hint>{n}</Hint>{/each}{/if}{/each}
       {/if}
     {:else}
+      <DataLayout sections={[{ id: "floor-geo", label: "Alcătuire" }, { id: "floor-members", label: "Piese", count: memberRows.length }, { id: "floor-loads", label: "Încărcări" }, { id: "floor-opt", label: "Vibrații" }]}>
+      <DataSection id="floor-geo" n={1} title="Alcătuire">
       <fieldset>
         <legend>Alcătuire</legend>
         <div class="grid">
@@ -182,15 +193,20 @@
           </label>
         </div>
       </fieldset>
-      <MemberForm bind:member={f.joist} {materials} legend={panel ? "O piesă a feței de jos (dulap 50×150 / 50×200)" : "Dulapul (b × h)"} stability={false} />
+      </DataSection>
+
+      <DataSection id="floor-members" n={2} title="Piese">
+      <MembersTable rows={memberRows} {materials} />
       {#if f.kind === "panel"}
-        <MemberForm bind:member={f.top} {materials} legend="O piesă a feței de sus" stability={false} bearing={false} />
         <PanelGirderForm bind:girder={f.girder} {materials} />
-        {#if !f.girder}<p class="hint">Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</p>{/if}
+        {#if !f.girder}<Hint>Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</Hint>{/if}
       {/if}
       {#if f.kind === "joists"}
         <DeckForm bind:deck={f.deck} />
       {/if}
+      </DataSection>
+
+      <DataSection id="floor-loads" n={3} title="Încărcări">
       <fieldset>
         <legend>Încărcări pe suprafață [kN/m²] (greutatea grinzilor se adaugă automat)</legend>
         <table class="input small">
@@ -221,8 +237,11 @@
           </label>
           {#if fs.posts}<label><span>Poziția tălpii popilor, x de la reazemul din stânga [m]</span><input type="number" step="0.05" min="0.05" bind:value={fs.posts.x} /></label>{/if}
         </div>
-        {#if fs.posts}<p class="hint">Forța din popul cel mai încărcat, pe fiecare acțiune a șarpantei, împărțită la lățimea lui aferentă (jumătate din distanțele până la popii vecini), se pune ca încărcare liniară la x (talpa o repartizează pe grinzi). Ajunge și în reacțiunile planșeului, deci și în pereții legați de el.</p>{/if}
+        {#if fs.posts}<Hint>Forța din popul cel mai încărcat, pe fiecare acțiune a șarpantei, împărțită la lățimea lui aferentă (jumătate din distanțele până la popii vecini), se pune ca încărcare liniară la x (talpa o repartizează pe grinzi). Ajunge și în reacțiunile planșeului, deci și în pereții legați de el.</Hint>{/if}
       </fieldset>
+      </DataSection>
+
+      <DataSection id="floor-opt" n={4} title="Vibrații">
       <fieldset>
         <legend>Vibrații (EC5 7.3.3, clădiri de locuit)</legend>
         <label class="inline"><input type="checkbox" checked={f.vibration !== null} onchange={(e) => (f.vibration = e.currentTarget.checked ? { width: 5, deck_ei: 4300, a: 1.5, damping: 0.01 } : null)} /> Verifică vibrațiile</label>
@@ -233,9 +252,11 @@
             <label><span>a [mm/kN] (NB: 1,0 … 1,6)</span><input type="number" step="0.1" min="0.5" max="4" bind:value={f.vibration.a} /></label>
             <label><span>ζ (amortizare)</span><input type="number" step="0.005" min="0.005" bind:value={f.vibration.damping} /></label>
           </div>
-          <p class="hint">(EI)<sub>b</sub> = E·t³/12 pe metru: OSB/3 de 22 mm (E ≈ 4930 N/mm²) ≈ 4300 Nm²/m. Masa ia doar acțiunile permanente.</p>
+          <Hint>(EI)<sub>b</sub> = E·t³/12 pe metru: OSB/3 de 22 mm (E ≈ 4930 N/mm²) ≈ 4300 Nm²/m. Masa ia doar acțiunile permanente.</Hint>
         {/if}
       </fieldset>
+      </DataSection>
+      </DataLayout>
     {/if}
   </main>
   <ChecksPanel {groups} />

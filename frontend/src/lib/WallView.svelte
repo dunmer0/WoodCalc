@@ -1,8 +1,14 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Pereți timberframe: date, elevație, montanți / tălpi / buiandrugi, diafragma și ancorajele.
   import { analyzeWall } from "./api";
   import WallBaseTable from "./WallBaseTable.svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import DataLayout from "./DataLayout.svelte";
+  import DataSection from "./DataSection.svelte";
+  import MembersTable, { type MemberRow } from "./MembersTable.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -16,7 +22,7 @@
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
-  const ws = $derived(store.project.walls[store.selectedWall ?? 0]);
+  const ws = $derived(store.project.walls[store.view.index]);
   const w = $derived(ws?.wall);
   /** module PAECO cu cadru dublu */
   const dbl = $derived(w?.frame?.kind === "double");
@@ -55,7 +61,7 @@
     timer = setTimeout(() => recalc(key), 250);
   });
   $effect(() => {
-    store.selectedWall;
+    store.view.index;
     analysis = null;
     lastKey = "";
     sel = null;
@@ -151,6 +157,19 @@
     count: 4,
     panel_fix: { fastener: { kind: "screw", d: 8, length: 100, f_u: 800, predrilled: false } as Fastener, per_row: 3, end_t: 50 },
   });
+  // utilizarea pe piese, după numele verificărilor din rezultate (montanții, tălpile cu strivirea lor, buiandrugii)
+  const wallUtil = (test: (name: string) => boolean, extra: number[] = []) => {
+    if (!analysis) return null;
+    const u = [...analysis.members.filter((m) => test(m.name)).map((m) => m.max_utilization), ...analysis.bearings.filter((b) => test(b.name)).map((b) => b.result.max_utilization), ...extra];
+    return u.length ? Math.max(...u) : null;
+  };
+  const own = (n: string) => !/vierendeel|buiandrug|cleștele/i.test(n);
+  const memberRows = $derived.by((): MemberRow[] => [
+    { key: "stud", label: "Montanți", note: "b în planul peretelui; k_sys 1,1 cu placare", member: w.members.stud, stability: false, util: wallUtil((n) => n.startsWith("Montan") && own(n)) },
+    { key: "top_plate", label: "Talpa superioară", note: "b = lățimea, h = grosimea", member: w.members.top_plate, stability: false, util: wallUtil((n) => /^Talp[ăa] superioar/.test(n) && own(n)) },
+    { key: "bottom_plate", label: "Talpa inferioară", note: "b = lățimea, h = grosimea", member: w.members.bottom_plate, stability: false, util: wallUtil((n) => /^Talp[ăa] inferioar/.test(n) && own(n)) },
+    { key: "lintel", label: "Buiandrugi", member: w.members.lintel, stability: false, util: wallUtil(() => false, analysis?.lintels.map((l) => l.max_utilization) ?? []) },
+  ]);
   const addValue = (list: WallActionValue[]) => list.push({ action: 0, value: 0 });
   const num = (v: string) => (v === "" ? null : Number(v));
 </script>
@@ -159,7 +178,7 @@
 {#snippet rackingCommon()}
   <div class="grid">
     <label><span>Aria fațadei preluate (vânt ∥ perete) [m²]</span><input type="number" step="0.5" min="0" bind:value={w.racking.facade_area} /></label>
-    <label><span>Forța seismică la partea de sus, AE± [kN] (din „Seism global”)</span><input type="number" step="0.1" min="0" value={w.racking.seismic_force ?? 0} onchange={(e) => (w.racking.seismic_force = Number(e.currentTarget.value) || 0)} /></label>
+    <label><span>Forța seismică la partea de sus, AE± [kN] (din „Date proiect” → Seism global)</span><input type="number" step="0.1" min="0" value={w.racking.seismic_force ?? 0} onchange={(e) => (w.racking.seismic_force = Number(e.currentTarget.value) || 0)} /></label>
     <label><span>Distanța dintre ancorele tălpii [m]</span><input type="number" step="0.1" min="0.2" bind:value={w.racking.anchor_spacing} /></label>
   </div>
   <h4>Forțe orizontale suplimentare la partea superioară [kN]</h4>
@@ -186,27 +205,25 @@
   <FastenerForm bind:fastener={w.racking.hold_down} kinds={["nail_ring", "nail_smooth", "screw", "bolt"]} />
 {/snippet}
   <main class="center">
-    {#if p.building?.walls.some((x) => x.wall === ws.id)}
-      <button class="link back" onclick={() => { store.selectedWall = null; store.selected = -1; store.buildingOpen = true; }}>← Înapoi la planul clădirii</button>
-    {/if}
+    <Crumb />
     <div class="title-row">
       <h1>{w.name}</h1>
       <span class="muted">{dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m{dbl && w.frame?.kind === "double" ? ` · grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări` : ""}</span>
     </div>
     <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Elevație și rezultate</button>
-      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Editor montanți și goluri</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date perete</button>
+      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Montanți și goluri</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
     {#if tab === "editor"}
-      <figure class="panel">
+      <figure class="panel" use:expandable>
         <WallEditor bind:wall={ws.wall} />
       </figure>
       {#if analysis}<p class="small">Utilizarea maximă: <span class="mono {utilClass(analysis.max_utilization)}">{pct(analysis.max_utilization)}</span> · detaliile în „Elevație și rezultate”.</p>{/if}
     {:else if tab === "results"}
-      <figure class="panel">
+      <figure class="panel" use:expandable>
         <figcaption class="muted small">Culoarea = utilizarea (verde &lt; 90%, galben 90–100%, roșu &gt; 100%). {dbl ? "Diagonalele de contravântuire sunt desenate în panourile de la capete; montanții de la îmbinări sunt câte " + (w.frame?.kind === "double" ? w.frame.studs_per_face : 2) + " pe fiecare față." : "Plăcile diafragmei sunt hașurate; cele gri au lățimea < h/4 și nu contează (EC5 9.2.4.2(2))."}</figcaption>
         <WallDrawing wall={w} {analysis} onselect={(k) => (sel = k)} />
       </figure>
@@ -244,23 +261,24 @@
           </tbody>
         </table>
         {#if analysis.source}
-          <p class="hint">Din {analysis.source.label}: {#each analysis.source.loads as [a, q], k}{k ? " · " : ""}{analysis.actions[a]?.name} {fmtNum(q)} kN/m{/each}{analysis.source.wind_down > 0 ? ` · vânt pe acoperiș: apăsare max ${fmtNum(analysis.source.wind_down)} kN/m (adăugată la fiecare ipoteză de vânt pe perete)` : ""}{analysis.source.wind_up < 0 ? `, ridicare max ${fmtNum(-analysis.source.wind_up)} kN/m (pentru ancorarea la răsturnare)` : ""}{analysis.source.wind_h ? ` · forța în plan din peretele de sus ${fmtNum(analysis.source.wind_h)} kN (adăugată la W ∥ perete)` : ""}{analysis.source.spacing > 0 ? `; căpriori / ferme la ${fmtNum(analysis.source.spacing)} m` : ""}.</p>
+          <Hint>Din {analysis.source.label}: {#each analysis.source.loads as [a, q], k}{k ? " · " : ""}{analysis.actions[a]?.name} {fmtNum(q)} kN/m{/each}{analysis.source.wind_down > 0 ? ` · vânt pe acoperiș: apăsare max ${fmtNum(analysis.source.wind_down)} kN/m (adăugată la fiecare ipoteză de vânt pe perete)` : ""}{analysis.source.wind_up < 0 ? `, ridicare max ${fmtNum(-analysis.source.wind_up)} kN/m (pentru ancorarea la răsturnare)` : ""}{analysis.source.wind_h ? ` · forța în plan din peretele de sus ${fmtNum(analysis.source.wind_h)} kN (adăugată la W ∥ perete)` : ""}{analysis.source.spacing > 0 ? `; căpriori / ferme la ${fmtNum(analysis.source.spacing)} m` : ""}.</Hint>
         {/if}
         {#if analysis.wind.length}
-          <p class="hint">Vânt pe perete (CR 1-1-4 Tabel 4.1, aria {fmtNum(w.height * w.stud_spacing)} m², q<sub>p</sub> = {fmtNum(analysis.wind[0].wind.profile.qp, 3)} kN/m²):
-            {#each analysis.wind as c, k}{k ? " · " : ""}{c.wind.zone}: c<sub>pe</sub> {fmtNum(c.wind.cpe)}, c<sub>pi</sub> {fmtNum(c.wind.cpi, 1)} → {fmtNum(c.wind.w, 3)} kN/m²{/each}. Zonele sunt ipoteze exclusive: un montant poate fi oriunde pe perete.</p>
+          <Hint>Vânt pe perete (CR 1-1-4 Tabel 4.1, aria {fmtNum(w.height * w.stud_spacing)} m², q<sub>p</sub> = {fmtNum(analysis.wind[0].wind.profile.qp, 3)} kN/m²):
+            {#each analysis.wind as c, k}{k ? " · " : ""}{c.wind.zone}: c<sub>pe</sub> {fmtNum(c.wind.cpe)}, c<sub>pi</sub> {fmtNum(c.wind.cpi, 1)} → {fmtNum(c.wind.w, 3)} kN/m²{/each}. Zonele sunt ipoteze exclusive: un montant poate fi oriunde pe perete.</Hint>
         {/if}
         {#if analysis.racking}
           {@const r = analysis.racking}
-          <p class="hint">Diafragma (metoda {r.method}{r.method === "B" && r.s0 ? `, s0 = ${fmtNum(r.s0 * 1000, 0)} mm, ks = ${fmtNum(r.k_s ?? 0, 3)}` : ""}){r.fastener2 ? `; fața 2: Fv,Rk = ${fmtNum(r.fastener2.f_v_rk / 1000, 3)} kN` : ""}: tija plăcii F<sub>v,Rk</sub> = {fmtNum(r.fastener.f_v_rk / 1000, 3)} kN (f<sub>h,placă</sub> {fmtNum(r.fastener.f_h1, 1)}, f<sub>h,lemn</sub> {fmtNum(r.fastener.f_h2, 1)} N/mm², pătrundere {fmtNum(r.fastener.t2, 0)} mm), F<sub>f,Rd</sub> = {fmtNum(r.f_f_rd, 3)} kN {r.method === "A" ? " (×1,2 pe margini)" : ""}.
+          <Hint>Diafragma (metoda {r.method}{r.method === "B" && r.s0 ? `, s0 = ${fmtNum(r.s0 * 1000, 0)} mm, ks = ${fmtNum(r.k_s ?? 0, 3)}` : ""}){r.fastener2 ? `; fața 2: Fv,Rk = ${fmtNum(r.fastener2.f_v_rk / 1000, 3)} kN` : ""}: tija plăcii F<sub>v,Rk</sub> = {fmtNum(r.fastener.f_v_rk / 1000, 3)} kN (f<sub>h,placă</sub> {fmtNum(r.fastener.f_h1, 1)}, f<sub>h,lemn</sub> {fmtNum(r.fastener.f_h2, 1)} N/mm², pătrundere {fmtNum(r.fastener.t2, 0)} mm), F<sub>f,Rd</sub> = {fmtNum(r.f_f_rd, 3)} kN {r.method === "A" ? " (×1,2 pe margini)" : ""}.
             {#if r.facade_force > 0}Vânt paralel cu peretele: {fmtNum(r.facade_pressure, 3)} kN/m² × {fmtNum(w.racking.facade_area, 1)} m² = {fmtNum(r.facade_force)} kN.{/if}
-            Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN{g.k_d !== null ? `, kd ${fmtNum(g.k_d, 3)}, ki,q ${fmtNum(g.k_iq ?? 1, 3)}` : ""}){/each}.</p>
+            Panouri: {#each r.segments as g, k}{k ? " · " : ""}{fmtNum(g.x1)}–{fmtNum(g.x2)} m ({fmtNum(g.share * 100, 0)}%, F<sub>v</sub> {fmtNum(g.f_v_ed)} kN, F<sub>t</sub> {fmtNum(Math.max(g.f_t_ed, 0))} kN{g.k_d !== null ? `, kd ${fmtNum(g.k_d, 3)}, ki,q ${fmtNum(g.k_iq ?? 1, 3)}` : ""}){/each}.</Hint>
         {/if}
-        {#each analysis.notes as n}<p class="hint">{n}</p>{/each}
+        {#each analysis.notes as n}<Hint>{n}</Hint>{/each}
         <WallBaseTable {analysis} name={w.name} />
       {/if}
     {:else}
-      <div class="form-stack">
+      <DataLayout sections={[{ id: "wall-geo", label: "Geometrie și goluri" }, { id: "wall-members", label: "Piese", count: 4 }, { id: "wall-loads", label: "Încărcări" }, { id: "wall-opt", label: dbl ? "Forțe în plan, ancoraje" : "Diafragmă, ancoraje" }]}>
+        <DataSection id="wall-geo" n={1} title="Geometrie și goluri">
         <fieldset>
           <legend>Geometrie</legend>
           <div class="grid">
@@ -275,7 +293,7 @@
               <label><span>Montanți pe o față la îmbinarea a două module</span><input type="number" step="1" min="1" max="3" bind:value={w.frame.studs_per_face} /></label>
             {/if}
           </div>
-          {#if dbl}<p class="hint">Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d). {w.face_links ? "Fețele sunt legate cu șipci: vântul se ia pe montanții ambelor fețe împreună." : "Vântul se împarte egal pe fețe, fără conlucrare între ele."}</p>
+          {#if dbl}<Hint>Fiecare modul are câte un cadru pe fiecare față, legate prin traverse; modulele puse unul lângă altul dublează montanții la îmbinări. Se calculează doar cadrul de lemn: miezul de paie și tencuiala nu se iau în calcul. Încărcarea de sus se împarte pe fețe după excentricitate (½ + e/d). {w.face_links ? "Fețele sunt legate cu șipci: vântul se ia pe montanții ambelor fețe împreună." : "Vântul se împarte egal pe fețe, fără conlucrare între ele."}</Hint>
             <label class="check"><input type="checkbox" checked={!!w.face_links} onchange={(e) => (w.face_links = e.currentTarget.checked ? defaultFaceLinks() : null)} /> <span>Șipcile dintre fețe intră în calcul (montanții de la îmbinare lucrează împreună, grindă Vierendeel pe grosime)</span></label>
             {#if w.face_links}
               {@const fl = w.face_links}
@@ -361,11 +379,17 @@
                 <h4>Șuruburile diagonalei (în montant, la fiecare capăt)</h4>
                 <FastenerForm bind:fastener={vs.diagonals.fastener} kinds={["screw"]} />
               {/if}
-              <p class="hint">Peste module: tălpile buiandrugului continuă peste modulele de lângă gol (lungimea = de la axa montantului de lângă gol la axa montantului de la capătul modulului), cu montanți și reazeme și acolo; grinda devine continuă pe patru reazeme. Diagonalele rămân doar peste gol. Cu diagonale, buiandrugul devine grindă cu zăbrele cu tălpi continue (la un număr impar de câmpuri, cel din mijloc rămâne fără diagonală). Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</p>
+              <Hint>Peste module: tălpile buiandrugului continuă peste modulele de lângă gol (lungimea = de la axa montantului de lângă gol la axa montantului de la capătul modulului), cu montanți și reazeme și acolo; grinda devine continuă pe patru reazeme. Diagonalele rămân doar peste gol. Cu diagonale, buiandrugul devine grindă cu zăbrele cu tălpi continue (la un număr impar de câmpuri, cel din mijloc rămâne fără diagonală). Fără diagonale, buiandrugul lucrează ca grindă Vierendeel doar prin momentele din noduri. Cu nodurile semi-rigide din șuruburi, k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², cu K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub> (valoare uzuală din ETA-urile șuruburilor; EC5 nu dă o relație). Momentul din nod se preia printr-un cuplu de forțe axiale în șuruburi. Ca să vezi cât contează nodurile, compară cu varianta articulată (limita inferioară) și cu cea rigidă (limita superioară).</Hint>
             {/if}
           {/each}
         </fieldset>
+        </DataSection>
 
+        <DataSection id="wall-members" n={2} title="Piese">
+          <MembersTable rows={memberRows} {materials} />
+        </DataSection>
+
+        <DataSection id="wall-loads" n={3} title="Încărcări">
         <fieldset>
           <legend>Încărcări pe talpa superioară</legend>
           <div class="grid">
@@ -439,7 +463,7 @@
             </tbody>
           </table>
           <button class="dashed" onclick={() => addValue(w.top_loads)}>+ Încărcare</button>
-          <p class="hint">Din șarpantă se ia reacțiunea căpriorilor pe cosoroabă (pe acțiuni, la distanța dintre căpriori); din fermă reacțiunea pe reazem. Vântul pe acoperiș are alte direcții decât cel pe pereți, așa că montanții primesc la fiecare ipoteză de vânt apăsarea maximă din vântul pe acoperiș, iar ancorarea la răsturnare ridicarea maximă.</p>
+          <Hint>Din șarpantă se ia reacțiunea căpriorilor pe cosoroabă (pe acțiuni, la distanța dintre căpriori); din fermă reacțiunea pe reazem. Vântul pe acoperiș are alte direcții decât cel pe pereți, așa că montanții primesc la fiecare ipoteză de vânt apăsarea maximă din vântul pe acoperiș, iar ancorarea la răsturnare ridicarea maximă.</Hint>
         </fieldset>
 
         <fieldset>
@@ -455,8 +479,11 @@
               </label>
             {/if}
           </div>
-          <p class="hint">h/d din dimensiunile clădirii din „Încărcări proiect” (înălțimea z<sub>e</sub>); fără dimensiuni se ia h/d = 5 (acoperitor). c<sub>pi</sub> = −0,3 la presiune și +0,2 la suctiune.</p>
+          <Hint>h/d din dimensiunile clădirii din „Date proiect” (înălțimea z<sub>e</sub>); fără dimensiuni se ia h/d = 5 (acoperitor). c<sub>pi</sub> = −0,3 la presiune și +0,2 la suctiune.</Hint>
         </fieldset>
+        </DataSection>
+
+        <DataSection id="wall-opt" n={4} title={dbl ? "Forțe orizontale în plan și ancoraje" : "Placare, diafragmă și ancoraje"}>
 
 {#if !dbl}
         <fieldset>
@@ -497,7 +524,7 @@
               </label>
             </div>
             {@render rackingCommon()}
-            <p class="hint">Panourile pline dintre goluri lucrează ca diafragme; plăcile cu b<sub>i</sub> &lt; h/2 au c<sub>i</sub> = b<sub>i</sub>/(h/2), cele cu b<sub>i</sub> &lt; h/4 nu contează. Forța se împarte proporțional cu capacitatea. Ancorarea la capătul panoului: F<sub>t</sub> = F<sub>v</sub>·h/b, minus greutatea permanentă pe s/2 (cu γ<sub>G</sub> = 1,0) și cu ridicarea din vântul pe acoperiș.</p>
+            <Hint>Panourile pline dintre goluri lucrează ca diafragme; plăcile cu b<sub>i</sub> &lt; h/2 au c<sub>i</sub> = b<sub>i</sub>/(h/2), cele cu b<sub>i</sub> &lt; h/4 nu contează. Forța se împarte proporțional cu capacitatea. Ancorarea la capătul panoului: F<sub>t</sub> = F<sub>v</sub>·h/b, minus greutatea permanentă pe s/2 (cu γ<sub>G</sub> = 1,0) și cu ridicarea din vântul pe acoperiș.</Hint>
           {/if}
         </fieldset>
         {:else}
@@ -542,27 +569,24 @@
             </div>
             {#if br.whole_wall && br.module_joint}
               <FastenerForm bind:fastener={br.module_joint.fastener} kinds={["screw", "bolt", "nail_ring"]} />
-              <p class="hint">Montanții de la capetele peretelui primesc ±F<sub>h</sub>·h/L (pe cele două fețe ale cadrului), iar îmbinarea dintre două module vecine preia lunecarea verticală F<sub>h</sub>·h/L, împărțită pe fețe. Frecarea dintre lemnul brut și tencuiala nu se iau în calcul.</p>
+              <Hint>Montanții de la capetele peretelui primesc ±F<sub>h</sub>·h/L (pe cele două fețe ale cadrului), iar îmbinarea dintre două module vecine preia lunecarea verticală F<sub>h</sub>·h/L, împărțită pe fețe. Frecarea dintre lemnul brut și tencuiala nu se iau în calcul.</Hint>
             {/if}
             {@render rackingCommon()}
-            <p class="hint">Panoul contravântuit lucrează ca o grindă cu zăbrele în consolă: montanții sunt tălpile, diagonalele (una pe fiecare travee dintre rigle, în zig-zag) zăbrelele. Forța orizontală se împarte egal pe panourile și fețele contravântuite: F<sub>d</sub> = F<sub>h</sub> / (n·cos α), cu α unghiul diagonalei dintr-o travee. Diagonala de lemn lucrează întinsă sau comprimată (flambaj pe toată lungimea), banda doar întinsă, de aceea se pune în X. Montanții panoului contravântuit primesc ±F<sub>h</sub>·h/b, preluat la capăt de ancorajul la răsturnare.</p>
+            <Hint>Panoul contravântuit lucrează ca o grindă cu zăbrele în consolă: montanții sunt tălpile, diagonalele (una pe fiecare travee dintre rigle, în zig-zag) zăbrelele. Forța orizontală se împarte egal pe panourile și fețele contravântuite: F<sub>d</sub> = F<sub>h</sub> / (n·cos α), cu α unghiul diagonalei dintr-o travee. Diagonala de lemn lucrează întinsă sau comprimată (flambaj pe toată lungimea), banda doar întinsă, de aceea se pune în X. Montanții panoului contravântuit primesc ±F<sub>h</sub>·h/b, preluat la capăt de ancorajul la răsturnare.</Hint>
           {:else}
-            <p class="hint">Peretele preia doar încărcările verticale și vântul perpendicular; forțele orizontale în plan trebuie preluate de alți pereți (cu plăci colaborante sau contravântuiți).</p>
+            <Hint>Peretele preia doar încărcările verticale și vântul perpendicular; forțele orizontale în plan trebuie preluate de alți pereți (cu plăci colaborante sau contravântuiți).</Hint>
           {/if}
         </fieldset>
         {/if}
 
-        <MemberForm bind:member={w.members.stud} {materials} legend="Montanți (b în planul peretelui, h pe grosimea lui; k_sys 1,1 pentru montanți legați de placare)" stability={false} bearing={false} />
-        <MemberForm bind:member={w.members.top_plate} {materials} legend="Talpa superioară (b = lățimea, h = grosimea)" stability={false} bearing={false} />
-        <MemberForm bind:member={w.members.bottom_plate} {materials} legend="Talpa inferioară (b = lățimea, h = grosimea)" stability={false} bearing={false} />
-        <MemberForm bind:member={w.members.lintel} {materials} legend="Buiandrugi" stability={false} bearing={false} />
         <fieldset>
           <legend>Săgeata buiandrugilor</legend>
           <label><span>Categoria (NB Tabel 7.3)</span>
             <select bind:value={w.lintel_sls}>{#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}</select>
           </label>
         </fieldset>
-      </div>
+        </DataSection>
+      </DataLayout>
     {/if}
   </main>
 

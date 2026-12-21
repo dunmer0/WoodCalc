@@ -1,9 +1,13 @@
 <script lang="ts">
+  import DataLayout from "./DataLayout.svelte";
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Nod cu mai multe piese prinse cu tije: piesele la unghiuri oarecare, placă metalică de formă
   // oarecare, forțele împărțite pe tije după rigiditate (cu redistribuire plastică).
   import Asm3dPanel from "./Asm3dPanel.svelte";
   import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
   import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
@@ -11,7 +15,7 @@
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const ns = $derived(js?.node);
   let report = $state<NodeReport | null>(null);
   let error = $state("");
@@ -43,7 +47,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     asmReport = null;
     asmSpec = null;
@@ -182,22 +186,28 @@
   function copyAutoOutline() {
     if (ns?.spec.plate && report) ns.spec.plate.outline = report.outline.map((p) => [Math.round(p[0]), Math.round(p[1])] as P2);
   }
+  let jtab: "results" | "data" = $state("results");
 </script>
 
 {#if js && ns}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>
     </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
+    </div>
     {#if error}<p class="bad">{error}</p>{/if}
-    {#if want3d && asmNote}<p class="hint">{asmNote}</p>{/if}
+    {#if want3d && asmNote}<Hint>{asmNote}</Hint>{/if}
 
     {#if use3d}
       <Asm3dPanel spec={asmSpec!} report={asmReport!} bind:caseIdx notes={ns.notes ?? []} />
     {/if}
 
-    <figure class="panel">
+    <figure class="panel" use:expandable>
       <figcaption class="muted small">{use3d ? "Schema nodului în plan (datele de intrare). " : ""}Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
       <NodeDrawing spec={ns.spec} {report} {result} />
       {#if report && report.cases.length && !use3d}
@@ -212,6 +222,7 @@
       {/if}
     </figure>
 
+    {#if jtab === "results"}
     {#if report && result && !use3d}
       <section class="panel">
         <h3>Forțele pe tije · {result.name}</h3>
@@ -239,14 +250,16 @@
             {/each}
           </tbody>
         </table>
-        <p class="hint">◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit pe celelalte tije.</p>
+        <Hint>◆ = tijă ajunsă la F<sub>v,Rd</sub> (plasticizată); restul forței s-a redistribuit pe celelalte tije.</Hint>
         {#each report.groups as g}<p class="small muted">{g.title} · K<sub>ser</sub> = {fmtNum(g.k_ser, 0)} N/mm pe tijă · K<sub>u</sub> = {fmtNum(g.k_u, 0)} N/mm</p>{/each}
-        {#each [...(ns.notes ?? []), ...report.notes] as n}<p class="hint">{n}</p>{/each}
+        {#each [...(ns.notes ?? []), ...report.notes] as n}<Hint>{n}</Hint>{/each}
       </section>
     {/if}
 
-    <div class="form-stack">
-      <fieldset>
+    {/if}
+    {#if jtab === "data"}
+    <DataLayout sections={[{ id: "nd-s1", label: "Nod" }, { id: "nd-s2", label: "Placa metalică" }, { id: "nd-s3", label: "Eforturi pe piese, în nod" }]}>
+      <fieldset id="nd-s1" class="sec">
         <legend>Nod</legend>
         <div class="grid">
           <label><span>Nume</span><input bind:value={js.name} /></label>
@@ -271,7 +284,7 @@
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="nd-s2" class="sec">
         <legend>Placa metalică</legend>
         <label class="inline"><input type="checkbox" checked={!!ns.spec.plate} onchange={(e) => setPlate(e.currentTarget.checked)} /> Nodul are placă de oțel</label>
         {#if ns.spec.plate}
@@ -350,14 +363,14 @@
       {/each}
       <button class="dashed" onclick={addMember}>+ Piesă</button>
 
-      <fieldset>
+      <fieldset id="nd-s3" class="sec">
         <legend>Eforturi pe piese, în nod</legend>
         <div role="group" aria-label="Mod eforturi" class="segmented">
           <button class:active={js.mode === "actions"} aria-pressed={js.mode === "actions"} onclick={() => (js.mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
           <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
         </div>
         {#if js.mode === "actions"}
-          {#if ns.actions}<p class="hint">Acțiunile și eforturile vin din modelul din care a fost creat nodul (cu zăpada și vântul generate acolo). <button class="small ghost" onclick={() => { ns!.actions = undefined; ns!.forces = []; }}>Folosește acțiunile proiectului</button></p>{/if}
+          {#if ns.actions}<Hint>Acțiunile și eforturile vin din modelul din care a fost creat nodul (cu zăpada și vântul generate acolo). <button class="small ghost" onclick={() => { ns!.actions = undefined; ns!.forces = []; }}>Folosește acțiunile proiectului</button></Hint>{/if}
           {#each actionList as a, ai}
             {#if ns.forces[ai]}
               <h4>{a.name}</h4>
@@ -403,9 +416,10 @@
           {/each}
           <button class="dashed" onclick={() => ns!.direct.push({ name: `Ipoteza ${ns!.direct.length + 1}`, duration: "short_term", forces: ns!.spec.members.map(() => zeroForces()) })}>+ Ipoteză</button>
         {/if}
-        <p class="hint">Eforturile sunt forțele cu care restul structurii acționează asupra piesei, raportate la originea nodului: N &gt; 0 întindere (trage piesa dinspre nod), V perpendicular pe axă (spre stânga direcției piesei), M trigonometric. Piesa-reazem preia ce rămâne neechilibrat.</p>
+        <Hint>Eforturile sunt forțele cu care restul structurii acționează asupra piesei, raportate la originea nodului: N &gt; 0 întindere (trage piesa dinspre nod), V perpendicular pe axă (spre stânga direcției piesei), M trigonometric. Piesa-reazem preia ce rămâne neechilibrat.</Hint>
       </fieldset>
-    </div>
+    </DataLayout>
+    {/if}
   </main>
   <ChecksPanel {groups} />
 {/if}

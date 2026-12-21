@@ -1,22 +1,16 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Seismul global simplificat: masa din elementele proiectului, Fb = c·W, împărțit pe pereți.
   import { analyzeBuildingSeismic, analyzeFloor, analyzeRoof } from "./api";
   import { floorInput, seismicSite, store } from "./project.svelte";
   import { buildingHeight } from "./building";
   import { fmtNum, type Action, type BuildingSeismic, type MassSource, type SeismicWallIn } from "./types";
 
-  let dlg: HTMLDialogElement | undefined = $state();
   const p = $derived(store.project);
   let result: BuildingSeismic | null = $state(null);
   let error = $state("");
   let busy = $state(false);
   let applied = $state(false);
-
-  $effect(() => {
-    if (!dlg) return;
-    if (store.seismicOpen && !dlg.open) dlg.showModal();
-    if (!store.seismicOpen && dlg.open) dlg.close();
-  });
 
   const snap = <T,>(x: T): T => $state.snapshot(x) as T;
   const actionsOf = (): Action[] => p.actions.map((a) => ({ ...snap(a), exclusive_group: a.exclusive_group || null }));
@@ -97,20 +91,16 @@
   }
 </script>
 
-<dialog bind:this={dlg} class="seis-dialog" aria-label="Seism global" onclose={() => (store.seismicOpen = false)}>
-  <header>
-    <h2>Seism global (forța tăietoare de bază)</h2>
-    <button class="small ghost" aria-label="Închide" onclick={() => (store.seismicOpen = false)}>✕</button>
-  </header>
+<div class="seis">
   {#if !p.seismic?.enabled}
-    <p class="hint">Activează întâi seismul și datele amplasamentului în „Încărcări proiect”.</p>
+    <Hint>Activează întâi seismul și datele amplasamentului în fila „Zăpadă, vânt, seism”.</Hint>
   {:else}
-    <p class="hint">
+    <Hint>
       Metoda forțelor laterale echivalente, pe palierul spectrului: F<sub>b</sub> = c · W, cu W = Σ (G + ψ<sub>2</sub>·Q) din elementele proiectului
       (zăpada ψ<sub>2</sub> = 0,4, utila 0,3, vântul 0). Planșeele (cu OSB / placaj) se consideră șaibe rigide, fără torsiune de ansamblu;
       F<sub>b</sub> se împarte pe pereții de pe fiecare direcție după pondere (implicit lungimea plină) și intră în perete ca AE± la partea de sus.
       Pereții de parter intră în masă cu jumătatea de sus, cei de la etaj cu toată greutatea.
-    </p>
+    </Hint>
     <h3>Cantități</h3>
     <table>
       <thead><tr><th>Element</th><th>Cantitate</th></tr></thead>
@@ -181,26 +171,22 @@
           {/each}
         </tbody>
       </table>
-      {#each result.notes as n}<p class="hint">{n}</p>{/each}
+      {#each result.notes as n}<Hint>{n}</Hint>{/each}
       <div class="row">
         <button class="dark" onclick={apply}>Aplică pe pereți</button>
         {#if applied}<span class="ok-text">Forțele au fost puse pe pereți (AE± la partea de sus); verificările pereților se refac.</span>{/if}
       </div>
     {/if}
   {/if}
-</dialog>
+</div>
 
 <style>
-  .seis-dialog { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 18px 22px; width: min(820px, 94vw); max-height: 90vh; overflow: auto; }
-  .seis-dialog::backdrop { background: rgb(0 0 0 / 0.25); }
-  .seis-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-  .seis-dialog h2 { margin: 0; font-size: 18px; }
   .per-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
   .per-grid label { display: flex; flex-direction: column; font-size: 12px; gap: 2px; }
-  .seis-dialog h3 { font-size: 13px; margin: 14px 0 6px; }
-  .seis-dialog table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .seis-dialog td, .seis-dialog th { padding: 4px 6px; border-bottom: 1px solid var(--line, #eee); text-align: left; }
-  .seis-dialog input[type="number"] { width: 90px; }
+  .seis h3 { font-size: 13px; margin: 14px 0 6px; }
+  .seis table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .seis td, .seis th { padding: 4px 6px; border-bottom: 1px solid var(--line, #eee); text-align: left; }
+  .seis input[type="number"] { width: 90px; }
   .row { display: flex; gap: 10px; align-items: center; margin: 10px 0; }
   .ok-text { color: #2e7d4f; font-size: 13px; }
 </style>

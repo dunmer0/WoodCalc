@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Editorul peretelui: montanți și goluri trase cu mouse-ul (sau introduși în câmpuri).
   import { fmtNum, type WallSpec } from "./types";
   import { gridStuds, inOpening, studPositions } from "./wallGeometry";
@@ -190,7 +191,7 @@
     <label><span>Montant: x [m] (marginea din stânga)</span><input type="number" step="0.005" min="0" bind:value={wall.studs[selStud]} /></label>
   </div>
 {/if}
-<p class="hint">Trage montanții și golurile; marginile și latura de sus a golului își schimbă dimensiunile. Cu „+ Montant” / „+ Gol” activ, un click pe perete adaugă. Delete șterge selecția. Cotele sunt în mm; cea mai mare distanță (roșu) e folosită la calculul montanților. Montanții gri cad în dreptul unui gol și sunt înlocuiți de montanții golului.</p>
+<Hint>Trage montanții și golurile; marginile și latura de sus a golului își schimbă dimensiunile. Cu „+ Montant” / „+ Gol” activ, un click pe perete adaugă. Delete șterge selecția. Cotele sunt în mm; cea mai mare distanță (roșu) e folosită la calculul montanților. Montanții gri cad în dreptul unui gol și sunt înlocuiți de montanții golului.</Hint>
 
 <style>
   .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }

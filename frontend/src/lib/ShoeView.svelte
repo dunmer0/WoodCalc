@@ -1,10 +1,14 @@
 <script lang="ts">
+  import DataLayout from "./DataLayout.svelte";
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Papuc metalic sudat (plăci laterale + placă de bază + rigidizări + ancore): șabloane
   // parametrice, verificări EC5 pe tije și lemn, EN 1993-1-8 pe suduri / placă, ancore din ETA.
   import AnchorsForm from "./AnchorsForm.svelte";
   import Asm3dPanel from "./Asm3dPanel.svelte";
   import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, shoeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import ShoeDrawing from "./ShoeDrawing.svelte";
   import { PLATE_STEELS, type FastenerGroup } from "./nodes";
@@ -13,7 +17,7 @@
   import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
-  const js = $derived(store.project.joints[store.selectedJoint ?? 0]);
+  const js = $derived(store.project.joints[store.view.index]);
   const ss = $derived(js?.shoe);
   let report = $state<ShoeReport | null>(null);
   let error = $state("");
@@ -42,7 +46,7 @@
     timer = setTimeout(() => recalc(key), 200);
   });
   $effect(() => {
-    store.selectedJoint;
+    store.view.index;
     report = null;
     asmReport = null;
     asmSpec = null;
@@ -130,21 +134,27 @@
     const g: FastenerGroup = { fastener: { ...defaultFastener("screw"), d: 8, length: 80 }, link: { kind: "plate" }, rows: 2, per_row: 2, a1: 60, a2: 60, a3: 80, offset: 0, plate_position: "both_faces_single" };
     ss!.spec.groups.push(g);
   }
+  let jtab: "results" | "data" = $state("results");
 </script>
 
 {#if js && ss}
   <main class="center">
+    <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
       <span class="muted">papuc sudat · {ss.spec.groups.reduce((s, g) => s + g.rows * g.per_row, 0)} tije{ss.spec.anchors ? ` · ${ss.spec.anchors.positions.length} ancore` : ""}</span>
     </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
+    </div>
     {#if error}<p class="bad">{error}</p>{/if}
-    {#if want3d && asmNote}<p class="hint">{asmNote}</p>{/if}
+    {#if want3d && asmNote}<Hint>{asmNote}</Hint>{/if}
 
     {#if use3d}
       <Asm3dPanel spec={asmSpec!} report={asmReport!} bind:caseIdx notes={ss.notes ?? []} />
     {:else}
-    <figure class="panel">
+    <figure class="panel" use:expandable>
       <figcaption class="muted small">Stânga: vedere izometrică (plăcile de oțel, piesa de lemn, tijele, ancorele). Dreapta: vedere în planul plăcilor laterale, cu tijele colorate după utilizare în ipoteza afișată.</figcaption>
       <ShoeDrawing spec={ss.spec} {report} />
       {#if report && report.cases.length}
@@ -161,6 +171,7 @@
 
     {/if}
 
+    {#if jtab === "results"}
     {#if report && result && nodeCase && !use3d}
       <section class="panel">
         <h3>Cum se împarte forța · {result.name}</h3>
@@ -193,12 +204,14 @@
           <thead><tr><th>Piesa</th><th>Buc.</th></tr></thead>
           <tbody>{#each report.items as it}<tr><td>{it.label}</td><td class="mono">{it.count}</td></tr>{/each}</tbody>
         </table>
-        {#each [...(ss.notes ?? []), ...report.notes] as n}<p class="hint">{n}</p>{/each}
+        {#each [...(ss.notes ?? []), ...report.notes] as n}<Hint>{n}</Hint>{/each}
       </section>
     {/if}
 
-    <div class="form-stack">
-      <fieldset>
+    {/if}
+    {#if jtab === "data"}
+    <DataLayout sections={[{ id: "sh-s1", label: "Șablon" }, { id: "sh-s2", label: "Piesa de lemn" }, { id: "sh-s3", label: "Plăci de oțel și sudură" }, { id: "sh-s4", label: "Ancore în beton" }, { id: "sh-s5", label: "Eforturi în piesă la placa de bază" }]}>
+      <fieldset id="sh-s1" class="sec">
         <legend>Șablon</legend>
         <div class="grid">
           <label><span>Tipul papucului</span>
@@ -218,7 +231,7 @@
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="sh-s2" class="sec">
         <legend>Piesa de lemn</legend>
         <div class="grid">
           <label><span>Material</span><select bind:value={ss.spec.member.material}>{#each materials as mt}<option value={mt.id}>{mt.name}</option>{/each}</select></label>
@@ -228,7 +241,7 @@
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="sh-s3" class="sec">
         <legend>Plăci de oțel și sudură</legend>
         <div class="grid">
           <label><span>Oțel</span>
@@ -283,7 +296,7 @@
       {/each}
       <button class="dashed" onclick={addGroup}>+ Grup de tije</button>
 
-      <fieldset>
+      <fieldset id="sh-s4" class="sec">
         <legend>Ancore în beton</legend>
         <label class="inline"><input type="checkbox" checked={!!ss.spec.anchors} onchange={(e) => setAnchors(e.currentTarget.checked)} /> Placa de bază e ancorată în beton</label>
         {#if ss.spec.anchors}
@@ -291,14 +304,14 @@
         {/if}
       </fieldset>
 
-      <fieldset>
+      <fieldset id="sh-s5" class="sec">
         <legend>Eforturi în piesă la placa de bază</legend>
         <div role="group" aria-label="Mod eforturi" class="segmented">
           <button class:active={js.mode === "actions"} aria-pressed={js.mode === "actions"} onclick={() => (js.mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
           <button class:active={js.mode === "direct"} aria-pressed={js.mode === "direct"} onclick={() => (js.mode = "direct")}>Valori de calcul directe</button>
         </div>
         {#if js.mode === "actions"}
-          {#if ss.actions}<p class="hint">Acțiunile și eforturile vin din modelul din care a fost creat papucul. <button class="small ghost" onclick={() => { ss!.actions = undefined; ss!.forces = []; }}>Folosește acțiunile proiectului</button></p>{/if}
+          {#if ss.actions}<Hint>Acțiunile și eforturile vin din modelul din care a fost creat papucul. <button class="small ghost" onclick={() => { ss!.actions = undefined; ss!.forces = []; }}>Folosește acțiunile proiectului</button></Hint>{/if}
           <table class="input">
             <thead><tr><th>Acțiunea</th><th>N [kN]</th><th>V [kN]</th><th>M [kNm]</th><th>V<sub>lat</sub> [kN]</th></tr></thead>
             <tbody>
@@ -334,9 +347,10 @@
           </table>
           <button class="dashed" onclick={() => ss!.direct.push({ name: `Ipoteza ${ss!.direct.length + 1}`, duration: "short_term", forces: zeroShoe() })}>+ Ipoteză</button>
         {/if}
-        <p class="hint">N &gt; 0 întindere (smulge piesa), N &lt; 0 compresiune în lungul piesei; V perpendicular pe axă, în planul plăcilor laterale; M în același plan [kNm]; V<sub>lat</sub> transversal, perpendicular pe plăcile laterale. Compresiunea normală pe placa de bază trece prin contact; restul trece prin tije.</p>
+        <Hint>N &gt; 0 întindere (smulge piesa), N &lt; 0 compresiune în lungul piesei; V perpendicular pe axă, în planul plăcilor laterale; M în același plan [kNm]; V<sub>lat</sub> transversal, perpendicular pe plăcile laterale. Compresiunea normală pe placa de bază trece prin contact; restul trece prin tije.</Hint>
       </fieldset>
-    </div>
+    </DataLayout>
+    {/if}
   </main>
   <ChecksPanel {groups} />
 {/if}
