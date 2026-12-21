@@ -5,8 +5,10 @@
 //! Alegerile de modelare (se pot schimba pe fiecare bară după conversie):
 //! - axele barelor se intersectează (fără excentricitățile dintre căprior, pană și pop);
 //!   cota 0 = axa căpriorului în dreptul axei peretelui (cosoroaba nu e modelată);
-//! - căpriorii reazemă articulat pe pereți (X, Y, Z blocate) și sunt continui peste pane,
-//!   afară de înnădirea pe pană / Gerber; la pana de coamă sunt articulați;
+//! - căpriorii reazemă articulat pe pereți și sunt continui peste pane, afară de înnădirea pe
+//!   pană / Gerber; la pana de coamă sunt articulați. Cu pană de coamă, peretele apei B nu ține
+//!   căpriorul pe orizontală (fără împingere în pereți, ca în calculul 2D); altfel ambii
+//!   pereți îl țin (X, Y, Z);
 //! - fără pană de coamă și cu articulație la coamă, nodul de coamă e ținut pe X (astereala /
 //!   șipcile țin cadrele în lung);
 //! - popii sunt articulați la bază și sub pană, contrafișele și cleștii articulați la capete;
@@ -125,7 +127,19 @@ pub fn from_purlin_roof(
                 ids.push(n);
             }
             let foot = ids[vs.iter().position(|v| v.abs() < 1e-9).unwrap()];
-            supports.push(Support::pinned(foot));
+            // cu pană de coamă, ca în calculul șarpantei: căpriorii nu împing în pereți sub
+            // încărcări verticale; peretele apei A ține căpriorul pe orizontală, cel al apei B
+            // doar pe verticală și în lung (altfel nodul comun de la coamă ar face un arc)
+            supports.push(if side == 1 && ridge_purlin {
+                Support {
+                    node: foot,
+                    ux: true,
+                    uz: true,
+                    ..Default::default()
+                }
+            } else {
+                Support::pinned(foot)
+            });
             let label = format!("Căprior {}{}", if side == 0 { "A" } else { "B" }, ri + 1);
             for w in 0..ids.len() - 1 {
                 let (va, vb) = (vs[w], vs[w + 1]);

@@ -204,7 +204,27 @@ fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
 
 #[test]
 fn roof_with_ridge_purlin_and_braces_converts() {
-    roof_equilibrium(&roof_fixture("braces"), "pană de coamă + contrafișe");
+    let roof = roof_fixture("braces");
+    roof_equilibrium(&roof, "pană de coamă + contrafișe");
+    // ca în calculul 2D: sub încărcări verticale căpriorii nu împing în peretele apei A
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let walls: Vec<usize> = t
+        .supports
+        .iter()
+        .map(|s| s.node)
+        .filter(|&n| t.nodes[n].z.abs() < 1e-9 && t.nodes[n].y.abs() < 1e-9)
+        .collect();
+    let r = analyze_structure3d(&input(t)).unwrap();
+    // (în total: reacțiunile pe orizontală se echilibrează între căpriori prin pana de coamă)
+    for a in [0, 1] {
+        let fy: f64 = r
+            .reactions
+            .iter()
+            .filter(|x| walls.contains(&x.node))
+            .map(|x| x.per_action[a][1])
+            .sum();
+        assert!(fy.abs() < 1e-3, "acțiunea {a}: împingere {fy} kN");
+    }
 }
 
 #[test]
