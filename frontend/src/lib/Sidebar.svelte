@@ -50,6 +50,7 @@
       { label: "Planșeu din panouri", hint: "panouri PAECO de planșeu", add: () => push("floor", p.floors, newFloor(p, `Planșeu PL${p.floors.length + 1}`, true)) },
     ],
     space: [
+      { label: "Structură liberă", hint: "model gol, desenezi barele în 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Structură S${(p.structures?.length ?? 0) + 1}`, "free")) },
       { label: "Garaj / copertină pe stâlpi", hint: "o apă sau două, contrafișe, calcul FE 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Garaj S${(p.structures?.length ?? 0) + 1}`, "garage")) },
       { label: "Foișor", hint: "4, 6, 8 laturi, căpriori de colț", add: () => push("structure", (p.structures ??= []), newStructure(`Foișor S${(p.structures?.length ?? 0) + 1}`, "gazebo")) },
     ],

@@ -7,12 +7,12 @@
   import Crumb from "./Crumb.svelte";
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
-  import Frame3D, { type Display, type Pick } from "./Frame3D.svelte";
+  import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
   import MembersTable from "./MembersTable.svelte";
   import { store } from "./project.svelte";
   import {
-    analyzeStructure3d, applyTemplate, barName, nodeV, removeBars, removeNode, round, splitBar, sub,
+    addBar, analyzeStructure3d, applyTemplate, barName, gridOf, mirror, newBar, nodeAt, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -42,9 +42,14 @@
     if (!spec) return;
     const key = JSON.stringify([spec, p.actions, p.snow, p.wind]);
     if (key === lastKey) return;
-    if (!spec.bars.length && !spec.nodes.length) {
+    if (!spec.bars.length && !spec.nodes.length && spec.template.kind !== "free") {
       // structură nouă: se generează din șablon
       if (!tplBusy) untrack(() => generate());
+      return;
+    }
+    if (!spec.bars.length) {
+      untrack(() => { rawAnalysis = null; error = ""; if (st) st.lastUtil = null; });
+      lastKey = key;
       return;
     }
     clearTimeout(timer);
@@ -52,8 +57,126 @@
   });
   $effect(() => {
     store.view.index;
-    untrack(() => { rawAnalysis = null; lastKey = ""; selection = []; combo = null; });
+    untrack(() => { rawAnalysis = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; });
   });
+
+  // ---- anulare / refacere: instantanee ale modelului, după fiecare modificare ----
+  let hist = $state<string[]>([]);
+  let hpos = $state(-1);
+  let applying = false;
+  let htimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    if (!spec) return;
+    const j = JSON.stringify(spec);
+    untrack(() => {
+      if (applying) { applying = false; return; }
+      clearTimeout(htimer);
+      htimer = setTimeout(() => {
+        if (hist[hpos] === j) return;
+        const h = hist.slice(0, hpos + 1);
+        h.push(j);
+        if (h.length > 100) h.shift();
+        hist = h;
+        hpos = h.length - 1;
+      }, 300);
+    });
+  });
+  function restore(k: number) {
+    if (!st || k < 0 || k >= hist.length) return;
+    clearTimeout(htimer);
+    hpos = k;
+    applying = true;
+    Object.assign(st.spec, JSON.parse(hist[k]));
+    selection = [];
+  }
+  const undo = () => restore(hpos - 1);
+  const redo = () => restore(hpos + 1);
+
+  // ---- desenare ----
+  let tool = $state<Tool>("select");
+  let planeKind = $state<WorkPlane["kind"]>("z");
+  let planeValue = $state(0);
+  const plane = $derived<WorkPlane>({ kind: planeKind, value: planeValue });
+  const grid = $derived(spec ? gridOf(spec) : null);
+  const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
+  let snapStep = $state(0.1);
+  let drawSection = $state(0);
+  let drawHinged = $state(false);
+  let frame = $state<ReturnType<typeof Frame3D> | null>(null);
+
+  /** Nodul pentru un punct prins (o bară prinsă se împarte în punctul acela). */
+  function resolvePoint(sp: SnapPoint): number {
+    if (sp.node !== undefined) return sp.node;
+    if (sp.bar) return splitBar(spec!, sp.bar.index, sp.bar.t);
+    return nodeAt(spec!, sp.p);
+  }
+  function onDraw(a: SnapPoint, b: SnapPoint): number {
+    const ia = resolvePoint(a);
+    // împărțirea primei bare renumerotează barele de după ea
+    if (a.bar && b.bar && a.node === undefined) {
+      if (b.bar.index > a.bar.index) b = { ...b, bar: { index: b.bar.index + 1, t: b.bar.t } };
+      else if (b.bar.index === a.bar.index) {
+        const ta = a.bar.t;
+        b = { ...b, bar: b.bar.t < ta ? { index: a.bar.index, t: b.bar.t / ta } : { index: a.bar.index + 1, t: (b.bar.t - ta) / (1 - ta) } };
+      }
+    }
+    const ib = resolvePoint(b);
+    if (ia === ib) return ib;
+    addBar(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
+    return ib;
+  }
+  function onNodeTool(sp: SnapPoint) {
+    const n = resolvePoint(sp);
+    selection = [{ kind: "node", index: n }];
+  }
+  function onBox(picks: Pick[], additive: boolean) {
+    if (!additive) { selection = picks; return; }
+    const key = (x: Pick) => `${x.kind}${x.index}`;
+    const have = new Set(selection.map(key));
+    selection = [...selection, ...picks.filter((x) => !have.has(key(x)))];
+  }
+  function onKey(e: KeyboardEvent) {
+    if (tab !== "model") return;
+    const t = e.target as HTMLElement;
+    if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+    if (e.key === "Escape") { frame?.cancelDraw(); if (tool === "select") selection = []; }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+    else if (e.key === "Delete" && selection.length) deleteSelected();
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box";
+    }
+  }
+
+  // ---- grila ----
+  const parseList = (t: string) => [...new Set(t.split(/[\s;]+/).map((x) => Number(x.replace(",", "."))).filter((x) => Number.isFinite(x)))].sort((a, b) => a - b);
+  const fmtList = (v: number[]) => v.map((x) => String(round(x, 3)).replace(".", ",")).join("  ");
+  function setGrid(k: "xs" | "ys" | "levels", text: string) {
+    const g = { ...$state.snapshot(gridOf(spec!)) };
+    const v = parseList(text);
+    g[k] = v.length ? v : [0];
+    spec!.grid = g;
+  }
+
+  // ---- transformări ----
+  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false });
+  const selCenter = $derived.by(() => {
+    if (!spec) return [0, 0, 0];
+    const ns = selectionNodes(spec, selNodes, selBars);
+    if (!ns.length) return [0, 0, 0];
+    const c = ns.reduce((a, n) => [a[0] + spec.nodes[n].x, a[1] + spec.nodes[n].y, a[2] + spec.nodes[n].z], [0, 0, 0]);
+    return c.map((v) => round(v / ns.length, 3));
+  });
+  function applyTransform() {
+    if (!spec) return;
+    let added: number[] = [];
+    if (tf.op === "move") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: false, count: 1 });
+    else if (tf.op === "copy") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: true, count: tf.count, link: tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null });
+    else if (tf.op === "mirror") added = transformSelection(spec, selNodes, selBars, mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), { copy: tf.mirrorCopy, count: 1 });
+    else added = transformSelection(spec, selNodes, selBars, rotateZ(tf.angle, tf.cx, tf.cy), { copy: tf.rotCopy, count: tf.rotCopy ? tf.count : 1 });
+    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+  }
 
   async function recalc(key: string) {
     lastKey = key;
@@ -223,6 +346,8 @@
   ];
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 {#if st && spec}
   <main class="center">
     <Crumb />
@@ -308,8 +433,36 @@
         </details>
       {/if}
     {:else if tab === "model"}
+      <div class="toolbar">
+        <div role="group" aria-label="Unealta" class="segmented">
+          <button class:active={tool === "select"} aria-pressed={tool === "select"} title="Selectează (S)" onclick={() => (tool = "select")}>Selectează</button>
+          <button class:active={tool === "box"} aria-pressed={tool === "box"} title="Selecție cu dreptunghi (R)" onclick={() => (tool = "box")}>Dreptunghi</button>
+          <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare (B)" onclick={() => (tool = "bar")}>Desenează bare</button>
+          <button class:active={tool === "node"} aria-pressed={tool === "node"} title="Nod nou (N)" onclick={() => (tool = "node")}>Nod</button>
+        </div>
+        <label class="inline small">Plan de lucru
+          <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
+            <option value="z">nivel (z =)</option><option value="x">ax X (x =)</option><option value="y">ax Y (y =)</option>
+          </select>
+          <select value={planeValue} onchange={(e) => (planeValue = Number(e.currentTarget.value))} aria-label="Valoarea planului">
+            {#each planeValues as v}<option value={v}>{fmtNum(v)} m</option>{/each}
+            {#if !planeValues.includes(planeValue)}<option value={planeValue}>{fmtNum(planeValue)} m</option>{/if}
+          </select>
+          <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
+        </label>
+        {#if tool === "bar"}
+          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>
+          <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
+        {/if}
+        {#if tool === "bar" || tool === "node"}
+          <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
+        {/if}
+        <span class="spacer"></span>
+        <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
+        <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
+      </div>
       <div class="model">
-        <Frame3D {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -405,6 +558,45 @@
             {/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
           {/if}
+          {#if selNodes.length || selBars.length}
+            <details class="tf" open={selBars.length > 1 || selNodes.length > 2}>
+              <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare)</summary>
+              <div role="group" class="segmented small-seg">
+                <button class:active={tf.op === "move"} onclick={() => (tf.op = "move")}>Mută</button>
+                <button class:active={tf.op === "copy"} onclick={() => (tf.op = "copy")}>Copiază</button>
+                <button class:active={tf.op === "mirror"} onclick={() => { tf.op = "mirror"; tf.at = selCenter[0]; }}>Oglindește</button>
+                <button class:active={tf.op === "rotate"} onclick={() => { tf.op = "rotate"; tf.cx = selCenter[0]; tf.cy = selCenter[1]; }}>Rotește</button>
+              </div>
+              {#if tf.op === "move" || tf.op === "copy"}
+                <div class="xyz">
+                  <label><span>dx [m]</span><input type="number" step="0.1" bind:value={tf.dx} /></label>
+                  <label><span>dy [m]</span><input type="number" step="0.1" bind:value={tf.dy} /></label>
+                  <label><span>dz [m]</span><input type="number" step="0.1" bind:value={tf.dz} /></label>
+                </div>
+                {#if tf.op === "copy"}
+                  <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
+                  <label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>
+                  {#if tf.link}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
+                {/if}
+              {:else if tf.op === "mirror"}
+                <div class="row">
+                  <label><span>Planul</span><select bind:value={tf.axis} onchange={() => (tf.at = selCenter[tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2])}><option value="x">x = const</option><option value="y">y = const</option><option value="z">z = const</option></select></label>
+                  <label><span>la [m]</span><input class="num" type="number" step="0.1" bind:value={tf.at} /></label>
+                </div>
+                <label class="inline"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul (copie în oglindă)</label>
+              {:else}
+                <div class="xyz">
+                  <label><span>unghi [°]</span><input type="number" step="15" bind:value={tf.angle} /></label>
+                  <label><span>centru x</span><input type="number" step="0.1" bind:value={tf.cx} /></label>
+                  <label><span>centru y</span><input type="number" step="0.1" bind:value={tf.cy} /></label>
+                </div>
+                <label class="inline"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază (de câte ori:</label>
+                {#if tf.rotCopy}<input class="num" type="number" min="1" max="50" bind:value={tf.count} />{/if}
+                <p class="muted">Rotire în jurul unei axe verticale (Z).</p>
+              {/if}
+              <button class="dark small" onclick={applyTransform}>Aplică</button>
+            </details>
+          {/if}
           {#if selection.length}<button class="ghost small" onclick={() => (selection = [])}>Golește selecția</button>{/if}
         </aside>
       </div>
@@ -414,6 +606,7 @@
           <div role="group" class="segmented small-seg">
             <button class:active={spec.template.kind === "garage"} onclick={() => (spec.template.kind = "garage")}>Garaj / copertină</button>
             <button class:active={spec.template.kind === "gazebo"} onclick={() => (spec.template.kind = "gazebo")}>Foișor</button>
+            <button class:active={spec.template.kind === "free"} onclick={() => (spec.template.kind = "free")}>Model liber</button>
           </div>
           {#if spec.template.kind === "garage"}
             {@const g = spec.template.garage}
@@ -428,6 +621,8 @@
               <label><span>Contrafișe, pe latură [m]</span><input type="number" step="0.05" bind:value={g.brace} /></label>
               <label><span>Învelitoare [kN/m²]</span><input type="number" step="0.05" bind:value={g.roof_dead} /></label>
             </div>
+          {:else if spec.template.kind === "free"}
+            <p class="muted small">Modelul se desenează în „Model 3D”: alege planul de lucru (un nivel sau un ax), apoi „Desenează bare” și click din punct în punct. Axele și nivelurile de mai jos dau grila pe care se prind punctele.</p>
           {:else}
             {@const g = spec.template.gazebo}
             <div class="grid">
@@ -439,12 +634,23 @@
               <label><span>Învelitoare [kN/m²]</span><input type="number" step="0.05" bind:value={g.roof_dead} /></label>
             </div>
           {/if}
+          {#if spec.template.kind !== "free"}
           <div class="grid">
             <label><span>c_p vânt la presiune</span><input type="number" step="0.1" bind:value={spec.template.cp_pressure} /></label>
             <label><span>c_p vânt la suctiune</span><input type="number" step="0.1" bind:value={spec.template.cp_suction} /></label>
           </div>
           <Hint>Șablonul pune învelitoarea pe prima acțiune permanentă, zăpada din proiect pe prima acțiune de zăpadă și vântul pe acțiunile de vânt (W+ cu c_p la presiune, W− la suctiune). c_p sunt valori nete orientative pentru copertine (SR EN 1991-1-4, 7.3); verifică-le pentru cazul tău.</Hint>
-          <button class="dark small" onclick={regenerate} disabled={tplBusy}>Generează din nou din șablon</button>
+          <button class="dark small" onclick={regenerate} disabled={tplBusy}>{spec.bars.length ? "Generează din nou din șablon" : "Generează din șablon"}</button>
+          {/if}
+          <h3 class="sub">Axe și niveluri (grila de desenare)</h3>
+          {#if grid}
+            <div class="grid">
+              <label><span>Axe X [m]</span><input value={fmtList(grid.xs)} onchange={(e) => setGrid("xs", e.currentTarget.value)} /></label>
+              <label><span>Axe Y [m]</span><input value={fmtList(grid.ys)} onchange={(e) => setGrid("ys", e.currentTarget.value)} /></label>
+              <label><span>Niveluri Z [m]</span><input value={fmtList(grid.levels)} onchange={(e) => setGrid("levels", e.currentTarget.value)} /></label>
+            </div>
+          {/if}
+          <Hint>Valorile se despart cu spațiu (zecimale cu virgulă sau punct). Fără grilă dată, se iau coordonatele distincte ale nodurilor.</Hint>
         </DataSection>
 
         <DataSection id="s3-sec" n={2} title="Secțiuni">
@@ -590,6 +796,12 @@
 <style>
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .toolbar select { min-height: 0; padding: 3px 6px; }
+  .spacer { flex: 1; }
+  .tf { border-top: 1px solid var(--soft); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .tf > :global(*) { margin-top: 6px; }
+  h3.sub { font-size: 13px; margin: 10px 0 0; }
   .model { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; align-items: start; }
   .props { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 300px); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
