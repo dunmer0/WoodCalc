@@ -3969,7 +3969,7 @@ mod tests {
         let mut w2 = w.clone();
         if let Some(vs) = w2.openings[0].vierendeel.as_mut() {
             vs.depth = 0.4;
-            vs.upper_rows = vec![0.35];
+            vs.upper_rows = vec![crate::vierendeel::VierendeelRow::new(0.35)];
         }
         let r2 = analyze_wall(&w2).unwrap();
         assert_eq!(r2.vierendeels[0].result.rows, 2);

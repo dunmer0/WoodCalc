@@ -603,8 +603,9 @@ export interface VierendeelSpec {
   bottom_chord?: MemberDesign | null;
   /** tălpile continuă peste modulele vecine și reazemă pe montanții lor [m] */
   over_modules?: { left: number; right: number } | null;
-  /** rânduri de module suprapuse peste primul, de jos în sus: distanța dintre axele tălpilor [m] */
-  upper_rows?: number[];
+  /** rânduri de module suprapuse peste primul, de jos în sus: distanța dintre axele tălpilor [m]
+   *  și câmpurile dintre montanți (null = ca primul rând) */
+  upper_rows?: { depth: number; panels?: number | null }[];
   /** straturi pe talpa de jos (null = ca talpa de sus) */
   bottom_chord_layers?: number | null;
   /** straturi pe tălpile dintre rânduri (null = sus + jos) */

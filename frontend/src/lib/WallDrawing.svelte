@@ -123,7 +123,8 @@
       {@const lt = Math.max(1, vs.chord_layers)}
       {@const lb = Math.max(1, vs.bottom_chord_layers ?? vs.chord_layers)}
       {@const lm = Math.max(1, vs.mid_chord_layers ?? lt + lb)}
-      {@const depths = [vs.depth, ...(vs.upper_rows ?? [])]}
+      {@const depths = [vs.depth, ...(vs.upper_rows ?? []).map((r) => r.depth)]}
+      {@const rowN = [vs.panels, ...(vs.upper_rows ?? []).map((r) => r.panels ?? vs.panels)].map((n) => Math.max(1, n))}
       {@const nr = depths.length}
       {@const zs = depths.reduce((acc, d) => [...acc, acc[acc.length - 1] + d], [o.height + ((vs.bottom_chord ?? vs.chord).section.h / 1000) * lb / 2])}
       {@const thick = (l: number) => (l === 0 ? ((vs.bottom_chord ?? vs.chord).section.h / 1000) * lb : l === nr ? hc * lt : hc * lm)}
@@ -142,12 +143,12 @@
         {#each [el > 0 ? x0 - el : null, er > 0 ? x0 + len + er - pw : null].filter((x) => x !== null) as xe}
           <rect x={X(xe!)} y={Y(pb + ph)} width={pw * scale} height={ph * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
         {/each}
-        {#each [...Array(Math.max(1, vs.panels) + 1).keys()] as j}
-          {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
+        {#each [...Array(rowN[r] + 1).keys()] as j}
+          {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / rowN[r] - pw / 2}
           <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(pb + ph)} width={pw * scale} height={ph * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
         {/each}
         {#if vs.diagonals}
-          {@const n = Math.max(1, vs.panels)}
+          {@const n = rowN[r]}
           {@const px = (j: number) => x0 + (sb * o.jack_studs) / 2 + (j * (len - sb * o.jack_studs)) / n}
           {#each [...Array(n).keys()].filter((j) => 2 * j + 1 !== n) as j}
             {@const left = 2 * j + 1 < n}

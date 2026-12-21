@@ -131,12 +131,11 @@ pub struct VierendeelSpec {
     /// (`None` = buiandrug simplu rezemat între montanții golului)
     #[serde(default)]
     pub over_modules: Option<OverModules>,
-    /// Rânduri de module suprapuse peste primul, de jos în sus: distanța dintre axele tălpilor
-    /// fiecăruia [m] (gol = un singur rând). Montanții rândurilor sunt pe aceleași verticale,
-    /// iar între două rânduri talpa e comună (talpa de sus a rândului de jos + talpa de jos a
-    /// celui de deasupra, prinse între ele).
+    /// Rânduri de module suprapuse peste primul, de jos în sus (gol = un singur rând). Între
+    /// două rânduri talpa e comună (talpa de sus a rândului de jos + talpa de jos a celui de
+    /// deasupra, prinse între ele); montanții fiecărui rând pot fi pe alte verticale.
     #[serde(default)]
-    pub upper_rows: Vec<f64>,
+    pub upper_rows: Vec<VierendeelRow>,
     /// Straturi pe talpa de jos (`None` = ca talpa de sus, `chord_layers`)
     #[serde(default)]
     pub bottom_chord_layers: Option<usize>,
@@ -146,11 +145,37 @@ pub struct VierendeelSpec {
     pub mid_chord_layers: Option<usize>,
 }
 
+/// Un rând de module suprapus peste primul.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VierendeelRow {
+    /// Distanța dintre axele tălpilor rândului [m]
+    pub depth: f64,
+    /// Câmpuri între montanții rândului (`None` = ca primul rând)
+    #[serde(default)]
+    pub panels: Option<usize>,
+}
+
+impl VierendeelRow {
+    pub fn new(depth: f64) -> Self {
+        Self {
+            depth,
+            panels: None,
+        }
+    }
+}
+
 impl VierendeelSpec {
     /// Distanțele dintre axele tălpilor, pe rânduri, de jos în sus [m].
     pub fn row_depths(&self) -> Vec<f64> {
         std::iter::once(self.depth)
-            .chain(self.upper_rows.iter().copied())
+            .chain(self.upper_rows.iter().map(|r| r.depth))
+            .collect()
+    }
+    /// Câmpurile dintre montanți, pe rânduri, de jos în sus.
+    pub fn row_panels(&self) -> Vec<usize> {
+        let n = self.panels.max(1);
+        std::iter::once(n)
+            .chain(self.upper_rows.iter().map(|r| r.panels.unwrap_or(n).max(1)))
             .collect()
     }
     /// Distanța dintre axele tălpii de jos și a celei de sus [m].
@@ -254,6 +279,8 @@ pub(crate) struct UnitFrame {
     pub diagonals: Vec<Vec<(f64, f64, f64, f64)>>,
     /// Săgeata la mijloc sub q = 1 kN/m [mm]
     pub deflection: f64,
+    /// Cel mai lung câmp de talpă (între două noduri) [m]
+    pub l_field: f64,
 }
 
 /// Capetele diagonalelor (nodul de jos, nodul de sus) pe câmpuri, după schemă; la un număr
@@ -290,13 +317,12 @@ fn props(md: &MemberDesign, layers: f64) -> (f64, f64, f64, f64) {
 }
 
 pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, String> {
-    let n = spec.panels.max(1);
     let depths = spec.row_depths();
+    let row_n = spec.row_panels();
     if depths.iter().any(|d| *d <= 2.0 * SPRING_LEN + 1e-6) {
         return Err("fiecare rând al buiandrugului are nevoie de o înălțime pozitivă".into());
     }
     let rows = depths.len();
-    let a = span / n as f64;
     let (ec, gc, ac, ic) = props(&spec.chord, spec.top_layers() as f64);
     let (eb, gb, ab, ib) = props(
         spec.bottom_chord.as_ref().unwrap_or(&spec.chord),
@@ -335,34 +361,67 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
     let (left, right) = spec
         .over_modules
         .map_or((0.0, 0.0), |o| (o.left.max(0.0), o.right.max(0.0)));
-    let mut xs = Vec::new();
-    if left > 1e-6 {
-        xs.push(-left);
-    }
-    let off = xs.len();
-    for k in 0..=n {
-        xs.push(k as f64 * a);
-    }
-    if right > 1e-6 {
-        xs.push(span + right);
-    }
-    let nx = xs.len();
-    let nb = nx - 1;
+    // abscisele montanților pe rânduri: (capătul modulului din stânga), montanții de peste gol,
+    // (capătul din dreapta)
+    let row_xs: Vec<Vec<f64>> = row_n
+        .iter()
+        .map(|&n| {
+            let mut xs = Vec::new();
+            if left > 1e-6 {
+                xs.push(-left);
+            }
+            for k in 0..=n {
+                xs.push(k as f64 * span / n as f64);
+            }
+            if right > 1e-6 {
+                xs.push(span + right);
+            }
+            xs
+        })
+        .collect();
     // cotele tălpilor: 0 (jos), apoi cumulat pe rânduri
     let mut zs = vec![0.0];
     for d in &depths {
         zs.push(zs.last().copied().unwrap_or(0.0) + d);
     }
+    // nodurile fiecărei tălpi: montanții rândului de dedesubt și ai celui de deasupra; talpa de
+    // jos are și un nod la mijlocul golului (săgeata)
+    let same = |p: f64, q: f64| (p - q).abs() < 1e-6;
+    let mut level_x: Vec<Vec<f64>> = Vec::new();
+    let mut level_node: Vec<Vec<usize>> = Vec::new();
     let mut nodes = Vec::new();
-    for &z in &zs {
-        for &x in &xs {
-            nodes.push(Node::new(m(x), m(z)));
+    for level in 0..=rows {
+        let mut xs: Vec<f64> = Vec::new();
+        if level > 0 {
+            xs.extend(&row_xs[level - 1]);
         }
+        if level < rows {
+            xs.extend(&row_xs[level]);
+        }
+        if level == 0 {
+            xs.push(span / 2.0);
+        }
+        xs.sort_by(f64::total_cmp);
+        xs.dedup_by(|p, q| same(*p, *q));
+        let mut ids = Vec::new();
+        for &x in &xs {
+            ids.push(nodes.len());
+            nodes.push(Node::new(m(x), m(zs[level])));
+        }
+        level_x.push(xs);
+        level_node.push(ids);
     }
-    let at = |level: usize, k: usize| level * nx + k;
+    let at = |level: usize, x: f64| -> usize {
+        let k = level_x[level]
+            .iter()
+            .position(|&p| same(p, x))
+            .expect("nodul există pe talpă");
+        level_node[level][k]
+    };
     let mut members = Vec::new();
     let (mut bot_idx, mut mid_idx, mut top_idx) = (Vec::new(), Vec::new(), Vec::new());
-    for level in 0..=rows {
+    let mut mid_bar_bottom = None;
+    for (level, ids) in level_node.iter().enumerate() {
         let (e, g, ar, inr) = if level == 0 {
             (eb, gb, ab, ib)
         } else if level == rows {
@@ -370,11 +429,11 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         } else {
             (em, gm, am, im)
         };
-        for k in 0..nb {
+        for k in 0..ids.len() - 1 {
             let idx = members.len();
             members.push(mem(
-                at(level, k),
-                at(level, k + 1),
+                ids[k],
+                ids[k + 1],
                 e,
                 g,
                 ar,
@@ -383,6 +442,9 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
                 (false, false),
             ));
             if level == 0 {
+                if same(level_x[0][k + 1], span / 2.0) {
+                    mid_bar_bottom = Some(idx);
+                }
                 bot_idx.push(idx);
             } else if level == rows {
                 top_idx.push(idx);
@@ -391,6 +453,10 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
             }
         }
     }
+    let l_field = level_x
+        .iter()
+        .flat_map(|xs| xs.windows(2).map(|w| w[1] - w[0]))
+        .fold(0.0, f64::max);
     let level_of = |l: usize| {
         if l == 0 {
             ChordLevel::Bottom
@@ -422,8 +488,8 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
     for row in 0..rows {
         let (lb, lt) = (level_of(row), level_of(row + 1));
         let (kb, kt) = (k_at(lb)?, k_at(lt)?);
-        for (k, &x) in xs.iter().enumerate() {
-            let (nb_, nt_) = (at(row, k), at(row + 1, k));
+        for &x in &row_xs[row] {
+            let (nb_, nt_) = (at(row, x), at(row + 1, x));
             let (z0, z1) = (zs[row], zs[row + 1]);
             let mut i0 = nb_;
             if let Some(k_r) = kb {
@@ -469,12 +535,13 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
     let mut diag_idx = Vec::new();
     if let Some(dg) = &spec.diagonals {
         let (ed, gd, ad, id) = props(&dg.member, 1.0);
-        for row in 0..rows {
+        for (row, &n) in row_n.iter().enumerate() {
+            let xk = |k: usize| k as f64 * span / n as f64;
             for (xb, xt) in diagonal_ends(n, dg.pattern) {
                 diag_idx.push(members.len());
                 members.push(mem(
-                    at(row, off + xb),
-                    at(row + 1, off + xt),
+                    at(row, xk(xb)),
+                    at(row + 1, xk(xt)),
                     ed,
                     gd,
                     ad,
@@ -485,19 +552,19 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
             }
         }
     }
-    let mut supports = vec![Support::pinned(at(0, off)), Support::roller(at(0, off + n))];
-    if off > 0 {
-        supports.push(Support::roller(at(0, 0)));
+    let mut supports = vec![Support::pinned(at(0, 0.0)), Support::roller(at(0, span))];
+    if left > 1e-6 {
+        supports.push(Support::roller(at(0, -left)));
     }
-    if off + n < nb {
-        supports.push(Support::roller(at(0, nb)));
+    if right > 1e-6 {
+        supports.push(Support::roller(at(0, span + right)));
     }
     if pinned && diag_idx.is_empty() {
         // fără rigiditate în noduri tălpile de deasupra ar putea luneca: le blocăm orizontal
         // la un capăt
-        for level in 1..=rows {
+        for ids in level_node.iter().skip(1) {
             supports.push(Support {
-                node: at(level, 0),
+                node: ids[0],
                 ux: true,
                 uz: false,
                 ry: false,
@@ -530,16 +597,10 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
             .map(|s| (in_m(s.x), in_kn(s.n), in_kn(s.v), in_knm(s.m)))
             .collect()
     };
-    let mid_k = n / 2;
-    // săgeata la mijloc: din talpa de jos (stația de la mijlocul barei sau capătul ei)
-    let deflection = if n.is_multiple_of(2) {
-        let s = &r.members[bot_idx[off + mid_k.saturating_sub(1)]].stations;
-        s.last().map_or(0.0, |x| -in_mm(x.w))
-    } else {
-        let s = &r.members[bot_idx[off + mid_k]].stations;
-        let mid = s.len() / 2;
-        -in_mm(s[mid].w)
-    };
+    // săgeata la mijlocul golului, pe talpa de jos
+    let deflection = mid_bar_bottom
+        .and_then(|i| r.members[i].stations.last())
+        .map_or(0.0, |x| -in_mm(x.w));
     let mut post_ends = Vec::new();
     for (&i, &(lb, lt)) in post_idx.iter().zip(&post_levels) {
         let s = &r.members[i].stations;
@@ -558,6 +619,7 @@ pub(crate) fn unit_frame(spec: &VierendeelSpec, span: f64) -> Result<UnitFrame, 
         post_ends,
         diagonals: diag_idx.iter().map(st).collect(),
         deflection,
+        l_field,
     })
 }
 
@@ -653,7 +715,7 @@ pub fn analyze_vierendeel(
     let (ext_l, ext_r) = spec
         .over_modules
         .map_or((0.0, 0.0), |o| (o.left.max(0.0), o.right.max(0.0)));
-    let l_field = a.max(ext_l).max(ext_r);
+    let l_field = u.l_field;
     let over = if ext_l > 1e-6 || ext_r > 1e-6 {
         format!(
             "; continuă peste module ({ext_l:.2} m stânga, {ext_r:.2} m dreapta), reazemă pe montanții lor"
@@ -661,9 +723,22 @@ pub fn analyze_vierendeel(
     } else {
         String::new()
     };
+    let row_n = spec.row_panels();
     let stacked = if rows > 1 {
+        let per_row = if row_n.iter().all(|&k| k == n) {
+            String::new()
+        } else {
+            format!(
+                ", câmpuri pe rânduri {}",
+                row_n
+                    .iter()
+                    .map(|k| k.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            )
+        };
         format!(
-            "; {rows} rânduri de module suprapuse ({} m între axele tălpilor)",
+            "; {rows} rânduri de module suprapuse ({} m între axele tălpilor{per_row})",
             depths
                 .iter()
                 .map(|d| format!("{d:.2}"))
@@ -714,8 +789,9 @@ pub fn analyze_vierendeel(
     let posts = envelope(
         "Montanții buiandrugului Vierendeel".into(),
         format!(
-            "{} montanți la {a:.2} m, h = {h_post:.2} m; încovoiere în planul peretelui din cadrul Vierendeel",
+            "{} montanți{}, h = {h_post:.2} m; încovoiere în planul peretelui din cadrul Vierendeel",
             u.posts.len(),
+            if rows > 1 { String::new() } else { format!(" la {a:.2} m") },
         ),
         &post_m,
         combos,
@@ -724,7 +800,15 @@ pub fn analyze_vierendeel(
 
     let (diagonals, diagonal_joint) = match &spec.diagonals {
         Some(dg) if !u.diagonals.is_empty() => {
-            let (dm, dj) = diagonal_checks(spec, dg, a, h_post, q, combos, &u.diagonals);
+            // cea mai lungă diagonală dintre rânduri
+            let (da, dd) = spec
+                .row_panels()
+                .iter()
+                .zip(&depths)
+                .map(|(&k, &d)| (span / k as f64, d))
+                .max_by(|x, y| x.0.hypot(x.1).total_cmp(&y.0.hypot(y.1)))
+                .unwrap_or((a, spec.depth));
+            let (dm, dj) = diagonal_checks(spec, dg, da, dd, q, combos, &u.diagonals);
             (Some(dm), Some(dj))
         }
         _ => (None, None),
@@ -1177,7 +1261,7 @@ mod tests {
         // plus → mai rigid
         let mut sp = spec(VierendeelJoint::Rigid);
         sp.depth = 0.45;
-        sp.upper_rows = vec![0.45];
+        sp.upper_rows = vec![VierendeelRow::new(0.45)];
         let two = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
         assert_eq!(two.rows, 2);
         assert!((two.depth - 0.9).abs() < 1e-9);
@@ -1192,7 +1276,7 @@ mod tests {
         // două rânduri de câte 0.9 m: săgeata aproape la jumătate (la Vierendeel domină
         // încovoierea locală a tălpilor pe câmp, nu înălțimea totală)
         sp.depth = 0.9;
-        sp.upper_rows = vec![0.9];
+        sp.upper_rows = vec![VierendeelRow::new(0.9)];
         let tall = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
         assert!(
             tall.deflection[0] < one.deflection[0] * 0.6,
@@ -1235,5 +1319,37 @@ mod tests {
         assert_eq!(sp.mid_layers(), 2);
         sp.mid_chord_layers = None;
         assert_eq!(sp.mid_layers(), 3);
+    }
+
+    #[test]
+    fn rows_with_their_own_post_spacing() {
+        let actions = vec![wc_actions::Action::new("G", ActionKind::Permanent)];
+        let combos = combinations::uls_fundamental(&actions);
+        let mut sp = spec(VierendeelJoint::Screwed);
+        sp.depth = 0.45;
+        sp.upper_rows = vec![VierendeelRow::new(0.4)];
+        let same = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        // rândul de sus cu 5 câmpuri (montanți pe alte verticale decât cei 4 de jos)
+        sp.upper_rows[0].panels = Some(5);
+        let r = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        assert!(
+            r.posts.description.starts_with("11 montanți"),
+            "{}",
+            r.posts.description
+        );
+        assert!(r.top_chord.description.contains("4 / 5"));
+        assert!(r.deflection[0] > 0.0);
+        // un montant în plus în rândul de sus: puțin mai rigid
+        assert!(
+            r.deflection[0] < same.deflection[0] * 1.05,
+            "{} {}",
+            r.deflection[0],
+            same.deflection[0]
+        );
+        // număr impar de câmpuri jos: săgeata tot la mijlocul golului
+        sp.panels = 3;
+        sp.upper_rows[0].panels = None;
+        let odd = analyze_vierendeel(&sp, 2.4, &[5.0], &combos).unwrap();
+        assert!(odd.deflection[0] > 0.0);
     }
 }
