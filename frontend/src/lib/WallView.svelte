@@ -333,9 +333,19 @@
               {@const vs = o.vierendeel}
               <h4>Buiandrugul golului {i + 1}: grindă Vierendeel (tălpi continue + montanți, pe o față)</h4>
               <div class="grid">
-                <label><span>Distanța dintre axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={vs.depth} /></label>
+                <label><span>Rânduri de module suprapuse</span>
+                  <input type="number" step="1" min="1" max="4" value={1 + (vs.upper_rows?.length ?? 0)} onchange={(ev) => { const k = Math.min(Math.max(Math.round(+ev.currentTarget.value) || 1, 1), 4) - 1; const ur = [...(vs.upper_rows ?? [])]; while (ur.length < k) ur.push(ur[ur.length - 1] ?? vs.depth); vs.upper_rows = ur.slice(0, k); }} />
+                </label>
+                <label><span>{vs.upper_rows?.length ? "Rândul 1 (jos): distanța dintre axele tălpilor [m]" : "Distanța dintre axele tălpilor [m]"}</span><input type="number" step="0.05" min="0.2" bind:value={vs.depth} /></label>
+                {#each vs.upper_rows ?? [] as _, r}
+                  <label><span>Rândul {r + 2}: distanța dintre axele tălpilor [m]</span><input type="number" step="0.05" min="0.2" bind:value={vs.upper_rows![r]} /></label>
+                {/each}
                 <label><span>Câmpuri între montanți</span><input type="number" step="1" min="1" max="12" bind:value={vs.panels} /></label>
-                <label><span>Straturi pe fiecare talpă (neîncleiate)</span><input type="number" step="1" min="1" max="3" bind:value={vs.chord_layers} /></label>
+                <label><span>Straturi pe talpa de sus (neîncleiate)</span><input type="number" step="1" min="1" max="4" bind:value={vs.chord_layers} /></label>
+                <label><span>Straturi pe talpa de jos (neîncleiate)</span><input type="number" step="1" min="1" max="4" value={vs.bottom_chord_layers ?? vs.chord_layers} onchange={(ev) => (vs.bottom_chord_layers = Math.max(1, Math.round(+ev.currentTarget.value) || 1))} /></label>
+                {#if vs.upper_rows?.length}
+                  <label><span>Straturi pe talpa dintre rânduri (talpa modulului de jos + a celui de sus)</span><input type="number" step="1" min="1" max="6" value={vs.mid_chord_layers ?? vs.chord_layers + (vs.bottom_chord_layers ?? vs.chord_layers)} onchange={(ev) => (vs.mid_chord_layers = Math.max(1, Math.round(+ev.currentTarget.value) || 1))} /></label>
+                {/if}
                 <label><span>Reazemă pe modulele vecine</span>
                   <select value={vs.over_modules ? "da" : ""} onchange={(ev) => (vs.over_modules = ev.currentTarget.value ? { left: 0.75, right: 0.75 } : null)}>
                     <option value="">nu, doar între montanții golului</option>

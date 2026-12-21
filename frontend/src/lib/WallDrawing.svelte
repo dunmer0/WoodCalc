@@ -25,7 +25,7 @@
   const lintelU = (k: number) => analysis?.lintels[lintelIdx(k)]?.max_utilization ?? null;
   const vierU = (k: number) => {
     const v = analysis?.vierendeels?.[vierIdx(k)]?.result;
-    return v ? Math.max(v.max_utilization, v.top_chord.max_utilization, v.bottom_chord.max_utilization, v.posts.max_utilization) : null;
+    return v ? Math.max(v.max_utilization, v.top_chord.max_utilization, v.bottom_chord.max_utilization, v.mid_chords?.max_utilization ?? 0, v.posts.max_utilization) : null;
   };
   // riglele orizontale de pe fețe și șipcile dintre fețe (cadru dublu), pe înălțime
   const dbl = $derived(wall.frame?.kind === "double");
@@ -119,32 +119,44 @@
     <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - bp) * scale} class="hole" />
     {#if o.vierendeel}
       {@const vs = o.vierendeel}
-      {@const ch = (vs.chord.section.h * Math.max(1, vs.chord_layers)) / 1000}
+      {@const hc = vs.chord.section.h / 1000}
+      {@const lt = Math.max(1, vs.chord_layers)}
+      {@const lb = Math.max(1, vs.bottom_chord_layers ?? vs.chord_layers)}
+      {@const lm = Math.max(1, vs.mid_chord_layers ?? lt + lb)}
+      {@const depths = [vs.depth, ...(vs.upper_rows ?? [])]}
+      {@const nr = depths.length}
+      {@const zs = depths.reduce((acc, d) => [...acc, acc[acc.length - 1] + d], [o.height + ((vs.bottom_chord ?? vs.chord).section.h / 1000) * lb / 2])}
+      {@const thick = (l: number) => (l === 0 ? ((vs.bottom_chord ?? vs.chord).section.h / 1000) * lb : l === nr ? hc * lt : hc * lm)}
       {@const x0 = o.x - sb * o.jack_studs}
       {@const len = o.width + 2 * sb * o.jack_studs}
       {@const pw = vs.post.section.b / 1000}
       {@const u = vierU(k)}
       {@const el = Math.max(0, vs.over_modules?.left ?? 0)}
       {@const er = Math.max(0, vs.over_modules?.right ?? 0)}
-      <rect x={X(x0 - el)} y={Y(o.height + ch)} width={(len + el + er) * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
-      <rect x={X(x0 - el)} y={Y(o.height + vs.depth + ch / 2)} width={(len + el + er) * scale} height={ch * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
-      {#each [el > 0 ? x0 - el : null, er > 0 ? x0 + len + er - pw : null].filter((x) => x !== null) as xe}
-        <rect x={X(xe!)} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {#each zs as z, l}
+        <rect x={X(x0 - el)} y={Y(z + thick(l) / 2)} width={(len + el + er) * scale} height={thick(l) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
       {/each}
-      {#each [...Array(Math.max(1, vs.panels) + 1).keys()] as j}
-        {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
-        <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(o.height + vs.depth - ch / 2)} width={pw * scale} height={Math.max(vs.depth - ch, 0.01) * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
-      {/each}
-      {#if vs.diagonals}
-        {@const n = Math.max(1, vs.panels)}
-        {@const px = (j: number) => x0 + (sb * o.jack_studs) / 2 + (j * (len - sb * o.jack_studs)) / n}
-        {#each [...Array(n).keys()].filter((j) => 2 * j + 1 !== n) as j}
-          {@const left = 2 * j + 1 < n}
-          {@const down = (vs.diagonals.pattern === "pratt") === left}
-          <line x1={X(px(down ? j + 1 : j))} y1={Y(o.height + ch / 2)} x2={X(px(down ? j : j + 1))} y2={Y(o.height + vs.depth)} class="diag {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+      {#each depths as _, r}
+        {@const pb = zs[r] + thick(r) / 2}
+        {@const ph = Math.max(zs[r + 1] - thick(r + 1) / 2 - pb, 0.01)}
+        {#each [el > 0 ? x0 - el : null, er > 0 ? x0 + len + er - pw : null].filter((x) => x !== null) as xe}
+          <rect x={X(xe!)} y={Y(pb + ph)} width={pw * scale} height={ph * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
         {/each}
-      {/if}
-      {#if u !== null}<text x={X(o.x + o.width / 2)} y={Y(o.height + vs.depth + ch) - 4} class="lbl small">{vs.diagonals ? "zăbrele" : "Vierendeel"} {pct(u)}</text>{/if}
+        {#each [...Array(Math.max(1, vs.panels) + 1).keys()] as j}
+          {@const xp = x0 + sb * o.jack_studs / 2 + (j * (len - sb * o.jack_studs)) / Math.max(1, vs.panels) - pw / 2}
+          <rect x={X(Math.min(Math.max(xp, x0), x0 + len - pw))} y={Y(pb + ph)} width={pw * scale} height={ph * scale} class="m {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+        {/each}
+        {#if vs.diagonals}
+          {@const n = Math.max(1, vs.panels)}
+          {@const px = (j: number) => x0 + (sb * o.jack_studs) / 2 + (j * (len - sb * o.jack_studs)) / n}
+          {#each [...Array(n).keys()].filter((j) => 2 * j + 1 !== n) as j}
+            {@const left = 2 * j + 1 < n}
+            {@const down = (vs.diagonals.pattern === "pratt") === left}
+            <line x1={X(px(down ? j + 1 : j))} y1={Y(zs[r])} x2={X(px(down ? j : j + 1))} y2={Y(zs[r + 1])} class="diag {cls(u)}" onclick={() => onselect?.(`v:${vierIdx(k)}`)} role="presentation" />
+          {/each}
+        {/if}
+      {/each}
+      {#if u !== null}<text x={X(o.x + o.width / 2)} y={Y(zs[nr] + thick(nr) / 2) - 4} class="lbl small">{vs.diagonals ? "zăbrele" : "Vierendeel"}{nr > 1 ? ` ×${nr}` : ""} {pct(u)}</text>{/if}
     {:else}
       <rect x={X(o.x - sb * o.jack_studs)} y={Y(o.height + lh)} width={(o.width + 2 * sb * o.jack_studs) * scale} height={lh * scale} class="m {cls(lintelU(k))}" onclick={() => onselect?.(`l:${lintelIdx(k)}`)} role="presentation" />
     {/if}

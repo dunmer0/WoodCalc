@@ -603,12 +603,18 @@ export interface VierendeelSpec {
   bottom_chord?: MemberDesign | null;
   /** tălpile continuă peste modulele vecine și reazemă pe montanții lor [m] */
   over_modules?: { left: number; right: number } | null;
+  /** rânduri de module suprapuse peste primul, de jos în sus: distanța dintre axele tălpilor [m] */
+  upper_rows?: number[];
+  /** straturi pe talpa de jos (null = ca talpa de sus) */
+  bottom_chord_layers?: number | null;
+  /** straturi pe tălpile dintre rânduri (null = sus + jos) */
+  mid_chord_layers?: number | null;
 }
 export type DiagonalPattern = "pratt" | "howe";
 export interface VierendeelDiagonals { member: MemberDesign; pattern: DiagonalPattern; fastener: Fastener; count: number }
 export interface VierendeelResult {
-  span: number; k_r: number | null; depth: number; panels: number; deflection: number[];
-  top_chord: WallMemberResult; bottom_chord: WallMemberResult; posts: WallMemberResult;
+  span: number; k_r: number | null; depth: number; rows?: number; panels: number; deflection: number[];
+  top_chord: WallMemberResult; bottom_chord: WallMemberResult; mid_chords?: WallMemberResult | null; posts: WallMemberResult;
   joint: { combination: string; m: number; n: number; v: number; checks: CheckResult[]; max_utilization: number };
   diagonals?: WallMemberResult | null; diagonal_joint?: RoofJointResult | null; max_utilization: number;
 }

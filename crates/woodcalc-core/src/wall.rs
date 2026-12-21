@@ -1769,11 +1769,14 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             ),
         ));
         if let Some(vs) = &o.vierendeel {
-            let ch = in_m(vs.chord.section.h) * vs.chord_layers.max(1) as f64;
-            if o.height + vs.depth + ch > h + 1e-6 {
+            let ch = (in_m(vs.chord.section.h) * vs.top_layers() as f64
+                + in_m(vs.bottom_chord.as_ref().unwrap_or(&vs.chord).section.h)
+                    * vs.bottom_layers() as f64)
+                / 2.0;
+            if o.height + vs.total_depth() + ch > h + 1e-6 {
                 notes.push(format!(
                     "{nm}: buiandrugul Vierendeel (gol {:.2} m + {:.2} m între axe + talpă) iese peste înălțimea montanților ({h:.2} m); verifică geometria.",
-                    o.height, vs.depth
+                    o.height, vs.total_depth()
                 ));
             }
             let vr = analyze_vierendeel(vs, span, &q, &combos)
@@ -1781,6 +1784,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             for mut mr in [
                 Some(vr.top_chord.clone()),
                 Some(vr.bottom_chord.clone()),
+                vr.mid_chords.clone(),
                 Some(vr.posts.clone()),
                 vr.diagonals.clone(),
             ]
@@ -3942,6 +3946,9 @@ mod tests {
                 diagonals: None,
                 bottom_chord: None,
                 over_modules: None,
+                upper_rows: vec![],
+                bottom_chord_layers: None,
+                mid_chord_layers: None,
             }),
         }];
         let r = analyze_wall(&w).unwrap();
@@ -3958,6 +3965,18 @@ mod tests {
             .iter()
             .any(|m| m.name.starts_with("Montanți scurți")));
         assert!(r.rules.iter().any(|c| c.title.contains("Vierendeel")));
+        // două rânduri suprapuse: talpa dintre ele apare în lista pieselor
+        let mut w2 = w.clone();
+        if let Some(vs) = w2.openings[0].vierendeel.as_mut() {
+            vs.depth = 0.4;
+            vs.upper_rows = vec![0.35];
+        }
+        let r2 = analyze_wall(&w2).unwrap();
+        assert_eq!(r2.vierendeels[0].result.rows, 2);
+        assert!(r2
+            .members
+            .iter()
+            .any(|m| m.name.starts_with("Tălpile dintre rândurile")));
     }
 
     #[test]
