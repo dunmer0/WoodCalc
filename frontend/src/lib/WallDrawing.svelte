@@ -116,7 +116,8 @@
   {#each wall.openings as o, k}
     {@const kingU = util(`Montanți întregi · Gol ${k + 1}`)}
     {@const jackU = util(`Montanți scurți · Gol ${k + 1}`)}
-    <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - bp) * scale} class="hole" />
+    <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - Math.max(bp, o.sill ?? 0)) * scale} class="hole" />
+    {#if (o.sill ?? 0) > bp}<line x1={X(o.x)} y1={Y(o.sill!)} x2={X(o.x + o.width)} y2={Y(o.sill!)} class="sill" />{/if}
     {#if o.vierendeel}
       {@const vs = o.vierendeel}
       {@const ch = (vs.chord.section.h * Math.max(1, vs.chord_layers)) / 1000}
@@ -184,6 +185,7 @@
   .panel { fill: #f6efe2; stroke: #c9b48f; stroke-dasharray: 4 3; }
   .panel.weak { fill: #f4f4f4; }
   .hole { fill: #fff; stroke: #9aa5b1; }
+  .sill { stroke: #5b6570; stroke-width: 2; }
   .m { stroke: #5b4630; stroke-width: 0.6; cursor: pointer; }
   .m.none, .m.plate { fill: #d9c3a0; }
   .m.ok { fill: #7fbf8f; }

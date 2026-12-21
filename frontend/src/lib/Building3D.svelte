@@ -6,9 +6,12 @@
   import { onDestroy, onMount } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+  import { invoke } from "@tauri-apps/api/core";
   import { beamName, beamUtil, beamWidth, distToWall, elementOf, thickness, topLevel, wallLength } from "./building";
+  import { roofModel, trussModel, type Bar3, type RoofFrame, type V3 } from "./building3d";
+  import { studPositions } from "./wallGeometry";
   import type { Project } from "./project.svelte";
-  import { pct, utilClass } from "./types";
+  import { pct, utilClass, type TrussLayout } from "./types";
 
   export type Pick = { kind: "wall" | "floor" | "beam"; id: string; level: string };
   let { project: p, selected = null, onpick, onopen }: {
@@ -19,7 +22,8 @@
   } = $props();
 
   let colorBy = $state<"kind" | "util">("kind");
-  let showRoof = $state(true);
+  let roofMode = $state<"pieces" | "pieces_cover" | "volume" | "none">("pieces");
+  let showModules = $state(true);
   let showFloors = $state(true);
   let upTo = $state<string>("all");
   let webgl = $state(true);
@@ -38,12 +42,26 @@
   type Box = { pick: Pick; name: string; util: number | null | undefined; color: number; utilColor: number; a: [number, number]; b: [number, number]; w: number; z0: number; z1: number; opacity?: number };
   type Poly = { pick: Pick | null; name: string; color: number; pts: [number, number, number][][]; opacity?: number; double?: boolean };
 
+  // geometria fermei vine din Rust (aceeași ca în calcul); se cere doar când se schimbă ferma
+  let trussLay = $state<{ key: string; lay: TrussLayout } | null>(null);
+  $effect(() => {
+    const rf = b.roof;
+    const ts = rf?.kind === "truss" ? p.trusses.find((t) => t.id === rf.id) : null;
+    if (!ts) return;
+    const spec = $state.snapshot(ts.truss.truss);
+    const key = JSON.stringify(spec);
+    if (trussLay?.key === key) return;
+    invoke<TrussLayout>("truss_layout", { truss: spec }).then((lay) => (trussLay = { key, lay })).catch(() => {});
+  });
+
   const KIND_COLOR = { paeco: 0xd9c39c, partition: 0xe8dcc4, tf: 0xc9d6e4 } as const;
   const UTIL_COLOR = (u: number | null | undefined) => (u == null ? 0xc4c9cf : ({ ok: 0x7cc495, warn: 0xf0c05a, bad: 0xe0706a })[utilClass(u)]);
 
   const model = $derived.by(() => {
     const boxes: Box[] = [];
     const polys: Poly[] = [];
+    const bars: Bar3[] = [];
+    const lines: V3[] = [];
     const lvl = (id: string) => b.levels.find((l) => l.id === id);
     const nextElevation = (id: string) => {
       const l = lvl(id);
@@ -72,13 +90,40 @@
         const o0 = Math.max(o.x, s), o1 = Math.min(o.x + o.width, L);
         if (o0 > s) boxes.push({ ...base, a: at(s), b: at(o0), z0, z1 });
         if (o1 > o0) {
+          const sill = Math.min(Math.max(o.sill ?? 0, 0), o.height);
           if (o.height < l.height - 1e-3) boxes.push({ ...base, a: at(o0), b: at(o1), z0: z0 + o.height, z1 });
-          // geamul / golul: o placă subțire, transparentă, ca să se vadă unde e golul
-          boxes.push({ ...base, color: 0x9fc3e6, utilColor: 0x9fc3e6, a: at(o0), b: at(o1), z0, z1: z0 + Math.min(o.height, l.height), w: Math.min(t, 0.02), opacity: 0.25 });
+          if (sill > 1e-3) boxes.push({ ...base, a: at(o0), b: at(o1), z0, z1: z0 + sill });
+          // geamul (fereastră) sau golul ușii: o placă subțire, transparentă
+          boxes.push({ ...base, color: sill > 0 ? 0x9fc3e6 : 0xd6e2ee, utilColor: 0x9fc3e6, a: at(o0), b: at(o1), z0: z0 + sill, z1: z0 + Math.min(o.height, l.height), w: Math.min(t, 0.02), opacity: sill > 0 ? 0.35 : 0.15 });
         }
         s = Math.max(s, o1);
       }
       if (s < e1) boxes.push({ ...base, a: at(s), b: at(e1), z0, z1 });
+      // limitele modulelor PAECO (cadru dublu): o linie pe ambele fețe la fiecare îmbinare
+      const fr = ws.wall.frame;
+      if (showModules && fr?.kind === "double") {
+        const sb = ws.wall.members.stud.section.b / 1000;
+        const nx = -uy * (t / 2 + 0.004), ny = ux * (t / 2 + 0.004);
+        const seg = (x: number, za: number, zb: number) => {
+          const [px, py] = at(x);
+          for (const k of [-1, 1]) lines.push([px + k * nx, py + k * ny, za], [px + k * nx, py + k * ny, zb]);
+        };
+        for (const st of studPositions(ws.wall)) {
+          const x = st + sb / 2;
+          if (x < sb || x > L - sb) continue;
+          const o = ops.find((q) => x > q.x - 1e-3 && x < q.x + q.width + 1e-3);
+          if (!o) { seg(x, z0, z1); continue; }
+          if (o.height < l.height) seg(x, z0 + o.height, z1);
+          if ((o.sill ?? 0) > 0) seg(x, z0, z0 + o.sill!);
+        }
+        // rândul de module de deasupra / de sub gol
+        for (const o of ops) {
+          const [ax, ay] = at(o.x), [bx, by] = at(Math.min(o.x + o.width, L));
+          for (const k of [-1, 1]) {
+            if (o.height < l.height) lines.push([ax + k * nx, ay + k * ny, z0 + o.height], [bx + k * nx, by + k * ny, z0 + o.height]);
+          }
+        }
+      }
     }
     if (showFloors) for (const pf of b.floors ?? []) {
       const l = lvl(pf.level);
@@ -101,56 +146,37 @@
     // acoperișul pe ultimul nivel
     const tl = topLevel(p);
     const rf = b.roof;
-    if (showRoof && rf && tl && visibleLevels.has(tl.id)) {
-      const rs = rf.kind === "roof" ? p.roofs.find((r) => r.id === rf.id) : null;
-      const ts = rf.kind === "truss" ? p.trusses.find((t) => t.id === rf.id) : null;
-      // șarpanta pe contur are forma dată de pereți (calculată în Rust); aici rămân două ape sau patru ape
-      const geo = rs && !rs.roof.outline ? { slope: rs.roof.geometry.slope_deg, over: rs.roof.geometry.overhang, d: rs.roof.members.rafter.section.h / 1000, name: rs.roof.name, hip: rs.roof.hip ?? null }
-        : ts && ts.truss.truss.kind === "roof" ? { slope: ts.truss.truss.slope_deg, over: ts.truss.truss.overhang, d: ts.truss.members.top_chord.section.h / 1000, name: ts.truss.name, hip: null } : null;
+    if (roofMode !== "none" && rf && tl && visibleLevels.has(tl.id)) {
       const walls = b.walls.filter((w) => w.level === tl.id);
-      if (geo && walls.length) {
+      if (walls.length) {
         const xs = walls.flatMap((w) => [w.a.x, w.b.x]), ys = walls.flatMap((w) => [w.a.y, w.b.y]);
         // u = de-a lungul coamei, v = peste deschidere
         const [u0, u1] = rf.ridge_x ? [Math.min(...xs), Math.max(...xs)] : [Math.min(...ys), Math.max(...ys)];
         const [v0, v1] = rf.ridge_x ? [Math.min(...ys), Math.max(...ys)] : [Math.min(...xs), Math.max(...xs)];
-        const tan = Math.tan((geo.slope * Math.PI) / 180);
-        const half = (v1 - v0) / 2, vm = (v0 + v1) / 2;
-        const zt = tl.elevation + tl.height;
-        const over = Math.max(geo.over, 0);
-        const gable = Math.max(Math.min(over, 0.6), 0.3);
-        const zr = zt + half * tan;
-        const P = (u: number, v: number, z: number): [number, number, number] => (rf.ridge_x ? [u, v, z] : [v, u, z]);
-        const ze = zt - over * tan;
-        const dz = geo.d / Math.cos((geo.slope * Math.PI) / 180);
-        const roofColor = 0xa4553a;
-        if (geo.hip) {
-          // în patru ape: coama scurtată cu proiecția fronturilor înclinate
-          const tanE = Math.tan(((geo.hip.end_slope_deg ?? geo.slope) * Math.PI) / 180);
-          const run = Math.min(half * tan / Math.max(tanE, 1e-3), (u1 - u0) / 2);
-          const ra = u0 + run, rb = u1 - run;
-          const [ea, eb, va, vb] = [u0 - over, u1 + over, v0 - over, v1 + over];
-          const r = (u: number) => P(u, vm, zr + dz);
-          const e = (u: number, v: number) => P(u, v, ze + dz);
-          polys.push({ pick: null, name: `Acoperiș: ${geo.name}`, color: roofColor, double: true, pts: [
-            [e(ea, va), e(eb, va), r(rb), r(ra)],
-            [e(eb, vb), e(ea, vb), r(ra), r(rb)],
-            [e(ea, vb), e(ea, va), r(ra)],
-            [e(eb, va), e(eb, vb), r(rb)],
-          ] });
-        } else {
-          const ua = u0 - gable, ub = u1 + gable;
-          // cele două pante (fața de sus, ridicată cu grosimea căpriorului)
-          for (const side of [-1, 1]) {
-            const ve = side < 0 ? v0 - over : v1 + over;
-            polys.push({ pick: null, name: `Acoperiș: ${geo.name}`, color: roofColor, pts: [[P(ua, ve, ze + dz), P(ub, ve, ze + dz), P(ub, vm, zr + dz), P(ua, vm, zr + dz)]], double: true });
+        const frame: RoofFrame = { u0, u1, v0, v1, zt: tl.elevation + tl.height, ridgeX: rf.ridge_x };
+        const rs = rf.kind === "roof" ? p.roofs.find((r) => r.id === rf.id) : null;
+        const ts = rf.kind === "truss" ? p.trusses.find((t) => t.id === rf.id) : null;
+        const rm = rs ? roofModel(rs, frame) : ts && trussLay ? trussModel(ts, trussLay.lay, frame) : null;
+        if (rm) {
+          if (roofMode !== "volume") bars.push(...rm.bars);
+          let cover = rm.cover, gables = rm.gables;
+          // ferma nu are învelitoare proprie: pantele din tălpile de sus
+          if (ts && ts.truss.truss.kind === "roof" && !cover.length) {
+            const tr = ts.truss.truss;
+            const tan = Math.tan((tr.slope_deg * Math.PI) / 180), cos = Math.cos((tr.slope_deg * Math.PI) / 180);
+            const d = ts.truss.members.top_chord.section.h / 1000 / cos + ts.truss.members.bottom_chord.section.h / 1000;
+            const half = (v1 - v0) / 2, vm = (v0 + v1) / 2, zt = frame.zt, over = Math.max(tr.overhang, 0);
+            const P = (u: number, v: number, z: number): V3 => (rf.ridge_x ? [u, v, z] : [v, u, z]);
+            const ua = u0 - 0.3, ub = u1 + 0.3;
+            cover = [-1, 1].map((sd) => { const ve = sd < 0 ? v0 - over : v1 + over; return { pts: [P(ua, ve, zt - over * tan + d), P(ub, ve, zt - over * tan + d), P(ub, vm, zt + half * tan + d), P(ua, vm, zt + half * tan + d)], color: 0xa4553a, name: `Învelitoare: ${ts.truss.name}` }; });
+            gables = [u0, u1].map((u) => ({ pts: [P(u, v0, zt), P(u, v1, zt), P(u, vm, zt + half * tan + d)], color: 0xe3d5bb, name: "Fronton" }));
           }
-          // frontoanele (închid podul peste pereții de capăt)
-          const fr = (u: number) => [P(u, v0, zt), P(u, v1, zt), P(u, vm, zr)];
-          polys.push({ pick: null, name: "Fronton", color: 0xe3d5bb, pts: [fr(u0), fr(u1)], double: true });
+          if (roofMode !== "pieces") for (const c of cover) polys.push({ pick: null, name: c.name, color: c.color, pts: [c.pts], double: true, opacity: roofMode === "pieces_cover" ? 0.35 : 1 });
+          if (roofMode === "volume") for (const c of gables) polys.push({ pick: null, name: c.name, color: c.color, pts: [c.pts], double: true });
         }
       }
     }
-    return { boxes, polys };
+    return { boxes, polys, bars, lines };
   });
 
   // ---------- three.js ----------
@@ -162,6 +188,8 @@
   let ro: ResizeObserver | null = null;
   const raycaster = new THREE.Raycaster();
   let pickables: THREE.Mesh[] = [];
+  /** piesele acoperișului: doar tooltip, fără selecție */
+  let hoverables: THREE.Mesh[] = [];
   let bounds = { c: new THREE.Vector3(), r: 10 };
   let framed = false;
 
@@ -176,6 +204,7 @@
     });
     root.clear();
     pickables = [];
+    hoverables = [];
   }
 
   const edgeMat = () => new THREE.LineBasicMaterial({ color: 0x3a3f45, transparent: true, opacity: 0.45 });
@@ -184,7 +213,7 @@
     if (!renderer) return;
     clear();
     tip = null;
-    const { boxes, polys } = model;
+    const { boxes, polys, bars, lines } = model;
     for (const x of boxes) {
       const dx = x.b[0] - x.a[0], dy = x.b[1] - x.a[1];
       const len = Math.hypot(dx, dy);
@@ -205,6 +234,32 @@
         root.add(e);
         pickables.push(mesh);
       }
+    }
+    for (const x of bars) {
+      const d = new THREE.Vector3(x.b[0] - x.a[0], x.b[1] - x.a[1], x.b[2] - x.a[2]);
+      const len = d.length();
+      if (len < 1e-4) continue;
+      d.normalize();
+      const up = new THREE.Vector3(...x.up);
+      up.addScaledVector(d, -up.dot(d));
+      if (up.lengthSq() < 1e-8) up.set(0, 0, 1).addScaledVector(d, -d.z);
+      up.normalize();
+      const side = new THREE.Vector3().crossVectors(up, d);
+      const g = new THREE.BoxGeometry(len, x.w, x.h);
+      const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: x.color }));
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(d, side, up));
+      mesh.position.set((x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2, (x.a[2] + x.b[2]) / 2);
+      mesh.userData = { name: x.name };
+      root.add(mesh);
+      hoverables.push(mesh);
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0x4a3420, transparent: true, opacity: 0.35 }));
+      e.position.copy(mesh.position);
+      e.quaternion.copy(mesh.quaternion);
+      root.add(e);
+    }
+    if (lines.length) {
+      const g = new THREE.BufferGeometry().setFromPoints(lines.map((q) => new THREE.Vector3(...q)));
+      root.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x6b4a26 })));
     }
     for (const pl of polys) {
       for (const pts of pl.pts) {
@@ -258,12 +313,11 @@
     render();
   }
 
-  function hitAt(e: PointerEvent | MouseEvent): THREE.Mesh | null {
+  function hoverAt(e: MouseEvent): THREE.Mesh | null {
     if (!renderer) return null;
     const r = renderer.domElement.getBoundingClientRect();
-    const m = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    raycaster.setFromCamera(m, camera);
-    return (raycaster.intersectObjects(pickables, false)[0]?.object as THREE.Mesh) ?? null;
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    return (raycaster.intersectObjects([...pickables, ...hoverables], false)[0]?.object as THREE.Mesh) ?? null;
   }
 
   let downAt: { x: number; y: number } | null = null;
@@ -273,16 +327,16 @@
     const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4;
     downAt = null;
     if (moved) return;
-    const h = hitAt(e);
-    onpick?.(h ? (h.userData.pick as Pick) : null);
+    const h = hoverAt(e);
+    onpick?.(h?.userData.pick ? (h.userData.pick as Pick) : null);
   }
   function onDbl(e: MouseEvent) {
-    const h = hitAt(e);
-    if (h) onopen?.(h.userData.pick as Pick);
+    const h = hoverAt(e);
+    if (h?.userData.pick) onopen?.(h.userData.pick as Pick);
   }
   function onHover(e: PointerEvent) {
     if (e.buttons) { tip = null; return; }
-    const h = hitAt(e);
+    const h = hoverAt(e);
     if (!h) { tip = null; return; }
     const r = host.getBoundingClientRect();
     const u = h.userData.util as number | null | undefined;
@@ -364,7 +418,15 @@
       </select>
     </label>
     <label class="inline small"><input type="checkbox" bind:checked={showFloors} /> planșee</label>
-    <label class="inline small"><input type="checkbox" bind:checked={showRoof} disabled={!b.roof} /> acoperiș</label>
+    <label class="inline small"><input type="checkbox" bind:checked={showModules} /> module PAECO</label>
+    <label class="inline small">Acoperiș
+      <select bind:value={roofMode} disabled={!b.roof}>
+        <option value="pieces">piese</option>
+        <option value="pieces_cover">piese + învelitoare</option>
+        <option value="volume">volum</option>
+        <option value="none">ascuns</option>
+      </select>
+    </label>
     <span class="sep"></span>
     <label class="inline small">Culori
       <select bind:value={colorBy}>

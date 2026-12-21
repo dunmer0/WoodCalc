@@ -312,13 +312,14 @@
           {/if}
           <h4>Goluri (x de la capătul din stânga)</h4>
           <table class="input small">
-            <thead><tr><th>x [m]</th><th>lățime [m]</th><th>înălțime [m]</th><th>montanți întregi</th><th>montanți scurți</th>{#if dbl}<th>buiandrug</th>{/if}<th></th></tr></thead>
+            <thead><tr><th>x [m]</th><th>lățime [m]</th><th>sus (buiandrug) [m]</th><th>parapet [m]</th><th>montanți întregi</th><th>montanți scurți</th>{#if dbl}<th>buiandrug</th>{/if}<th></th></tr></thead>
             <tbody>
               {#each w.openings as o, i}
                 <tr>
                   <td><input type="number" step="0.05" min="0" bind:value={o.x} /></td>
                   <td><input type="number" step="0.05" min="0.1" bind:value={o.width} /></td>
                   <td><input type="number" step="0.05" min="0.1" bind:value={o.height} /></td>
+                  <td><input type="number" step="0.05" min="0" value={o.sill ?? 0} oninput={(ev) => (o.sill = Math.max(0, Number(ev.currentTarget.value) || 0))} title="0 = ușă" /></td>
                   <td><input type="number" step="1" min="1" max="3" bind:value={o.king_studs} /></td>
                   <td><input type="number" step="1" min="1" max="3" bind:value={o.jack_studs} /></td>
                   {#if dbl}<td><select value={o.vierendeel ? "v" : "b"} onchange={(ev) => (o.vierendeel = ev.currentTarget.value === "v" ? defaultVierendeel(w.height - o.height - 0.1) : null)}><option value="b">grindă simplă</option><option value="v">Vierendeel (module)</option></select></td>{/if}

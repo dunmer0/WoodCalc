@@ -693,7 +693,11 @@
         <div class="grid3">
           <label class="field"><span>x [m]</span><input type="number" step="0.05" bind:value={o.x} /></label>
           <label class="field"><span>lățime [m]</span><input type="number" step="0.05" bind:value={o.width} /></label>
-          <label class="field"><span>înălțime [m]</span><input type="number" step="0.05" bind:value={o.height} /></label>
+          <label class="field"><span>sus [m]</span><input type="number" step="0.05" bind:value={o.height} title="de la talpa inferioară la buiandrug" /></label>
+        </div>
+        <div class="row">
+          <label class="field"><span>parapet [m] (0 = ușă)</span><input type="number" step="0.05" min="0" value={o.sill ?? 0} oninput={(e) => (o.sill = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0))} /></label>
+          <span class="muted small">{(o.sill ?? 0) > 0 ? "fereastră" : "ușă"} · lumina {fmtNum(o.height - (o.sill ?? 0))} m</span>
         </div>
         <div class="row">
           <select aria-label="Buiandrug" value={o.vierendeel ? "v" : "beam"} onchange={(e) => { o.vierendeel = (e.currentTarget as HTMLSelectElement).value === "v" ? defaultVierendeel(Math.max(level.height - o.height - 0.1, 0.3)) : null; }}>
