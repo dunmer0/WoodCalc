@@ -9,7 +9,7 @@
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
   import { defaultVierendeel, store } from "./project.svelte";
-  import { fmtNum, pct, utilClass, type WallAnalysis } from "./types";
+  import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
 
   const p = $derived(store.project);
@@ -785,6 +785,14 @@
       <label class="field"><span>Material</span><input value={selEl.beam.member.material} disabled title="Se schimbă în pagina grinzii" /></label>
     </div>
     <p class="small">Deschidere {fmtNum(wallLength(selBeam))} m (simplu rezemată, între capete)</p>
+    <label class="inline small"><input type="checkbox" checked={!!selEl.beam.deck} onchange={(e) => { selEl.beam.deck = (e.currentTarget as HTMLInputElement).checked ? defaultDeck() : null; }} /> Secțiune T cu placă OSB deasupra (EC5 Anexa B)</label>
+    {#if selEl.beam.deck}
+      <div class="grid2">
+        <label class="field"><span>OSB/3 [mm]</span><input type="number" step="1" min="8" max="40" bind:value={selEl.beam.deck.t} /></label>
+        <label class="field"><span>Placă aferentă / interax [m]</span><input type="number" step="0.05" min="0" bind:value={selEl.beam.tributary_width} /></label>
+      </div>
+      <p class="muted small">Tijele (implicit cuie inelare 2,8×60 la 150 mm) și pasul variabil se aleg în calculul complet. Placa lucrează doar pe lățimea b<sub>ef</sub> = b + min(0,15·ℓ; 25·t; interax − b).</p>
+    {/if}
     <div class="group-title">Reazemă pe</div>
     <ul class="legend small">
       {#each sup as su}{@const pw = b.walls.find((w) => w.id === su.wall)}<li>{(pw && wsOf(pw)?.wall.name) ?? "?"} · la {fmtNum(su.at)} m · {su.end === 0 ? "capătul a" : "capătul b"}</li>{/each}

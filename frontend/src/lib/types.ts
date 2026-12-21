@@ -150,6 +150,8 @@ export interface BeamElement {
   auto_wind: ElementWind | null;
   loads: ElementLoad[];
   sls: { category: DeflectionCategory; provisional: boolean; precamber: number };
+  /** Placă OSB/3 prinsă cu tije deasupra, lucrând compus ca secțiune T (EC5 Anexa B) */
+  deck?: DeckComposite | null;
 }
 
 export interface BeamPart { member: number; kind: PartKind; x_start: number; projected: number; length: number }
@@ -177,6 +179,8 @@ export interface BeamAnalysis {
   seismic?: SeismicDetail | null;
   /** Panou cu cadru dublu calculat ca grindă Vierendeel pe grosime */
   panel?: PanelResult | null;
+  /** Modelul secțiunii T grindă + OSB (EC5 Anexa B) */
+  deck?: DeckModel | null;
   max_utilization: number;
   ok: boolean;
 }
@@ -704,8 +708,10 @@ export type FloorKind = { kind: "joists" } | { kind: "panel"; top: MemberDesign;
 export interface FloorVibration { width: number; deck_ei: number; a: number; damping: number }
 /** Placă OSB/3 prinsă cu tije deasupra grinzii, lucrând compus (EC5 Anexa B) */
 export interface DeckComposite { t: number; fastener: Fastener; spacing: number; spacing_max?: number | null; rows: number; edge: boolean }
+/** OSB/3 18 mm, cuie inelare 2,8×60 la 150 mm, un rând */
+export const defaultDeck = (): DeckComposite => ({ t: 18, fastener: { ...defaultFastener("nail_ring"), d: 2.8, length: 60 }, spacing: 150, rows: 1, edge: false });
 export interface GammaProps { gamma: number[]; a: number[]; ei_ef: number }
-export interface DeckModel { b_ef: number; span: number; k_ser: number; sls_inst: GammaProps; sls_fin: GammaProps; ei_joist: number }
+export interface DeckModel { deck: DeckComposite; b_ef: number; span: number; k_ser: number; sls_inst: GammaProps; sls_fin: GammaProps; ei_joist: number }
 export interface FloorSpec {
   name: string; joist: MemberDesign; spans: number[]; spacing: number;
   loads: { action: number; value: number }[]; sls: DeflectionCategory; vibration: FloorVibration | null;

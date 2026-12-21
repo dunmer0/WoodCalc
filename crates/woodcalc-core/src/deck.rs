@@ -163,7 +163,7 @@ impl DeckModel {
         let a1_min = factor * ms.a1;
         rules.push(CheckResult {
             reference: format!("EC5 8.3.1.3, {}", ms.table),
-            title: "Pasul minim al tijelor în lungul dulapului".into(),
+            title: "Pasul minim al tijelor în lungul grinzii".into(),
             utilization: a1_min / deck.spacing.max(1e-9),
             values: vec![v("s_min", deck.spacing, "mm"), v("a1,min", a1_min, "mm")],
         });
@@ -299,10 +299,10 @@ impl DeckModel {
             ("EC5 Anexa B (B.7), 9.1.2", "Placa OSB: tensiunea din placă"),
             (
                 "EC5 Anexa B (B.7)/(B.8), 6.2.3/6.2.4",
-                "Dulapul: întindere/compresiune + încovoiere",
+                "Grinda: întindere/compresiune + încovoiere",
             ),
-            ("EC5 Anexa B (B.9), 6.1.7", "Dulapul: forfecare"),
-            ("EC5 Anexa B (B.10), 8.2", "O tijă placă–dulap"),
+            ("EC5 Anexa B (B.9), 6.1.7", "Grinda: forfecare"),
+            ("EC5 Anexa B (B.10), 8.2", "O tijă placă–grindă"),
         ];
         let mut checks: Vec<CheckResult> = refs
             .iter()
@@ -334,7 +334,7 @@ impl DeckModel {
             v("s_ef", self.beam.top.map_or(0.0, |x| x.1.s), "mm"),
             v("γ₁ (SLS)", self.sls_inst.gamma[0], ""),
             v("(EI)_ef", self.sls_inst.ei_ef / 1e9, "kNm²"),
-            v("EI dulap", self.ei_joist / 1e9, "kNm²"),
+            v("EI grindă", self.ei_joist / 1e9, "kNm²"),
         ]
     }
 }

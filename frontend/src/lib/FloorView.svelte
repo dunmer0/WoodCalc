@@ -2,13 +2,13 @@
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
   import { analyzeFloor } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
-  import FastenerForm from "./FastenerForm.svelte";
+  import DeckForm from "./DeckForm.svelte";
   import Diagram from "./Diagram.svelte";
   import MemberForm from "./MemberForm.svelte";
   import PanelGirderForm from "./PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "./panel";
   import { defaultPanelGirder, floorAnalysisInput, store } from "./project.svelte";
-  import { DEFLECTION_CATEGORIES, defaultFastener, fmtNum, pct, utilClass, type CheckResult, type DeckComposite, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "./types";
+  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -56,7 +56,6 @@
     }
   }
 
-  const defaultDeck = (): DeckComposite => ({ t: 18, fastener: { ...defaultFastener("nail_ring"), d: 2.8, length: 60 }, spacing: 150, rows: 1, edge: false });
 
   function setKind(v: string) {
     if (v === "panel" && f.kind !== "panel") {
@@ -190,22 +189,7 @@
         {#if !f.girder}<p class="hint">Fețele sunt legate prin traverse și au aceeași săgeată, dar nu lucrează compus: încărcarea se împarte după EI. Miezul (paie) nu se ia în calcul.</p>{/if}
       {/if}
       {#if f.kind === "joists"}
-        <fieldset>
-          <legend>Placă OSB prinsă de dulapi, lucrând compus (EC5 Anexa B)</legend>
-          <label class="inline"><input type="checkbox" checked={!!f.deck} onchange={(e) => (f.deck = e.currentTarget.checked ? defaultDeck() : null)} /> Dulapul și placa lucrează ca secțiune T (metoda γ)</label>
-          {#if f.deck}
-            <div class="grid">
-              <label><span>Grosimea OSB/3 [mm]</span><input type="number" step="1" min="8" max="40" bind:value={f.deck.t} /></label>
-              <label><span>{f.deck.spacing_max ? "Pasul tijelor la reazeme, s_min [mm]" : "Pasul tijelor în lungul dulapului [mm]"}</span><input type="number" step="10" min="20" bind:value={f.deck.spacing} /></label>
-              <label class="inline"><input type="checkbox" checked={!!f.deck.spacing_max} onchange={(e) => { if (f.deck) f.deck.spacing_max = e.currentTarget.checked ? Math.min(4 * f.deck.spacing, 200) : null; }} /> Pas variabil (des la reazeme, rar la mijloc)</label>
-              {#if f.deck.spacing_max}<label><span>Pasul la mijloc, s_max ≤ 4·s_min [mm]</span><input type="number" step="10" min={f.deck.spacing} max={4 * f.deck.spacing} bind:value={f.deck.spacing_max} /></label>{/if}
-              <label><span>Rânduri de tije pe dulap</span><input type="number" step="1" min="1" max="3" bind:value={f.deck.rows} /></label>
-              <label class="inline"><input type="checkbox" bind:checked={f.deck.edge} /> Dulap de margine (placă pe o singură parte)</label>
-            </div>
-            <FastenerForm bind:fastener={f.deck.fastener} kinds={["nail_ring", "nail_smooth", "screw"]} />
-            <p class="hint">Lățimea activă a plăcii: b<sub>ef</sub> = b + min(0,15·ℓ; 25·t; interax − b) (EC5 9.1.2). La SLU K<sub>u</sub> = 2/3·K<sub>ser</sub>, verificat la t = 0 și t = ∞. Cu pas variabil, γ se ia cu s_ef = 0,75·s_min + 0,25·s_max (EC5 9.1.3), iar forța pe tijă cu pasul local, care crește liniar de la s_min (V maxim) la s_max (V = 0). Placa ține dulapul lateral (fără flambaj lateral). Greutatea plăcii trebuie pusă în încărcările permanente.</p>
-          {/if}
-        </fieldset>
+        <DeckForm bind:deck={f.deck} />
       {/if}
       <fieldset>
         <legend>Încărcări pe suprafață [kN/m²] (greutatea grinzilor se adaugă automat)</legend>
