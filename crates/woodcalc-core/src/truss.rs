@@ -26,6 +26,11 @@ use wc_statics::{
 };
 use wc_truss::{layout, Role, SupportType, TrussLayout, TrussType};
 
+/// Doar geometria fermei (noduri + bare), fără calcul: pentru desenul 3D al clădirii.
+pub fn truss_layout(t: &TrussType) -> Result<TrussLayout, String> {
+    layout(t).map_err(|e| e.to_string())
+}
+
 use crate::beam_analysis::{
     prepare_beam, self_weight_of, AnalysisError, BeamAnalysisInput, BeamElement, ElementLoad,
     LoadSpec, SlsOptions, SnowDetail,

@@ -8,7 +8,7 @@
 
   type Mode = "select" | "stud" | "opening";
   type Sel = { kind: "stud"; i: number } | { kind: "opening"; i: number } | null;
-  type Drag = { kind: "stud"; i: number; dx: number } | { kind: "move" | "left" | "right" | "top"; i: number; dx: number } | null;
+  type Drag = { kind: "stud"; i: number; dx: number } | { kind: "move" | "left" | "right" | "top" | "sill"; i: number; dx: number } | null;
   let mode: Mode = $state("select");
   let snap = $state(0.01);
   let sel = $state<Sel>(null);
@@ -65,7 +65,7 @@
     drag = { kind: "stud", i: k, dx: world(e)[0] - x };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
-  function startOpening(e: PointerEvent, i: number, kind: "move" | "left" | "right" | "top") {
+  function startOpening(e: PointerEvent, i: number, kind: "move" | "left" | "right" | "top" | "sill") {
     if (mode !== "select") return;
     e.stopPropagation();
     sel = { kind: "opening", i };
@@ -89,7 +89,10 @@
       const nx = clamp(round(x), 0, clean(right - 0.2));
       o.x = nx;
       o.width = clean(right - nx);
-    } else o.height = clamp(round(y), 0.3, clean(wall.height - lh - tp - 0.02));
+    } else if (drag.kind === "sill") {
+      const v = clamp(round(y), 0, clean(o.height - 0.3));
+      o.sill = v < 0.1 ? 0 : v;
+    } else o.height = clamp(round(y), Math.max(0.3, (o.sill ?? 0) + 0.3), clean(wall.height - lh - tp - 0.02));
   }
   function endDrag() {
     if (drag?.kind === "stud" && wall.studs) {
@@ -147,7 +150,7 @@
   {/each}
   {#each wall.openings as o, i}
     {@const s = selOpening === o}
-    <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - bp) * scale} class="hole" class:sel={s} onpointerdown={(e) => startOpening(e, i, "move")} role="presentation" />
+    <rect x={X(o.x)} y={Y(o.height)} width={o.width * scale} height={(o.height - Math.max(bp, o.sill ?? 0)) * scale} class="hole" class:sel={s} onpointerdown={(e) => startOpening(e, i, "move")} role="presentation" />
     <rect x={X(o.x - sb * o.jack_studs)} y={Y(o.height + lh)} width={(o.width + 2 * sb * o.jack_studs) * scale} height={lh * scale} class="lintel" />
     {#each [0, 1] as side}
       {@const xj = side ? o.x + o.width : o.x - sb * o.jack_studs}
@@ -159,6 +162,8 @@
     <rect x={X(o.x) - 4} y={Y(o.height)} width="8" height={(o.height - bp) * scale} class="handle ew" onpointerdown={(e) => startOpening(e, i, "left")} role="presentation" />
     <rect x={X(o.x + o.width) - 4} y={Y(o.height)} width="8" height={(o.height - bp) * scale} class="handle ew" onpointerdown={(e) => startOpening(e, i, "right")} role="presentation" />
     <rect x={X(o.x)} y={Y(o.height) - 4} width={o.width * scale} height="8" class="handle ns" onpointerdown={(e) => startOpening(e, i, "top")} role="presentation" />
+    <rect x={X(o.x)} y={Y(Math.max(o.sill ?? 0, bp)) - 4} width={o.width * scale} height="8" class="handle ns" onpointerdown={(e) => startOpening(e, i, "sill")} role="presentation"><title>trage în sus = parapet (fereastră)</title></rect>
+    {#if (o.sill ?? 0) > 0}<text x={X(o.x + o.width / 2)} y={Y(o.sill! / 2)} class="lbl small">parapet {fmtNum(o.sill!)}</text>{/if}
     <text x={X(o.x + o.width / 2)} y={Y(o.height / 2)} class="lbl">gol {i + 1}: {fmtNum(o.width)} × {fmtNum(o.height)}</text>
     <text x={X(o.x + o.width / 2)} y={Y(o.height / 2) + 15} class="lbl small">x = {fmtNum(o.x)} m</text>
   {/each}

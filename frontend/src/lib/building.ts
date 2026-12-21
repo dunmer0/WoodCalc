@@ -311,7 +311,7 @@ export function distToWall(w: PlanWall, p: Pt): number {
 }
 
 /** Ce era selectat în plan, ca la întoarcerea din pagina unui perete să revină la el. */
-export const planMemory: { level: string | null; selected: string | null; view: { s: number; ox: number; oy: number } | null } = { level: null, selected: null, view: null };
+export const planMemory: { level: string | null; selected: string | null; view: { s: number; ox: number; oy: number } | null; mode: "plan" | "3d" } = { level: null, selected: null, view: null, mode: "plan" };
 
 // ---------- etajul pe parter ----------
 

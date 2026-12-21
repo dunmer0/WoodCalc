@@ -592,7 +592,8 @@ export const PERFORATED_PLATES: { model: string; width: number; length: number; 
 export type PanelKind = "osb3" | "plywood";
 export type WallZone = "A" | "B" | "C" | "D" | "E";
 export interface WallActionValue { action: number; value: number }
-export interface WallOpening { x: number; width: number; height: number; king_studs: number; jack_studs: number; vierendeel?: VierendeelSpec | null }
+/** `height` = de la talpa inferioară la buiandrug; `sill` = parapetul (0 sau lipsă = ușă) */
+export interface WallOpening { x: number; width: number; height: number; sill?: number; king_studs: number; jack_studs: number; vierendeel?: VierendeelSpec | null }
 export type VierendeelJoint = { kind: "rigid" } | { kind: "pinned" } | { kind: "screwed" } | { kind: "spring"; k_r: number };
 export interface VierendeelSpec {
   depth: number; panels: number; chord: MemberDesign; chord_layers: number; post: MemberDesign; joint: VierendeelJoint;

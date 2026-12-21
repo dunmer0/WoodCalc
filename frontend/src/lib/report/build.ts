@@ -644,7 +644,7 @@ async function wallSection(p: Project, ws: WallState): Promise<Section> {
     ["Încărcări", `greutate proprie ${f2(w.dead_load)} kN/m² · excentricitate ${w.eccentricity} mm · ${w.auto_wind ? "vânt din proiect" : "fără vânt"}`],
   );
   if (a.source) s.data.push(["Reazemă", `${a.source.label}${a.source.spacing > 0 ? ` (interax ${f2(a.source.spacing)} m)` : ""}`]);
-  if (w.openings.length) s.data.push(["Goluri", w.openings.map((o) => `${f2(o.width)} × ${f2(o.height)} m la x = ${f2(o.x)} m`).join(" · ")]);
+  if (w.openings.length) s.data.push(["Goluri", w.openings.map((o) => `${f2(o.width)} × ${f2(o.height - (o.sill ?? 0))} m la x = ${f2(o.x)} m${o.sill ? `, parapet ${f2(o.sill)} m` : ""}`).join(" · ")]);
   const mem = w.members;
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu"], rows: ([["Montant", mem.stud], ["Talpă superioară", mem.top_plate], ["Talpă inferioară", mem.bottom_plate], ["Buiandrug", mem.lintel]] as const).map(([n, m]) => [n, m.material, `${m.section.b} × ${m.section.h}`, m.service_class.slice(2)]) });
   if (a.loads.length) s.tables.push({ title: "Încărcări caracteristice pe acțiuni", head: ["Acțiune", "q sus [kN/m]", "q ridicare [kN/m]", "w ⊥ perete [kN/m²]", "H [kN/m]", "planșeu la față [kN/m]"], rows: a.loads.map((l, i) => [actionName(a.actions, i), f2(l.q_top), f2(l.q_top_uplift), f2(l.w), f2(l.h), f2(l.q_face ?? 0)]) });

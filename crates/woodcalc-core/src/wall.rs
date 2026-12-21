@@ -85,6 +85,11 @@ pub struct WallOpening {
     pub width: f64,
     /// Înălțimea golului, de la talpa inferioară la buiandrug [m]
     pub height: f64,
+    /// Înălțimea parapetului (fereastră), de la talpa inferioară la marginea de jos a golului
+    /// [m]; 0 = ușă. Montanții scurți merg tot de la talpă la buiandrug, deci calculul nu se
+    /// schimbă: parapetul e doar geometrie (desen, 3D, breviar).
+    #[serde(default)]
+    pub sill: f64,
     /// Montanți întregi de fiecare parte (king)
     #[serde(default = "wc_common::defaults::one_usize")]
     pub king_studs: usize,
@@ -1126,6 +1131,12 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         if o.height >= h {
             return Err(WallError::Geometry(format!(
                 "golul {} e mai înalt decât montanții",
+                k + 1
+            )));
+        }
+        if o.sill.is_nan() || o.sill < 0.0 || o.sill >= o.height - 0.05 {
+            return Err(WallError::Geometry(format!(
+                "parapetul golului {} trebuie să fie între 0 și înălțimea golului",
                 k + 1
             )));
         }
@@ -3135,6 +3146,7 @@ mod tests {
             height: 1.5,
             king_studs: 1,
             jack_studs: 1,
+            sill: 0.0,
             vierendeel: None,
         }];
         // gap de 0,8 m între 0,6 și 1,4; peste gol (1,9 → 3,0) nu contează
@@ -3171,6 +3183,7 @@ mod tests {
             height: 1.5,
             king_studs: 1,
             jack_studs: 1,
+            sill: 0.0,
             vierendeel: None,
         }];
         w.actions.push(Action::new("W", ActionKind::Wind));
@@ -3927,6 +3940,7 @@ mod tests {
             height: 2.1,
             king_studs: 1,
             jack_studs: 1,
+            sill: 0.0,
             vierendeel: Some(VierendeelSpec {
                 depth: 0.85,
                 panels: 3,

@@ -141,6 +141,13 @@ fn analyze_truss(input: TrussInput) -> Result<TrussAnalysis, String> {
 }
 
 #[tauri::command]
+fn truss_layout(
+    truss: woodcalc_core::truss_geometry::TrussType,
+) -> Result<woodcalc_core::truss_geometry::TrussLayout, String> {
+    truss::truss_layout(&truss)
+}
+
+#[tauri::command]
 fn analyze_wall(input: WallInput) -> Result<WallAnalysis, String> {
     wall::analyze_wall(&input).map_err(|e| e.to_string())
 }
@@ -238,6 +245,7 @@ pub fn run() {
             roof_wind_zones,
             analyze_roof,
             analyze_truss,
+            truss_layout,
             analyze_joint,
             analyze_connector,
             analyze_node,
