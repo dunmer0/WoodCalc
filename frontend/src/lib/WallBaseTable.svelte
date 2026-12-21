@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   import { fmtNum, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv } from "./wallBase";
 
@@ -15,7 +16,7 @@
     <h4>Reacțiuni la bază (pentru fundații)</h4>
     <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${name}.csv`, baseCsv([{ name, analysis }]))}>Export CSV</button>
   </div>
-  <p class="hint">Caracteristice, pe acțiuni, la nivelul tălpii inferioare (L = {fmtNum(b.length)} m). N e uniform pe lungime, în jos.</p>
+  <Hint>Caracteristice, pe acțiuni, la nivelul tălpii inferioare (L = {fmtNum(b.length)} m). N e uniform pe lungime, în jos.</Hint>
   <table class="input mono small">
     <thead><tr><th>Acțiune</th><th>N [kN/m]</th>{#if hasUp}<th>N↑ ridicare [kN/m]</th>{/if}{#if hasH}<th>V în plan [kN]</th><th>M răsturnare [kNm]</th>{/if}{#if hasW}<th>w ⊥ perete [kN/m]</th>{/if}</tr></thead>
     <tbody>
@@ -52,7 +53,7 @@
       </tbody>
     </table>
   {/if}
-  {#each b.notes as n}<p class="hint">{n}</p>{/each}
+  {#each b.notes as n}<Hint>{n}</Hint>{/each}
 {/if}
 
 <style>

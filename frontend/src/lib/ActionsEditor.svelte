@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Acțiunile proiectului (CR 0): nume, tip (dă ψ și durata) și grupul de acțiuni care se exclud reciproc.
   import { removeAction, store } from "./project.svelte";
   import { ACTION_KINDS } from "./types";
@@ -7,10 +8,10 @@
   const addAction = () => p.actions.push({ name: `Q${p.actions.length + 1}`, kind: "imposed_residential", duration: null, exclusive_group: null });
 </script>
 
-<p class="hint">
+<Hint>
   Acțiunile se folosesc la toate elementele. Tipul dă coeficienții ψ (CR 0 Tabelul 7.1) și clasa de durată. Acțiunile cu același
   grup exclusiv nu apar împreună în aceeași combinație (de exemplu vântul din direcții diferite).
-</p>
+</Hint>
 <table class="actions">
   <thead><tr><th>Nume</th><th>Tip</th><th>Grup exclusiv</th><th></th></tr></thead>
   <tbody>

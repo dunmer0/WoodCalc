@@ -1,4 +1,7 @@
 <script lang="ts">
+  import DataLayout from "./DataLayout.svelte";
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Conector metalic gata făcut (colțar, papuc, ancoră, placă): capacitățile din ETA pe direcții.
   import { analyzeConnector } from "./api";
   import ChecksPanel from "./ChecksPanel.svelte";
@@ -83,6 +86,7 @@
     const g = report.governing !== null ? report.cases[report.governing] : null;
     return [{ title: g ? `Ipoteza determinantă · ${g.name}` : "Ipoteze", checks: g?.checks ?? [] }];
   });
+  let jtab: "results" | "data" = $state("results");
 </script>
 
 {#if js && cs}
@@ -92,13 +96,18 @@
       <h1>{js.name}</h1>
       {#if report}<span class="muted">{report.title}{cs.spec.eta ? ` · ${cs.spec.eta}` : ""}</span>{/if}
     </div>
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
+    </div>
     {#if error}<p class="bad">{error}</p>{/if}
 
-    <figure class="panel">
+    <figure class="panel" use:expandable>
       <figcaption class="muted small">Conectorul, cuiele de pe fiecare latură și direcțiile forțelor, cu numele din ETA. Forțele se dau pe tot grupul de conectori, pe fiecare direcție.</figcaption>
       <ConnectorSketch spec={cs.spec} dims={cs.dims} />
     </figure>
 
+    {#if jtab === "results"}
     {#if report}
       <table class="mono small">
         <thead><tr><th>Direcția</th><th>R<sub>k</sub> [kN]</th><th>R<sub>k,oțel</sub> [kN]</th><th>Sursa</th></tr></thead>
@@ -128,8 +137,10 @@
       {#if cs.eta_id}{#each cs.eta_notes ?? [] as n}<p class="muted small">{n}</p>{/each}{/if}
     {/if}
 
-    <div class="form-stack">
-      <fieldset>
+    {/if}
+    {#if jtab === "data"}
+    <DataLayout sections={[{ id: "cn-s1", label: "Conectorul" }, { id: "cn-s2", label: "Capacități caracteristice din ETA (pe un conector)" }, { id: "cn-s3", label: "Cuiele pe fiecare latură" }, { id: "cn-s4", label: "Forțe pe direcții (pe tot grupul)" }]}>
+      <fieldset id="cn-s1" class="sec">
         <legend>Conectorul</legend>
         <div class="grid">
           <label><span>Nume</span><input bind:value={js.name} /></label>
@@ -163,7 +174,7 @@
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="cn-s2" class="sec">
         <legend>Capacități caracteristice din ETA (pe un conector)</legend>
         <table class="input">
           <thead><tr><th>Direcția</th><th>R<sub>k</sub> lemn / tije [kN]</th><th>R<sub>k</sub> oțel [kN]</th><th>Estimare din cuie (gol = estimare)</th></tr></thead>
@@ -184,14 +195,14 @@
           </tbody>
         </table>
         <button class="dashed" onclick={() => cs.spec.capacities.push({ direction: `F${cs.spec.capacities.length + 1}`, r_k: null, r_k_steel: null, shear_flanges: [] })}>+ Direcție</button>
-        <p class="hint">
+        <Hint>
           R<sub>d</sub> = min(k<sub>mod</sub>·R<sub>k</sub>/γ<sub>M</sub> ; R<sub>k,oțel</sub>/γ<sub>M0</sub>), γ<sub>M</sub> = 1,3, γ<sub>M0</sub> = 1,0. Valorile depind de cuiele folosite
           (cuie ancoră / șuruburi, număr complet sau parțial) și de clasa lemnului din ETA. Unde lipsesc, capacitatea se poate estima din cuiele care lucrează la forfecare
           pe direcția respectivă (n·F<sub>v,Rk</sub>, EC5 8.9); ridicarea la colțare și forțele laterale la papuci depind de îndoirea tablei, deci acolo e nevoie de ETA.
-        </p>
+        </Hint>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="cn-s3" class="sec">
         <legend>Cuiele pe fiecare latură</legend>
         {#each cs.spec.flanges as f}
           <h4>{f.name}</h4>
@@ -204,7 +215,7 @@
         {/each}
       </fieldset>
 
-      <fieldset>
+      <fieldset id="cn-s4" class="sec">
         <legend>Forțe pe direcții (pe tot grupul)</legend>
         <div role="group" aria-label="Mod forțe" class="segmented">
           <button class:active={mode === "actions"} aria-pressed={mode === "actions"} onclick={() => (mode = "actions")}>Caracteristice pe acțiuni (CR 0)</button>
@@ -237,9 +248,10 @@
           </table>
           <button class="dashed" onclick={() => cs.direct.push({ name: `Ipoteza ${cs.direct.length + 1}`, duration: "short_term", forces: cs.spec.capacities.map(() => 0) })}>+ Ipoteză</button>
         {/if}
-        <p class="hint">O forță negativă (în sens opus direcției) nu încarcă direcția; pentru ambele sensuri pune două direcții (ex. F1 ridicare și F1 apăsare), fiecare cu R<sub>k</sub>-ul ei din ETA.</p>
+        <Hint>O forță negativă (în sens opus direcției) nu încarcă direcția; pentru ambele sensuri pune două direcții (ex. F1 ridicare și F1 apăsare), fiecare cu R<sub>k</sub>-ul ei din ETA.</Hint>
       </fieldset>
-    </div>
+    </DataLayout>
+    {/if}
   </main>
   <ChecksPanel {groups} />
 {/if}

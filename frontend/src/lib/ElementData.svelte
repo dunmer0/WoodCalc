@@ -1,5 +1,8 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   import DeckForm from "./DeckForm.svelte";
+  import DataLayout from "./DataLayout.svelte";
+  import DataSection from "./DataSection.svelte";
   import MemberForm from "./MemberForm.svelte";
   import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type DeckModel, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, ROOF_ZONES, WIND_ROOFS } from "./types";
 
@@ -55,7 +58,8 @@
   }
 </script>
 
-<div class="form-stack">
+<DataLayout sections={[{ id: "beam-geo", label: "Geometrie" }, { id: "beam-member", label: "Piesă" }, { id: "beam-loads", label: "Încărcări" }, { id: "beam-opt", label: "Săgeți" }]}>
+  <DataSection id="beam-geo" n={1} title="Geometrie și reazeme">
   <fieldset>
     <legend>Geometrie și reazeme</legend>
     <div class="grid">
@@ -64,7 +68,7 @@
       <label><span>Lățime aferentă / interax [m]</span><input type="number" step="0.05" min="0" bind:value={element.tributary_width} /></label>
       <label class="inline"><input type="checkbox" bind:checked={element.self_weight} /> Greutate proprie automată</label>
     </div>
-    <p class="hint">Lungimile se dau pe proiecția orizontală.</p>
+    <Hint>Lungimile se dau pe proiecția orizontală.</Hint>
     <table class="input">
       <thead><tr><th>Reazem</th><th>Tip</th><th>Deschidere următoare [m]</th><th></th></tr></thead>
       <tbody>
@@ -86,18 +90,22 @@
       {#if element.beam.cantilever_right !== null}<label><span>Consolă dreapta [m]</span><input type="number" step="0.1" bind:value={element.beam.cantilever_right} /></label>{/if}
     </div>
   </fieldset>
+  </DataSection>
 
+  <DataSection id="beam-member" n={2} title="Piesă: material, secțiune, stabilitate">
   <MemberForm bind:member={element.member} {materials} />
 
   <DeckForm bind:deck={element.deck} names={{ nom: "grindă", art: "grinda", gen: "grinzii" }} legend="Secțiune T: placă OSB prinsă de grindă, lucrând compus (EC5 Anexa B)" />
   {#if element.deck}
     {#if !element.tributary_width}<p class="warn small">Dă „Lățime aferentă / interax” la geometrie: fără ea placa nu are lățime activă (b<sub>ef</sub> = b).</p>{/if}
-    {#if deck}<p class="hint">Secțiunea T: b<sub>ef</sub> = {fmtNum(deck.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(deck.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(deck.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(deck.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(deck.ei_joist / 1e9, 0)} kNm² la grinda singură (+{fmtNum((deck.sls_inst.ei_ef / deck.ei_joist - 1) * 100, 0)}%).</p>{/if}
+    {#if deck}<Hint>Secțiunea T: b<sub>ef</sub> = {fmtNum(deck.b_ef, 0)} mm · K<sub>ser</sub> = {fmtNum(deck.k_ser, 0)} N/mm pe tijă · γ<sub>1</sub> = {fmtNum(deck.sls_inst.gamma[0], 2)} · (EI)<sub>ef</sub> = {fmtNum(deck.sls_inst.ei_ef / 1e9, 0)} kNm² față de {fmtNum(deck.ei_joist / 1e9, 0)} kNm² la grinda singură (+{fmtNum((deck.sls_inst.ei_ef / deck.ei_joist - 1) * 100, 0)}%).</Hint>{/if}
   {/if}
+  </DataSection>
 
+  <DataSection id="beam-loads" n={3} title="Încărcări">
   <fieldset>
     <legend>Încărcări climatice din proiect</legend>
-    <p class="hint">Valorile de bază (s<sub>k</sub>, q<sub>b</sub>, teren, clasă) se dau o singură dată în „Date proiect”; aici alegi doar dacă și unde se aplică.</p>
+    <Hint>Valorile de bază (s<sub>k</sub>, q<sub>b</sub>, teren, clasă) se dau o singură dată în „Date proiect”; aici alegi doar dacă și unde se aplică.</Hint>
     <label class="inline"><input type="checkbox" bind:checked={element.auto_snow} /> Zăpadă din proiect (CR 1-1-3)</label>
     {#if element.auto_snow}{@const d = snow.find((s) => s.auto)}
         <p class="hint mono">
@@ -142,14 +150,14 @@
 
   <fieldset>
     <legend>Încărcări caracteristice</legend>
-    <p class="hint">
+    <Hint>
       Pe suprafață se înmulțesc cu lățimea aferentă. Pe proiecție = zăpadă; pe lungime = greutăți;
       perpendicular = vânt (pozitiv = presiune, negativ = suctiune). „Pe porțiune / trapez” se aplică
       între x1 și x2 (pe proiecție, de la capătul din stânga); dacă dai și a doua valoare, variază liniar
       între ele (gol = constantă). Zăpada vine de regulă din
       „Zăpadă din proiect”; tipul „Zăpadă CR 1-1-3” de aici e doar pentru cazuri speciale (alt unghi
       sau factor, de ex. 0,5·μ1 la acoperișul în două ape) și înlocuiește zăpada automată.
-    </p>
+    </Hint>
     <table class="input">
       <thead><tr><th>Acțiune</th><th>Tip</th><th>Valoare / factor</th><th>x [m] (x1 – x2) / α [°]</th><th>Direcție</th><th></th></tr></thead>
       <tbody>
@@ -189,7 +197,9 @@
     </table>
     <button class="secondary" onclick={addLoad}>+ Încărcare</button>
   </fieldset>
+  </DataSection>
 
+  <DataSection id="beam-opt" n={4} title="Săgeți (SLS)">
   <fieldset>
     <legend>Săgeți (SLS)</legend>
     <div class="grid">
@@ -200,4 +210,5 @@
       <label><span>Contrasăgeată w<sub>c</sub> [mm]</span><input type="number" step="1" min="0" bind:value={element.sls.precamber} /></label>
     </div>
   </fieldset>
-</div>
+  </DataSection>
+</DataLayout>

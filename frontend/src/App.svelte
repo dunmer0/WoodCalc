@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { expandable } from "./lib/expandable";
   import { onMount } from "svelte";
   import { analyzeBeam, listMaterials } from "./lib/api";
   import BeamScheme from "./lib/BeamScheme.svelte";
@@ -26,6 +27,7 @@
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import FileMenu from "./lib/FileMenu.svelte";
+  import { ui } from "./lib/ui.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
@@ -125,7 +127,7 @@
 
 </script>
 
-<div class="app">
+<div class="app" style:--side-w="{ui.sideW}px" style:--checks-w="{ui.checksW}px">
   <header class="topbar">
     <div class="brand">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8a5a2b" stroke-width="2" aria-hidden="true"><path d="M3 20 12 4l9 16"></path><path d="M7 13h10"></path></svg>
@@ -207,7 +209,7 @@
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}
-            <figure class="panel">
+            <figure class="panel" use:expandable>
               <figcaption class="muted small">
                 Schemă statică · panta {el.beam.beam.slope_deg}° · greutate proprie {fmtNum(analysis.self_weight, 3)} kN/m
                 {#if combo} · combinația {combo.combination.name}{/if}

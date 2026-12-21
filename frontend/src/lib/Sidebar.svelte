@@ -5,6 +5,7 @@
   import { newAssembly } from "./assembly";
   import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, openProject, select, store, type ViewKind } from "./project.svelte";
   import { fmtNum, pct, utilClass } from "./types";
+  import Resizer from "./Resizer.svelte";
 
   const p = $derived(store.project);
 
@@ -109,6 +110,7 @@
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") menu = null; }} />
 
 <nav aria-label="Elemente" class="sidebar">
+  <Resizer pane="sideW" label="Lățimea arborelui" />
   <input class="search" type="search" aria-label="Caută element" placeholder="Caută element…" bind:value={filter} />
 
   <div class="tree-row">

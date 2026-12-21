@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Datele de identificare ale proiectului: coperta și antetul breviarului.
   import { store } from "./project.svelte";
   const info = $derived(store.project.info);
 </script>
 
-<p class="hint">Se salvează cu proiectul și apar pe coperta și în antetul breviarului.</p>
+<Hint>Se salvează cu proiectul și apar pe coperta și în antetul breviarului.</Hint>
 <div class="grid two">
   <label><span>Nume scurt (în aplicație și în numele fișierului)</span><input bind:value={store.project.name} /></label>
   <label><span>Număr proiect</span><input bind:value={info.number} placeholder="ex. 24/2026" /></label>

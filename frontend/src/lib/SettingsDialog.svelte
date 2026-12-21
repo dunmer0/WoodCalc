@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Setări generale (aceleași pentru toate proiectele): firma și proiectantul, versiunea aplicației.
   import Modal from "./Modal.svelte";
   import { store } from "./project.svelte";
@@ -35,9 +36,9 @@
     <p>Versiunea instalată: <strong>{updateState.current ? `v${updateState.current}` : "—"}</strong></p>
     <button class="outline" disabled={updateState.checking} onclick={() => checkForUpdate(true)}>{updateState.checking ? "se caută…" : "Caută actualizări"}</button>
     {#if updateState.message}<p role="status" class="muted small">{updateState.message}</p>{/if}
-    <p class="hint">Datele proiectului (nume, beneficiar, amplasament) sunt în „Date proiect” → Identificare.</p>
+    <Hint>Datele proiectului (nume, beneficiar, amplasament) sunt în „Date proiect” → Identificare.</Hint>
   {:else}
-    <p class="hint">Setări generale: rămân aceleași pentru toate proiectele de pe acest calculator.</p>
+    <Hint>Setări generale: rămân aceleași pentru toate proiectele de pe acest calculator.</Hint>
     <div class="grid two">
       <label class="wide"><span>Firma</span><input bind:value={s.company} /></label>
       <label class="wide"><span>Adresa</span><input bind:value={s.address} /></label>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
+  import { expandable } from "./expandable";
   // Îmbinările șarpantei: ancorele cosoroabei, cleștii, înnădirea căpriorului.
   import BoltGroupForm from "./BoltGroupForm.svelte";
   import FastenerForm from "./FastenerForm.svelte";
@@ -38,12 +40,12 @@
   </table>
   {#if cur}
     <h3 class="sub">{cur.name}</h3>
-    <p class="hint">{cur.description}</p>
+    <Hint>{cur.description}</Hint>
     {#if cur.name.startsWith("Ancoră căprior") && joints.rafter_tie}
       {@const onPlate = cur.name.includes("cosoroabă")}
-      <figure class="panel"><RafterTieSketch tie={joints.rafter_tie} {slope} {rafterH} support={onPlate ? "cosoroabă" : "pană"} supportB={onPlate ? plate.b : purlin.b} supportH={onPlate ? plate.h : purlin.h} /></figure>
+      <figure class="panel" use:expandable><RafterTieSketch tie={joints.rafter_tie} {slope} {rafterH} support={onPlate ? "cosoroabă" : "pană"} supportB={onPlate ? plate.b : purlin.b} supportH={onPlate ? plate.h : purlin.h} /></figure>
     {/if}
-    <figure class="panel"><JointSketch spec={cur.spec} label={cur.name} /></figure>
+    <figure class="panel" use:expandable><JointSketch spec={cur.spec} label={cur.name} /></figure>
     <JointReportView report={cur.report} />
   {/if}
 {:else}
@@ -54,7 +56,7 @@
   <fieldset>
     <legend>Ancorele cosoroabei</legend>
     <FastenerForm bind:fastener={joints.anchor.fastener} kinds={["bolt", "screw"]} />
-    <p class="hint">Tija trece prin cosoroabă (pe înălțime) și e prinsă în centura de beton; betonul se ia ca placă groasă (EC5 8.10, o tăietură). Forfecarea vine din împingere și vânt (⊥ fibre), smulgerea din ridicare (strivire sub șaibă + ruperea tijei). Distanța dintre ancore se dă la „Date șarpantă”. Ancorarea în beton (SR EN 1992-4) nu se verifică aici.</p>
+    <Hint>Tija trece prin cosoroabă (pe înălțime) și e prinsă în centura de beton; betonul se ia ca placă groasă (EC5 8.10, o tăietură). Forfecarea vine din împingere și vânt (⊥ fibre), smulgerea din ridicare (strivire sub șaibă + ruperea tijei). Distanța dintre ancore se dă la „Date șarpantă”. Ancorarea în beton (SR EN 1992-4) nu se verifică aici.</Hint>
   </fieldset>
   {#if collar}
     <fieldset>
@@ -69,7 +71,7 @@
       <label class="inline"><input type="checkbox" checked={!!joints.ridge} onchange={(e) => (joints.ridge = e.currentTarget.checked ? { fastener: { ...defaultFastener("screw"), d: 6, length: 160 }, rows: 1, per_row: 2, a1: 60, a2: 30, a3: 100 } : null)} /> Verifică prinderea de la coamă</label>
       {#if joints.ridge}
         <BoltGroupForm bind:group={joints.ridge} />
-        <p class="hint">Tijele de pe o legătură piesă–piesă (la panou: fiecare talpă, 2 fețe × piesele de pe față). Compresiunea în lungul căpriorului trece prin contact; tijele preiau tăietoarea din articulație (încărcări nesimetrice: zăpadă (ii), vânt) și eventuala întindere.</p>
+        <Hint>Tijele de pe o legătură piesă–piesă (la panou: fiecare talpă, 2 fețe × piesele de pe față). Compresiunea în lungul căpriorului trece prin contact; tijele preiau tăietoarea din articulație (încărcări nesimetrice: zăpadă (ii), vânt) și eventuala întindere.</Hint>
       {/if}
     </fieldset>
   {/if}
@@ -84,7 +86,7 @@
     <fieldset>
       <legend>Petrecerea căpriorilor peste pană</legend>
       <BoltGroupForm bind:group={joints.overlap} />
-      <p class="hint">Grupul e centrat pe pană și preia momentul de pe reazem, forța tăietoare și forța axială; lungimea de suprapunere = (tije pe rând − 1)·a<sub>1</sub> + 2·a<sub>3</sub>.</p>
+      <Hint>Grupul e centrat pe pană și preia momentul de pe reazem, forța tăietoare și forța axială; lungimea de suprapunere = (tije pe rând − 1)·a<sub>1</sub> + 2·a<sub>3</sub>.</Hint>
     </fieldset>
   {/if}
   {#if joints.rafter_tie}
@@ -112,7 +114,7 @@
         </label>
       </div>
       <FastenerForm bind:fastener={joints.rafter_tie.fastener} kinds={["nail_ring", "nail_smooth", "screw"]} />
-      <p class="hint">Banda perforată (ex. LK1/LK2, tablă DX51D zincată, cuie ancoră Ø4 sau șuruburi Ø5 după ETA-22/0631) preia ridicarea din vânt: forța e reacțiunea negativă a căpriorului pe reazem. Cuiele se verifică pe fiecare latură (oțel subțire – lemn, EC5 8.9), banda la întindere pe secțiunea netă. Distanțele dintre găuri sunt ale piesei, deci nu se mai compară cu EC5; capacitatea declarată de producător are prioritate.</p>
+      <Hint>Banda perforată (ex. LK1/LK2, tablă DX51D zincată, cuie ancoră Ø4 sau șuruburi Ø5 după ETA-22/0631) preia ridicarea din vânt: forța e reacțiunea negativă a căpriorului pe reazem. Cuiele se verifică pe fiecare latură (oțel subțire – lemn, EC5 8.9), banda la întindere pe secțiunea netă. Distanțele dintre găuri sunt ale piesei, deci nu se mai compară cu EC5; capacitatea declarată de producător are prioritate.</Hint>
     </fieldset>
   {/if}
   <label class="inline" title="NP 005-2022 4.5.1"><input type="checkbox" bind:checked={joints.seismic} /> Îmbinări disipative (NP 005, DCM/DCH): verificarea ierarhizării ductil / fragil</label>

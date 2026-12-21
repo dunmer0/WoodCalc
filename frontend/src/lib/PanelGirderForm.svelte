@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Panou PAECO ca grindă Vierendeel pe grosime: traverse, tijele din noduri, paie.
   import FastenerForm from "./FastenerForm.svelte";
   import MemberForm from "./MemberForm.svelte";
@@ -41,6 +42,6 @@
     {/if}
     <MemberForm bind:member={girder.post} {materials} legend="Traversa (b = în lungul panoului, h = în latul lui)" stability={false} bearing={false} />
     <FastenerForm bind:fastener={girder.fastener} kinds={["screw", "nail_smooth", "nail_ring"]} />
-    <p class="hint">Fețele sunt tălpile, traversele sunt montanții. Nodul e semi-rigid. Cu șuruburi axiale (lungimea dată pentru talpa cea mai groasă): k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub>, iar nodul se verifică la smulgere, F<sub>ax</sub> = (|M|/z + N/2)/n. Cu tije laterale: k<sub>r</sub> = Σ K<sub>u</sub>·r². Rigiditatea se calibrează pe cadrul exact, iar eforturile din tălpi, traverse și noduri se obțin din diagramele barei echivalente. Paiele intră doar ca greutate permanentă, pe tot panoul.</p>
+    <Hint>Fețele sunt tălpile, traversele sunt montanții. Nodul e semi-rigid. Cu șuruburi axiale (lungimea dată pentru talpa cea mai groasă): k<sub>r</sub> = 2·n·K<sub>u,ax</sub>·(z/2)², K<sub>ser,ax</sub> = 25·d·ℓ<sub>ef</sub>, iar nodul se verifică la smulgere, F<sub>ax</sub> = (|M|/z + N/2)/n. Cu tije laterale: k<sub>r</sub> = Σ K<sub>u</sub>·r². Rigiditatea se calibrează pe cadrul exact, iar eforturile din tălpi, traverse și noduri se obțin din diagramele barei echivalente. Paiele intră doar ca greutate permanentă, pe tot panoul.</Hint>
   {/if}
 </fieldset>

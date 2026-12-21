@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Resizer from "./Resizer.svelte";
   import { fmtNum, pct, utilClass, type CheckResult } from "./types";
 
   let { groups }: { groups: { title: string; checks: CheckResult[] }[] } = $props();
@@ -9,6 +10,7 @@
 </script>
 
 <aside aria-label="Verificări" class="checks">
+  <Resizer pane="checksW" label="Lățimea panoului de verificări" />
   <div class="checks-head">
     <h2>Verificări EC5</h2>
     {#if all.length}

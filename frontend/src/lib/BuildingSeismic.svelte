@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Hint from "./Hint.svelte";
   // Seismul global simplificat: masa din elementele proiectului, Fb = c·W, împărțit pe pereți.
   import { analyzeBuildingSeismic, analyzeFloor, analyzeRoof } from "./api";
   import { floorInput, seismicSite, store } from "./project.svelte";
@@ -92,14 +93,14 @@
 
 <div class="seis">
   {#if !p.seismic?.enabled}
-    <p class="hint">Activează întâi seismul și datele amplasamentului în fila „Zăpadă, vânt, seism”.</p>
+    <Hint>Activează întâi seismul și datele amplasamentului în fila „Zăpadă, vânt, seism”.</Hint>
   {:else}
-    <p class="hint">
+    <Hint>
       Metoda forțelor laterale echivalente, pe palierul spectrului: F<sub>b</sub> = c · W, cu W = Σ (G + ψ<sub>2</sub>·Q) din elementele proiectului
       (zăpada ψ<sub>2</sub> = 0,4, utila 0,3, vântul 0). Planșeele (cu OSB / placaj) se consideră șaibe rigide, fără torsiune de ansamblu;
       F<sub>b</sub> se împarte pe pereții de pe fiecare direcție după pondere (implicit lungimea plină) și intră în perete ca AE± la partea de sus.
       Pereții de parter intră în masă cu jumătatea de sus, cei de la etaj cu toată greutatea.
-    </p>
+    </Hint>
     <h3>Cantități</h3>
     <table>
       <thead><tr><th>Element</th><th>Cantitate</th></tr></thead>
@@ -170,7 +171,7 @@
           {/each}
         </tbody>
       </table>
-      {#each result.notes as n}<p class="hint">{n}</p>{/each}
+      {#each result.notes as n}<Hint>{n}</Hint>{/each}
       <div class="row">
         <button class="dark" onclick={apply}>Aplică pe pereți</button>
         {#if applied}<span class="ok-text">Forțele au fost puse pe pereți (AE± la partea de sus); verificările pereților se refac.</span>{/if}
