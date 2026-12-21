@@ -11,6 +11,7 @@
   import { defaultVierendeel, select as openView, store } from "./project.svelte";
   import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
+  import Building3D, { type Pick } from "./Building3D.svelte";
 
   const p = $derived(store.project);
   if (!store.project.building) store.project.building = defaultBuilding();
@@ -57,6 +58,21 @@
   }
 
   $effect(() => { planMemory.level = levelId; planMemory.selected = selectedId; });
+
+  // ---------- plan / 3D ----------
+  let mode = $state<"plan" | "3d">(planMemory.mode);
+  $effect(() => { planMemory.mode = mode; });
+  const sel3d = $derived(selectedId ? { kind: "wall" as const, id: selectedId } : selectedBeamId ? { kind: "beam" as const, id: selectedBeamId } : selectedFloorId ? { kind: "floor" as const, id: selectedFloorId } : null);
+  function pick3d(x: Pick | null) {
+    selectedId = null; selectedFloorId = null; selectedBeamId = null;
+    if (!x) return;
+    levelId = x.level;
+    if (x.kind === "wall") selectedId = x.id; else if (x.kind === "beam") selectedBeamId = x.id; else selectedFloorId = x.id;
+  }
+  function open3d(x: Pick) {
+    pick3d(x);
+    if (x.kind === "wall") openWall(); else if (x.kind === "beam") openBeam(); else openFloor();
+  }
 
   // ---------- vederea: px pe metru și originea pe ecran ----------
   let W = $state(800), H = $state(560);
@@ -512,7 +528,11 @@
 
 <main class="center building">
   <div class="title-row">
-    <h1>Clădirea în plan</h1>
+    <h1>Clădirea {mode === "3d" ? "în 3D" : "în plan"}</h1>
+    <div class="modes" role="tablist" aria-label="Vedere">
+      <button class="small" role="tab" aria-selected={mode === "plan"} class:active={mode === "plan"} onclick={() => (mode = "plan")}>Plan</button>
+      <button class="small" role="tab" aria-selected={mode === "3d"} class:active={mode === "3d"} onclick={() => { mode = "3d"; setTool("select"); stopChain(); }}>3D</button>
+    </div>
     <span class="muted">pereții desenați aici sunt pereți de calcul din proiect; lungimea vine din plan, înălțimea din nivel</span>
   </div>
 
@@ -525,6 +545,9 @@
     <button class="dashed small add-level" onclick={addLevel}>+ Nivel</button>
   </div>
 
+  {#if mode === "3d"}
+    <Building3D project={p} selected={sel3d} onpick={pick3d} onopen={open3d} />
+  {:else}
   <div class="toolbar" role="toolbar" aria-label="Unelte">
     <button class="small" class:active={tool === "select"} aria-pressed={tool === "select"} onclick={() => setTool("select")}>Selectează</button>
     <span class="sep"></span>
@@ -640,6 +663,7 @@
       {:else}Click = început, click = sfârșit (continuă din capăt). Click dreapta sau Esc oprește. Shift = fără ortogonal. Se prinde de capete (verde) și de axa altui perete (maro, nod în T).{/if}
     </div>
   </div>
+  {/if}
 </main>
 
 <aside class="checks">
@@ -904,6 +928,9 @@
 
 <style>
   .building { gap: 10px; }
+  .title-row .modes { display: flex; gap: 2px; margin-left: auto; }
+  .modes button { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 5px 14px; }
+  .modes button.active { border-color: var(--blue); background: var(--blue); color: #fff; font-weight: 600; }
   .levels { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
   .levels button[role="tab"] { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 6px 12px; }
   .levels button.active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); font-weight: 600; }
