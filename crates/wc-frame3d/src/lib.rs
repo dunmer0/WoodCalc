@@ -109,6 +109,58 @@ pub struct Bar {
     /// Rotirea secțiunii în jurul axei barei [°]
     #[serde(default)]
     pub roll_deg: f64,
+    /// Legăturile elastice ale capetelor (îmbinări semi-rigide), în axele locale ale barei
+    #[serde(default)]
+    pub end_i: EndSprings,
+    #[serde(default)]
+    pub end_j: EndSprings,
+    /// Bară doar întinsă (tirant, contravântuire din oțel sau lemn subțire): în calculul neliniar
+    /// (`solve_tension_only`) iese din lucru când ar fi comprimată
+    #[serde(default)]
+    pub tension_only: bool,
+}
+
+/// Legătura elastică a unui capăt de bară, pe gradele de libertate locale: `None` = rigidă,
+/// `Some(k)` = arc (0 = eliberată). Translații [kN/mm] (lunecarea îmbinării, de ex. n·Kser),
+/// rotiri [kNm/rad].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct EndSprings {
+    #[serde(default)]
+    pub ux: Option<f64>,
+    #[serde(default)]
+    pub uy: Option<f64>,
+    #[serde(default)]
+    pub uz: Option<f64>,
+    #[serde(default)]
+    pub rx: Option<f64>,
+    #[serde(default)]
+    pub ry: Option<f64>,
+    #[serde(default)]
+    pub rz: Option<f64>,
+}
+
+impl EndSprings {
+    /// (grad de libertate local 0…5, rigiditate în kN/m sau kNm/rad)
+    fn list(&self) -> Vec<(usize, f64)> {
+        [self.ux, self.uy, self.uz, self.rx, self.ry, self.rz]
+            .iter()
+            .enumerate()
+            .filter_map(|(d, k)| k.map(|k| (d, if d < 3 { k.max(0.0) * 1e3 } else { k.max(0.0) })))
+            .collect()
+    }
+}
+
+/// Arcurile unui capăt: legăturile date, cu articulația (My, Mz eliberate) peste ele.
+fn end_springs(e: &EndSprings, hinge: bool, off: usize) -> Vec<(usize, f64)> {
+    let mut v: Vec<(usize, f64)> = e
+        .list()
+        .into_iter()
+        .filter(|(d, _)| !(hinge && (*d == 4 || *d == 5)))
+        .collect();
+    if hinge {
+        v.extend([(4, 0.0), (5, 0.0)]);
+    }
+    v.into_iter().map(|(d, k)| (d + off, k)).collect()
 }
 
 fn kappa_rect() -> f64 {
@@ -348,11 +400,123 @@ struct Segment {
     nb: usize,
     x0: f64,
     x1: f64,
-    released: Vec<usize>,
+    /// Arcurile capetelor segmentului (grad de libertate 0…11, rigiditate; 0 = eliberat)
+    springs: Vec<(usize, f64)>,
 }
 
-/// Rezolvă modelul pentru toate cazurile de încărcare (o singură factorizare).
+/// Rezolvă modelul pentru toate cazurile de încărcare (o singură factorizare), liniar: barele
+/// doar întinse lucrează și la compresiune.
 pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, FrameError> {
+    solve_inner(model, cases, cases, &[])
+}
+
+/// Rezultatul unui caz cu bare doar întinse.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NonlinearResult {
+    pub result: CaseResult,
+    /// Barele doar întinse ieșite din lucru (ar fi comprimate)
+    pub slack: Vec<usize>,
+    pub iterations: usize,
+    pub converged: bool,
+}
+
+/// Fiecare caz separat, cu barele doar întinse scoase din lucru când ar fi comprimate
+/// (iterații pe setul activ). Discretizarea e aceeași pentru toate cazurile din `mesh_cases`
+/// (stațiile barelor se pot combina între cazuri).
+pub fn solve_tension_only(
+    model: &Model,
+    cases: &[LoadCase],
+    mesh_cases: &[LoadCase],
+) -> Result<Vec<NonlinearResult>, FrameError> {
+    let nb = model.bars.len();
+    let axes: Vec<[[f64; 3]; 3]> = (0..nb)
+        .map(|b| bar_axes(model, b).unwrap_or([[1.0, 0.0, 0.0]; 3]))
+        .collect();
+    let mut out = Vec::with_capacity(cases.len());
+    for c in cases {
+        let mut inactive = vec![false; nb];
+        let mut it = 0;
+        let mut converged = false;
+        // (starea, bara) încercate la reactivare: o bară care s-a reactivat și apoi a ieșit
+        // iar din lucru în aceeași stare nu se mai reactivează (altfel setul oscilează)
+        let mut tried: std::collections::HashSet<(Vec<bool>, usize)> = Default::default();
+        let mut last_react: Option<(Vec<bool>, usize)> = None;
+        let res = loop {
+            it += 1;
+            let r = solve_inner(model, std::slice::from_ref(c), mesh_cases, &inactive)?.remove(0);
+            // 1. barele active comprimate ies din lucru (toate odată)
+            let compressed: Vec<usize> = model
+                .bars
+                .iter()
+                .enumerate()
+                .filter(|(b, bar)| bar.tension_only && !inactive[*b])
+                .filter(|(b, _)| {
+                    let st = &r.bars[*b].stations;
+                    st.iter().map(|s| s.n).sum::<f64>() / (st.len().max(1) as f64) < -1e-6
+                })
+                .map(|(b, _)| b)
+                .collect();
+            if !compressed.is_empty() {
+                if let Some((state, b)) = last_react.take() {
+                    if compressed.contains(&b) {
+                        tried.insert((state, b));
+                    }
+                }
+                for b in compressed {
+                    inactive[b] = true;
+                }
+            } else {
+                // 2. cea mai alungită bară ieșită din lucru revine (una pe iterație)
+                let mut best: Option<(usize, f64)> = None;
+                for (b, bar) in model
+                    .bars
+                    .iter()
+                    .enumerate()
+                    .filter(|(b, bar)| bar.tension_only && inactive[*b])
+                {
+                    let (di, dj) = (r.displacements[bar.i], r.displacements[bar.j]);
+                    let el: f64 = (0..3).map(|q| (dj[q] - di[q]) * axes[b][0][q]).sum();
+                    // prag: alungirea specifică 10⁻⁶ (sub ea e zgomot numeric)
+                    let strain = el / (bar_length(model, b) * 1e3);
+                    if strain > 1e-6
+                        && !tried.contains(&(inactive.clone(), b))
+                        && best.is_none_or(|x| strain > x.1)
+                    {
+                        best = Some((b, strain));
+                    }
+                }
+                match best {
+                    Some((b, _)) => {
+                        last_react = Some((inactive.clone(), b));
+                        inactive[b] = false;
+                    }
+                    None => {
+                        converged = true;
+                        break r;
+                    }
+                }
+            }
+            if it >= 60 {
+                break r;
+            }
+        };
+        out.push(NonlinearResult {
+            result: res,
+            slack: (0..nb).filter(|&b| inactive[b]).collect(),
+            iterations: it,
+            converged,
+        });
+    }
+    Ok(out)
+}
+
+/// `inactive[b]` = bara b iese din lucru axial (capătul j cu un arc axial foarte moale).
+fn solve_inner(
+    model: &Model,
+    cases: &[LoadCase],
+    mesh_cases: &[LoadCase],
+    inactive: &[bool],
+) -> Result<Vec<CaseResult>, FrameError> {
     let nn = model.nodes.len();
     for s in &model.supports {
         if s.node >= nn {
@@ -399,7 +563,7 @@ pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, Frame
     for (b, bar) in model.bars.iter().enumerate() {
         let l = lengths[b];
         let mut xs: Vec<f64> = (0..=nseg).map(|k| l * k as f64 / nseg as f64).collect();
-        for c in cases {
+        for c in mesh_cases.iter().chain(cases) {
             for p in c.bar_points.iter().filter(|p| p.bar == b) {
                 xs.push(p.at.clamp(0.0, l));
             }
@@ -432,12 +596,20 @@ pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, Frame
         let first = segments.len();
         let ns = clean.len() - 1;
         for k in 0..ns {
-            let mut released = Vec::new();
-            if k == 0 && bar.hinge_i {
-                released.extend([4, 5]);
+            let mut springs = Vec::new();
+            if k == 0 {
+                springs.extend(end_springs(&bar.end_i, bar.hinge_i, 0));
             }
-            if k == ns - 1 && bar.hinge_j {
-                released.extend([10, 11]);
+            if k == ns - 1 {
+                springs.extend(end_springs(&bar.end_j, bar.hinge_j, 6));
+                if inactive.get(b).copied().unwrap_or(false) {
+                    // ieșită din lucru: un arc axial foarte moale (10⁻⁶·EA/L) în loc de
+                    // eliberare, ca structura să nu devină mecanism când toate barele doar
+                    // întinse ale unei contravântuiri sunt comprimate (de ex. sub G singură)
+                    let pr = props(bar);
+                    springs.retain(|s| s.0 != 6);
+                    springs.push((6, 1e-6 * pr.e * pr.a / l));
+                }
             }
             segments.push(Segment {
                 bar: b,
@@ -445,7 +617,7 @@ pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, Frame
                 nb: ids[k + 1],
                 x0: clean[k],
                 x1: clean[k + 1],
-                released,
+                springs,
             });
         }
         bar_segs.push(first..segments.len());
@@ -505,9 +677,7 @@ pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, Frame
     let mut kloc: Vec<M12> = Vec::with_capacity(segments.len());
     for s in &segments {
         let kl = element::local_stiffness(&props(&model.bars[s.bar]), s.x1 - s.x0);
-        let mut kc = kl;
-        let mut dummy = [0.0; 12];
-        element::condense(&mut kc, &mut dummy, &s.released);
+        let (kc, _) = element::condense_springs(&kl, &[0.0; 12], &s.springs);
         let kg = element::stiffness_global(&axes_v[s.bar], &kc);
         let es = seg_eqs(&eq, s);
         for a in 0..12 {
@@ -607,9 +777,7 @@ pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, Frame
         let mut pcond: Vec<V12> = Vec::with_capacity(segments.len());
         let mut kcond: Vec<M12> = Vec::with_capacity(segments.len());
         for (si, s) in segments.iter().enumerate() {
-            let mut kc = kloc[si];
-            let mut p = pseg[si];
-            element::condense(&mut kc, &mut p, &s.released);
+            let (kc, p) = element::condense_springs(&kloc[si], &pseg[si], &s.springs);
             let pg = element::to_global(&axes_v[s.bar], &p);
             let es = seg_eqs(&eq, s);
             for a in 0..12 {

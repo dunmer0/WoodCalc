@@ -8,6 +8,7 @@
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
+  import EndJoint from "./EndJoint.svelte";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
   import MembersTable from "./MembersTable.svelte";
@@ -265,6 +266,8 @@
       title: `${barName(spec, shownBar)} · SLU · ${analysis.combos[b.combo]?.name ?? ""} · x = ${fmtNum(b.x)} m · N = ${fmtNum(f.n)} kN, My = ${fmtNum(f.m_y)}, Mz = ${fmtNum(f.m_z)} kNm`,
       checks: b.report.checks,
     }];
+    const slack = analysis.combo_slack?.[b.combo] ?? [];
+    if (slack.length) out[0].title += ` · ieșite din lucru în această combinație: ${slack.map((k) => barName(spec, k)).join(", ")}`;
     if (b.sls.length) out.push({ title: `SLS · săgeata ${b.cantilever ? "consolei" : "față de coarda barei"} · x = ${fmtNum(b.sls_x)} m`, checks: b.sls.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: [^)]*\)/, "") })) });
     return out;
   });
@@ -559,17 +562,16 @@
             <label><span>Nume</span><input bind:value={b.name} placeholder="Bara {k + 1}" /></label>
             <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(len(b))} m</p>
             <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {g.member.section.b}×{g.member.section.h}</option>{/each}</select></label>
-            <div class="dofs">
-              <label class="inline"><input type="checkbox" bind:checked={b.hinge_i} /> articulată la nodul {b.i + 1}</label>
-              <label class="inline"><input type="checkbox" bind:checked={b.hinge_j} /> articulată la nodul {b.j + 1}</label>
-            </div>
+            <EndJoint bar={b} end="i" node={b.i + 1} />
+            <EndJoint bar={b} end="j" node={b.j + 1} />
+            <label class="inline"><input type="checkbox" bind:checked={b.tension_only} /> doar întinsă (tirant / contravântuire: iese din lucru la compresiune)</label>
             <div class="xyz">
               <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
               <label title="Lungimea de flambaj / L pentru flambajul în planul lui h"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
               <label title="Lungimea de flambaj / L pentru flambajul în planul lui b"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit.</Hint>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei; un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
               {#if l.bar === k}
                 <div class="loadrow">

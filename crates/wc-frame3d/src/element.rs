@@ -160,6 +160,56 @@ pub fn condense(k: &mut M12, p: &mut V12, released: &[usize]) {
     }
 }
 
+/// Condensarea capetelor elastice: gradul de libertate `r` al elementului e legat de nod printr-un
+/// arc de rigiditate `ks` (0 = eliberat, ca la articulație). Fiecare arc adaugă un grad de
+/// libertate intern (capătul elementului), care se elimină static; rezultă rigiditatea și
+/// încărcările echivalente pe gradele de libertate ale nodurilor (pentru `ks` = 0, rândul `r`
+/// devine nul, la fel ca la `condense`).
+pub fn condense_springs(k: &M12, p: &V12, springs: &[(usize, f64)]) -> (M12, V12) {
+    if springs.is_empty() {
+        return (*k, *p);
+    }
+    let n = 12 + springs.len();
+    let map: [usize; 12] =
+        std::array::from_fn(|a| springs.iter().position(|s| s.0 == a).map_or(a, |t| 12 + t));
+    let mut am = vec![vec![0.0; n]; n];
+    let mut pv = vec![0.0; n];
+    for a in 0..12 {
+        pv[map[a]] += p[a];
+        for b in 0..12 {
+            am[map[a]][map[b]] += k[a][b];
+        }
+    }
+    for (t, &(r, ks)) in springs.iter().enumerate() {
+        let i = 12 + t;
+        am[r][r] += ks;
+        am[i][i] += ks;
+        am[r][i] -= ks;
+        am[i][r] -= ks;
+    }
+    for i in (12..n).rev() {
+        let piv = am[i][i];
+        if piv.abs() < 1e-300 {
+            continue;
+        }
+        for a in 0..i {
+            let f = am[a][i] / piv;
+            if f == 0.0 {
+                continue;
+            }
+            for b in 0..i {
+                am[a][b] -= f * am[i][b];
+            }
+            pv[a] -= f * pv[i];
+        }
+    }
+    let mut ko = [[0.0; 12]; 12];
+    for a in 0..12 {
+        ko[a].copy_from_slice(&am[a][..12]);
+    }
+    (ko, std::array::from_fn(|a| pv[a]))
+}
+
 pub fn mul(k: &M12, u: &V12) -> V12 {
     std::array::from_fn(|i| (0..12).map(|j| k[i][j] * u[j]).sum())
 }

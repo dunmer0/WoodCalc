@@ -24,7 +24,8 @@ use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_frame3d::{
-    BarLoad, BarPoint, CaseResult, Dir, LoadCase, Model, Node, NodeLoad, Station, Support,
+    BarLoad, BarPoint, CaseResult, Dir, EndSprings, LoadCase, Model, Node, NodeLoad, Station,
+    Support,
 };
 use wc_loads::snow::{mu1, SnowSite};
 use wc_loads::wind::WindSite;
@@ -64,6 +65,15 @@ pub struct StructBar {
     /// Bara e legată lateral continuu (fără deversare)
     #[serde(default)]
     pub ltb_braced: bool,
+    /// Îmbinări semi-rigide: arcurile capetelor, în axele locale (None = rigid, 0 = eliberat);
+    /// translații [kN/mm], rotiri [kNm/rad]. Articulația (`hinge_*`) are prioritate pe My, Mz.
+    #[serde(default)]
+    pub end_i: EndSprings,
+    #[serde(default)]
+    pub end_j: EndSprings,
+    /// Bară doar întinsă: iese din lucru în combinațiile în care ar fi comprimată
+    #[serde(default)]
+    pub tension_only: bool,
 }
 
 /// Încărcare pe o suprafață [kN/m²].
@@ -235,6 +245,12 @@ pub struct Structure3dAnalysis {
     /// Încărcările generate, pe acțiuni (pentru desen): bara, a, b, q pe componente globale [kN/m]
     pub loads: Vec<Vec<DrawnLoad>>,
     pub warnings: Vec<String>,
+    /// Cu bare doar întinse: barele ieșite din lucru, pe combinații SLU (gol = calcul liniar)
+    #[serde(default)]
+    pub combo_slack: Vec<Vec<usize>>,
+    /// … și pe acțiuni (fiecare acțiune singură)
+    #[serde(default)]
+    pub case_slack: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -313,6 +329,9 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             hinge_i: b.hinge_i,
             hinge_j: b.hinge_j,
             roll_deg: b.roll_deg,
+            end_i: b.end_i,
+            end_j: b.end_j,
+            tension_only: b.tension_only,
         });
     }
     Ok(Model {
@@ -655,6 +674,28 @@ fn combine(cases: &[CaseResult], factors: &[f64], b: usize, s: usize) -> Station
     o
 }
 
+/// Cazul de încărcare Σ fᵢ·cazᵢ (pentru calculul neliniar al unei combinații).
+fn scaled_sum(cases: &[LoadCase], factors: &[f64]) -> LoadCase {
+    let mut o = LoadCase::default();
+    for (c, &f) in cases.iter().zip(factors) {
+        if f == 0.0 {
+            continue;
+        }
+        o.bar_loads.extend(c.bar_loads.iter().map(|l| BarLoad {
+            q1: l.q1 * f,
+            q2: l.q2 * f,
+            ..*l
+        }));
+        o.bar_points
+            .extend(c.bar_points.iter().map(|p| BarPoint { f: p.f * f, ..*p }));
+        o.node_loads.extend(c.node_loads.iter().map(|n| NodeLoad {
+            f: n.f.map(|x| x * f),
+            ..*n
+        }));
+    }
+    o
+}
+
 fn forces_of(s: &Station) -> DesignForces {
     DesignForces {
         n: kn(s.n),
@@ -793,11 +834,39 @@ pub fn analyze_structure3d(
         });
     }
 
-    let results =
-        wc_frame3d::solve(&model, &cases).map_err(|e| Structure3dError::Frame(e.to_string()))?;
+    let ferr = |e: wc_frame3d::FrameError| Structure3dError::Frame(e.to_string());
+    let combos = combinations::uls(&inp.actions);
+    // bare doar întinse: fiecare acțiune și fiecare combinație SLU se calculează separat, cu
+    // barele comprimate scoase din lucru (fără suprapunere de efecte)
+    let nonlinear = inp.bars.iter().any(|b| b.tension_only);
+    let (results, case_slack, combo_results, combo_slack) = if nonlinear {
+        let per = wc_frame3d::solve_tension_only(&model, &cases, &cases).map_err(ferr)?;
+        let combo_cases: Vec<LoadCase> = combos
+            .iter()
+            .map(|c| scaled_sum(&cases, &c.factors))
+            .collect();
+        let per_c = wc_frame3d::solve_tension_only(&model, &combo_cases, &cases).map_err(ferr)?;
+        if per.iter().chain(&per_c).any(|r| !r.converged) {
+            warnings.push("Barele doar întinse nu s-au stabilizat în 30 de iterații într-o combinație: rezultatele ei sunt aproximative.".into());
+        }
+        let case_slack: Vec<Vec<usize>> = per.iter().map(|r| r.slack.clone()).collect();
+        let combo_slack: Vec<Vec<usize>> = per_c.iter().map(|r| r.slack.clone()).collect();
+        (
+            per.into_iter().map(|r| r.result).collect::<Vec<_>>(),
+            case_slack,
+            Some(per_c.into_iter().map(|r| r.result).collect::<Vec<_>>()),
+            combo_slack,
+        )
+    } else {
+        (
+            wc_frame3d::solve(&model, &cases).map_err(ferr)?,
+            Vec::new(),
+            None,
+            Vec::new(),
+        )
+    };
 
     // SLU
-    let combos = combinations::uls(&inp.actions);
     let mut bars_out = Vec::with_capacity(inp.bars.len());
     // capete libere: nod cu o singură bară și fără reazem
     let mut degree = vec![0usize; inp.nodes.len()];
@@ -821,9 +890,12 @@ pub fn analyze_structure3d(
         let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
         let mut best: Option<(f64, usize, Station, MemberReport)> = None;
         for (ci, c) in combos.iter().enumerate() {
-            let st: Vec<Station> = (0..ns)
-                .map(|s| combine(&results, &c.factors, b, s))
-                .collect();
+            let st: Vec<Station> = match &combo_results {
+                Some(cr) => cr[ci].bars[b].stations.clone(),
+                None => (0..ns)
+                    .map(|s| combine(&results, &c.factors, b, s))
+                    .collect(),
+            };
             // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim
             let sigma =
                 |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
@@ -963,13 +1035,16 @@ pub fn analyze_structure3d(
             let per_action: Vec<[f64; 6]> = results.iter().map(|r| r.reactions[si].f).collect();
             let mut mx = [f64::MIN; 6];
             let mut mn = [f64::MAX; 6];
-            for c in &combos {
+            for (ci, c) in combos.iter().enumerate() {
                 for q in 0..6 {
-                    let v: f64 = per_action
-                        .iter()
-                        .zip(&c.factors)
-                        .map(|(r, f)| r[q] * f)
-                        .sum();
+                    let v: f64 = match &combo_results {
+                        Some(cr) => cr[ci].reactions[si].f[q],
+                        None => per_action
+                            .iter()
+                            .zip(&c.factors)
+                            .map(|(r, f)| r[q] * f)
+                            .sum(),
+                    };
                     mx[q] = mx[q].max(v);
                     mn[q] = mn[q].min(v);
                 }
@@ -998,6 +1073,8 @@ pub fn analyze_structure3d(
         self_weight,
         loads: drawn,
         warnings,
+        combo_slack,
+        case_slack,
     })
 }
 

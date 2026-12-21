@@ -21,6 +21,9 @@ fn bar(i: usize, j: usize) -> Bar {
         hinge_i: false,
         hinge_j: false,
         roll_deg: 0.0,
+        end_i: EndSprings::default(),
+        end_j: EndSprings::default(),
+        tension_only: false,
     }
 }
 
@@ -343,4 +346,131 @@ fn point_load_splits_bar() {
     let mmax = max_by(&r[0].bars[0].stations, |s| s.my);
     let exp = 10.0 * 1.3 * 3.7 / 5.0;
     assert!((mmax - exp).abs() < 1e-6, "{mmax} vs {exp}");
+}
+
+#[test]
+fn rotational_end_springs_reduce_fixed_end_moment() {
+    // grindă dublu încastrată prin arcuri de rotire k = 2EI/L la ambele capete, q uniform:
+    // M_capăt = qL²/12 · 1/(1 + 2EI/(kL)) = qL²/24
+    let l = 4.0;
+    let mut b = bar(0, 1);
+    let ei = b.e * 1e3 * b.iy * 1e-12; // kNm²
+    let k = 2.0 * ei / l;
+    b.end_i.ry = Some(k);
+    b.end_j.ry = Some(k);
+    let m = Model {
+        nodes: vec![n(0.0, 0.0, 0.0), n(l, 0.0, 0.0)],
+        bars: vec![b],
+        supports: vec![Support::fixed(0), Support::fixed(1)],
+        segments: 8,
+    };
+    let q = 3.0;
+    let case = LoadCase {
+        bar_loads: vec![BarLoad {
+            bar: 0,
+            q1: -q,
+            q2: -q,
+            a: 0.0,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        }],
+        ..Default::default()
+    };
+    let r = solve(&m, &[case]).unwrap();
+    let st = &r[0].bars[0].stations;
+    let m_end = st[0].my;
+    let m_mid = st.iter().find(|s| (s.x - l / 2.0).abs() < 1e-9).unwrap().my;
+    let exp = q * l * l / 24.0;
+    assert!((m_end.abs() - exp).abs() < 1e-6 * exp, "{m_end} vs {exp}");
+    assert!((m_mid - (q * l * l / 8.0 - exp)).abs() < 1e-6, "{m_mid}");
+}
+
+#[test]
+fn axial_slip_spring_adds_flexibility() {
+    // consolă axială: u = P·L/EA + P/k
+    let l = 3.0;
+    let mut b = bar(0, 1);
+    b.end_i.ux = Some(5.0); // kN/mm
+    let ea = b.e * 1e3 * b.area * 1e-6;
+    let m = Model {
+        nodes: vec![n(0.0, 0.0, 0.0), n(l, 0.0, 0.0)],
+        bars: vec![b],
+        supports: vec![Support::fixed(0)],
+        segments: 4,
+    };
+    let p = 10.0;
+    let case = LoadCase {
+        node_loads: vec![NodeLoad {
+            node: 1,
+            f: [p, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }],
+        ..Default::default()
+    };
+    let r = solve(&m, &[case]).unwrap();
+    let u = r[0].displacements[1][0]; // mm
+    let exp = (p * l / ea) * 1e3 + p / 5.0;
+    assert!((u - exp).abs() < 1e-9 * exp.max(1.0), "{u} vs {exp}");
+}
+
+#[test]
+fn tension_only_braces_take_one_direction() {
+    // cadru 4 × 3 m, stâlpi și grindă articulate, două diagonale doar întinse; H la vârf
+    let (w, h) = (4.0, 3.0);
+    let nodes = vec![
+        n(0.0, 0.0, 0.0),
+        n(w, 0.0, 0.0),
+        n(0.0, 0.0, h),
+        n(w, 0.0, h),
+    ];
+    let mut bars = vec![bar(0, 2), bar(1, 3), bar(2, 3), bar(0, 3), bar(1, 2)];
+    for b in bars.iter_mut() {
+        b.hinge_i = true;
+        b.hinge_j = true;
+    }
+    bars[3].tension_only = true;
+    bars[4].tension_only = true;
+    let mut supports: Vec<Support> = vec![Support::pinned(0), Support::pinned(1)];
+    // ieșirea din planul cadrului
+    for k in [2, 3] {
+        supports.push(Support {
+            node: k,
+            uy: true,
+            rx: true,
+            rz: true,
+            ..Default::default()
+        });
+    }
+    let m = Model {
+        nodes,
+        bars,
+        supports,
+        segments: 2,
+    };
+    let hx = 10.0;
+    let case = LoadCase {
+        node_loads: vec![NodeLoad {
+            node: 2,
+            f: [hx, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }],
+        ..Default::default()
+    };
+    let lin = solve(&m, std::slice::from_ref(&case)).unwrap();
+    let nl =
+        solve_tension_only(&m, std::slice::from_ref(&case), std::slice::from_ref(&case)).unwrap();
+    let nmean = |r: &CaseResult, b: usize| {
+        r.bars[b].stations.iter().map(|s| s.n).sum::<f64>() / r.bars[b].stations.len() as f64
+    };
+    // liniar: ambele diagonale lucrează (una întinsă, una comprimată)
+    assert!(nmean(&lin[0], 3) > 1.0 && nmean(&lin[0], 4) < -1.0);
+    // neliniar: doar diagonala întinsă (0 → 3), cu toată forța: N = H / cos
+    let d = (w * w + h * h).sqrt();
+    let r = &nl[0];
+    assert!(r.converged && r.slack == vec![4], "{:?}", r.slack);
+    assert!(
+        (nmean(&r.result, 3) - hx * d / w).abs() < 1e-4,
+        "{}",
+        nmean(&r.result, 3)
+    );
+    assert!(nmean(&r.result, 4).abs() < 1e-3);
 }

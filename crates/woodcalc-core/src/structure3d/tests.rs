@@ -245,3 +245,107 @@ fn roof_with_intermediate_purlins_converts() {
     roof.geometry.rafter_joint = crate::roof::RafterJoint::OverPurlin;
     roof_equilibrium(&roof, "pane intermediare + înnădire pe pană");
 }
+
+#[test]
+fn tension_only_x_bracing_per_combination() {
+    // cadru 4 × 3 m cu stâlpi, grindă și două diagonale doar întinse; vânt ± pe X la vârf
+    let t = TemplateModel {
+        nodes: vec![
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: 4.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+            },
+            Node {
+                x: 4.0,
+                y: 0.0,
+                z: 3.0,
+            },
+        ],
+        bars: [(0, 2, 0), (1, 3, 0), (2, 3, 1), (0, 3, 2), (1, 2, 2)]
+            .iter()
+            .map(|&(i, j, s)| StructBar {
+                name: String::new(),
+                i,
+                j,
+                section: s,
+                hinge_i: true,
+                hinge_j: true,
+                roll_deg: 0.0,
+                beta_y: 1.0,
+                beta_z: 1.0,
+                ltb_braced: false,
+                end_i: Default::default(),
+                end_j: Default::default(),
+                tension_only: s == 2,
+            })
+            .collect(),
+        sections: garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Monopitch,
+            slope_deg: 10.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.0,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap()
+        .sections[..3]
+            .to_vec(),
+        supports: vec![
+            Support::pinned(0),
+            Support::pinned(1),
+            Support {
+                node: 2,
+                uy: true,
+                rx: true,
+                rz: true,
+                ..Default::default()
+            },
+            Support {
+                node: 3,
+                uy: true,
+                rx: true,
+                rz: true,
+                ..Default::default()
+            },
+        ],
+        surfaces: vec![],
+    };
+    let mut inp = input(t);
+    inp.node_loads = vec![
+        StructNodeLoad {
+            action: 2,
+            node: 2,
+            f: [5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        StructNodeLoad {
+            action: 3,
+            node: 3,
+            f: [-5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+    ];
+    let r = analyze_structure3d(&inp).unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert_eq!(r.combo_slack.len(), r.combos.len());
+    // fiecare acțiune de vânt singură: o diagonală întinsă, cealaltă ieșită din lucru
+    assert_eq!(r.case_slack[2], vec![4]);
+    assert_eq!(r.case_slack[3], vec![3]);
+    // nicio diagonală nu e verificată la compresiune
+    for b in [3, 4] {
+        assert!(r.bars[b].forces.n.value >= -1e-6, "{:?}", r.bars[b].forces);
+    }
+}

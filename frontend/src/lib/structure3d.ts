@@ -12,7 +12,13 @@ export interface SBar {
   name: string; i: number; j: number; section: number;
   hinge_i: boolean; hinge_j: boolean; roll_deg: number;
   beta_y: number; beta_z: number; ltb_braced: boolean;
+  /** Îmbinări semi-rigide: arcurile capetelor (axe locale; null = rigid, 0 = eliberat) */
+  end_i?: EndSprings; end_j?: EndSprings;
+  /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
+  tension_only?: boolean;
 }
+/** Translații [kN/mm], rotiri [kNm/rad] */
+export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
 export type DeflectionCategoryId = string;
 export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null }
 export type SurfaceLoad =
@@ -71,6 +77,9 @@ export interface Structure3dAnalysis {
   self_weight: number;
   loads: DrawnLoad[][];
   warnings: string[];
+  /** Cu bare doar întinse: barele ieșite din lucru pe combinații SLU și pe acțiuni */
+  combo_slack?: number[][];
+  case_slack?: number[][];
 }
 
 export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
@@ -274,7 +283,7 @@ export function nodeAt(s: StructureSpec, p: V3): number {
 }
 
 export function newBar(section: number, i: number, j: number, hinged: boolean): SBar {
-  return { name: "", i, j, section, hinge_i: hinged, hinge_j: hinged, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false };
+  return { name: "", i, j, section, hinge_i: hinged, hinge_j: hinged, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false, end_i: {}, end_j: {}, tension_only: false };
 }
 
 /** Adaugă bara i–j dacă nu există deja (în orice sens). */

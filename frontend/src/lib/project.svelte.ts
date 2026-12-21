@@ -797,7 +797,7 @@ function parseProject(raw: string | null): Project | null {
 
 /** Are proiectul ceva în el (elemente sau plan)? Un proiect gol nu înlocuiește copia de recuperare. */
 const hasContent = (p: Project) =>
-  p.elements.length + p.roofs.length + p.trusses.length + p.joints.length + p.walls.length + p.floors.length > 0 || (p.building?.walls.length ?? 0) > 0;
+  p.elements.length + p.roofs.length + p.trusses.length + p.joints.length + p.walls.length + p.floors.length + (p.structures?.length ?? 0) > 0 || (p.building?.walls.length ?? 0) > 0;
 
 /** Aplicația pornește mereu cu un proiect gol; salvarea automată de data trecută rămâne de redeschis. */
 function load(): Project {
