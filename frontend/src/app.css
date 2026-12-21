@@ -139,3 +139,5 @@ h4 { margin: 12px 0 4px; font-size: 13px; }
 .expandable.expanded { position: fixed; inset: 12px; z-index: 100; margin: 0; overflow: auto; background: #fff; box-shadow: 0 10px 40px rgb(0 0 0 / 0.3); }
 .expandable.expanded svg { width: 100%; height: auto; max-height: calc(100vh - 90px); }
 body.has-expanded::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); z-index: 99; }
+.empty-start { max-width: 620px; margin: 40px auto; text-align: center; }
+.empty-start h1 { font-size: 22px; }

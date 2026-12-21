@@ -87,10 +87,8 @@
   /** Șterge elementul și închide vederea lui dacă era deschisă (indicii din listă se mută). */
   function remove(r: Row) {
     const v = store.view;
-    if (r.kind === "element") {
-      if (p.elements.length <= 1) return;
-      p.elements.splice(r.index, 1);
-    } else if (r.kind === "roof") p.roofs.splice(r.index, 1);
+    if (r.kind === "element") p.elements.splice(r.index, 1);
+    else if (r.kind === "roof") p.roofs.splice(r.index, 1);
     else if (r.kind === "truss") p.trusses.splice(r.index, 1);
     else if (r.kind === "joint") p.joints.splice(r.index, 1);
     else if (r.kind === "floor") p.floors.splice(r.index, 1);
@@ -104,7 +102,6 @@
       else if (v.index > r.index) select(r.kind, v.index - 1);
     }
   }
-  const canRemove = (r: Row) => r.kind !== "element" || p.elements.length > 1;
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") menu = null; }} />
@@ -160,7 +157,7 @@
             </span>
             {#if r.util !== null}<span class="mono {utilClass(r.util)}">{pct(r.util)}</span>{/if}
           </button>
-          {#if canRemove(r)}<button class="small ghost" aria-label="Șterge {r.name}" onclick={() => remove(r)}>✕</button>{/if}
+          <button class="small ghost" aria-label="Șterge {r.name}" onclick={() => remove(r)}>✕</button>
         </div>
       {:else}
         {#if !filter}<div class="empty muted small">Niciun element. Adaugă cu „+”.</div>{/if}

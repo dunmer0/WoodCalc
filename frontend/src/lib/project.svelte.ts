@@ -721,7 +721,7 @@ export function defaultProject(): Project {
     snow: defaultSnow(),
     wind: defaultWind(),
     seismic: defaultSeismic(),
-    elements: [newRafter()],
+    elements: [],
     roofs: [],
     trusses: [],
     joints: [],
@@ -777,17 +777,58 @@ function upgrade(p: Project): Project {
   return p;
 }
 
+/** Ultimul proiect lucrat (salvarea automată de la sesiunea trecută), ca să poată fi redeschis din „Fișier”. */
+const KEY_LAST = "woodcalc.project.last";
+
+function parseProject(raw: string | null): Project | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as Project;
+    return p.version === 1 && Array.isArray(p.elements) ? upgrade(p) : null;
+  } catch {
+    return null; // proiect corupt
+  }
+}
+
+/** Are proiectul ceva în el (elemente sau plan)? Un proiect gol nu înlocuiește copia de recuperare. */
+const hasContent = (p: Project) =>
+  p.elements.length + p.roofs.length + p.trusses.length + p.joints.length + p.walls.length + p.floors.length > 0 || (p.building?.walls.length ?? 0) > 0;
+
+/** Aplicația pornește mereu cu un proiect gol; salvarea automată de data trecută rămâne de redeschis. */
 function load(): Project {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as Project;
-      if (p.version === 1 && Array.isArray(p.elements) && p.elements.length) return upgrade(p);
-    }
+    const prev = parseProject(localStorage.getItem(KEY));
+    if (prev && hasContent(prev)) localStorage.setItem(KEY_LAST, JSON.stringify(prev));
   } catch {
-    /* proiect corupt: pornim de la zero */
+    /* fără spațiu */
   }
   return defaultProject();
+}
+
+/** Proiectul deschis are ceva în el? */
+export const hasContentNow = () => hasContent(store.project);
+
+/** Numele ultimului proiect salvat automat, dacă există. */
+export function lastProjectName(): string | null {
+  try {
+    return parseProject(localStorage.getItem(KEY_LAST))?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Redeschide ultimul proiect salvat automat. */
+export function openLastProject() {
+  const p = parseProject(localStorage.getItem(KEY_LAST));
+  if (!p) return;
+  store.project = p;
+  select(p.elements.length ? "element" : "building", 0);
+}
+
+/** Proiect nou, gol. */
+export function newProject() {
+  store.project = defaultProject();
+  select("element", 0);
 }
 
 /** Ce e deschis în panoul central: planul clădirii sau elementul `index` din lista tipului. */

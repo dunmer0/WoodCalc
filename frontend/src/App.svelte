@@ -253,6 +253,12 @@
             <CombosTable combos={analysis.combos} governing={analysis.governing} bind:selected={selectedCombo} />
           {/if}
         {/if}
+      {:else}
+        <div class="empty-start">
+          <h1>{store.project.name}</h1>
+          <p class="muted">Proiectul e gol. Adaugă un element cu „+” la categoria lui din stânga (căprior sau grindă, șarpantă, fermă, perete, planșeu, îmbinare), desenează clădirea în „Plan pe niveluri”, sau deschide un proiect din „Fișier”.</p>
+          <p class="muted small">Zăpada, vântul, seismul și acțiunile se dau o dată, în „Date proiect”.</p>
+        </div>
       {/if}
     </main>
 

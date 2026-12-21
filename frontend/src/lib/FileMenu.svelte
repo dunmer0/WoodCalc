@@ -1,6 +1,6 @@
 <script lang="ts">
   // Meniul „Fișier”: deschide / salvează proiectul și recalculul manual.
-  import { exportProject, importProject } from "./project.svelte";
+  import { exportProject, hasContentNow, importProject, lastProjectName, newProject, openLastProject } from "./project.svelte";
 
   let { onrecalc }: { onrecalc: () => void } = $props();
   let open = $state(false);
@@ -16,15 +16,25 @@
     }
   }
   const run = (fn: () => void) => () => { open = false; fn(); };
+  /** citit la deschiderea meniului (copia se schimbă doar la pornire) */
+  let last = $state<string | null>(null);
+  function toggle() {
+    open = !open;
+    if (open) last = lastProjectName();
+  }
+  // Proiectul curent se pierde dacă nu e salvat în fișier: cerem confirmarea doar când are ceva în el.
+  const confirmDiscard = () => !hasContentNow() || confirm("Proiectul deschis se închide. L-ai salvat în fișier (Fișier → Salvează)?");
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") open = false; }} />
 
 <div class="file-menu">
-  <button class="outline" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>Fișier ▾</button>
+  <button class="outline" aria-haspopup="menu" aria-expanded={open} onclick={toggle}>Fișier ▾</button>
   {#if open}
     <div class="menu" role="menu" aria-label="Fișier">
+      <button role="menuitem" onclick={run(() => { if (confirmDiscard()) newProject(); })}>Proiect nou</button>
       <button role="menuitem" onclick={run(() => fileInput?.click())}>Deschide proiect…</button>
+      {#if last}<button role="menuitem" onclick={run(() => { if (confirmDiscard()) openLastProject(); })}>Redeschide ultimul proiect („{last}”)</button>{/if}
       <button role="menuitem" onclick={run(exportProject)}>Salvează proiect (.woodcalc.json)</button>
       <hr />
       <button role="menuitem" onclick={run(onrecalc)}>Recalculează</button>
