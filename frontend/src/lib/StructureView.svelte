@@ -238,7 +238,13 @@
     if (tab !== "model") return;
     const t = e.target as HTMLElement;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
-    if (e.key === "Escape") { frame?.cancelDraw(); if (tool === "select") selection = []; }
+    if (e.key === "Escape") {
+      // comanda începută (primul nod dat): se anulează și rămâi în unealtă; altfel înapoi la Selectează
+      const busy = frame?.cancelDraw() ?? false;
+      if (busy) return;
+      if (tool === "select") selection = [];
+      else tool = "select";
+    }
     else if (e.key === "Enter" && tool === "surface") frame?.finishSurface();
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); redo(); }

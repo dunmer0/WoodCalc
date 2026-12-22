@@ -613,10 +613,14 @@
     render();
   }
   /** Renunță la bara în lucru (Esc, click dreapta, schimbarea uneltei) */
-  export function cancelDraw() {
+  /** Anulează comanda în curs; întoarce `true` dacă era una începută (primul punct dat etc.) */
+  export function cancelDraw(): boolean {
+    const busy = start !== null || surf.length > 0 || boxRect !== null;
     start = null;
     surf = [];
+    boxRect = null;
     drawPreview();
+    return busy;
   }
 
   /** Închide conturul suprafeței în lucru (Enter) */
