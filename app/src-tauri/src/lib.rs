@@ -36,6 +36,24 @@ fn structure3d_from_roof(
 }
 
 #[tauri::command]
+fn structure3d_node_planes(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    node: usize,
+) -> Vec<woodcalc_core::structure3d_nodes::NodePlane> {
+    woodcalc_core::structure3d_nodes::structure_node_planes(&input, node)
+}
+
+#[tauri::command]
+fn structure3d_node(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    node: usize,
+    normal: Option<[f64; 3]>,
+    kind: woodcalc_core::structure3d_nodes::Node3dKind,
+) -> Result<woodcalc_core::nodes::NodeFromModel, String> {
+    woodcalc_core::structure3d_nodes::node_from_structure(&input, node, normal, kind)
+}
+
+#[tauri::command]
 fn structure3d_gazebo(
     params: woodcalc_core::structure3d_templates::GazeboParams,
 ) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
@@ -299,7 +317,9 @@ pub fn run() {
             analyze_structure3d,
             structure3d_garage,
             structure3d_gazebo,
-            structure3d_from_roof
+            structure3d_from_roof,
+            structure3d_node_planes,
+            structure3d_node
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

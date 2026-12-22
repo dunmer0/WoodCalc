@@ -96,7 +96,12 @@ pub enum ModelSource {
     Roof(Box<PurlinRoofInput>),
 }
 
-fn member(name: &str, d: &MemberDesign, angle: f64, b_override: Option<f64>) -> NodeMember {
+pub(crate) fn member(
+    name: &str,
+    d: &MemberDesign,
+    angle: f64,
+    b_override: Option<f64>,
+) -> NodeMember {
     NodeMember {
         name: name.into(),
         material: d.material,
@@ -111,7 +116,7 @@ fn member(name: &str, d: &MemberDesign, angle: f64, b_override: Option<f64>) -> 
     }
 }
 
-fn bolt_group(
+pub(crate) fn bolt_group(
     f: Fastener,
     rows: usize,
     per: usize,
@@ -141,7 +146,7 @@ fn ang_diff(a: f64, b: f64) -> f64 {
 /// Distanța de la nod la capătul fiecărei piese care se termină în nod, ca să nu intre în piesele
 /// continue și în reazem [mm, rotunjit la 10]. Între ele, piesele care se termină în nod se
 /// consideră tăiate după cum se întâlnesc (nu se depărtează), ca grupurile să rămână lângă nod.
-fn clear_ends(members: &mut [NodeMember], bearing: usize) {
+pub(crate) fn clear_ends(members: &mut [NodeMember], bearing: usize) {
     let snapshot: Vec<NodeMember> = members.to_vec();
     for (i, m) in members.iter_mut().enumerate() {
         if m.continuous || i == bearing {

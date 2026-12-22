@@ -2,6 +2,7 @@
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { invoke } from "@tauri-apps/api/core";
 import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
+import type { NodeFromModel } from "./nodes";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
@@ -87,10 +88,19 @@ export interface Structure3dAnalysis {
   case_slack?: number[][];
 }
 
+const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
+  ...spec, point_loads: [], segments: spec.segments ?? null, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow, wind,
+});
 export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
-  invoke<Structure3dAnalysis>("analyze_structure3d", {
-    input: { ...spec, point_loads: [], segments: spec.segments ?? null, actions, snow, wind },
-  });
+  invoke<Structure3dAnalysis>("analyze_structure3d", { input: structureInput(spec, actions, snow, wind) });
+
+/** Un plan prin nod în care stau cel puțin două bare */
+export interface NodePlane { normal: V3; label: string; bars: number[] }
+export type Node3dKind = "plates" | "nails" | "screws" | "bolts";
+export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number) =>
+  invoke<NodePlane[]>("structure3d_node_planes", { input: structureInput(spec, actions, snow, wind), node });
+export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
+  invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind), node, normal, kind });
 
 interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[] }
 

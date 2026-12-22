@@ -9,6 +9,7 @@
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
   import EndJoint from "./EndJoint.svelte";
+  import NodeJoint3D from "./NodeJoint3D.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
@@ -468,7 +469,10 @@
           </label>
         {/if}
       </div>
-      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={false} onpick={pick} />
+      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} onpick={pick} />
+      {#if selNodes.length === 1 && selection.length === 1}
+        <div class="panel small nodebox"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
+      {/if}
       <p class="muted small">
         {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
         {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).
@@ -644,6 +648,7 @@
             <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
             {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if factors}{@const u = analysis.cases.reduce((a, c, i) => a.map((v, q) => v + (factors[i] ?? 0) * c.displacements[n][q]), [0, 0, 0])}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
+            <NodeJoint3D {spec} node={n} structureId={st?.id ?? ""} />
           {:else if selNodes.length === 2 && selection.length === 2}
             <h3>Bară nouă între nodurile {selNodes[0] + 1} și {selNodes[1] + 1}</h3>
             <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
@@ -966,6 +971,7 @@
   .props { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 300px); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .nodebox { padding: 8px 12px; margin-top: 8px; }
   .xyz.grid3 { grid-template-columns: 1fr; }
   .xyz input { width: 100%; }
   .dofs { display: flex; flex-wrap: wrap; gap: 4px 10px; }

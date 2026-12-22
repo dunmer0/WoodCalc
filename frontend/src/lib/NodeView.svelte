@@ -11,7 +11,8 @@
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
   import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
-  import { store } from "./project.svelte";
+  import { select, store } from "./project.svelte";
+  import { structureNode, type Node3dKind } from "./structure3d";
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -187,6 +188,27 @@
     if (ns?.spec.plate && report) ns.spec.plate.outline = report.outline.map((p) => [Math.round(p[0]), Math.round(p[1])] as P2);
   }
   let jtab: "results" | "data" = $state("results");
+  // nodul vine dintr-o structură 3D: întoarcere și actualizarea eforturilor
+  const src3d = $derived(js?.from3d ? (store.project.structures ?? []).findIndex((x) => x.id === js.from3d!.structure) : -1);
+  let syncMsg = $state("");
+  async function refreshFrom3d() {
+    const f = js?.from3d, st = (store.project.structures ?? [])[src3d];
+    if (!f || !st || !ns) return;
+    const p = store.project;
+    try {
+      const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), f.node, f.normal, f.kind as Node3dKind);
+      if (r.input.spec.members.length !== ns.spec.members.length) {
+        syncMsg = `Nodul din structură are acum ${r.input.spec.members.length} piese (aici ${ns.spec.members.length}): creează-l din nou din structura 3D.`;
+        return;
+      }
+      ns.forces = r.input.forces;
+      ns.actions = r.input.actions;
+      ns.spec.members.forEach((m, i) => { m.angle_deg = r.input.spec.members[i].angle_deg; });
+      syncMsg = "Eforturile și unghiurile au fost luate din nou din structura 3D; tijele au rămas cum le-ai pus.";
+    } catch (e) {
+      syncMsg = String(e);
+    }
+  }
 </script>
 
 {#if js && ns}
@@ -196,6 +218,16 @@
       <h1>{js.name}</h1>
       <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>
     </div>
+    {#if js.from3d}
+      <div class="from3d small">
+        {#if src3d >= 0}
+          Din structura 3D „{store.project.structures?.[src3d]?.spec.name ?? ""}”, nodul {js.from3d.node + 1}.
+          <button class="small outline" onclick={() => select("structure", src3d)}>↩ Deschide structura</button>
+          <button class="small outline" onclick={refreshFrom3d}>Actualizează eforturile din 3D</button>
+        {:else}<span class="muted">Structura 3D din care vine nodul a fost ștearsă.</span>{/if}
+        {#if syncMsg}<span class="muted">{syncMsg}</span>{/if}
+      </div>
+    {/if}
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
       <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
@@ -429,4 +461,5 @@
   table.data { width: 100%; border-collapse: collapse; font-size: 12px; }
   table.data th, table.data td { padding: 3px 6px; border-bottom: 1px solid var(--soft); text-align: left; }
   details { margin-top: 6px; }
+  .from3d { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -4px 0 8px; }
 </style>

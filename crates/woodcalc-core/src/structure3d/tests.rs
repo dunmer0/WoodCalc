@@ -497,3 +497,99 @@ fn side_by_side_pieces_act_as_one_section() {
         r2.max_utilization
     );
 }
+
+#[test]
+fn node_from_structure_gives_bar_end_forces_in_node_plane() {
+    use crate::structure3d_nodes::{node_from_structure, structure_node_planes, Node3dKind};
+    // consolă în L: stâlp încastrat la bază, grindă rigidă spre +X, forță de 10 kN în jos la capăt
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let bar = |i, j| StructBar {
+        name: String::new(),
+        i,
+        j,
+        section: 0,
+        hinge_i: false,
+        hinge_j: false,
+        roll_deg: 0.0,
+        beta_y: 1.0,
+        beta_z: 1.0,
+        ltb_braced: false,
+        end_i: Default::default(),
+        end_j: Default::default(),
+        tension_only: false,
+    };
+    inp.nodes = vec![
+        Node {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        Node {
+            x: 0.0,
+            y: 0.0,
+            z: 3.0,
+        },
+        Node {
+            x: 2.0,
+            y: 0.0,
+            z: 3.0,
+        },
+    ];
+    inp.bars = vec![bar(0, 1), bar(1, 2)];
+    inp.supports = vec![Support {
+        node: 0,
+        ux: true,
+        uy: true,
+        uz: true,
+        rx: true,
+        ry: true,
+        rz: true,
+    }];
+    inp.surfaces = vec![];
+    inp.self_weight = false;
+    inp.node_loads = vec![StructNodeLoad {
+        action: 0,
+        node: 2,
+        f: [0.0, 0.0, -10.0, 0.0, 0.0, 0.0],
+    }];
+    let planes = structure_node_planes(&inp, 1);
+    assert_eq!(planes.len(), 1);
+    let r = node_from_structure(&inp, 1, None, Node3dKind::Bolts).unwrap();
+    let spec = &r.input.spec;
+    assert_eq!(spec.members.len(), 2);
+    // reazemul = stâlpul de sub nod; grinda trage nodul în jos cu 10 kN și M = 20 kNm
+    let beam = 1 - spec.bearing;
+    assert!((spec.members[spec.bearing].angle_deg.abs() - 90.0).abs() < 1e-6);
+    let f = r.input.forces[0][beam];
+    let m = &spec.members[beam];
+    let (s, c) = m.angle_deg.to_radians().sin_cos();
+    // forța în axele planului (u, w): n·e + v·perp(e)
+    let fw = f.n * s + f.v * c;
+    let fu = f.n * c - f.v * s;
+    assert!(fu.abs() < 1e-6, "{f:?}");
+    assert!((fw + 10.0).abs() < 1e-6, "{f:?}");
+    // momentul pe nod din grindă: brațul (pe u) × forța în jos
+    let arm_u = 2.0 * c;
+    assert!(
+        (f.m - arm_u * (-10.0)).abs() < 1e-6,
+        "{f:?} unghi {}",
+        m.angle_deg
+    );
+    // modulul de noduri îl poate calcula
+    let rep = crate::nodes::analyze_node(&r.input);
+    assert!(!rep.cases.is_empty());
+}
