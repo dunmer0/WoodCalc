@@ -335,7 +335,7 @@
   }
 
   // ---- deschiderea șarpantei ca structură 3D liberă ----
-  const canFree = $derived(!!rs && !rs.roof.valley && !rs.roof.panel && !rs.roof.collar_wall);
+  const canFree = $derived(!!rs && !rs.roof.panel && !rs.roof.collar_wall);
   let freeBusy = $state(false);
   async function openAsStructure() {
     if (!rs) return;

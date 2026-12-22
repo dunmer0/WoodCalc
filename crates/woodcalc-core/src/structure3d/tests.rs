@@ -321,6 +321,38 @@ fn outline_roof_with_gable_converts() {
 }
 
 #[test]
+fn valley_roof_converts_as_l_and_t() {
+    for valleys in [1usize, 2] {
+        let mut roof = roof_fixture("braces");
+        roof.geometry.purlin_x = Some(2.0);
+        roof.geometry.frame_bays = 3;
+        roof.geometry.frame_spacing = 4.0;
+        roof.valley = Some(crate::valley_roof::ValleyRoof {
+            wing_span: roof.geometry.span * 0.8,
+            valleys,
+            valley: hip_member(&roof),
+        });
+        roof_equilibrium(
+            &roof,
+            if valleys == 1 {
+                "aripă în L"
+            } else {
+                "aripi în T"
+            },
+        );
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        let n = t
+            .bars
+            .iter()
+            .filter(|b| b.name.starts_with("Dolie"))
+            .map(|b| b.name.split(" · ").next().unwrap().to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        assert_eq!(n, 2 * valleys);
+    }
+}
+
+#[test]
 fn tension_only_x_bracing_per_combination() {
     // cadru 4 × 3 m cu stâlpi, grindă și două diagonale doar întinse; vânt ± pe X la vârf
     let t = TemplateModel {

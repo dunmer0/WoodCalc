@@ -42,8 +42,18 @@ pub fn from_purlin_roof(
     inp: &PurlinRoofInput,
     actions: &TemplateActions,
 ) -> Result<TemplateModel, String> {
-    if inp.valley.is_some() || inp.panel.is_some() || inp.collar_wall.is_some() {
-        return Err("deocamdată nu se transformă în structură 3D șarpanta cu dolie (aripă), cea din panouri sau cea cu clești pe pereți".into());
+    if inp.panel.is_some() || inp.collar_wall.is_some() {
+        return Err("deocamdată nu se transformă în structură 3D șarpanta din panouri sau cea cu clești pe pereți".into());
+    }
+    if let Some(v) = &inp.valley {
+        let (roof, purlins) = crate::structure3d_faces::valley_roof(inp)?;
+        return crate::structure3d_faces::from_generated(
+            &roof,
+            inp,
+            &v.valley,
+            actions,
+            Some(&purlins),
+        );
     }
     if let Some(roof) = crate::structure3d_faces::generated_for(inp)? {
         let hip = inp
@@ -52,7 +62,7 @@ pub fn from_purlin_roof(
             .map(|o| &o.hip)
             .or(inp.hip.as_ref().map(|h| &h.hip))
             .unwrap_or(&inp.members.rafter);
-        return crate::structure3d_faces::from_generated(&roof, inp, hip, actions);
+        return crate::structure3d_faces::from_generated(&roof, inp, hip, actions, None);
     }
     let g = &inp.geometry;
     let lay = roof_layout(g).map_err(|e| e.to_string())?;
