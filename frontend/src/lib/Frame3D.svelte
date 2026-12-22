@@ -37,6 +37,7 @@
     loadAction = null,
     postTop = 0,
     showValues = false,
+    ondblpick,
     onpost,
     onview,
   }: {
@@ -66,6 +67,8 @@
     postTop?: number;
     /** Valorile pe diagrame / deformată (etichete) */
     showValues?: boolean;
+    /** Dublu click pe o bară sau un nod */
+    ondblpick?: (p: Pick) => void;
     /** Stâlpi în punctele (x, y) date: un click sau toate punctele grilei dintr-un dreptunghi */
     onpost?: (pts: [number, number][]) => void;
     /** S-a ales o vedere (Sus / Față / Lateral / Izometric) */
@@ -800,6 +803,11 @@
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointermove", onHover);
     el.addEventListener("pointerleave", () => { tip = null; hover = null; drawPreview(); });
+    el.addEventListener("dblclick", (e) => {
+      if (tool !== "select" || !ondblpick) return;
+      const h = hit(e);
+      if (h) ondblpick(h.userData.pick as Pick);
+    });
     el.addEventListener("contextmenu", (e) => { if (chainTool(tool)) e.preventDefault(); });
     rebuild();
   });

@@ -2,7 +2,7 @@
   // Structură spațială liberă: model 3D editabil (noduri, bare, reazeme, suprafețe de încărcare),
   // pornit dintr-un șablon (garaj / foișor), calculat cu element finit de bară; verificări EC5 pe
   // fiecare bară, diagrame și deformată în 3D.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
   import Crumb from "./Crumb.svelte";
   import DataLayout from "./DataLayout.svelte";
@@ -12,11 +12,12 @@
   import NodeJoint3D from "./NodeJoint3D.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
+  import Diagram from "./Diagram.svelte";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
   import { store } from "./project.svelte";
   import {
-    addBarConnected, addBraces, connectAll, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBarConnected, addBraces, combined, connectAll, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -332,6 +333,39 @@
     return out;
   });
 
+  // dublu click: bara → calculul ei (Rezultate, diagramele barei), nodul → îmbinarea lui
+  async function openPick(x: Pick) {
+    selection = [x];
+    if (x.kind === "surface") return;
+    tab = "results";
+    await tick();
+    document.getElementById(x.kind === "bar" ? "bar-detail" : "node-detail")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  /** Diagramele barei arătate, pe combinația ei determinantă (sau pe cea aleasă) */
+  const barDiag = $derived.by(() => {
+    if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return null;
+    const b = analysis.bars[shownBar];
+    const c = combo ?? b.combo;
+    const f = analysis.combos[c]?.factors;
+    if (!f) return null;
+    const st = combined(analysis, f, shownBar);
+    const ser = (g: (s: (typeof st)[number]) => number) => [st.map((s) => ({ x: s.x, y: g(s) }))];
+    return { combo: analysis.combos[c].name, L: b.length, n: ser((s) => s.n), vz: ser((s) => s.vz), vy: ser((s) => s.vy), my: ser((s) => s.my), mz: ser((s) => s.mz), t: ser((s) => s.t), w: ser((s) => Math.hypot(s.w[0], s.w[1])) };
+  });
+
+  const barDiags = $derived(
+    barDiag
+      ? [
+          { t: "N", u: "kN", v: barDiag.n, c: "#b03a2e", f: "#f6dcd8", inv: false },
+          { t: "My", u: "kNm", v: barDiag.my, c: "#1d5fa8", f: "#dde9f7", inv: true },
+          { t: "Vz", u: "kN", v: barDiag.vz, c: "#b85c1a", f: "#fde7d6", inv: false },
+          { t: "Mz", u: "kNm", v: barDiag.mz, c: "#1d5fa8", f: "#dde9f7", inv: true },
+          { t: "Vy", u: "kN", v: barDiag.vy, c: "#b85c1a", f: "#fde7d6", inv: false },
+          { t: "T", u: "kNm", v: barDiag.t, c: "#6b4fa0", f: "#e8e1f4", inv: false },
+        ].map((d) => ({ ...d, nz: d.v[0].some((p) => Math.abs(p.y) > 0.005) }))
+      : [],
+  );
+
   // ---- selecție și editare ----
   function pick(x: Pick | null, additive: boolean) {
     if (!x) { if (!additive) selection = []; return; }
@@ -471,9 +505,19 @@
           </label>
         {/if}
       </div>
-      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {showValues} onpick={pick} />
+      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {showValues} onpick={pick} ondblpick={openPick} />
       {#if selNodes.length === 1 && selection.length === 1}
-        <div class="panel small nodebox"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
+        <div class="panel small nodebox" id="node-detail"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
+      {/if}
+      {#if barDiag && shownBar !== null}
+        <section class="panel bar-detail" id="bar-detail">
+          <h3>{barName(spec, shownBar)} · {spec.sections[spec.bars[shownBar].section]?.name} · L = {fmtNum(barDiag.L)} m · {barDiag.combo}</h3>
+          <div class="diags">
+            {#each barDiags.filter((d) => d.nz) as d}<Diagram title={d.t} unit={d.u} color={d.c} fill={d.f} invert={d.inv} total={barDiag.L} supports={[]} series={d.v} />{/each}
+          </div>
+          {#if barDiags.some((d) => !d.nz)}<p class="muted small">≈ 0 pe bară: {barDiags.filter((d) => !d.nz).map((d) => d.t).join(", ")}.</p>{/if}
+          <p class="muted small">Pe combinația {combo === null ? "determinantă a barei" : "aleasă sus"}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
+        </section>
       {/if}
       <p class="muted small">
         {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
@@ -595,7 +639,7 @@
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -973,6 +1017,9 @@
   .props { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 300px); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .bar-detail { padding: 10px 12px; margin-top: 8px; }
+  .bar-detail h3 { margin: 0 0 6px; font-size: 14px; }
+  .diags { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
   .nodebox { padding: 8px 12px; margin-top: 8px; }
   .xyz.grid3 { grid-template-columns: 1fr; }
   .xyz input { width: 100%; }
