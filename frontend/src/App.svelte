@@ -26,6 +26,7 @@
   import FloorView from "./lib/FloorView.svelte";
   import BuildingView from "./lib/BuildingView.svelte";
   import StructureView from "./lib/StructureView.svelte";
+  import { syncLinkedStructures } from "./lib/structureLink";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import FileMenu from "./lib/FileMenu.svelte";
@@ -57,6 +58,15 @@
   $effect(() => {
     JSON.stringify(store.project);
     persist();
+  });
+
+  // Structurile 3D legate de o șarpantă / fermă: se refac când se schimbă sursa (dacă n-au fost editate)
+  let linkTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const p = store.project;
+    JSON.stringify([p.roofs, p.trusses, p.actions, p.snow, p.wind, p.building, (p.structures ?? []).map((s) => s.spec.source)]);
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(() => syncLinkedStructures(p), 600);
   });
 
   // Recalcul automat (cu întârziere) la orice schimbare a elementului sau a acțiunilor

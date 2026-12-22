@@ -16,7 +16,8 @@
   import { downloadCsv } from "./wallBase";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
-  import { store } from "./project.svelte";
+  import { store, select as openView } from "./project.svelte";
+  import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
     addBarConnected, addBraces, applyWallLinks, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
@@ -26,6 +27,19 @@
   let { materials }: { materials: MaterialEntry[] } = $props();
 
   const p = $derived(store.project);
+  // legătura cu șarpanta / ferma din care s-a făcut
+  let linkBusy = $state(false);
+  let linkError = $state("");
+  async function relink() {
+    linkBusy = true; linkError = "";
+    try { await regenerateFromSource(p, st!); selection = []; } catch (e) { linkError = String(e); } finally { linkBusy = false; }
+  }
+  function openSource() {
+    const src = spec?.source;
+    if (!src) return;
+    const k = src.kind === "roof" ? p.roofs.findIndex((r) => r.id === src.id) : p.trusses.findIndex((t) => t.id === src.id);
+    if (k >= 0) openView(src.kind === "roof" ? "roof" : "truss", k);
+  }
   const st = $derived((p.structures ?? [])[store.view.index]);
   const spec = $derived(st?.spec);
 
@@ -495,6 +509,21 @@
       <input class="title-input h1" aria-label="Numele structurii" bind:value={spec.name} />
       <span class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{analysis ? ` · greutate proprie ${fmtNum(analysis.self_weight)} kN` : ""}{busy ? " · se calculează…" : ""}</span>
     </div>
+    {#if spec.source}
+      {@const src = spec.source}
+      {@const edited = modelKey(spec) !== src.modelKey}
+      <div class="link-bar small" class:pending={src.pending}>
+        {#if src.pending}
+          <p><strong>{src.kind === "roof" ? "Șarpanta" : "Ferma"} „{sourceName(p, src)}” s-a schimbat</strong>, dar 3D-ul a fost editat după generare ({editsText(st!)}). La regenerare se pierd toate modificările făcute aici.</p>
+          <button class="small" disabled={linkBusy} onclick={relink}>Regenerează din {src.kind === "roof" ? "șarpantă" : "fermă"}</button>
+          <button class="small outline" onclick={() => (spec.source = undefined)}>Dezleagă (păstrez 3D-ul)</button>
+        {:else}
+          <span>Legat de {src.kind === "roof" ? "șarpanta" : "ferma"} <button class="link" onclick={openSource}>{sourceName(p, src)}</button>{src.building ? " (pe clădire)" : ""}: {edited ? "editat în 3D; la o schimbare a sursei te întreb ce faci" : "se reface singur când o modifici"}.</span>
+          <button class="small ghost" onclick={() => (spec.source = undefined)}>Dezleagă</button>
+        {/if}
+        {#if linkError}<span class="bad">{linkError}</span>{/if}
+      </div>
+    {/if}
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
       <button role="tab" aria-selected={tab === "model"} class:active={tab === "model"} onclick={() => (tab = "model")}>Model 3D</button>
@@ -1056,4 +1085,7 @@
   table { border-collapse: collapse; }
   td, th { padding: 3px 6px; text-align: left; }
   ul.warn { margin: 0; padding-left: 18px; }
+  .link-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; margin: 4px 0 8px; border-radius: 6px; background: #eef4fb; }
+  .link-bar.pending { background: #fff4e0; border: 1px solid #e6b45c; }
+  .link-bar p { margin: 0; flex-basis: 100%; }
 </style>

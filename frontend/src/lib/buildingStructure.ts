@@ -8,8 +8,8 @@ import { newBar, newMember, newStructure, round, structureFromRoof, templateActi
 import { TRUSS_ROLES, type Action, type TrussLayout } from "./types";
 
 /** Dreptunghiul pereților ultimului nivel: u de-a lungul coamei, v peste deschidere. */
-function roofFrame(p: Project) {
-  const b = p.building!, rf = b.roof!, tl = topLevel(p);
+function roofFrame(p: Project, rf: { ridge_x: boolean }) {
+  const b = p.building!, tl = topLevel(p);
   if (!tl) throw new Error("Desenează întâi pereții clădirii.");
   const walls = b.walls.filter((w) => w.level === tl.id);
   if (!walls.length) throw new Error("Ultimul nivel nu are pereți.");
@@ -59,10 +59,11 @@ function linkWalls(s: StructureState["spec"], walls: PlanWall[], warnings: strin
  * cu picioarele căpriorilor la cota de sus a pereților; fermele stau cu reazemul din stânga pe axa
  * peretelui de streașină, la interaxul lor pe toată lungimea. Întoarce structura și avertismentele.
  */
-export async function structureFromBuilding(p: Project): Promise<{ st: StructureState; warnings: string[] }> {
-  const rf = p.building?.roof;
+export async function structureFromBuilding(p: Project, from?: { kind: "roof" | "truss"; id: string; ridge_x: boolean }): Promise<{ st: StructureState; warnings: string[] }> {
+  const rf = from ?? p.building?.roof;
   if (!rf || rf.kind === "structure") throw new Error("Leagă întâi o șarpantă sau o fermă de clădire (Acoperiș).");
-  const f = roofFrame(p);
+  if (!p.building) throw new Error("Proiectul nu are clădire.");
+  const f = roofFrame(p, rf);
   const actions = JSON.parse(JSON.stringify(p.actions)) as Action[];
   if (rf.kind === "truss") {
     const ts = p.trusses.find((t) => t.id === rf.id);

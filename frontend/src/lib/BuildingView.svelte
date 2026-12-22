@@ -13,6 +13,7 @@
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
   import Building3D, { type Pick } from "./Building3D.svelte";
   import { structureFromBuilding, useStructureAsRoof } from "./buildingStructure";
+  import { setSource } from "./structureLink";
   import { analyzeStructure3d, applyWallLinks } from "./structure3d";
 
   const p = $derived(store.project);
@@ -422,7 +423,9 @@
     toStructBusy = true;
     toStructMsg = [];
     try {
+      const from = b.roof;
       const { st, warnings } = await structureFromBuilding(p);
+      if (from && from.kind !== "structure") setSource(p, st, from.kind, from.id, true);
       (p.structures ??= []).push(st);
       useStructureAsRoof(p, st);
       // primul calcul, ca pereții să primească forțele chiar dacă structura nu se deschide

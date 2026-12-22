@@ -16,6 +16,7 @@
   import { panelGroups, panelSummary } from "./panel";
   import { store, seismicSite, select as openView } from "./project.svelte";
   import { newStructure, structureFromRoof } from "./structure3d";
+  import { setSource } from "./structureLink";
   import RoofDrawing from "./RoofDrawing.svelte";
   import RoofElevation from "./RoofElevation.svelte";
   import HipPlan from "./HipPlan.svelte";
@@ -344,6 +345,7 @@
       const p = store.project;
       const st = newStructure(`${rs.roof.name} · 3D`, "free");
       await structureFromRoof(st.spec, $state.snapshot(rs.roof), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind));
+      setSource(p, st, "roof", rs.id, false);
       (p.structures ??= []).push(st);
       openView("structure", p.structures.length - 1);
     } catch (e) {
@@ -359,7 +361,7 @@
     <Crumb />
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
-      {#if canFree}<button class="outline small" disabled={freeBusy} title="Copiază șarpanta într-o structură 3D liberă (căpriori, căpriori de colț și dolii, pane, popi, contrafișe, clești pe axe), calculată cu element finit; o poți modifica acolo oricum. Șarpanta de aici rămâne neschimbată." onclick={openAsStructure}>Deschide ca structură 3D</button>{/if}
+      {#if canFree}<button class="outline small" disabled={freeBusy} title="Face din șarpantă o structură 3D (căpriori, căpriori de colț și dolii, pane, popi, contrafișe, clești pe axe), calculată cu element finit. Rămâne legată: se reface singură când modifici șarpanta, iar dacă ai editat-o în 3D te întreabă." onclick={openAsStructure}>Deschide ca structură 3D</button>{/if}
       <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : (rs.roof.valley ? `cu dolie (aripă de ${fmtNum(rs.roof.valley.wing_span)} m) · ` : "") + (rs.roof.hip ? `șarpantă în 4 ape · ${fmtNum(g.span)} × ${fmtNum(rs.roof.hip.length)} m · α = ${g.slope_deg}°${rs.roof.hip.end_slope_deg !== null ? `, fronturi ${rs.roof.hip.end_slope_deg}°` : ""} · interax căpriori ${fmtNum(g.rafter_spacing)} m` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`)}</span>
     </div>
     <div role="tablist" class="tabs">

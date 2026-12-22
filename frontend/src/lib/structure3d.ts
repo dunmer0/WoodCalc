@@ -60,6 +60,21 @@ export interface StructureSpec {
   template: { kind: TemplateKind; garage: GarageParams; gazebo: GazeboParams; cp_pressure: number; cp_suction: number };
   /** Reazemele care stau pe pereți din proiect: reacțiunea verticală devine forță concentrată pe perete */
   wall_links?: WallLink[];
+  /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
+  source?: StructureSource;
+}
+
+/**
+ * De unde vine structura: șarpanta sau ferma (`building` = pusă pe clădire). `inputKey` = datele
+ * sursei la ultima generare, `modelKey` = modelul generat atunci (altul acum = editat de mână),
+ * `counts` = ce avea modelul generat (pentru a spune ce se pierde la regenerare).
+ */
+export interface StructureSource {
+  kind: "roof" | "truss"; id: string; building: boolean;
+  inputKey: string; modelKey: string;
+  counts: { nodes: number; bars: number; loads: number; supports: number };
+  /** Sursa s-a schimbat, dar 3D-ul e editat: se așteaptă alegerea (regenerare sau dezlegare) */
+  pending?: boolean;
 }
 
 export interface WallLink { node: number; wall: string; x: number; studs: number }

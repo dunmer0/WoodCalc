@@ -13,6 +13,7 @@
   import { defaultTrussJoints, defaultTrussType, store, seismicSite, select as openView } from "./project.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { trussStructure } from "./buildingStructure";
+  import { setSource } from "./structureLink";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
   import TrussEditor from "./TrussEditor.svelte";
@@ -35,6 +36,7 @@
       const p = store.project;
       const lay = await invoke<TrussLayout>("truss_layout", { truss: $state.snapshot(ts.truss.truss) });
       const { st } = trussStructure(ts, lay, $state.snapshot(p.actions), null);
+      setSource(p, st, "truss", ts.id, false);
       (p.structures ??= []).push(st);
       openView("structure", p.structures.length - 1);
     } catch (e) {
@@ -203,7 +205,7 @@
         {t.kind === "custom" ? "fermă desenată" : roof ? "fermă de acoperiș" : "grindă cu zăbrele"} · L = {fmtNum(spanOf)} m ·
         {t.kind === "roof" ? `α = ${t.slope_deg}° · ` : t.kind === "parallel" ? `h = ${fmtNum(t.height)} m · ` : ""}la {fmtNum(ts.truss.spacing)} m
       </span>
-      <button class="outline small" disabled={freeBusy} title="Cinci ferme la interaxul lor, legate cu pane / șipci și contravântuiri în traveile de capăt, ca structură 3D liberă calculată cu element finit. Ferma de aici rămâne neschimbată." onclick={openAsStructure}>Deschide ca structură 3D</button>
+      <button class="outline small" disabled={freeBusy} title="Cinci ferme la interaxul lor, legate cu pane / șipci și contravântuiri în traveile de capăt, ca structură 3D liberă calculată cu element finit. Rămâne legată de fermă: se reface singură când o modifici, iar dacă ai editat-o în 3D te întreabă." onclick={openAsStructure}>Deschide ca structură 3D</button>
       {#if freeError}<span class="bad small">{freeError}</span>{/if}
     </div>
     <div role="tablist" class="tabs">
