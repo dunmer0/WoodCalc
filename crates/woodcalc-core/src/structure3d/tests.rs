@@ -1,0 +1,701 @@
+use super::*;
+use crate::structure3d_templates::{
+    garage, gazebo, GarageParams, GarageRoof, GazeboParams, TemplateActions, TemplateModel,
+};
+use wc_actions::ActionKind;
+use wc_loads::snow::{ExposureCondition, ImportanceClass};
+use wc_loads::wind::TerrainCategory;
+
+fn actions() -> Vec<Action> {
+    vec![
+        Action::new("G", ActionKind::Permanent),
+        Action::new("S", ActionKind::Snow),
+        Action::new("W+", ActionKind::Wind).in_group("vânt"),
+        Action::new("W−", ActionKind::Wind).in_group("vânt"),
+    ]
+}
+
+fn tpl_actions() -> TemplateActions {
+    TemplateActions {
+        dead: Some(0),
+        snow: Some(1),
+        wind: vec![(2, 0.3), (3, -0.6)],
+    }
+}
+
+fn input(t: TemplateModel) -> Structure3dInput {
+    Structure3dInput {
+        name: "test".into(),
+        nodes: t.nodes,
+        bars: t.bars,
+        sections: t.sections,
+        supports: t.supports,
+        surfaces: t.surfaces,
+        bar_loads: vec![],
+        point_loads: vec![],
+        node_loads: vec![],
+        self_weight: true,
+        actions: actions(),
+        snow: Some(SnowSite {
+            s_k: 2.0,
+            importance: ImportanceClass::III,
+            exposure: ExposureCondition::Normal,
+            c_t: 1.0,
+            snow_guards: false,
+        }),
+        wind: Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 4.0,
+            importance: ImportanceClass::III,
+            internal_pressure: false,
+            building: None,
+        }),
+        segments: None,
+    }
+}
+
+fn sum_fz(r: &Structure3dAnalysis, action: usize) -> f64 {
+    r.reactions.iter().map(|x| x.per_action[action][2]).sum()
+}
+
+#[test]
+fn garage_duopitch_equilibrium() {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let inp = input(garage(&p).unwrap());
+    let t0 = std::time::Instant::now();
+    let r = analyze_structure3d(&inp).unwrap();
+    let dt = t0.elapsed();
+    let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
+    let proj = 6.0 * 3.5;
+    assert!(
+        (area - proj / 25f64.to_radians().cos()).abs() < 1e-6,
+        "{area}"
+    );
+    let g = sum_fz(&r, 0);
+    assert!(
+        (g - (r.self_weight + 0.5 * area)).abs() < 1e-3 * g,
+        "G {g} vs {}",
+        r.self_weight + 0.5 * area
+    );
+    let s = sum_fz(&r, 1);
+    let s_exp = 0.8 * 2.0 * proj;
+    assert!((s - s_exp).abs() < 1e-3 * s_exp, "S {s} vs {s_exp}");
+    // purtătoarele sunt căpriorii
+    for sf in &r.surfaces {
+        assert!(
+            sf.carriers
+                .iter()
+                .all(|&b| inp.bars[b].name.starts_with("Căprior")),
+            "{:?}",
+            sf.carriers
+        );
+    }
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    eprintln!(
+        "garaj: {} noduri, {} bare, {} combinații, {:?}, u max {:.2} la {}",
+        inp.nodes.len(),
+        inp.bars.len(),
+        r.combos.len(),
+        dt,
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name
+    );
+    for (k, b) in r.bars.iter().enumerate().filter(|(k, _)| k % 7 == 0) {
+        eprintln!(
+            "  {:28} SLU {:.2} SLS {:.2}",
+            inp.bars[k].name, b.max_utilization, b.sls_utilization
+        );
+    }
+}
+
+#[test]
+fn garage_monopitch_runs() {
+    let p = GarageParams {
+        length: 5.0,
+        width: 3.0,
+        height: 2.4,
+        roof: GarageRoof::Monopitch,
+        slope_deg: 8.0,
+        post_spacing: 2.5,
+        rafter_spacing: 0.6,
+        brace: 0.5,
+        roof_dead: 0.3,
+        actions: tpl_actions(),
+    };
+    let inp = input(garage(&p).unwrap());
+    let r = analyze_structure3d(&inp).unwrap();
+    let s = sum_fz(&r, 1);
+    assert!((s - 0.8 * 2.0 * 15.0).abs() < 0.05, "{s}");
+}
+
+#[test]
+fn gazebo_hexagon_equilibrium() {
+    let p = GazeboParams {
+        sides: 6,
+        radius: 2.0,
+        height: 2.4,
+        slope_deg: 30.0,
+        brace: 0.5,
+        roof_dead: 0.6,
+        actions: tpl_actions(),
+    };
+    let inp = input(gazebo(&p).unwrap());
+    let r = analyze_structure3d(&inp).unwrap();
+    let proj = 1.5 * 3f64.sqrt() * 4.0; // aria hexagonului cu raza 2
+    let s = sum_fz(&r, 1);
+    assert!((s - 0.8 * 2.0 * proj).abs() < 1e-3 * s, "{s}");
+    // fiecare față își dă încărcarea pe cei doi căpriori de colț și pe cosoroabă
+    assert!(r.surfaces.iter().all(|sf| sf.carriers.len() >= 3));
+    // inelul (cosoroaba) e întins de împingerea căpriorilor
+    let ring_n = r.cases[1]
+        .bars
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| inp.bars[*k].name.starts_with("Cosoroabă"))
+        .map(|(_, b)| b.stations[0].n)
+        .fold(f64::MAX, f64::min);
+    assert!(ring_n > 0.0, "cosoroaba ar trebui întinsă: {ring_n}");
+    eprintln!(
+        "foișor: u max {:.2} la {}",
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name
+    );
+}
+
+fn roof_fixture(name: &str) -> crate::roof::PurlinRoofInput {
+    let s = match name {
+        "braces" => include_str!("../../tests/fixtures/roof_braces.json"),
+        _ => include_str!("../../tests/fixtures/roof_collar.json"),
+    };
+    serde_json::from_str(s).unwrap()
+}
+
+fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
+    let t = crate::structure3d_roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
+    let inp = input(t);
+    let r = analyze_structure3d(&inp).unwrap();
+    let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
+    let g = sum_fz(&r, 0);
+    let exp = r.self_weight + roof.dead_load * area;
+    assert!((g - exp).abs() < 1e-3 * exp, "{label}: G {g} vs {exp}");
+    assert!(r.surfaces.iter().all(|s| !s.lost), "{label}");
+    assert!(r.max_utilization.is_finite(), "{label}");
+    eprintln!(
+        "{label}: {} noduri, {} bare, u max {:.2} la {}, avertizări {:?}",
+        inp.nodes.len(),
+        inp.bars.len(),
+        r.max_utilization,
+        inp.bars[r.governing_bar.unwrap()].name,
+        r.warnings
+    );
+}
+
+#[test]
+fn roof_with_ridge_purlin_and_braces_converts() {
+    let roof = roof_fixture("braces");
+    roof_equilibrium(&roof, "pană de coamă + contrafișe");
+    // ca în calculul 2D: sub încărcări verticale căpriorii nu împing în peretele apei A
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let walls: Vec<usize> = t
+        .supports
+        .iter()
+        .map(|s| s.node)
+        .filter(|&n| t.nodes[n].z.abs() < 1e-9 && t.nodes[n].y.abs() < 1e-9)
+        .collect();
+    let r = analyze_structure3d(&input(t)).unwrap();
+    // (în total: reacțiunile pe orizontală se echilibrează între căpriori prin pana de coamă)
+    for a in [0, 1] {
+        let fy: f64 = r
+            .reactions
+            .iter()
+            .filter(|x| walls.contains(&x.node))
+            .map(|x| x.per_action[a][1])
+            .sum();
+        assert!(fy.abs() < 1e-3, "acțiunea {a}: împingere {fy} kN");
+    }
+}
+
+#[test]
+fn roof_with_ridge_hinge_and_collar_converts() {
+    roof_equilibrium(&roof_fixture("collar"), "articulație la coamă + clești");
+}
+
+#[test]
+fn roof_with_intermediate_purlins_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.geometry.ridge_purlin = false;
+    roof.geometry.ridge_hinge = true;
+    roof.geometry.overhang = 0.5;
+    roof.geometry.frame_bays = 3;
+    roof.geometry.frame_spacing = 3.5;
+    roof.geometry.post_height_ridge = None;
+    roof.geometry.rafter_joint = crate::roof::RafterJoint::OverPurlin;
+    roof_equilibrium(&roof, "pane intermediare + înnădire pe pană");
+}
+
+fn hip_member(roof: &crate::roof::PurlinRoofInput) -> wc_ec5::MemberDesign {
+    let mut m = roof.members.rafter.clone();
+    m.section = wc_materials::RectSection::mm(100.0, 220.0);
+    m
+}
+
+#[test]
+fn hip_roof_converts_with_purlin_ring() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.hip = Some(crate::hip_roof::HipRoof {
+        length: 12.0,
+        end_slope_deg: None,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "patru ape + pană intermediară");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert_eq!(t.surfaces.len(), 4);
+    assert_eq!(
+        t.bars
+            .iter()
+            .filter(|b| b.name.starts_with("Căprior de colț"))
+            .map(|b| b.name.split(" · ").next().unwrap().to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    // căpriorii de colț pornesc din colțurile pereților, ținuți acolo
+    for c in [[0.0, 0.0], [12.0, 0.0]] {
+        let n = t
+            .nodes
+            .iter()
+            .position(|n| {
+                (n.x - c[0]).abs() < 1e-6 && (n.y - c[1]).abs() < 1e-6 && n.z.abs() < 1e-6
+            })
+            .unwrap();
+        assert!(t.supports.iter().any(|s| s.node == n));
+    }
+}
+
+#[test]
+fn pyramid_roof_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = None;
+    roof.hip = Some(crate::hip_roof::HipRoof {
+        length: roof.geometry.span,
+        end_slope_deg: None,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "piramidă");
+}
+
+#[test]
+fn outline_roof_with_gable_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(1.8);
+    let pts = vec![
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 6.0],
+        [5.0, 6.0],
+        [5.0, 11.0],
+        [0.0, 11.0],
+    ];
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None, None, None, None, Some(90.0), None],
+        points: pts,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "contur în L cu fronton");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert!(t.bars.iter().any(|b| b.name.starts_with("Dolie")));
+}
+
+#[test]
+fn valley_roof_converts_as_l_and_t() {
+    for valleys in [1usize, 2] {
+        let mut roof = roof_fixture("braces");
+        roof.geometry.purlin_x = Some(2.0);
+        roof.geometry.frame_bays = 3;
+        roof.geometry.frame_spacing = 4.0;
+        roof.valley = Some(crate::valley_roof::ValleyRoof {
+            wing_span: roof.geometry.span * 0.8,
+            valleys,
+            valley: hip_member(&roof),
+        });
+        roof_equilibrium(
+            &roof,
+            if valleys == 1 {
+                "aripă în L"
+            } else {
+                "aripi în T"
+            },
+        );
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        let n = t
+            .bars
+            .iter()
+            .filter(|b| b.name.starts_with("Dolie"))
+            .map(|b| b.name.split(" · ").next().unwrap().to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        assert_eq!(n, 2 * valleys);
+    }
+}
+
+#[test]
+fn tension_only_x_bracing_per_combination() {
+    // cadru 4 × 3 m cu stâlpi, grindă și două diagonale doar întinse; vânt ± pe X la vârf
+    let t = TemplateModel {
+        nodes: vec![
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: 4.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+            },
+            Node {
+                x: 4.0,
+                y: 0.0,
+                z: 3.0,
+            },
+        ],
+        bars: [(0, 2, 0), (1, 3, 0), (2, 3, 1), (0, 3, 2), (1, 2, 2)]
+            .iter()
+            .map(|&(i, j, s)| StructBar {
+                name: String::new(),
+                i,
+                j,
+                section: s,
+                hinge_i: true,
+                hinge_j: true,
+                roll_deg: 0.0,
+                beta_y: 1.0,
+                beta_z: 1.0,
+                ltb_braced: false,
+                end_i: Default::default(),
+                end_j: Default::default(),
+                tension_only: s == 2,
+            })
+            .collect(),
+        sections: garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Monopitch,
+            slope_deg: 10.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.0,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap()
+        .sections[..3]
+            .to_vec(),
+        supports: vec![
+            Support::pinned(0),
+            Support::pinned(1),
+            Support {
+                node: 2,
+                uy: true,
+                rx: true,
+                rz: true,
+                ..Default::default()
+            },
+            Support {
+                node: 3,
+                uy: true,
+                rx: true,
+                rz: true,
+                ..Default::default()
+            },
+        ],
+        surfaces: vec![],
+    };
+    let mut inp = input(t);
+    inp.node_loads = vec![
+        StructNodeLoad {
+            action: 2,
+            node: 2,
+            f: [5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        StructNodeLoad {
+            action: 3,
+            node: 3,
+            f: [-5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+    ];
+    let r = analyze_structure3d(&inp).unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert_eq!(r.combo_slack.len(), r.combos.len());
+    // fiecare acțiune de vânt singură: o diagonală întinsă, cealaltă ieșită din lucru
+    assert_eq!(r.case_slack[2], vec![4]);
+    assert_eq!(r.case_slack[3], vec![3]);
+    // nicio diagonală nu e verificată la compresiune
+    for b in [3, 4] {
+        assert!(r.bars[b].forces.n.value >= -1e-6, "{:?}", r.bars[b].forces);
+    }
+}
+
+#[test]
+fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
+    // grindă de 4 m dublu încastrată prin arcuri k ry la ambele capete, q pe G
+    let sections = garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Monopitch,
+        slope_deg: 10.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.0,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
+    .sections;
+    let l = 4.0;
+    let k = 300.0; // kNm/rad
+    let springs = EndSprings {
+        ry: Some(k),
+        ..Default::default()
+    };
+    let bar = StructBar {
+        name: String::new(),
+        i: 0,
+        j: 1,
+        section: 1,
+        hinge_i: false,
+        hinge_j: false,
+        roll_deg: 0.0,
+        beta_y: 1.0,
+        beta_z: 1.0,
+        ltb_braced: true,
+        end_i: springs,
+        end_j: springs,
+        tension_only: false,
+    };
+    let t = TemplateModel {
+        nodes: vec![
+            Node {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Node {
+                x: l,
+                y: 0.0,
+                z: 0.0,
+            },
+        ],
+        bars: vec![bar],
+        sections,
+        supports: vec![Support::fixed(0), Support::fixed(1)],
+        surfaces: vec![],
+    };
+    let mut inp = input(t);
+    inp.self_weight = false;
+    let q = 2.0;
+    inp.bar_loads = vec![StructBarLoad {
+        action: 0,
+        bar: 0,
+        q1: -q,
+        q2: None,
+        a: 0.0,
+        b: None,
+        dir: Dir::Z,
+        projected: false,
+    }];
+    let r = analyze_structure3d(&inp).unwrap();
+    let md = &inp.sections[1].member;
+    let ei = wc_common::units::in_n_mm2(md.material.props().e0_mean)
+        * 1e3
+        * wc_common::units::in_mm4(md.section.i_y())
+        * 1e-12;
+    let m_end = |kk: f64| q * l * l / 12.0 / (1.0 + 2.0 * ei / (kk * l));
+    // momentele (diagrame, SLU) cu Ku = 2/3·Kser
+    let m0 = r.cases[0].bars[0].stations[0].my.abs();
+    assert!(
+        (m0 - m_end(k * 2.0 / 3.0)).abs() < 1e-6,
+        "{m0} vs {}",
+        m_end(k * 2.0 / 3.0)
+    );
+    // săgeata (SLS) cu Kser: mai mică decât cu Ku
+    let sls_ser = r.bars[0]
+        .sls
+        .iter()
+        .map(|c| c.values[0].value)
+        .fold(0.0, f64::max);
+    let mut inp_u = inp.clone();
+    let ku = EndSprings {
+        ry: Some(k * 2.0 / 3.0),
+        ..Default::default()
+    }; // Kser mai mic: săgeata crește
+    inp_u.bars[0].end_i = ku;
+    inp_u.bars[0].end_j = ku;
+    let r_u = analyze_structure3d(&inp_u).unwrap();
+    let sls_u = r_u.bars[0]
+        .sls
+        .iter()
+        .map(|c| c.values[0].value)
+        .fold(0.0, f64::max);
+    assert!(sls_ser < sls_u, "{sls_ser} vs {sls_u}");
+}
+
+#[test]
+fn side_by_side_pieces_act_as_one_section() {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let one = input(garage(&p).unwrap());
+    let mut two = one.clone();
+    for g in two.sections.iter_mut() {
+        g.member.section.b /= 2.0;
+        g.pieces = 2;
+    }
+    let (m1, m2) = (frame_model(&one).unwrap(), frame_model(&two).unwrap());
+    for (a, b) in m1.bars.iter().zip(&m2.bars) {
+        assert!(
+            (a.area - b.area).abs() < 1e-6
+                && (a.iy - b.iy).abs() < 1e-3
+                && (a.iz - b.iz).abs() < 1e-3
+        );
+        assert!(b.it < a.it, "torsiunea pe piese");
+    }
+    let (r1, r2) = (
+        analyze_structure3d(&one).unwrap(),
+        analyze_structure3d(&two).unwrap(),
+    );
+    assert!((r1.self_weight - r2.self_weight).abs() < 1e-9);
+    // fără torsiune semnificativă, utilizările sunt practic aceleași
+    assert!(
+        (r1.max_utilization - r2.max_utilization).abs() < 0.05,
+        "{} vs {}",
+        r1.max_utilization,
+        r2.max_utilization
+    );
+}
+
+#[test]
+fn node_from_structure_gives_bar_end_forces_in_node_plane() {
+    use crate::structure3d_nodes::{node_from_structure, structure_node_planes, Node3dKind};
+    // consolă în L: stâlp încastrat la bază, grindă rigidă spre +X, forță de 10 kN în jos la capăt
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let bar = |i, j| StructBar {
+        name: String::new(),
+        i,
+        j,
+        section: 0,
+        hinge_i: false,
+        hinge_j: false,
+        roll_deg: 0.0,
+        beta_y: 1.0,
+        beta_z: 1.0,
+        ltb_braced: false,
+        end_i: Default::default(),
+        end_j: Default::default(),
+        tension_only: false,
+    };
+    inp.nodes = vec![
+        Node {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        Node {
+            x: 0.0,
+            y: 0.0,
+            z: 3.0,
+        },
+        Node {
+            x: 2.0,
+            y: 0.0,
+            z: 3.0,
+        },
+    ];
+    inp.bars = vec![bar(0, 1), bar(1, 2)];
+    inp.supports = vec![Support {
+        node: 0,
+        ux: true,
+        uy: true,
+        uz: true,
+        rx: true,
+        ry: true,
+        rz: true,
+    }];
+    inp.surfaces = vec![];
+    inp.self_weight = false;
+    inp.node_loads = vec![StructNodeLoad {
+        action: 0,
+        node: 2,
+        f: [0.0, 0.0, -10.0, 0.0, 0.0, 0.0],
+    }];
+    let planes = structure_node_planes(&inp, 1);
+    assert_eq!(planes.len(), 1);
+    let r = node_from_structure(&inp, 1, None, Node3dKind::Bolts).unwrap();
+    let spec = &r.input.spec;
+    assert_eq!(spec.members.len(), 2);
+    // reazemul = stâlpul de sub nod; grinda trage nodul în jos cu 10 kN și M = 20 kNm
+    let beam = 1 - spec.bearing;
+    assert!((spec.members[spec.bearing].angle_deg.abs() - 90.0).abs() < 1e-6);
+    let f = r.input.forces[0][beam];
+    let m = &spec.members[beam];
+    let (s, c) = m.angle_deg.to_radians().sin_cos();
+    // forța în axele planului (u, w): n·e + v·perp(e)
+    let fw = f.n * s + f.v * c;
+    let fu = f.n * c - f.v * s;
+    assert!(fu.abs() < 1e-6, "{f:?}");
+    assert!((fw + 10.0).abs() < 1e-6, "{f:?}");
+    // momentul pe nod din grindă: brațul (pe u) × forța în jos
+    let arm_u = 2.0 * c;
+    assert!(
+        (f.m - arm_u * (-10.0)).abs() < 1e-6,
+        "{f:?} unghi {}",
+        m.angle_deg
+    );
+    // modulul de noduri îl poate calcula
+    let rep = crate::nodes::analyze_node(&r.input);
+    assert!(!rep.cases.is_empty());
+}

@@ -25,7 +25,9 @@ export interface SteelBeamSpec {
 /** Grindă din plan: de lemn (element de calcul `element`) sau metalică (`steel`). */
 export interface PlanBeam { id: string; level: string; a: Pt; b: Pt; element?: string; steel?: SteelBeamSpec }
 /** Acoperișul de pe ultimul nivel: o șarpantă sau o fermă din proiect, cu coama pe X sau Y */
-export interface BuildingRoof { kind: "roof" | "truss"; id: string; ridge_x: boolean }
+/** Acoperișul de pe ultimul nivel. „structure” = model 3D liber (reazemele lui stau pe pereți prin
+ * `wall_links`); `from` = șarpanta din care s-a făcut. */
+export interface BuildingRoof { kind: "roof" | "truss" | "structure"; id: string; ridge_x: boolean; from?: string }
 export interface Building { levels: Level[]; walls: PlanWall[]; floors?: PlanFloor[]; beams?: PlanBeam[]; roof?: BuildingRoof | null; grid: number }
 export interface FloorSupport { wall: string; index: number; at: number; width: number; from: number; to: number }
 export interface FloorLayout { id: string; spans: number[]; supports: FloorSupport[]; width: number; area: number; warnings: string[] }
@@ -558,8 +560,11 @@ export function applyRoof(p: Project): string[] {
   const eaves = new Set<string>();
   if (b.roof && top) {
     const rf = b.roof;
-    const exists = rf.kind === "roof" ? p.roofs.some((r) => r.id === rf.id) : p.trusses.some((t) => t.id === rf.id);
+    const exists = rf.kind === "roof" ? p.roofs.some((r) => r.id === rf.id) : rf.kind === "truss" ? p.trusses.some((t) => t.id === rf.id) : (p.structures ?? []).some((t) => t.id === rf.id);
     if (!exists) out.push("Acoperișul ales nu mai există în proiect.");
+    else if (rf.kind === "structure") {
+      // reazemele modelului 3D trimit forțe concentrate pe pereți (structure3d.applyWallLinks)
+    }
     else {
       const par = b.walls.filter((w) => w.level === top.id && direction(w) === (rf.ridge_x ? "X" : "Y"));
       const coord = (w: PlanWall) => (rf.ridge_x ? (w.a.y + w.b.y) / 2 : (w.a.x + w.b.x) / 2);
@@ -573,7 +578,7 @@ export function applyRoof(p: Project): string[] {
           if (!side || !ws) continue;
           eaves.add(ws.id);
           if (!managed(ws)) { out.push(`${ws.wall.name} are deja altă sursă pe talpa superioară; acoperișul nu s-a legat de el.`); continue; }
-          if (ws.source?.kind !== rf.kind || ws.source.id !== rf.id || ws.source.side !== side) ws.source = { kind: rf.kind, id: rf.id, side };
+          if (ws.source?.kind !== rf.kind || ws.source.id !== rf.id || ws.source.side !== side) ws.source = { kind: rf.kind as "roof" | "truss", id: rf.id, side };
         }
         if (rf.kind === "roof") {
           const rs = p.roofs.find((r) => r.id === rf.id)!;

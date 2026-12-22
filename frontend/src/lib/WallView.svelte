@@ -478,6 +478,26 @@
           <Hint>Din șarpantă se ia reacțiunea căpriorilor pe cosoroabă (pe acțiuni, la distanța dintre căpriori); din fermă reacțiunea pe reazem. Vântul pe acoperiș are alte direcții decât cel pe pereți, așa că montanții primesc la fiecare ipoteză de vânt apăsarea maximă din vântul pe acoperiș, iar ancorarea la răsturnare ridicarea maximă.</Hint>
         </fieldset>
 
+        {#if (w.point_loads ?? []).length}
+          <fieldset>
+            <legend>Forțe concentrate venite din alte elemente</legend>
+            <table class="small">
+              <thead><tr><th>De la</th><th>x [m]</th><th>Montanți</th>{#each p.actions as a}<th>{a.name} [kN]</th>{/each}</tr></thead>
+              <tbody>
+                {#each w.point_loads ?? [] as l}
+                  <tr>
+                    <td>{l.name}</td>
+                    <td class="mono">{fmtNum(l.x)}</td>
+                    <td><input class="num" type="number" min="1" step="1" bind:value={l.studs} aria-label="Montanți sub forță" /></td>
+                    {#each p.actions as _, ai}<td class="mono">{fmtNum(l.values.find((v) => v.action === ai)?.value ?? 0)}</td>{/each}
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <Hint>Se actualizează singure din elementul care le dă (grindă din plan, reazem al unei structuri 3D). Pozitiv = apasă peretele. Le preia grupul de montanți de sub forță.</Hint>
+          </fieldset>
+        {/if}
+
         <fieldset>
           <legend>Vânt pe perete (CR 1-1-4)</legend>
           <div class="grid">

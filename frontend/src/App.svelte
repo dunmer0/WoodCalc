@@ -19,11 +19,14 @@
   import JointView from "./lib/JointView.svelte";
   import ConnectorView from "./lib/ConnectorView.svelte";
   import NodeView from "./lib/NodeView.svelte";
+  import NotchView from "./lib/NotchView.svelte";
   import ShoeView from "./lib/ShoeView.svelte";
   import AssemblyView from "./lib/AssemblyView.svelte";
   import WallView from "./lib/WallView.svelte";
   import FloorView from "./lib/FloorView.svelte";
   import BuildingView from "./lib/BuildingView.svelte";
+  import StructureView from "./lib/StructureView.svelte";
+  import { syncLinkedStructures } from "./lib/structureLink";
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import FileMenu from "./lib/FileMenu.svelte";
@@ -55,6 +58,15 @@
   $effect(() => {
     JSON.stringify(store.project);
     persist();
+  });
+
+  // Structurile 3D legate de o șarpantă / fermă: se refac când se schimbă sursa (dacă n-au fost editate)
+  let linkTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const p = store.project;
+    JSON.stringify([p.roofs, p.trusses, p.actions, p.snow, p.wind, p.building, (p.structures ?? []).map((s) => s.spec.source)]);
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(() => syncLinkedStructures(p), 600);
   });
 
   // Recalcul automat (cu întârziere) la orice schimbare a elementului sau a acțiunilor
@@ -168,13 +180,15 @@
 
     {#if store.view.kind === "building"}
       <BuildingView />
+    {:else if store.view.kind === "structure"}
+      <StructureView {materials} />
     {:else if store.view.kind === "floor"}
       <FloorView {materials} />
     {:else if store.view.kind === "wall"}
       <WallView {materials} />
     {:else if store.view.kind === "joint"}
       {@const j = store.project.joints[store.view.index]}
-      {#if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if j?.notch}<NotchView {materials} />{:else if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.view.kind === "truss"}
       <TrussView {materials} />
     {:else if store.view.kind === "roof"}

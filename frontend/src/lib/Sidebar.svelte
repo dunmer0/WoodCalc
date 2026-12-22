@@ -2,18 +2,20 @@
   // Arborele proiectului: date proiect, clădire și 4 categorii de elemente, fiecare cu un singur „+”.
   import { newNode } from "./nodes";
   import { newShoe } from "./shoe";
+  import { newNotch } from "./notch";
   import { newAssembly } from "./assembly";
   import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, openProject, select, store, type ViewKind } from "./project.svelte";
   import { fmtNum, pct, utilClass } from "./types";
   import Resizer from "./Resizer.svelte";
+  import { newStructure } from "./structure3d";
 
   const p = $derived(store.project);
 
-  type Group = "simple" | "roof" | "walls" | "joints";
+  type Group = "simple" | "roof" | "walls" | "space" | "joints";
   type Row = { kind: ViewKind; index: number; name: string; util: number | null; tag?: string; note?: string };
   type AddItem = { label: string; hint: string; add: () => void };
 
-  let collapsed: Record<Group, boolean> = $state({ simple: false, roof: false, walls: false, joints: false });
+  let collapsed: Record<Group, boolean> = $state({ simple: false, roof: false, walls: false, space: false, joints: false });
   let menu: Group | null = $state(null);
   let filter = $state("");
 
@@ -48,16 +50,22 @@
       { label: "Planșeu din dulapi", hint: "grinzi de planșeu cu placă", add: () => push("floor", p.floors, newFloor(p, `Planșeu PL${p.floors.length + 1}`, false)) },
       { label: "Planșeu din panouri", hint: "panouri PAECO de planșeu", add: () => push("floor", p.floors, newFloor(p, `Planșeu PL${p.floors.length + 1}`, true)) },
     ],
+    space: [
+      { label: "Structură liberă", hint: "model gol, desenezi barele în 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Structură S${(p.structures?.length ?? 0) + 1}`, "free")) },
+      { label: "Garaj / copertină pe stâlpi", hint: "o apă sau două, contrafișe, calcul FE 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Garaj S${(p.structures?.length ?? 0) + 1}`, "garage")) },
+      { label: "Foișor", hint: "4, 6, 8 laturi, căpriori de colț", add: () => push("structure", (p.structures ??= []), newStructure(`Foișor S${(p.structures?.length ?? 0) + 1}`, "gazebo")) },
+    ],
     joints: [
       { label: "Îmbinare cu tije", hint: "cuie, șuruburi, buloane, EC5 cap. 8", add: () => push("joint", p.joints, newJoint(`Îmbinare Î${p.joints.length + 1}`)) },
       { label: "Colțar / papuc din catalog (ETA)", hint: "piese metalice cu valori din agremente", add: () => push("joint", p.joints, newConnector(`Conector C${count((j) => j.connector)}`)) },
       { label: "Nod cu mai multe piese", hint: "placă, tije-arc", add: () => push("joint", p.joints, newNode(`Nod N${count((j) => j.node)}`)) },
+      { label: "Chertare (prag)", hint: "contrafișă / căprior intrat în altă piesă", add: () => push("joint", p.joints, newNotch(`Chertare K${count((j) => j.notch)}`)) },
       { label: "Papuc metalic sudat", hint: "plăci, ancore, rigidizări", add: () => push("joint", p.joints, newShoe(`Papuc P${count((j) => j.shoe)}`)) },
       { label: "Piesă metalică liberă", hint: "editor de plăci 3D", add: () => push("joint", p.joints, newAssembly(`Piesă metalică M${count((j) => j.assembly)}`)) },
     ],
   };
 
-  const jointKind = (j: (typeof p.joints)[number]) => (j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
+  const jointKind = (j: (typeof p.joints)[number]) => (j.notch ? "chertare" : j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
   const sectionLabel = (s: { b: number; h: number }) => `${s.b / 10}×${s.h / 10}`;
 
   const groups = $derived.by((): { id: Group; title: string; rows: Row[] }[] => [
@@ -78,6 +86,7 @@
         ...p.floors.map((f, i): Row => ({ kind: "floor", index: i, name: f.floor.name, util: f.lastUtil, tag: f.floor.kind === "panel" ? "PAECO" : undefined })),
       ],
     },
+    { id: "space", title: "Structuri 3D", rows: (p.structures ?? []).map((st, i) => ({ kind: "structure", index: i, name: st.spec.name, note: `${st.spec.bars.length} bare`, util: st.lastUtil })) },
     { id: "joints", title: "Îmbinări", rows: p.joints.map((j, i) => ({ kind: "joint", index: i, name: j.name, note: jointKind(j), util: j.lastUtil })) },
   ]);
 
@@ -92,6 +101,7 @@
     else if (r.kind === "truss") p.trusses.splice(r.index, 1);
     else if (r.kind === "joint") p.joints.splice(r.index, 1);
     else if (r.kind === "floor") p.floors.splice(r.index, 1);
+    else if (r.kind === "structure") p.structures?.splice(r.index, 1);
     else if (r.kind === "wall") {
       const id = p.walls[r.index].id;
       p.walls.splice(r.index, 1);

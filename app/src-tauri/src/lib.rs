@@ -14,6 +14,60 @@ use woodcalc_core::wall::{self, WallAnalysis, WallInput};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
 #[tauri::command]
+fn analyze_structure3d(
+    input: woodcalc_core::structure3d::Structure3dInput,
+) -> Result<woodcalc_core::structure3d::Structure3dAnalysis, String> {
+    woodcalc_core::structure3d::analyze_structure3d(&input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn structure3d_garage(
+    params: woodcalc_core::structure3d_templates::GarageParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_templates::garage(&params)
+}
+
+#[tauri::command]
+fn structure3d_from_roof(
+    roof: PurlinRoofInput,
+    actions: woodcalc_core::structure3d_templates::TemplateActions,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_roof::from_purlin_roof(&roof, &actions)
+}
+
+#[tauri::command]
+fn structure3d_node_planes(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    node: usize,
+) -> Vec<woodcalc_core::structure3d_nodes::NodePlane> {
+    woodcalc_core::structure3d_nodes::structure_node_planes(&input, node)
+}
+
+#[tauri::command]
+fn structure3d_node(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    node: usize,
+    normal: Option<[f64; 3]>,
+    kind: woodcalc_core::structure3d_nodes::Node3dKind,
+) -> Result<woodcalc_core::nodes::NodeFromModel, String> {
+    woodcalc_core::structure3d_nodes::node_from_structure(&input, node, normal, kind)
+}
+
+#[tauri::command]
+fn analyze_notch(
+    input: woodcalc_core::notch::NotchAnalysisInput,
+) -> woodcalc_core::connections::step_joint::StepReport {
+    woodcalc_core::notch::analyze_notch(&input)
+}
+
+#[tauri::command]
+fn structure3d_gazebo(
+    params: woodcalc_core::structure3d_templates::GazeboParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_templates::gazebo(&params)
+}
+
+#[tauri::command]
 fn list_materials() -> Vec<MaterialEntry> {
     catalog::materials()
 }
@@ -266,7 +320,14 @@ pub fn run() {
             building_load_paths,
             analyze_plan_beam,
             analyze_plan_steel_beam,
-            steel_profiles
+            steel_profiles,
+            analyze_structure3d,
+            structure3d_garage,
+            structure3d_gazebo,
+            structure3d_from_roof,
+            structure3d_node_planes,
+            structure3d_node,
+            analyze_notch
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

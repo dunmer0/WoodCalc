@@ -1,0 +1,113 @@
+// Legătura dintre șarpantă / fermă și structura 3D făcută din ea: cât timp 3D-ul n-a fost editat
+// se refacere singur când se schimbă sursa; dacă a fost editat, structura arată ce s-ar pierde și
+// utilizatorul alege: regenerare din sursă sau dezlegare (alegerea lui Catalin, 2026-12-22).
+import { invoke } from "@tauri-apps/api/core";
+import { structureFromBuilding, trussStructure } from "./buildingStructure";
+import type { Project } from "./project.svelte";
+import { analyzeStructure3d, applyWallLinks, newStructure, structureFromRoof, type StructureSource, type StructureSpec, type StructureState } from "./structure3d";
+import type { TrussLayout } from "./types";
+
+const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+const actionsOf = (p: Project) => snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+
+/** Modelul (fără nume, legături cu pereții și sursă), pentru a ști dacă a fost editat. */
+export const modelKey = (s: StructureSpec) =>
+  JSON.stringify([s.nodes, s.bars, s.sections, s.supports, s.surfaces, s.bar_loads, s.node_loads, s.self_weight]);
+
+/** Datele sursei de care depinde modelul generat. */
+export function inputKey(p: Project, src: { kind: "roof" | "truss"; id: string; building: boolean }): string | null {
+  const data = src.kind === "roof" ? p.roofs.find((r) => r.id === src.id)?.roof : p.trusses.find((t) => t.id === src.id)?.truss;
+  if (!data) return null;
+  const b = p.building;
+  const bld = src.building && b ? [b.levels, b.walls.map((w) => [w.level, w.a, w.b, w.wall]), b.roof?.ridge_x] : null;
+  return JSON.stringify([data, p.actions.map((a) => [a.kind, a.name]), src.kind === "roof" ? [p.snow, p.wind] : null, bld]);
+}
+
+export const sourceName = (p: Project, src: StructureSource) =>
+  (src.kind === "roof" ? p.roofs.find((r) => r.id === src.id)?.roof.name : p.trusses.find((t) => t.id === src.id)?.truss.name) ?? "(ștearsă)";
+
+/** Pune pe structură sursa ei, cu modelul de acum ca model generat. */
+export function setSource(p: Project, st: StructureState, kind: "roof" | "truss", id: string, building: boolean) {
+  const src = { kind, id, building };
+  const s = st.spec;
+  s.source = {
+    ...src, inputKey: inputKey(p, src) ?? "", modelKey: modelKey(s),
+    counts: { nodes: s.nodes.length, bars: s.bars.length, loads: s.bar_loads.length + s.node_loads.length, supports: s.supports.length },
+  };
+}
+
+/** Modelul nou din sursă (o structură nouă, care nu se pune în proiect). */
+async function generate(p: Project, src: StructureSource): Promise<StructureState> {
+  if (src.building) {
+    const ridge = p.building?.roof?.ridge_x ?? true;
+    return (await structureFromBuilding(p, { kind: src.kind, id: src.id, ridge_x: ridge })).st;
+  }
+  if (src.kind === "roof") {
+    const rs = p.roofs.find((r) => r.id === src.id);
+    if (!rs) throw new Error("Șarpanta nu mai există.");
+    const st = newStructure(rs.roof.name, "free");
+    await structureFromRoof(st.spec, snap(rs.roof), actionsOf(p), snap(p.snow), snap(p.wind));
+    return st;
+  }
+  const ts = p.trusses.find((t) => t.id === src.id);
+  if (!ts) throw new Error("Ferma nu mai există.");
+  const lay = await invoke<TrussLayout>("truss_layout", { truss: snap(ts.truss.truss) });
+  return trussStructure(ts, lay, actionsOf(p), null).st;
+}
+
+/** Reface structura din sursă (numele, id-ul și legătura rămân; modificările din 3D se pierd). */
+export async function regenerate(p: Project, st: StructureState) {
+  const src = st.spec.source;
+  if (!src) return;
+  const fresh = (await generate(p, src)).spec;
+  const s = st.spec;
+  s.nodes = fresh.nodes; s.bars = fresh.bars; s.sections = fresh.sections; s.supports = fresh.supports;
+  s.surfaces = fresh.surfaces; s.bar_loads = fresh.bar_loads; s.node_loads = fresh.node_loads;
+  s.grid = fresh.grid; s.wall_links = fresh.wall_links; s.template = fresh.template; s.self_weight = fresh.self_weight;
+  setSource(p, st, src.kind, src.id, src.building);
+  if (src.building) {
+    // pereții primesc forțele noi chiar dacă structura nu e deschisă
+    try {
+      const r = await analyzeStructure3d(snap(s), actionsOf(p), snap(p.snow), snap(p.wind));
+      st.lastUtil = r.max_utilization;
+      applyWallLinks(p.walls, st.id, s, r);
+    } catch { /* eroarea se vede la deschiderea structurii */ }
+  }
+}
+
+/** Ce s-ar pierde la regenerare, în cuvinte. */
+export function editsText(st: StructureState): string {
+  const s = st.spec, c = s.source!.counts;
+  const parts: string[] = [];
+  const diff = (now: number, was: number, what: string) => { if (now !== was) parts.push(`${what}: ${now} acum, ${was} generate`); };
+  diff(s.bars.length, c.bars, "bare");
+  diff(s.nodes.length, c.nodes, "noduri");
+  diff(s.bar_loads.length + s.node_loads.length, c.loads, "încărcări pe bare / în noduri");
+  diff(s.supports.length, c.supports, "reazeme");
+  return parts.length ? parts.join(" · ") : "secțiuni, articulații, poziții sau încărcări schimbate în 3D";
+}
+
+let busy = false;
+/**
+ * Verifică structurile legate: sursa schimbată și 3D needitat → regenerare; editat → `pending`
+ * (structura întreabă). Se cheamă după schimbări în proiect (cu întârziere).
+ */
+export async function syncLinkedStructures(p: Project) {
+  if (busy) return;
+  busy = true;
+  try {
+    for (const st of p.structures ?? []) {
+      const src = st.spec.source;
+      if (!src) continue;
+      const key = inputKey(p, src);
+      if (key === null || key === src.inputKey) { if (src.pending && key === src.inputKey) src.pending = false; continue; }
+      if (modelKey(st.spec) === src.modelKey) {
+        try { await regenerate(p, st); } catch { src.pending = true; }
+      } else if (!src.pending) {
+        src.pending = true;
+      }
+    }
+  } finally {
+    busy = false;
+  }
+}

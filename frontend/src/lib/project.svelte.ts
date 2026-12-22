@@ -7,6 +7,7 @@ import type { NodeState } from "./nodes";
 import type { Building } from "./building";
 import type { ShoeState } from "./shoe";
 import type { AssemblyState } from "./assembly";
+import { removeActionFromStructure, type StructureState } from "./structure3d";
 
 export type ElementMode = "loads" | "direct";
 
@@ -41,6 +42,8 @@ export interface Project {
   walls: WallState[];
   /** Planșee din grinzi / panouri PAECO */
   floors: FloorState[];
+  /** Structuri spațiale libere din bare (garaje, foișoare…), calcul cu element finit */
+  structures?: StructureState[];
   /** Clădirea desenată în plan, pe niveluri (pereții din plan sunt legați de `walls`) */
   building?: Building;
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
@@ -126,6 +129,10 @@ export interface JointState {
   shoe?: ShoeState;
   /** Piesă metalică liberă (plăci în spațiu, editorul 3D) */
   assembly?: AssemblyState;
+  /** Chertare (prag), EC5 6.2.2 */
+  notch?: import("./notch").NotchState;
+  /** Nodul vine dintr-o structură 3D (pentru actualizarea eforturilor și întoarcere) */
+  from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string };
 }
 
 export interface ConnectorState {
@@ -727,6 +734,7 @@ export function defaultProject(): Project {
     joints: [],
     walls: [],
     floors: [],
+    structures: [],
     info: defaultInfo(),
     report: defaultReportOptions(),
   };
@@ -742,6 +750,7 @@ function upgrade(p: Project): Project {
   p.joints ??= [];
   p.walls ??= [];
   p.floors ??= [];
+  p.structures ??= [];
   p.info = { ...defaultInfo(), ...(p.info ?? {}) };
   p.report = { ...defaultReportOptions(), ...(p.report ?? {}) };
   for (const r of p.roofs) {
@@ -792,7 +801,7 @@ function parseProject(raw: string | null): Project | null {
 
 /** Are proiectul ceva în el (elemente sau plan)? Un proiect gol nu înlocuiește copia de recuperare. */
 const hasContent = (p: Project) =>
-  p.elements.length + p.roofs.length + p.trusses.length + p.joints.length + p.walls.length + p.floors.length > 0 || (p.building?.walls.length ?? 0) > 0;
+  p.elements.length + p.roofs.length + p.trusses.length + p.joints.length + p.walls.length + p.floors.length + (p.structures?.length ?? 0) > 0 || (p.building?.walls.length ?? 0) > 0;
 
 /** Aplicația pornește mereu cu un proiect gol; salvarea automată de data trecută rămâne de redeschis. */
 function load(): Project {
@@ -832,7 +841,7 @@ export function newProject() {
 }
 
 /** Ce e deschis în panoul central: planul clădirii sau elementul `index` din lista tipului. */
-export type ViewKind = "building" | "element" | "roof" | "truss" | "joint" | "wall" | "floor";
+export type ViewKind = "building" | "element" | "roof" | "truss" | "joint" | "wall" | "floor" | "structure";
 export type ProjectTab = "info" | "actions" | "loads" | "seismic";
 
 export const store = $state({
@@ -900,6 +909,7 @@ export function removeAction(i: number) {
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
   }
   for (const f of p.floors) f.floor.loads = fix(f.floor.loads) as typeof f.floor.loads;
+  for (const st of p.structures ?? []) removeActionFromStructure(st.spec, i);
   for (const t of p.trusses) {
     t.truss.top_loads = fix(t.truss.top_loads) as typeof t.truss.top_loads;
     t.truss.bottom_loads = fix(t.truss.bottom_loads) as typeof t.truss.bottom_loads;

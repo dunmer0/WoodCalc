@@ -10,6 +10,7 @@
   import GeneratedPlan from "../GeneratedPlan.svelte";
   import TrussDrawing from "../TrussDrawing.svelte";
   import WallDrawing from "../WallDrawing.svelte";
+  import StructureDrawing from "../StructureDrawing.svelte";
   import NmChart from "../NmChart.svelte";
   import type { Project } from "../project.svelte";
   import { EXPOSURES, TERRAINS, durationLabel, fmtNum, pct, utilClass, type MaterialEntry } from "../types";
@@ -233,6 +234,8 @@
     {/if}
   {:else if f.kind === "nm"}
     <figure class="fig"><NmChart diagram={f.diagram} points={f.points} trajectory={f.trajectory} /><figcaption>{f.caption}</figcaption></figure>
+  {:else if f.kind === "structure"}
+    <figure class="fig"><StructureDrawing spec={f.spec} analysis={f.a} /><figcaption>Vedere axonometrică a structurii, cu utilizarea barelor (verde / galben / roșu); încastrările = pătrat, articulațiile = triunghi</figcaption></figure>
   {:else if f.kind === "wall"}
     <figure class="fig"><WallDrawing wall={f.wall} analysis={f.a} /><figcaption>Elevația peretelui, cu utilizarea elementelor</figcaption></figure>
   {/if}

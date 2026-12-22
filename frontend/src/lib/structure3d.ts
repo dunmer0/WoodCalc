@@ -1,0 +1,618 @@
+// Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
+// calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
+import { invoke } from "@tauri-apps/api/core";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
+import type { NodeFromModel } from "./nodes";
+
+export type V3 = [number, number, number];
+export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
+
+export interface SNode { x: number; y: number; z: number }
+export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean }
+export interface SBar {
+  name: string; i: number; j: number; section: number;
+  hinge_i: boolean; hinge_j: boolean; roll_deg: number;
+  beta_y: number; beta_z: number; ltb_braced: boolean;
+  /** Îmbinări semi-rigide: arcurile capetelor (axe locale; null = rigid, 0 = eliberat) */
+  end_i?: EndSprings; end_j?: EndSprings;
+  /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
+  tension_only?: boolean;
+}
+/** Translații [kN/mm], rotiri [kNm/rad] */
+export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
+export type DeflectionCategoryId = string;
+/** Grupa de secțiuni: `member` = o piesă; `pieces` piese alăturate pe fețele b (secțiune n·b × h) */
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number }
+/** Lățimea totală a secțiunii (piese alăturate) [mm] */
+export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
+/** Eticheta scurtă: „2×50×200 C24” */
+export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
+export type SurfaceLoad =
+  | { type: "area"; action: number; value: number; projected: boolean }
+  | { type: "snow"; action: number; factor: number }
+  | { type: "wind"; action: number; cp: number }
+  | { type: "normal"; action: number; value: number };
+export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[] }
+export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean }
+export interface SNodeLoad { action: number; node: number; f: [number, number, number, number, number, number] }
+
+export type TemplateKind = "garage" | "gazebo" | "free";
+export interface GarageParams {
+  length: number; width: number; height: number; roof: "monopitch" | "duopitch"; slope_deg: number;
+  post_spacing: number; rafter_spacing: number; brace: number; roof_dead: number;
+}
+export interface GazeboParams { sides: number; radius: number; height: number; slope_deg: number; brace: number; roof_dead: number }
+
+export interface StructureSpec {
+  name: string;
+  nodes: SNode[];
+  bars: SBar[];
+  sections: SectionGroup[];
+  supports: SSupport[];
+  surfaces: Surface[];
+  bar_loads: SBarLoad[];
+  node_loads: SNodeLoad[];
+  self_weight: boolean;
+  segments: number | null;
+  /** Axele (X, Y) și nivelurile (Z) pentru desenare [m]; lipsă = din coordonatele nodurilor */
+  grid?: Grid;
+  /** Șablonul din care a pornit (parametrii rămân pentru regenerare); „free” = model desenat */
+  template: { kind: TemplateKind; garage: GarageParams; gazebo: GazeboParams; cp_pressure: number; cp_suction: number };
+  /** Reazemele care stau pe pereți din proiect: reacțiunea verticală devine forță concentrată pe perete */
+  wall_links?: WallLink[];
+  /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
+  source?: StructureSource;
+}
+
+/**
+ * De unde vine structura: șarpanta sau ferma (`building` = pusă pe clădire). `inputKey` = datele
+ * sursei la ultima generare, `modelKey` = modelul generat atunci (altul acum = editat de mână),
+ * `counts` = ce avea modelul generat (pentru a spune ce se pierde la regenerare).
+ */
+export interface StructureSource {
+  kind: "roof" | "truss"; id: string; building: boolean;
+  inputKey: string; modelKey: string;
+  counts: { nodes: number; bars: number; loads: number; supports: number };
+  /** Sursa s-a schimbat, dar 3D-ul e editat: se așteaptă alegerea (regenerare sau dezlegare) */
+  pending?: boolean;
+}
+
+export interface WallLink { node: number; wall: string; x: number; studs: number }
+export interface Grid { xs: number[]; ys: number[]; levels: number[] }
+export interface StructureState { id: string; spec: StructureSpec; lastUtil: number | null }
+
+// ---------- rezultate ----------
+export interface Station { x: number; n: number; vy: number; vz: number; t: number; my: number; mz: number; u: V3; w: [number, number] }
+export interface CaseResult { bars: { length: number; stations: Station[] }[]; reactions: { node: number; f: number[] }[]; displacements: number[][] }
+export interface BarCheck {
+  length: number; max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
+  sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
+}
+export interface SurfaceInfo { area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
+export interface DrawnLoad { bar: number; a: number; b: number; q: V3 }
+export interface Structure3dAnalysis {
+  combos: Combination[];
+  cases: CaseResult[];
+  bars: BarCheck[];
+  max_utilization: number;
+  governing_bar: number | null;
+  reactions: { node: number; max: number[]; min: number[]; per_action: number[][] }[];
+  surfaces: SurfaceInfo[];
+  self_weight: number;
+  loads: DrawnLoad[][];
+  warnings: string[];
+  /** Cu bare doar întinse: barele ieșite din lucru pe combinații SLU și pe acțiuni */
+  combo_slack?: number[][];
+  case_slack?: number[][];
+}
+
+const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
+  ...spec, point_loads: [], segments: spec.segments ?? null, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow, wind,
+});
+export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
+  invoke<Structure3dAnalysis>("analyze_structure3d", { input: structureInput(spec, actions, snow, wind) });
+
+/** Un plan prin nod în care stau cel puțin două bare */
+export interface NodePlane { normal: V3; label: string; bars: number[] }
+export type Node3dKind = "plates" | "nails" | "screws" | "bolts";
+export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number) =>
+  invoke<NodePlane[]>("structure3d_node_planes", { input: structureInput(spec, actions, snow, wind), node });
+export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
+  invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind), node, normal, kind });
+
+interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[] }
+
+/** Acțiunile proiectului folosite de șablon: prima permanentă, prima zăpadă, vânturile (cp alternativ). */
+export function templateActions(actions: Action[], cpPressure: number, cpSuction: number) {
+  const dead = actions.findIndex((a) => a.kind === "permanent");
+  const snow = actions.findIndex((a) => a.kind === "snow");
+  const winds = actions.map((a, i) => ({ a, i })).filter(({ a }) => a.kind === "wind");
+  const wind: [number, number][] = winds.map(({ a, i }, k) => [i, /−|-/.test(a.name) ? cpSuction : /\+/.test(a.name) ? cpPressure : k % 2 ? cpSuction : cpPressure]);
+  return { dead: dead >= 0 ? dead : null, snow: snow >= 0 ? snow : null, wind };
+}
+
+/** Generează modelul din șablon (în Rust) și îl pune în `spec` (încărcările directe se șterg). */
+export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
+  const t = spec.template;
+  const acts = templateActions(actions, t.cp_pressure, t.cp_suction);
+  const m = t.kind === "garage"
+    ? await invoke<TemplateModel>("structure3d_garage", { params: { ...t.garage, actions: acts } })
+    : await invoke<TemplateModel>("structure3d_gazebo", { params: { ...t.gazebo, actions: acts } });
+  spec.nodes = m.nodes;
+  spec.bars = m.bars;
+  spec.sections = m.sections;
+  spec.supports = m.supports;
+  spec.surfaces = m.surfaces;
+  spec.bar_loads = [];
+  spec.node_loads = [];
+}
+
+/**
+ * Structura spațială a unei șarpante pe scaune (două ape), pusă ca model liber: căpriori, pane,
+ * popi, contrafișe și clești pe axe, cu încărcările pe cele două ape (c_p de vânt din `spec.template`).
+ */
+export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) {
+  const acts = templateActions(actions, spec.template.cp_pressure, spec.template.cp_suction);
+  const m = await invoke<TemplateModel>("structure3d_from_roof", { roof: { ...roof, actions, snow, wind, seismic: null }, actions: acts });
+  spec.nodes = m.nodes;
+  spec.bars = m.bars;
+  spec.sections = m.sections;
+  spec.supports = m.supports;
+  spec.surfaces = m.surfaces;
+  spec.bar_loads = [];
+  spec.node_loads = [];
+  spec.grid = undefined;
+  spec.template.kind = "free";
+}
+
+export const defaultGarage = (): GarageParams => ({
+  length: 6, width: 3.5, height: 2.5, roof: "duopitch", slope_deg: 25, post_spacing: 3, rafter_spacing: 0.75, brace: 0.6, roof_dead: 0.5,
+});
+export const defaultGazebo = (): GazeboParams => ({ sides: 6, radius: 2, height: 2.4, slope_deg: 30, brace: 0.5, roof_dead: 0.6 });
+
+export function newStructure(name: string, kind: TemplateKind): StructureState {
+  const free = kind === "free";
+  return {
+    id: crypto.randomUUID(),
+    lastUtil: null,
+    spec: {
+      name, nodes: [], bars: [], sections: free ? defaultSections() : [], supports: [], surfaces: [], bar_loads: [], node_loads: [],
+      grid: free ? { xs: [0, 3, 6], ys: [0, 4], levels: [0, 2.5, 3.5] } : undefined,
+      self_weight: true, segments: null,
+      // c_p net pentru copertine (SR EN 1991-1-4, 7.3), valori orientative alese de Claude; se schimbă pe suprafață
+      template: { kind, garage: defaultGarage(), gazebo: defaultGazebo(), cp_pressure: 0.3, cp_suction: -0.6 },
+    },
+  };
+}
+
+// ---------- geometrie ----------
+export const nodeV = (n: SNode): V3 => [n.x, n.y, n.z];
+export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+export const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const norm = (a: V3) => Math.hypot(a[0], a[1], a[2]);
+export const unit = (a: V3): V3 => { const n = norm(a); return n > 1e-12 ? scale(a, 1 / n) : [1, 0, 0]; };
+
+/** Axele locale ale barei, la fel ca în Rust (wc_frame3d::axes). */
+export function barAxes(pi: V3, pj: V3, rollDeg: number): [V3, V3, V3] {
+  const ex = unit(sub(pj, pi));
+  const up: V3 = [0, 0, 1];
+  let ez0: V3;
+  if (Math.abs(dot(ex, up)) > 0.999) {
+    const r: V3 = [1, 0, 0];
+    ez0 = unit(sub(r, scale(ex, dot(r, ex))));
+  } else ez0 = unit(sub(up, scale(ex, dot(up, ex))));
+  const ey0 = cross(ez0, ex);
+  const a = (rollDeg * Math.PI) / 180, s = Math.sin(a), c = Math.cos(a);
+  const ey = add(scale(ey0, c), scale(ez0, s));
+  const ez = add(scale(ey0, -s), scale(ez0, c));
+  return [ex, ey, ez];
+}
+
+export const barName = (s: StructureSpec, k: number) => s.bars[k]?.name || `Bara ${k + 1}`;
+
+/** Stația combinată pe acțiuni (factori), pentru diagrame / deformată. */
+export function combined(a: Structure3dAnalysis, factors: number[], bar: number): Station[] {
+  const base = a.cases[0]?.bars[bar]?.stations ?? [];
+  return base.map((s0, k) => {
+    const o: Station = { x: s0.x, n: 0, vy: 0, vz: 0, t: 0, my: 0, mz: 0, u: [0, 0, 0], w: [0, 0] };
+    a.cases.forEach((c, i) => {
+      const f = factors[i] ?? 0;
+      if (!f) return;
+      const s = c.bars[bar].stations[k];
+      o.n += f * s.n; o.vy += f * s.vy; o.vz += f * s.vz; o.t += f * s.t; o.my += f * s.my; o.mz += f * s.mz;
+      o.u = [o.u[0] + f * s.u[0], o.u[1] + f * s.u[1], o.u[2] + f * s.u[2]];
+      o.w = [o.w[0] + f * s.w[0], o.w[1] + f * s.w[1]];
+    });
+    return o;
+  });
+}
+
+/** Șterge nodul `k` (și barele, reazemele, încărcările lui), renumerotând restul. */
+export function removeNode(s: StructureSpec, k: number) {
+  const dead = new Set(s.bars.map((b, i) => (b.i === k || b.j === k ? i : -1)).filter((i) => i >= 0));
+  removeBars(s, dead);
+  s.nodes.splice(k, 1);
+  const fix = (n: number) => (n > k ? n - 1 : n);
+  for (const b of s.bars) { b.i = fix(b.i); b.j = fix(b.j); }
+  s.supports = s.supports.filter((x) => x.node !== k).map((x) => ({ ...x, node: fix(x.node) }));
+  s.node_loads = s.node_loads.filter((x) => x.node !== k).map((x) => ({ ...x, node: fix(x.node) }));
+  s.surfaces = s.surfaces.filter((f) => !f.nodes.includes(k)).map((f) => ({ ...f, nodes: f.nodes.map(fix) }));
+}
+
+export function removeBars(s: StructureSpec, dead: Set<number>) {
+  if (!dead.size) return;
+  const map: number[] = [];
+  let n = 0;
+  s.bars.forEach((_, i) => map.push(dead.has(i) ? -1 : n++));
+  s.bars = s.bars.filter((_, i) => !dead.has(i));
+  s.bar_loads = s.bar_loads.filter((l) => map[l.bar] >= 0).map((l) => ({ ...l, bar: map[l.bar] }));
+  for (const f of s.surfaces) if (f.carriers) f.carriers = f.carriers.filter((c) => map[c] >= 0).map((c) => map[c]);
+}
+
+/** Împarte bara `k` la distanța relativă t (0…1): nod nou, două bare cu aceleași proprietăți. */
+export function splitBar(s: StructureSpec, k: number, t: number): number {
+  const b = s.bars[k];
+  const pi = nodeV(s.nodes[b.i]), pj = nodeV(s.nodes[b.j]);
+  const p = add(pi, scale(sub(pj, pi), t));
+  s.nodes.push({ x: round(p[0]), y: round(p[1]), z: round(p[2]) });
+  const n = s.nodes.length - 1;
+  const second: SBar = { ...b, name: b.name ? `${b.name}b` : "", i: n, hinge_i: false };
+  b.j = n;
+  b.hinge_j = false;
+  if (b.name && !b.name.endsWith("a")) b.name = `${b.name}a`;
+  s.bars.splice(k + 1, 0, second);
+  // renumerotarea încărcărilor de după k
+  s.bar_loads = s.bar_loads.map((l) => ({ ...l, bar: l.bar > k ? l.bar + 1 : l.bar }));
+  for (const f of s.surfaces) if (f.carriers) f.carriers = f.carriers.flatMap((c) => (c === k ? [k, k + 1] : [c > k ? c + 1 : c]));
+  return n;
+}
+
+export const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
+
+/** Renumerotarea acțiunilor după ștergerea acțiunii `i`. */
+export function removeActionFromStructure(s: StructureSpec, i: number) {
+  const ok = (a: number) => a !== i;
+  const fix = (a: number) => (a > i ? a - 1 : a);
+  for (const f of s.surfaces) f.loads = f.loads.filter((l) => ok(l.action)).map((l) => ({ ...l, action: fix(l.action) }));
+  s.bar_loads = s.bar_loads.filter((l) => ok(l.action)).map((l) => ({ ...l, action: fix(l.action) }));
+  s.node_loads = s.node_loads.filter((l) => ok(l.action)).map((l) => ({ ...l, action: fix(l.action) }));
+}
+
+// ---------- modelare liberă ----------
+export const newMember = (b: number, h: number, material = "C24") => ({ ...member(b, h), material }) as MemberDesign;
+const member = (b: number, h: number) => ({
+  material: "C24", section: { b, h }, service_class: "SC2" as const, k_sys: 1,
+  stability: { l_ef_y: null, l_ef_z: null, l_ef_ltb: null }, bearing: null,
+}) as unknown as MemberDesign;
+
+/** Grupele de secțiuni ale unui model gol. */
+export function defaultSections(): SectionGroup[] {
+  return [
+    { name: "Stâlpi", member: member(150, 150), sls: null },
+    { name: "Grinzi", member: member(120, 200), sls: "rafters_and_purlins" },
+    { name: "Căpriori", member: member(80, 160), sls: "rafters_and_purlins" },
+    { name: "Contrafișe", member: member(100, 100), sls: null },
+  ];
+}
+
+const uniq = (v: number[]) => [...new Set(v.map((x) => round(x, 3)))].sort((a, b) => a - b);
+/** Grila de desenare: cea dată sau coordonatele distincte ale nodurilor. */
+export function gridOf(s: StructureSpec): Grid {
+  if (s.grid) return s.grid;
+  const g = { xs: uniq(s.nodes.map((n) => n.x)), ys: uniq(s.nodes.map((n) => n.y)), levels: uniq(s.nodes.map((n) => n.z)) };
+  const cap = (v: number[]) => (v.length > 12 ? [v[0], v[v.length - 1]] : v);
+  return { xs: cap(g.xs.length ? g.xs : [0]), ys: cap(g.ys.length ? g.ys : [0]), levels: cap(g.levels.length ? g.levels : [0]) };
+}
+
+const TOL = 1e-3;
+/** Nodul din poziția p (în toleranța de 1 mm) sau un nod nou. */
+export function nodeAt(s: StructureSpec, p: V3): number {
+  const k = s.nodes.findIndex((n) => Math.abs(n.x - p[0]) < TOL && Math.abs(n.y - p[1]) < TOL && Math.abs(n.z - p[2]) < TOL);
+  if (k >= 0) return k;
+  s.nodes.push({ x: round(p[0]), y: round(p[1]), z: round(p[2]) });
+  return s.nodes.length - 1;
+}
+
+export function newBar(section: number, i: number, j: number, hinged: boolean): SBar {
+  return { name: "", i, j, section, hinge_i: hinged, hinge_j: hinged, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false, end_i: {}, end_j: {}, tension_only: false };
+}
+
+/** Adaugă bara i–j dacă nu există deja (în orice sens). */
+export function addBar(s: StructureSpec, b: SBar): number {
+  if (b.i === b.j) return -1;
+  const k = s.bars.findIndex((x) => (x.i === b.i && x.j === b.j) || (x.i === b.j && x.j === b.i));
+  if (k >= 0) return k;
+  s.bars.push(b);
+  return s.bars.length - 1;
+}
+
+/** Nodurile atinse de selecție: cele selectate + capetele barelor selectate. */
+export function selectionNodes(s: StructureSpec, nodes: number[], bars: number[]): number[] {
+  const set = new Set(nodes);
+  for (const k of bars) { set.add(s.bars[k].i); set.add(s.bars[k].j); }
+  return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * Mută (copy = false) sau copiază de `count` ori nodurile și barele selectate prin transformarea f
+ * (aplicată repetat la copii). Barele cu ambele capete în selecție se copiază; cu `link` nodurile
+ * corespondente din copii consecutive se leagă cu bare noi din grupa `linkSection`.
+ * Întoarce barele noi (pentru selecție).
+ */
+export function transformSelection(
+  s: StructureSpec, nodes: number[], bars: number[], f: (p: V3) => V3,
+  opts: { copy: boolean; count: number; link?: { section: number; hinged: boolean } | null },
+): number[] {
+  const ns = selectionNodes(s, nodes, bars);
+  const barSet = new Set(bars);
+  // barele care se mută / copiază: cele selectate, plus (la mutare) toate barele dintre nodurile mutate
+  const bs = opts.copy ? [...barSet] : s.bars.map((b, k) => (barSet.has(k) || (ns.includes(b.i) && ns.includes(b.j)) ? k : -1)).filter((k) => k >= 0);
+  if (!opts.copy) {
+    for (const n of ns) {
+      const p = f(nodeV(s.nodes[n]));
+      s.nodes[n] = { x: round(p[0]), y: round(p[1]), z: round(p[2]) };
+    }
+    mergeNodes(s);
+    connectAll(s);
+    return [];
+  }
+  const added: number[] = [];
+  let prev = new Map(ns.map((n) => [n, n]));
+  let pos = new Map(ns.map((n) => [n, nodeV(s.nodes[n])]));
+  for (let c = 0; c < Math.max(1, opts.count); c++) {
+    const next = new Map<number, number>();
+    const npos = new Map<number, V3>();
+    for (const n of ns) {
+      const p = f(pos.get(n)!);
+      npos.set(n, p);
+      next.set(n, nodeAt(s, p));
+    }
+    for (const k of bs) {
+      const b = s.bars[k];
+      const nb = { ...b, name: b.name ? `${b.name} (c${c + 1})` : "", i: next.get(b.i)!, j: next.get(b.j)! };
+      const q = addBar(s, nb);
+      if (q >= 0) added.push(q);
+    }
+    if (opts.link) {
+      for (const n of ns) {
+        const q = addBar(s, newBar(opts.link.section, prev.get(n)!, next.get(n)!, opts.link.hinged));
+        if (q >= 0) added.push(q);
+      }
+    }
+    // reazemele nodurilor copiate
+    for (const n of ns) {
+      const sp = s.supports.find((x) => x.node === n);
+      const m = next.get(n)!;
+      if (sp && !s.supports.some((x) => x.node === m)) s.supports.push({ ...sp, node: m });
+    }
+    prev = next;
+    pos = npos;
+  }
+  // copiile care ating structura existentă se leagă de ea (indicii barelor se schimbă la împărțire)
+  const objs = added.map((k) => s.bars[k]);
+  connectAll(s);
+  return objs.map((o) => s.bars.indexOf(o)).filter((k) => k >= 0);
+}
+
+/** Contopește nodurile suprapuse (1 mm) și șterge barele nule sau dublate. */
+export function mergeNodes(s: StructureSpec) {
+  for (let a = 0; a < s.nodes.length; a++) {
+    for (let b = s.nodes.length - 1; b > a; b--) {
+      const p = s.nodes[a], q = s.nodes[b];
+      if (Math.abs(p.x - q.x) < TOL && Math.abs(p.y - q.y) < TOL && Math.abs(p.z - q.z) < TOL) {
+        for (const bar of s.bars) { if (bar.i === b) bar.i = a; if (bar.j === b) bar.j = a; }
+        for (const sp of s.supports) if (sp.node === b) sp.node = a;
+        for (const l of s.node_loads) if (l.node === b) l.node = a;
+        for (const f of s.surfaces) f.nodes = f.nodes.map((n) => (n === b ? a : n));
+        // nodul b nu mai are nimic: se șterge (renumerotare)
+        removeNode(s, b);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  const dead = new Set<number>();
+  s.bars.forEach((b, k) => {
+    const key = b.i < b.j ? `${b.i}-${b.j}` : `${b.j}-${b.i}`;
+    if (b.i === b.j || seen.has(key)) dead.add(k);
+    seen.add(key);
+  });
+  removeBars(s, dead);
+  const sup = new Set<number>();
+  s.supports = s.supports.filter((x) => (sup.has(x.node) ? false : (sup.add(x.node), true)));
+}
+
+export const translate = (d: V3) => (p: V3): V3 => add(p, d);
+export const mirror = (axis: 0 | 1 | 2, c: number) => (p: V3): V3 => { const q: V3 = [...p]; q[axis] = 2 * c - p[axis]; return q; };
+export const rotateZ = (deg: number, cx: number, cy: number) => (p: V3): V3 => {
+  const a = (deg * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+  const x = p[0] - cx, y = p[1] - cy;
+  return [cx + co * x - si * y, cy + si * x + co * y, p[2]];
+};
+
+/** Nodul din p: unul existent, unul nou pe o bară care trece prin p (bara se împarte) sau unul liber. */
+export function nodeOnStructure(s: StructureSpec, p: V3): number {
+  const k = s.nodes.findIndex((n) => Math.abs(n.x - p[0]) < TOL && Math.abs(n.y - p[1]) < TOL && Math.abs(n.z - p[2]) < TOL);
+  if (k >= 0) return k;
+  for (let b = 0; b < s.bars.length; b++) {
+    const pi = nodeV(s.nodes[s.bars[b].i]), d = sub(nodeV(s.nodes[s.bars[b].j]), pi);
+    const L2 = dot(d, d);
+    if (L2 < 1e-9) continue;
+    const t = dot(sub(p, pi), d) / L2;
+    if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(add(pi, scale(d, t)), p)) < TOL) return splitBar(s, b, t);
+  }
+  return nodeAt(s, p);
+}
+
+/**
+ * Adaugă bara a–b împărțită la nodurile existente care stau pe ea (de ex. capetele stâlpilor sub o
+ * grindă). Articulațiile din `proto` rămân doar la capetele lanțului; în nodurile intermediare bara e continuă.
+ */
+export function addBarThrough(s: StructureSpec, proto: SBar): number[] {
+  const pa = nodeV(s.nodes[proto.i]), d = sub(nodeV(s.nodes[proto.j]), pa);
+  const L2 = dot(d, d);
+  if (L2 < 1e-9) return [];
+  const mids = s.nodes
+    .map((n, k) => ({ k, t: dot(sub(nodeV(n), pa), d) / L2 }))
+    .filter(({ k, t }) => k !== proto.i && k !== proto.j && t > 1e-6 && t < 1 - 1e-6 && norm(sub(nodeV(s.nodes[k]), add(pa, scale(d, t)))) < TOL)
+    .sort((x, y) => x.t - y.t)
+    .map((x) => x.k);
+  const chain = [proto.i, ...mids, proto.j];
+  const out: number[] = [];
+  for (let c = 0; c + 1 < chain.length; c++) {
+    const b: SBar = { ...structuredClone(proto), i: chain[c], j: chain[c + 1], hinge_i: c === 0 && proto.hinge_i, hinge_j: c === chain.length - 2 && proto.hinge_j };
+    const k = addBar(s, b);
+    if (k >= 0) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * Contrafișe la nodul n: de pe stâlpul de sub nod (bară aproape verticală, cu celălalt capăt mai jos)
+ * spre fiecare grindă aproape orizontală din nod, la distanța a [m] de nod pe amândouă (45°).
+ * Barele se împart în punctele de prindere; contrafișele sunt articulate la capete. Întoarce barele noi.
+ */
+export function addBraces(s: StructureSpec, n: number, a: number, section: number): number[] {
+  const at = (k: number) => { const b = s.bars[k]; const o = b.i === n ? b.j : b.i; const d = sub(nodeV(s.nodes[o]), nodeV(s.nodes[n])); return { k, d, L: norm(d) }; };
+  const incident = () => s.bars.map((b, k) => (b.i === n || b.j === n ? at(k) : null)).filter((x): x is { k: number; d: V3; L: number } => x !== null);
+  const post = incident().find((x) => x.L > a + 1e-6 && x.d[2] < 0 && -x.d[2] / x.L > 0.99);
+  if (!post || a <= 0) return [];
+  const dirs = incident().filter((x) => x.L > a + 1e-6 && Math.abs(x.d[2]) / x.L < 0.2).map((x) => unit(x.d));
+  if (!dirs.length) return [];
+  const pointOn = (x: { k: number; d: V3; L: number }) => {
+    const p = add(nodeV(s.nodes[n]), scale(x.d, a / x.L));
+    const e = s.nodes.findIndex((q) => norm(sub(nodeV(q), p)) < TOL);
+    if (e >= 0) return e;
+    const b = s.bars[x.k];
+    return splitBar(s, x.k, b.i === n ? a / x.L : 1 - a / x.L);
+  };
+  const pp = pointOn(post);
+  const out: number[] = [];
+  for (const u of dirs) {
+    const beam = incident().find((x) => x.L > a - 1e-6 && dot(unit(x.d), u) > 0.999);
+    if (!beam) continue;
+    const pb = pointOn(beam);
+    const k = addBar(s, newBar(section, pp, pb, true));
+    if (k >= 0) out.push(k);
+  }
+  return out;
+}
+
+/** Indicele grupei cu numele dat (fără diferență de litere), altfel `fallback`. */
+export const sectionByName = (s: StructureSpec, name: string, fallback = 0) => {
+  const k = s.sections.findIndex((g) => g.name.toLowerCase().startsWith(name.toLowerCase()));
+  return k >= 0 ? k : Math.min(fallback, s.sections.length - 1);
+};
+
+/**
+ * Adaugă bara `proto` legată de restul structurii: barele existente pe care le atinge sau le
+ * încrucișează (în toleranța de 1 mm) se împart într-un nod comun, iar bara nouă se împarte la toate
+ * nodurile de pe ea. Barele împărțite rămân continue în nodul nou. Întoarce barele noi.
+ */
+export function addBarConnected(s: StructureSpec, proto: SBar): number[] {
+  const pa = nodeV(s.nodes[proto.i]), pb = nodeV(s.nodes[proto.j]);
+  const d1 = sub(pb, pa);
+  if (dot(d1, d1) < 1e-9) return [];
+  for (let guard = 0; guard < 1000; guard++) {
+    let hit: { k: number; u: number } | null = null;
+    for (let k = 0; k < s.bars.length && !hit; k++) {
+      const b = s.bars[k];
+      if (b.i === proto.i || b.i === proto.j || b.j === proto.i || b.j === proto.j) continue;
+      const q = nodeV(s.nodes[b.i]), d2 = sub(nodeV(s.nodes[b.j]), q);
+      const a11 = dot(d1, d1), a22 = dot(d2, d2), a12 = dot(d1, d2);
+      const det = a11 * a22 - a12 * a12;
+      if (a22 < 1e-9 || det < 1e-9 * a11 * a22) continue; // paralele
+      const r = sub(q, pa);
+      const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det;
+      const u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
+      if (t < -1e-9 || t > 1 + 1e-9 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) < TOL) hit = { k, u };
+    }
+    if (!hit) break;
+    splitBar(s, hit.k, hit.u);
+  }
+  return addBarThrough(s, proto);
+}
+
+/**
+ * Leagă toate barele între ele: o bară pe care stă un nod se împarte în acel nod, iar două bare care
+ * se încrucișează se împart amândouă într-un nod comun (toleranța 1 mm). Barele rămân continue.
+ */
+export function connectAll(s: StructureSpec) {
+  const onBar = (k: number): number | null => {
+    const b = s.bars[k], pi = nodeV(s.nodes[b.i]), d = sub(nodeV(s.nodes[b.j]), pi), L2 = dot(d, d);
+    if (L2 < 1e-9) return null;
+    for (let n = 0; n < s.nodes.length; n++) {
+      if (n === b.i || n === b.j) continue;
+      const t = dot(sub(nodeV(s.nodes[n]), pi), d) / L2;
+      if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(add(pi, scale(d, t)), nodeV(s.nodes[n]))) < TOL) return n;
+    }
+    return null;
+  };
+  /** Bara k împărțită la nodul n (care stă pe ea) */
+  const splitAtNode = (k: number, n: number) => {
+    const b = s.bars[k];
+    const t = norm(sub(nodeV(s.nodes[n]), nodeV(s.nodes[b.i]))) / norm(sub(nodeV(s.nodes[b.j]), nodeV(s.nodes[b.i])));
+    const m = splitBar(s, k, t);
+    // nodul nou al împărțirii se înlocuiește cu nodul existent
+    for (const x of s.bars) { if (x.i === m) x.i = n; if (x.j === m) x.j = n; }
+    removeNode(s, m);
+  };
+  let guard = 0;
+  for (let k = 0; k < s.bars.length && guard < 100000; guard++) {
+    const n = onBar(k);
+    if (n !== null) { splitAtNode(k, n); continue; }
+    // încrucișări cu barele de după k
+    const b = s.bars[k], pa = nodeV(s.nodes[b.i]), d1 = sub(nodeV(s.nodes[b.j]), pa);
+    let crossed = false;
+    for (let o = k + 1; o < s.bars.length && !crossed; o++) {
+      const c = s.bars[o];
+      if (c.i === b.i || c.i === b.j || c.j === b.i || c.j === b.j) continue;
+      const q = nodeV(s.nodes[c.i]), d2 = sub(nodeV(s.nodes[c.j]), q);
+      const a11 = dot(d1, d1), a22 = dot(d2, d2), a12 = dot(d1, d2), det = a11 * a22 - a12 * a12;
+      if (a11 < 1e-9 || a22 < 1e-9 || det < 1e-9 * a11 * a22) continue;
+      const r = sub(q, pa);
+      const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det, u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
+      if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) >= TOL) continue;
+      splitBar(s, k, t); // nodul nou stă pe bara o: se împarte la pasul ei
+      crossed = true;
+    }
+    if (!crossed) k++;
+  }
+}
+
+/**
+ * Pune reacțiunile verticale ale reazemelor legate de pereți ca forțe concentrate pe pereți (pe
+ * acțiuni, caracteristice; pozitiv = apasă). Forțele vechi ale structurii se înlocuiesc.
+ */
+export function applyWallLinks(walls: { id: string; wall: { point_loads?: { name: string; x: number; studs: number; values: { action: number; value: number }[]; structure3d?: string }[] } }[], structureId: string, spec: StructureSpec, a: Structure3dAnalysis) {
+  for (const ws of walls) {
+    const keep = (ws.wall.point_loads ?? []).filter((l) => l.structure3d !== structureId);
+    const mine = (spec.wall_links ?? []).filter((l) => l.wall === ws.id).flatMap((l) => {
+      const r = a.reactions.find((x) => x.node === l.node);
+      if (!r) return [];
+      return [{ name: `${spec.name}, reazemul din nodul ${l.node + 1}`, structure3d: structureId, x: round(l.x, 3), studs: l.studs, values: r.per_action.map((f, k) => ({ action: k, value: round(f[2], 3) })).filter((v) => Math.abs(v.value) > 1e-6) }];
+    });
+    const next = [...keep, ...mine];
+    if (JSON.stringify(next) !== JSON.stringify(ws.wall.point_loads ?? [])) ws.wall.point_loads = next;
+  }
+}
+
+/** Reacțiunile pe acțiuni și înfășurătoarea, pentru fundații (CSV cu „;” și virgulă zecimală). */
+export function reactionsCsv(spec: StructureSpec, a: Structure3dAnalysis, actionNames: string[]): string {
+  const num = (x: number, d = 3) => (Number.isFinite(x) ? x.toFixed(d).replace(".", ",") : "");
+  const q = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+  const head = ["Nod", "x [m]", "y [m]", "z [m]", "Ce", ...q.map((c, i) => `${c} [${i < 3 ? "kN" : "kNm"}]`)];
+  const rows = [head.join(";")];
+  for (const r of a.reactions) {
+    const n = spec.nodes[r.node];
+    const pre = [String(r.node + 1), num(n.x), num(n.y), num(n.z)];
+    r.per_action.forEach((f, k) => rows.push([...pre, `acțiunea ${actionNames[k] ?? k + 1} (caracteristic)`, ...f.map((v) => num(v))].join(";")));
+    rows.push([...pre, "SLU max", ...r.max.map((v) => num(v))].join(";"));
+    rows.push([...pre, "SLU min", ...r.min.map((v) => num(v))].join(";"));
+  }
+  return "\ufeff" + rows.join("\r\n") + "\r\n";
+}
