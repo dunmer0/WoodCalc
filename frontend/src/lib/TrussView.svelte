@@ -10,19 +10,39 @@
   import MembersTable, { type MemberRow } from "./MembersTable.svelte";
   import Crumb from "./Crumb.svelte";
   import LoadsTable from "./LoadsTable.svelte";
-  import { defaultTrussJoints, defaultTrussType, store, seismicSite } from "./project.svelte";
+  import { defaultTrussJoints, defaultTrussType, store, seismicSite, select as openView } from "./project.svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { trussStructure } from "./buildingStructure";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";
   import TrussDrawing from "./TrussDrawing.svelte";
   import TrussEditor from "./TrussEditor.svelte";
   import {
     DEFLECTION_CATEGORIES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, fmtNum, pct, utilClass,
-    type CheckResult, type CustomTruss, type MaterialEntry, type TrussAnalysis, type TrussType,
+    type CheckResult, type CustomTruss, type MaterialEntry, type TrussAnalysis, type TrussLayout, type TrussType,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
   const ts = $derived(store.project.trusses[store.view.index]);
   let analysis = $state<TrussAnalysis | null>(null);
+  // fermele la interax, legate între ele, ca structură 3D liberă (copie; ferma de aici rămâne)
+  let freeBusy = $state(false);
+  let freeError = $state("");
+  async function openAsStructure() {
+    freeBusy = true;
+    freeError = "";
+    try {
+      const p = store.project;
+      const lay = await invoke<TrussLayout>("truss_layout", { truss: $state.snapshot(ts.truss.truss) });
+      const { st } = trussStructure(ts, lay, $state.snapshot(p.actions), null);
+      (p.structures ??= []).push(st);
+      openView("structure", p.structures.length - 1);
+    } catch (e) {
+      freeError = String(e);
+    } finally {
+      freeBusy = false;
+    }
+  }
   let error = $state("");
   let tab: "scheme" | "data" | "joints" = $state("scheme");
   let selGroup = $state<number | null>(null);
@@ -183,6 +203,8 @@
         {t.kind === "custom" ? "fermă desenată" : roof ? "fermă de acoperiș" : "grindă cu zăbrele"} · L = {fmtNum(spanOf)} m ·
         {t.kind === "roof" ? `α = ${t.slope_deg}° · ` : t.kind === "parallel" ? `h = ${fmtNum(t.height)} m · ` : ""}la {fmtNum(ts.truss.spacing)} m
       </span>
+      <button class="outline small" disabled={freeBusy} title="Cinci ferme la interaxul lor, legate cu pane / șipci și contravântuiri în traveile de capăt, ca structură 3D liberă calculată cu element finit. Ferma de aici rămâne neschimbată." onclick={openAsStructure}>Deschide ca structură 3D</button>
+      {#if freeError}<span class="bad small">{freeError}</span>{/if}
     </div>
     <div role="tablist" class="tabs">
       <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Rezultate</button>

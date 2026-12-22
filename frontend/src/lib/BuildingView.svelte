@@ -594,7 +594,7 @@
         </select>
       </label>
       {#if b.roof}<button class="small ghost" title="Schimbă direcția coamei" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>coama pe {b.roof.ridge_x ? "X" : "Y"} ⟲</button>{/if}
-      {#if b.roof?.kind === "roof"}<button class="small" disabled={toStructBusy} title="Șarpanta devine un model 3D pus pe pereții ultimului nivel; reazemele lui încarcă pereții" onclick={roofTo3d}>Structură 3D din șarpantă</button>{/if}
+      {#if b.roof && b.roof.kind !== "structure"}<button class="small" disabled={toStructBusy} title="Șarpanta sau fermele devin un model 3D pus pe pereții ultimului nivel; reazemele lui încarcă pereții" onclick={roofTo3d}>Structură 3D din acoperiș</button>{/if}
       {#if b.roof?.kind === "structure"}<button class="small ghost" onclick={openRoofStructure}>Deschide structura 3D</button>{/if}
     </span>
   </div>
