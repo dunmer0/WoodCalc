@@ -335,7 +335,7 @@
   }
 
   // ---- deschiderea șarpantei ca structură 3D liberă ----
-  const canFree = $derived(!!rs && !rs.roof.hip && !rs.roof.outline && !rs.roof.valley && !rs.roof.panel && !rs.roof.collar_wall);
+  const canFree = $derived(!!rs && !rs.roof.valley && !rs.roof.panel && !rs.roof.collar_wall);
   let freeBusy = $state(false);
   async function openAsStructure() {
     if (!rs) return;
@@ -359,7 +359,7 @@
     <Crumb />
     <div class="title-row">
       <h1>{rs.roof.name}</h1>
-      {#if canFree}<button class="outline small" disabled={freeBusy} title="Copiază șarpanta într-o structură 3D liberă (căpriori, pane, popi, contrafișe, clești pe axe), calculată cu element finit; o poți modifica acolo oricum. Șarpanta de aici rămâne neschimbată." onclick={openAsStructure}>Deschide ca structură 3D</button>{/if}
+      {#if canFree}<button class="outline small" disabled={freeBusy} title="Copiază șarpanta într-o structură 3D liberă (căpriori, căpriori de colț și dolii, pane, popi, contrafișe, clești pe axe), calculată cu element finit; o poți modifica acolo oricum. Șarpanta de aici rămâne neschimbată." onclick={openAsStructure}>Deschide ca structură 3D</button>{/if}
       <span class="muted">{rs.roof.panel ? `panouri PAECO cu cadru dublu, cap în cap la coamă · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · module de ${fmtNum(g.rafter_spacing)} m, ${rs.roof.panel.per_face} piese pe față la îmbinare` : (rs.roof.valley ? `cu dolie (aripă de ${fmtNum(rs.roof.valley.wing_span)} m) · ` : "") + (rs.roof.hip ? `șarpantă în 4 ape · ${fmtNum(g.span)} × ${fmtNum(rs.roof.hip.length)} m · α = ${g.slope_deg}°${rs.roof.hip.end_slope_deg !== null ? `, fronturi ${rs.roof.hip.end_slope_deg}°` : ""} · interax căpriori ${fmtNum(g.rafter_spacing)} m` : `șarpantă pe scaune · L = ${fmtNum(g.span)} m · α = ${g.slope_deg}° · interax căpriori ${fmtNum(g.rafter_spacing)} m`)}</span>
     </div>
     <div role="tablist" class="tabs">

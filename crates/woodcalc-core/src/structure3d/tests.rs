@@ -246,6 +246,80 @@ fn roof_with_intermediate_purlins_converts() {
     roof_equilibrium(&roof, "pane intermediare + înnădire pe pană");
 }
 
+fn hip_member(roof: &crate::roof::PurlinRoofInput) -> wc_ec5::MemberDesign {
+    let mut m = roof.members.rafter.clone();
+    m.section = wc_materials::RectSection::mm(100.0, 220.0);
+    m
+}
+
+#[test]
+fn hip_roof_converts_with_purlin_ring() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.hip = Some(crate::hip_roof::HipRoof {
+        length: 12.0,
+        end_slope_deg: None,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "patru ape + pană intermediară");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert_eq!(t.surfaces.len(), 4);
+    assert_eq!(
+        t.bars
+            .iter()
+            .filter(|b| b.name.starts_with("Căprior de colț"))
+            .map(|b| b.name.split(" · ").next().unwrap().to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    // căpriorii de colț pornesc din colțurile pereților, ținuți acolo
+    for c in [[0.0, 0.0], [12.0, 0.0]] {
+        let n = t
+            .nodes
+            .iter()
+            .position(|n| {
+                (n.x - c[0]).abs() < 1e-6 && (n.y - c[1]).abs() < 1e-6 && n.z.abs() < 1e-6
+            })
+            .unwrap();
+        assert!(t.supports.iter().any(|s| s.node == n));
+    }
+}
+
+#[test]
+fn pyramid_roof_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = None;
+    roof.hip = Some(crate::hip_roof::HipRoof {
+        length: roof.geometry.span,
+        end_slope_deg: None,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "piramidă");
+}
+
+#[test]
+fn outline_roof_with_gable_converts() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(1.8);
+    let pts = vec![
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 6.0],
+        [5.0, 6.0],
+        [5.0, 11.0],
+        [0.0, 11.0],
+    ];
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None, None, None, None, Some(90.0), None],
+        points: pts,
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "contur în L cu fronton");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert!(t.bars.iter().any(|b| b.name.starts_with("Dolie")));
+}
+
 #[test]
 fn tension_only_x_bracing_per_combination() {
     // cadru 4 × 3 m cu stâlpi, grindă și două diagonale doar întinse; vânt ± pe X la vârf

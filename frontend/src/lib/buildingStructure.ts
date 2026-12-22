@@ -61,7 +61,7 @@ function linkWalls(s: StructureState["spec"], walls: PlanWall[], warnings: strin
  */
 export async function structureFromBuilding(p: Project): Promise<{ st: StructureState; warnings: string[] }> {
   const rf = p.building?.roof;
-  if (!rf || rf.kind === "structure") throw new Error("Leagă întâi o șarpantă pe scaune sau o fermă de clădire (Acoperiș).");
+  if (!rf || rf.kind === "structure") throw new Error("Leagă întâi o șarpantă sau o fermă de clădire (Acoperiș).");
   const f = roofFrame(p);
   const actions = JSON.parse(JSON.stringify(p.actions)) as Action[];
   if (rf.kind === "truss") {
@@ -83,10 +83,11 @@ export async function structureFromBuilding(p: Project): Promise<{ st: Structure
   // modelul șarpantei: x de-a lungul coamei, y peste deschidere (0 … span), z de la talpa căpriorului
   const xs = s.nodes.map((n) => n.x), ys = s.nodes.map((n) => n.y);
   if (!xs.length || !Number.isFinite(Math.min(...ys))) throw new Error("Șarpanta nu are noduri.");
-  const span = roof.geometry.span as number;
+  // lățimea: din noduri (pentru contur nu e deschiderea șarpantei)
+  const span = Math.max(...ys) - Math.min(...ys);
   const len = Math.max(...xs) - Math.min(...xs);
   const du = f.u0 + (f.u1 - f.u0 - len) / 2 - Math.min(...xs);
-  const dv = f.v0 + (f.v1 - f.v0 - span) / 2;
+  const dv = f.v0 + (f.v1 - f.v0 - span) / 2 - Math.min(...ys);
   if (Math.abs(f.v1 - f.v0 - span) > 0.1) warnings.push(`Deschiderea șarpantei (${round(span, 2)} m) diferă de distanța dintre pereții de streașină (${round(f.v1 - f.v0, 2)} m); șarpanta s-a centrat.`);
   if (Math.abs(len - (f.u1 - f.u0)) > 0.3) warnings.push(`Lungimea șarpantei (${round(len, 2)} m) diferă de lungimea clădirii (${round(f.u1 - f.u0, 2)} m); șarpanta s-a centrat.`);
   s.nodes = s.nodes.map((n) => {

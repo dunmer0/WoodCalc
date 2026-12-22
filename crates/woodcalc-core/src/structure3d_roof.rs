@@ -42,13 +42,17 @@ pub fn from_purlin_roof(
     inp: &PurlinRoofInput,
     actions: &TemplateActions,
 ) -> Result<TemplateModel, String> {
-    if inp.hip.is_some()
-        || inp.valley.is_some()
-        || inp.outline.is_some()
-        || inp.panel.is_some()
-        || inp.collar_wall.is_some()
-    {
-        return Err("deocamdată se transformă doar șarpanta pe scaune în două ape (fără patru ape, dolie, contur, panouri sau clești pe pereți)".into());
+    if inp.valley.is_some() || inp.panel.is_some() || inp.collar_wall.is_some() {
+        return Err("deocamdată nu se transformă în structură 3D șarpanta cu dolie (aripă), cea din panouri sau cea cu clești pe pereți".into());
+    }
+    if let Some(roof) = crate::structure3d_faces::generated_for(inp)? {
+        let hip = inp
+            .outline
+            .as_ref()
+            .map(|o| &o.hip)
+            .or(inp.hip.as_ref().map(|h| &h.hip))
+            .unwrap_or(&inp.members.rafter);
+        return crate::structure3d_faces::from_generated(&roof, inp, hip, actions);
     }
     let g = &inp.geometry;
     let lay = roof_layout(g).map_err(|e| e.to_string())?;
