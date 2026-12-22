@@ -8,7 +8,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { invoke } from "@tauri-apps/api/core";
   import { beamName, beamUtil, beamWidth, distToWall, elementOf, thickness, topLevel, wallLength } from "./building";
-  import { roofModel, trussModel, type Bar3, type RoofFrame, type V3 } from "./building3d";
+  import { roofModel, structureModel, trussModel, type Bar3, type RoofFrame, type V3 } from "./building3d";
   import { studPositions } from "./wallGeometry";
   import type { Project } from "./project.svelte";
   import { pct, utilClass, type TrussLayout } from "./types";
@@ -168,7 +168,12 @@
     // acoperișul pe ultimul nivel
     const tl = topLevel(p);
     const rf = b.roof;
-    if (roofMode !== "none" && rf && tl && visibleLevels.has(tl.id)) {
+    const rst = rf?.kind === "structure" ? (p.structures ?? []).find((t) => t.id === rf.id) : null;
+    if (roofMode !== "none" && rst && tl && visibleLevels.has(tl.id)) {
+      const rm = structureModel(rst);
+      if (roofMode !== "volume") bars.push(...rm.bars);
+      if (roofMode !== "pieces") for (const c of rm.cover) polys.push({ pick: null, name: c.name, color: c.color, pts: [c.pts], double: true, opacity: roofMode === "pieces_cover" ? 0.35 : 1 });
+    } else if (roofMode !== "none" && rf && tl && visibleLevels.has(tl.id)) {
       const walls = b.walls.filter((w) => w.level === tl.id);
       if (walls.length) {
         const xs = walls.flatMap((w) => [w.a.x, w.b.x]), ys = walls.flatMap((w) => [w.a.y, w.b.y]);

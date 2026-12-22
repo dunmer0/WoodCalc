@@ -12,6 +12,8 @@
   import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
   import Building3D, { type Pick } from "./Building3D.svelte";
+  import { structureFromBuilding, useStructureAsRoof } from "./buildingStructure";
+  import { analyzeStructure3d, applyWallLinks } from "./structure3d";
 
   const p = $derived(store.project);
   if (!store.project.building) store.project.building = defaultBuilding();
@@ -407,6 +409,42 @@
   // planșee, grinzi pe pereți
   let paths = $state<LoadPaths | null>(null);
   let stackWarnings = $state<string[]>([]);
+
+  // ---- acoperișul: șarpantă / fermă / structură 3D ----
+  function setRoof(v: string) {
+    if (!v) { b.roof = null; return; }
+    const [k, id] = v.split(":");
+    b.roof = { kind: k as "roof" | "truss" | "structure", id, ridge_x: b.roof?.ridge_x ?? true };
+  }
+  let toStructBusy = $state(false);
+  let toStructMsg = $state<string[]>([]);
+  async function roofTo3d() {
+    toStructBusy = true;
+    toStructMsg = [];
+    try {
+      const { st, warnings } = await structureFromBuilding(p);
+      (p.structures ??= []).push(st);
+      useStructureAsRoof(p, st);
+      // primul calcul, ca pereții să primească forțele chiar dacă structura nu se deschide
+      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      try {
+        const r = await analyzeStructure3d($state.snapshot(st.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind));
+        st.lastUtil = r.max_utilization;
+        applyWallLinks(p.walls, st.id, st.spec, r);
+      } catch (e) {
+        warnings.push(`Calculul structurii 3D: ${e}`);
+      }
+      toStructMsg = [`S-a făcut „${st.spec.name}” și e acum acoperișul clădirii.`, ...warnings];
+    } catch (e) {
+      toStructMsg = [String(e)];
+    } finally {
+      toStructBusy = false;
+    }
+  }
+  function openRoofStructure() {
+    const k = (p.structures ?? []).findIndex((t) => t.id === b.roof?.id);
+    if (k >= 0) openView("structure", k);
+  }
   const layouts = $derived(paths?.floors ?? []);
   const stackLinks = $derived(paths?.stacks ?? []);
   let lt: ReturnType<typeof setTimeout> | undefined;
@@ -548,13 +586,16 @@
     <span class="roof-pick">
       <label class="inline small">Acoperiș{#if topLevel(p)}{" "}pe {topLevel(p)!.name}{/if}
         <select value={b.roof ? `${b.roof.kind}:${b.roof.id}` : ""} disabled={!topLevel(p)} title={topLevel(p) ? "" : "Desenează întâi pereții"}
-          onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (!v) { b.roof = null; return; } const [k, id] = v.split(":"); b.roof = { kind: k as "roof" | "truss", id, ridge_x: b.roof?.ridge_x ?? true }; }}>
+          onchange={(e) => setRoof((e.currentTarget as HTMLSelectElement).value)}>
           <option value="">{p.roofs.length || p.trusses.length ? "— alege șarpanta / ferma —" : "— adaugă întâi una la Acoperiș (+) —"}</option>
           {#each p.roofs as r}<option value="roof:{r.id}">Șarpantă: {r.roof.name}</option>{/each}
           {#each p.trusses as t}<option value="truss:{t.id}">Fermă: {t.truss.name}</option>{/each}
+          {#each p.structures ?? [] as t}<option value="structure:{t.id}">Structură 3D: {t.spec.name}</option>{/each}
         </select>
       </label>
       {#if b.roof}<button class="small ghost" title="Schimbă direcția coamei" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>coama pe {b.roof.ridge_x ? "X" : "Y"} ⟲</button>{/if}
+      {#if b.roof?.kind === "roof"}<button class="small" disabled={toStructBusy} title="Șarpanta devine un model 3D pus pe pereții ultimului nivel; reazemele lui încarcă pereții" onclick={roofTo3d}>Structură 3D din șarpantă</button>{/if}
+      {#if b.roof?.kind === "structure"}<button class="small ghost" onclick={openRoofStructure}>Deschide structura 3D</button>{/if}
     </span>
   </div>
 
@@ -902,15 +943,20 @@
     {#if topLevel(p)?.id === level.id}
       <div class="group-title">Acoperiș</div>
       <label class="field"><span>Șarpanta / ferma de pe acest nivel</span>
-        <select value={b.roof ? `${b.roof.kind}:${b.roof.id}` : ""} onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (!v) { b.roof = null; return; } const [k, id] = v.split(":"); b.roof = { kind: k as "roof" | "truss", id, ridge_x: b.roof?.ridge_x ?? true }; }}>
+        <select value={b.roof ? `${b.roof.kind}:${b.roof.id}` : ""} onchange={(e) => setRoof((e.currentTarget as HTMLSelectElement).value)}>
           <option value="">— fără legătură —</option>
           {#each p.roofs as r}<option value="roof:{r.id}">Șarpantă: {r.roof.name}</option>{/each}
           {#each p.trusses as t}<option value="truss:{t.id}">Fermă: {t.truss.name}</option>{/each}
+          {#each p.structures ?? [] as t}<option value="structure:{t.id}">Structură 3D: {t.spec.name}</option>{/each}
         </select>
       </label>
       {#if b.roof}
         <div class="row"><span class="small">Coama pe direcția <strong>{b.roof.ridge_x ? "X" : "Y"}</strong></span><button class="small" onclick={() => (b.roof!.ridge_x = !b.roof!.ridge_x)}>Rotește coama</button></div>
-        <p class="muted small">Reacțiunile acoperișului merg pe pereții de pe marginile paralele cu coama (stânga = jos / stânga în plan).</p>
+        {#if b.roof.kind === "structure"}
+          <p class="muted small">Acoperișul e un model 3D: fiecare reazem al lui stă pe peretele de dedesubt (îl vezi și îl schimbi în structură, Rezultate → Reacțiuni), iar reacțiunea verticală pe acțiuni intră în perete ca forță concentrată.</p>
+        {:else}
+          <p class="muted small">Reacțiunile acoperișului merg pe pereții de pe marginile paralele cu coama (stânga = jos / stânga în plan).</p>
+        {/if}
       {/if}
     {:else if topLevel(p)}
       <p class="muted small">Acoperișul se leagă de ultimul nivel cu pereți ({topLevel(p)!.name}): alege-l sus, lângă niveluri.</p>
@@ -940,6 +986,7 @@
     {#if planError}<p class="bad small">{planError}</p>{/if}
     {#each analysis?.warnings ?? [] as wtxt}<p class="warn small">{wtxt}</p>{/each}
     {#each stackWarnings as wtxt}<p class="warn small">{wtxt}</p>{/each}
+    {#each toStructMsg as wtxt, k}<p class="{k ? 'warn' : 'ok'} small">{wtxt}</p>{/each}
     <p class="small">{levelFloors.length} planșee peste nivel</p>
     <p class="muted small">Pereții de pe nivelul de sus se leagă singuri de cei de dedesubt (încărcările lor și forța orizontală coboară pe talpa superioară). Direcția X / Y a fiecărui perete și lățimea planșeelor merg direct în „Date proiect” → Seism global. Urmează grinzile metalice (EC3).</p>
   {/if}

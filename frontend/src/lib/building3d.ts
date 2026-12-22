@@ -3,6 +3,7 @@
 // cu z în sus, în metri; `u` = de-a lungul coamei, `v` = peste deschidere.
 import type { RoofState, TrussState } from "./project.svelte";
 import type { TrussLayout } from "./types";
+import { barAxes, groupB, type StructureState } from "./structure3d";
 
 export type V3 = [number, number, number];
 /** Bară cu secțiune dreptunghiulară: `w` pe direcția `side` (⊥ axă, ⊥ up), `h` pe direcția `up`. */
@@ -187,3 +188,16 @@ export function trussModel(ts: TrussState, lay: TrussLayout, f: RoofFrame): Roof
 
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const norm = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+/** Structura 3D pusă pe clădire (nodurile sunt deja în coordonatele planului): bare și suprafețe. */
+export function structureModel(st: StructureState): RoofModel {
+  const s = st.spec;
+  const P = (k: number): V3 => [s.nodes[k].x, s.nodes[k].y, s.nodes[k].z];
+  const bars: Bar3[] = s.bars.map((b, k) => {
+    const g = s.sections[b.section];
+    const [, , ez] = barAxes(P(b.i), P(b.j), b.roll_deg);
+    return { a: P(b.i), b: P(b.j), w: groupB(g) / 1000, h: (g?.member.section.h ?? 100) / 1000, up: ez, color: WOOD.rafter, name: `${s.name}: ${b.name || `bara ${k + 1}`}` };
+  });
+  const cover: Face3[] = s.surfaces.filter((f) => f.nodes.length >= 3).map((f) => ({ pts: f.nodes.map(P), color: 0xa4553a, name: `Învelitoare: ${f.name}` }));
+  return { bars, cover, gables: [] };
+}
