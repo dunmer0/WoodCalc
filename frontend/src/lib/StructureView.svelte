@@ -13,11 +13,12 @@
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
   import Diagram from "./Diagram.svelte";
+  import { downloadCsv } from "./wallBase";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import Hint from "./Hint.svelte";
   import { store } from "./project.svelte";
   import {
-    addBarConnected, addBraces, combined, connectAll, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBarConnected, addBraces, applyWallLinks, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -274,6 +275,7 @@
       rawAnalysis = r;
       error = "";
       cur.lastUtil = r.max_utilization;
+      applyWallLinks(p.walls, cur.id, cur.spec, r);
       if (combo !== null && combo >= r.combos.length) combo = null;
     } catch (e) {
       rawAnalysis = null;
@@ -365,6 +367,17 @@
         ].map((d) => ({ ...d, nz: d.v[0].some((p) => Math.abs(p.y) > 0.005) }))
       : [],
   );
+
+  function setWallLink(node: number, wall: string) {
+    if (!spec) return;
+    const links = (spec.wall_links ?? []).filter((l) => l.node !== node);
+    if (wall) {
+      const w = p.walls.find((x) => x.id === wall);
+      links.push({ node, wall, x: round(Math.min(w?.wall.length ?? 0, 0.5 * (w?.wall.length ?? 0)), 2), studs: 2 });
+    }
+    spec.wall_links = links;
+    if (analysis && st) applyWallLinks(p.walls, st.id, spec, analysis);
+  }
 
   // ---- selecție și editare ----
   function pick(x: Pick | null, additive: boolean) {
@@ -551,18 +564,28 @@
           </table>
         </details>
         <details>
-          <summary>Reacțiuni (înfășurătoarea SLU, kN / kNm)</summary>
+          <summary>Reacțiuni (înfășurătoarea SLU, kN / kNm) și legătura cu pereții</summary>
           <table class="small mono">
-            <thead><tr><th>Nod</th><th>Fx</th><th>Fy</th><th>Fz (apăsare / ridicare)</th><th>Mx</th><th>My</th><th>Mz</th></tr></thead>
+            <thead><tr><th>Nod</th><th>Fx</th><th>Fy</th><th>Fz (apăsare / ridicare)</th><th>Mx</th><th>My</th><th>Mz</th><th>Stă pe peretele</th></tr></thead>
             <tbody>
               {#each analysis.reactions as r}
+                {@const link = (spec.wall_links ?? []).find((l) => l.node === r.node)}
                 <tr>
                   <td>{r.node + 1}</td>
                   {#each [0, 1, 2, 3, 4, 5] as q}<td>{Math.abs(r.max[q]) < 0.005 && Math.abs(r.min[q]) < 0.005 ? "—" : `${fmtNum(r.min[q])} … ${fmtNum(r.max[q])}`}</td>{/each}
+                  <td class="wl">
+                    <select aria-label="Peretele de sub reazem" value={link?.wall ?? ""} onchange={(e) => setWallLink(r.node, e.currentTarget.value)}>
+                      <option value="">—</option>
+                      {#each p.walls as w}<option value={w.id}>{w.wall.name}</option>{/each}
+                    </select>
+                    {#if link}<label class="inline">x <input class="num" type="number" step="0.05" min="0" bind:value={link.x} aria-label="Poziția pe perete [m]" /> m</label>{/if}
+                  </td>
                 </tr>
               {/each}
             </tbody>
           </table>
+          <p class="muted">Un reazem pus pe un perete trimite reacțiunea verticală (pe acțiuni) ca forță concentrată pe talpa de sus a peretelui, la x de la capătul lui din stânga; se actualizează la fiecare calcul. Forțele orizontale nu se transmit (doar le vezi aici și în CSV).</p>
+          <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${spec.name}.csv`, reactionsCsv(spec, analysis!, p.actions.map((a) => a.name)))}>Export CSV pentru fundații</button>
         </details>
         <details>
           <summary>Suprafețele de încărcare</summary>
@@ -1020,6 +1043,7 @@
   .bar-detail { padding: 10px 12px; margin-top: 8px; }
   .bar-detail h3 { margin: 0 0 6px; font-size: 14px; }
   .diags { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .wl { display: flex; gap: 4px; align-items: center; font-family: system-ui, sans-serif; }
   .nodebox { padding: 8px 12px; margin-top: 8px; }
   .xyz.grid3 { grid-template-columns: 1fr; }
   .xyz input { width: 100%; }

@@ -58,8 +58,11 @@ export interface StructureSpec {
   grid?: Grid;
   /** Șablonul din care a pornit (parametrii rămân pentru regenerare); „free” = model desenat */
   template: { kind: TemplateKind; garage: GarageParams; gazebo: GazeboParams; cp_pressure: number; cp_suction: number };
+  /** Reazemele care stau pe pereți din proiect: reacțiunea verticală devine forță concentrată pe perete */
+  wall_links?: WallLink[];
 }
 
+export interface WallLink { node: number; wall: string; x: number; studs: number }
 export interface Grid { xs: number[]; ys: number[]; levels: number[] }
 export interface StructureState { id: string; spec: StructureSpec; lastUtil: number | null }
 
@@ -564,4 +567,37 @@ export function connectAll(s: StructureSpec) {
     }
     if (!crossed) k++;
   }
+}
+
+/**
+ * Pune reacțiunile verticale ale reazemelor legate de pereți ca forțe concentrate pe pereți (pe
+ * acțiuni, caracteristice; pozitiv = apasă). Forțele vechi ale structurii se înlocuiesc.
+ */
+export function applyWallLinks(walls: { id: string; wall: { point_loads?: { name: string; x: number; studs: number; values: { action: number; value: number }[]; structure3d?: string }[] } }[], structureId: string, spec: StructureSpec, a: Structure3dAnalysis) {
+  for (const ws of walls) {
+    const keep = (ws.wall.point_loads ?? []).filter((l) => l.structure3d !== structureId);
+    const mine = (spec.wall_links ?? []).filter((l) => l.wall === ws.id).flatMap((l) => {
+      const r = a.reactions.find((x) => x.node === l.node);
+      if (!r) return [];
+      return [{ name: `${spec.name}, reazemul din nodul ${l.node + 1}`, structure3d: structureId, x: round(l.x, 3), studs: l.studs, values: r.per_action.map((f, k) => ({ action: k, value: round(f[2], 3) })).filter((v) => Math.abs(v.value) > 1e-6) }];
+    });
+    const next = [...keep, ...mine];
+    if (JSON.stringify(next) !== JSON.stringify(ws.wall.point_loads ?? [])) ws.wall.point_loads = next;
+  }
+}
+
+/** Reacțiunile pe acțiuni și înfășurătoarea, pentru fundații (CSV cu „;” și virgulă zecimală). */
+export function reactionsCsv(spec: StructureSpec, a: Structure3dAnalysis, actionNames: string[]): string {
+  const num = (x: number, d = 3) => (Number.isFinite(x) ? x.toFixed(d).replace(".", ",") : "");
+  const q = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+  const head = ["Nod", "x [m]", "y [m]", "z [m]", "Ce", ...q.map((c, i) => `${c} [${i < 3 ? "kN" : "kNm"}]`)];
+  const rows = [head.join(";")];
+  for (const r of a.reactions) {
+    const n = spec.nodes[r.node];
+    const pre = [String(r.node + 1), num(n.x), num(n.y), num(n.z)];
+    r.per_action.forEach((f, k) => rows.push([...pre, `acțiunea ${actionNames[k] ?? k + 1} (caracteristic)`, ...f.map((v) => num(v))].join(";")));
+    rows.push([...pre, "SLU max", ...r.max.map((v) => num(v))].join(";"));
+    rows.push([...pre, "SLU min", ...r.min.map((v) => num(v))].join(";"));
+  }
+  return "\ufeff" + rows.join("\r\n") + "\r\n";
 }
