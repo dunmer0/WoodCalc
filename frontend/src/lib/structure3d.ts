@@ -432,6 +432,89 @@ export const rotateZ = (deg: number, cx: number, cy: number) => (p: V3): V3 => {
   return [cx + co * x - si * y, cy + si * x + co * y, p[2]];
 };
 
+/** Rotirea cu `deg` în jurul axei globale `axis` (0 = X, 1 = Y, 2 = Z) care trece prin c. */
+export const rotateAbout = (axis: 0 | 1 | 2, deg: number, c: V3) => (p: V3): V3 => {
+  const a = (deg * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+  const u = ((axis + 1) % 3) as 0 | 1 | 2, v = ((axis + 2) % 3) as 0 | 1 | 2;
+  const q: V3 = [...p];
+  const x = p[u] - c[u], y = p[v] - c[v];
+  q[u] = c[u] + co * x - si * y;
+  q[v] = c[v] + si * x + co * y;
+  return q;
+};
+/** Oglindirea față de planul prin a cu normala n. */
+export const reflect = (a: V3, n: V3) => {
+  const u = unit(n);
+  return (p: V3): V3 => sub(p, scale(u, 2 * dot(sub(p, a), u)));
+};
+
+/** O transformare dată cu click-uri în vederea 3D */
+export type XForm =
+  | { op: "move" | "copy"; d: V3 }
+  | { op: "rotate"; axis: 0 | 1 | 2; c: V3; deg: number }
+  | { op: "mirror"; a: V3; n: V3 };
+export const xformFn = (x: XForm): ((p: V3) => V3) =>
+  x.op === "rotate" ? rotateAbout(x.axis, x.deg, x.c) : x.op === "mirror" ? reflect(x.a, x.n) : translate(x.d);
+
+/** Barele ale căror capete stau (în 1 mm) în perechile de puncte date (de ex. după o mutare). */
+export function barsAtPositions(s: StructureSpec, segs: [V3, V3][]): number[] {
+  const at = (p: V3) => s.nodes.findIndex((n) => Math.abs(n.x - p[0]) < TOL && Math.abs(n.y - p[1]) < TOL && Math.abs(n.z - p[2]) < TOL);
+  const out = new Set<number>();
+  for (const [a, b] of segs) {
+    const i = at(a), j = at(b);
+    if (i < 0 || j < 0) continue;
+    // bara poate fi împărțită între timp: se iau toate bucățile de pe segment
+    const d = sub(b, a), L2 = dot(d, d);
+    s.bars.forEach((x, k) => {
+      const on = (n: number) => { const t = dot(sub(nodeV(s.nodes[n]), a), d) / L2; return t > -1e-6 && t < 1 + 1e-6 && norm(sub(add(a, scale(d, t)), nodeV(s.nodes[n]))) < TOL; };
+      if (L2 > 1e-9 && on(x.i) && on(x.j)) out.add(k);
+    });
+  }
+  return [...out];
+}
+
+/**
+ * Bare între două bare (grinzi, căpriori) la interaxul `spacing` [m], măsurat pe prima bară: punctele
+ * de pe prima se proiectează pe a doua (perpendicular, dacă sunt aproape paralele, altfel la aceeași
+ * poziție relativă). Pașii sunt egali și cel mult `spacing`; `ends` = și la capete. Barele se leagă
+ * de cele două (se împart în punctele de prindere). Întoarce barele noi.
+ */
+export function fillBetween(s: StructureSpec, ka: number, kb: number, spacing: number, proto: SBar, ends: boolean): number[] {
+  if (ka === kb || spacing <= 0.01) return [];
+  const A = s.bars[ka], B = s.bars[kb];
+  const a0 = nodeV(s.nodes[A.i]), a1 = nodeV(s.nodes[A.j]), b0 = nodeV(s.nodes[B.i]), b1 = nodeV(s.nodes[B.j]);
+  const da = sub(a1, a0), db = sub(b1, b0), La = norm(da), Lb = norm(db);
+  if (La < 1e-3 || Lb < 1e-3) return [];
+  const parallel = Math.abs(dot(da, db)) / (La * Lb) > 0.985;
+  // capetele barei a doua se iau în același sens cu prima
+  const flip = dot(da, db) < 0;
+  const pts: [V3, V3][] = [];
+  const n = Math.max(1, Math.ceil(La / spacing - 1e-6));
+  for (let q = ends ? 0 : 1; q <= (ends ? n : n - 1); q++) {
+    const t = q / n;
+    const pa = add(a0, scale(da, t));
+    let pb: V3;
+    if (parallel) {
+      const u = dot(sub(pa, b0), db) / (Lb * Lb);
+      if (u < -1e-6 || u > 1 + 1e-6) continue;
+      pb = add(b0, scale(db, Math.min(1, Math.max(0, u))));
+    } else pb = add(b0, scale(db, flip ? 1 - t : t));
+    if (norm(sub(pb, pa)) < 1e-3) continue;
+    pts.push([pa.map((x) => round(x)) as V3, pb.map((x) => round(x)) as V3]);
+  }
+  const made: SBar[] = [];
+  for (const [pa, pb] of pts) {
+    const i = nodeOnStructure(s, pa), j = nodeOnStructure(s, pb);
+    for (const k of addBarConnected(s, { ...structuredClone(proto), i, j })) made.push(s.bars[k]);
+  }
+  return made.map((b) => s.bars.indexOf(b)).filter((k) => k >= 0);
+}
+
+/** Proprietățile unei bare (fără capete și nume) pentru „desenează la fel”. */
+export function barLike(b: SBar): SBar {
+  return { ...structuredClone(b), name: "", i: 0, j: 0 };
+}
+
 /** Nodul din p: unul existent, unul nou pe o bară care trece prin p (bara se împarte) sau unul liber. */
 export function nodeOnStructure(s: StructureSpec, p: V3): number {
   const k = s.nodes.findIndex((n) => Math.abs(n.x - p[0]) < TOL && Math.abs(n.y - p[1]) < TOL && Math.abs(n.z - p[2]) < TOL);
