@@ -13,6 +13,8 @@ import {
   type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
+import { analyzeStructure3d, barName, groupLabel, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeNotch } from "../notch";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
 export type Fig =
@@ -25,6 +27,7 @@ export type Fig =
   | { kind: "gen_plan"; a: GeneratedResult; view: "plan" | "3d" }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
+  | { kind: "structure"; spec: StructureSpec; a: Structure3dAnalysis }
   | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
 export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
@@ -32,7 +35,7 @@ export interface Block { title: string; info?: string; util: number; lines: stri
 export interface Table { title: string; head: string[]; rows: string[][]; wide?: boolean }
 export interface JointItem { title: string; description?: string; spec?: JointSpec | null; report: JointReport }
 export interface ComboRow { name: string; util: number; gov: boolean }
-export type SectionKind = "beam" | "steel" | "roof" | "truss" | "joint" | "wall" | "floor";
+export type SectionKind = "beam" | "steel" | "roof" | "truss" | "structure" | "joint" | "wall" | "floor";
 export interface Section {
   id: string; kind: SectionKind; label: string; title: string; subtitle: string; util: number;
   data: [string, string][]; tables: Table[]; figs: Fig[]; blocks: Block[]; joints: JointItem[];
@@ -40,7 +43,7 @@ export interface Section {
 }
 
 export const KIND_LABELS: Record<SectionKind, string> = {
-  beam: "Elemente individuale", steel: "Grinzi metalice (SR EN 1993-1-1)", roof: "Șarpante pe scaune", truss: "Ferme", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
+  beam: "Elemente individuale", steel: "Grinzi metalice (SR EN 1993-1-1)", roof: "Șarpante pe scaune", truss: "Ferme", structure: "Structuri 3D (calcul spațial cu bare)", joint: "Îmbinări", wall: "Pereți timberframe", floor: "Planșee",
 };
 
 const f2 = (x: number, d = 2) => fmtNum(x, d);
@@ -427,6 +430,105 @@ async function trussSection(p: Project, ts: TrussState): Promise<Section> {
   return s;
 }
 
+// ---------------- Structuri 3D ----------------
+
+const SUPPORT_DOF = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
+function supportText(su: StructureSpec["supports"][number]) {
+  const all = SUPPORT_DOF.every((d) => su[d]);
+  if (all) return "încastrare";
+  if (su.ux && su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "articulație";
+  if (!su.ux && !su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "reazem simplu (doar vertical)";
+  return `blocat: ${SUPPORT_DOF.filter((d) => su[d]).join(", ") || "nimic"}`;
+}
+
+async function structureSection(p: Project, st: StructureState): Promise<Section> {
+  const spec = snap(st.spec);
+  const s = empty(st.id, "structure", "Structură 3D", spec.name);
+  const actions = actionsOf(p);
+  const a = await analyzeStructure3d(spec, actions, snap(p.snow), snap(p.wind));
+  const xs = spec.nodes.map((n) => n.x), ys = spec.nodes.map((n) => n.y), zs = spec.nodes.map((n) => n.z);
+  const ext = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
+  s.subtitle = `${spec.nodes.length} noduri · ${spec.bars.length} bare · ${f2(ext(xs))} × ${f2(ext(ys))} m, h = ${f2(ext(zs))} m`;
+  s.data.push(
+    ["Model", "bare spațiale Timoshenko (12 grade de libertate), calcul elastic de ordinul I; articulațiile la capete eliberează M_y și M_z; îmbinările semi-rigide cu K_u = 2/3·K_ser la SLU și K_ser la SLS (EC5 2.2.2)"],
+    ["Încărcări", `${spec.self_weight ? "greutatea proprie a barelor inclusă" : "fără greutatea proprie a barelor"} · ${spec.surfaces.length} suprafețe de încărcare · ${spec.bar_loads.length} încărcări pe bare · ${spec.node_loads.length} forțe în noduri`],
+  );
+  const tens = spec.bars.filter((b) => b.tension_only).length;
+  if (tens) s.data.push(["Bare doar întinse", `${tens} (ies din lucru când ar fi comprimate; fiecare combinație SLU se calculează separat)`]);
+  s.tables.push({
+    title: "Secțiuni", head: ["Secțiunea", "Alcătuire", "Clasa de serviciu", "Săgeată", "Bare"],
+    rows: spec.sections.map((g, i) => [g.name, groupLabel(g), g.member.service_class.slice(2), g.sls ? (DEFLECTION_CATEGORIES.find((c) => c.id === g.sls)?.label ?? g.sls) : "neverificată", String(spec.bars.filter((b) => b.section === i).length)]),
+  });
+  s.tables.push({
+    title: "Reazeme", head: ["Nod", "x / y / z [m]", "Tip"],
+    rows: spec.supports.map((su) => { const n = spec.nodes[su.node]; return [String(su.node + 1), `${f2(n.x)} / ${f2(n.y)} / ${f2(n.z)}`, supportText(su)]; }),
+  });
+  if (a.surfaces.length) s.tables.push({
+    title: "Suprafețe de încărcare", head: ["Suprafața", "A [m²]", "Pantă", "Zăpadă [kN/m²]", "q_p [kN/m²]", "Bare purtătoare"],
+    rows: a.surfaces.map((x, k) => [spec.surfaces[k]?.name ?? `S${k + 1}`, f2(x.area), `${f2(x.slope_deg, 1)}°`, x.snow !== null ? f2(x.snow) : "—", x.qp !== null ? f2(x.qp) : "—", x.carriers.map((c) => barName(spec, c)).join(", ") || "—"]),
+  });
+  s.figs.push({ kind: "structure", spec, a });
+  const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));
+  s.tables.push({
+    title: "Barele, după utilizare", wide: true,
+    head: ["Bara", "Secțiunea", "L [m]", "N [kN]", "M_y [kNm]", "M_z [kNm]", "Combinația determinantă", "SLU", "SLS"],
+    rows: order.map(({ b, i }) => [barName(spec, i), spec.sections[spec.bars[i].section]?.name ?? "", f2(b.length), f2(b.forces.n), f2(b.forces.m_y), f2(b.forces.m_z ?? 0), a.combos[b.combo]?.name ?? "", `${Math.round(b.max_utilization * 100)}%`, b.sls.length ? `${Math.round(b.sls_utilization * 100)}%` : "—"]),
+  });
+  const q = ["F_x", "F_y", "F_z", "M_x", "M_y", "M_z"];
+  const rng = (r: Structure3dAnalysis["reactions"][number], k: number) => (Math.abs(r.max[k]) < 0.005 && Math.abs(r.min[k]) < 0.005 ? "—" : `${f2(r.min[k])} … ${f2(r.max[k])}`);
+  s.tables.push({ title: "Reacțiuni de calcul (înfășurătoarea SLU) [kN, kNm]", wide: true, head: ["Nod", ...q], rows: a.reactions.map((r) => [String(r.node + 1), ...q.map((_, k) => rng(r, k))]) });
+  s.tables.push({
+    title: "Reacțiuni caracteristice pe acțiuni [kN]", wide: true,
+    head: ["Nod", ...actions.map((x) => `${x.name}: F_x / F_y / F_z`)],
+    rows: a.reactions.map((r) => [String(r.node + 1), ...actions.map((_, k) => (r.per_action[k] ?? [0, 0, 0]).slice(0, 3).map((v) => f2(v)).join(" / "))]),
+  });
+  for (const [g, sec] of spec.sections.entries()) {
+    const list = order.filter(({ i }) => spec.bars[i].section === g);
+    if (!list.length) continue;
+    const { b, i } = list.reduce((w, x) => (x.b.max_utilization > w.b.max_utilization ? x : w), list[0]);
+    const bar = spec.bars[i];
+    const groups: CheckGroup[] = [{ title: `SLU · ${a.combos[b.combo]?.name ?? ""}`, checks: b.report.checks, report: b.report }];
+    if (b.sls.length) groups.push({ title: `SLS · săgeata${b.cantilever ? " (consolă)" : ""}, la x = ${f2(b.sls_x)} m`, checks: stripLead(b.sls) });
+    s.blocks.push({
+      title: `${sec.name} – bara cea mai solicitată: ${barName(spec, i)}`, info: `${groupLabel(sec)} · clasa de serviciu ${sec.member.service_class.slice(2)}`,
+      util: Math.max(b.max_utilization, b.sls.length ? b.sls_utilization : 0),
+      lines: [
+        `L = ${f2(b.length)} m · capete: ${bar.hinge_i ? "articulat" : bar.end_i ? "semi-rigid" : "continuu"} / ${bar.hinge_j ? "articulat" : bar.end_j ? "semi-rigid" : "continuu"} · β_y = ${f2(bar.beta_y)}, β_z = ${f2(bar.beta_z)}${bar.ltb_braced ? " · fără deversare (bară legată)" : ""}`,
+        `${a.combos[b.combo]?.name ?? ""}, la x = ${f2(b.x)} m: ${forcesText(b.forces)}${b.forces.m_x ? ` · T = ${f2(b.forces.m_x)} kNm` : ""}`,
+      ],
+      groups, figs: [],
+    });
+  }
+  s.notes.push(...a.warnings);
+  s.notes.push("Nodurile și îmbinările structurii se verifică separat (Îmbinări), cu eforturile luate din model.");
+  s.util = a.max_utilization;
+  return s;
+}
+
+// ---------------- Chertare ----------------
+async function notchSection(p: Project, js: JointState): Promise<Section> {
+  const n = snap(js.notch!);
+  const s = empty(js.id, "joint", "Chertare", js.name);
+  const actions = n.actions ?? actionsOf(p);
+  const r = await analyzeNotch(js.mode === "actions" ? n : { ...n, forces: [] }, js.mode === "actions" ? actions : []);
+  const sp = n.spec;
+  const [strut, chord] = n.names ?? ["Piesa comprimată", "Piesa care primește"];
+  s.subtitle = `${sp.kind === "front" ? "prag frontal" : "prag la călcâi"} · α = ${f2(sp.alpha_deg, 0)}° · t_v = ${f2(sp.t_v, 0)} mm`;
+  s.data.push(
+    ["Piese", `${strut}: ${sp.strut} · ${chord}: ${sp.chord}, h = ${f2(sp.chord_h, 0)} mm · b = ${f2(sp.b, 0)} mm · clasa de serviciu ${sp.service_class.slice(2)}`],
+    ["Geometrie", `α = ${f2(sp.alpha_deg, 1)}° · adâncimea pragului t_v = ${f2(sp.t_v, 0)} mm · lungimea de forfecare l_v = ${f2(sp.l_v, 0)} mm`],
+  );
+  if (js.mode === "actions") s.tables.push({ title: "Compresiunea caracteristică pe acțiuni", head: ["Acțiune", "N [kN]"], rows: n.forces.slice(0, actions.length).map((f, i) => [actionName(actions, i), f2(f)]) });
+  else s.tables.push({ title: "Ipoteze de calcul", head: ["Ipoteza", "Durata", "N [kN]"], rows: n.direct.map((c) => [c.name, durationLabel(c.duration), f2(c.n)]) });
+  const groups: CheckGroup[] = [{ title: "Alcătuire", checks: r.geometry }];
+  const g = r.governing !== null ? r.cases[r.governing] : null;
+  if (g) groups.push({ title: `${g.name} · N = ${f2(g.n)} kN`, checks: g.checks });
+  s.blocks.push({ title: `${strut} în ${chord}`, util: r.max_utilization, lines: [], groups, figs: [] });
+  s.notes.push(...(n.notes ?? []));
+  s.util = r.max_utilization;
+  return s;
+}
+
 // ---------------- Îmbinări independente ----------------
 export function jointSpecText(spec: JointSpec): [string, string][] {
   const fk = FASTENER_KINDS.find((k) => k.id === spec.fastener.kind)?.label ?? spec.fastener.kind;
@@ -551,6 +653,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
 }
 
 async function jointSection(p: Project, js: JointState): Promise<Section> {
+  if (js.notch) return notchSection(p, js);
   if (js.node) return nodeSection(p, js);
   if (js.shoe) return shoeSection(p, js);
   if (js.assembly) return assemblySection(p, js);
@@ -762,6 +865,7 @@ export function reportItems(p: Project): { id: string; kind: SectionKind; name: 
     ...steelBeams(p).map((b) => ({ id: b.id, kind: "steel" as const, name: b.steel!.name })),
     ...p.roofs.map((r) => ({ id: r.id, kind: "roof" as const, name: r.roof.name })),
     ...p.trusses.map((t) => ({ id: t.id, kind: "truss" as const, name: t.truss.name })),
+    ...(p.structures ?? []).map((t) => ({ id: t.id, kind: "structure" as const, name: t.spec.name })),
     ...p.walls.map((w) => ({ id: w.id, kind: "wall" as const, name: w.wall.name })),
     ...p.floors.map((f) => ({ id: f.id, kind: "floor" as const, name: f.floor.name })),
     ...p.joints.map((j) => ({ id: j.id, kind: "joint" as const, name: j.name })),
@@ -778,6 +882,7 @@ export async function buildSections(p: Project, o: { diagrams: boolean }): Promi
     ...steelBeams(p).map((b) => [b.id, "steel", b.steel!.name, async () => steelSection(p, b, await paths())] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.roofs.map((r) => [r.id, "roof", r.roof.name, () => roofSection(p, r, o)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.trusses.map((t) => [t.id, "truss", t.truss.name, () => trussSection(p, t)] as [string, SectionKind, string, () => Promise<Section>]),
+    ...(p.structures ?? []).map((t) => [t.id, "structure", t.spec.name, () => structureSection(p, t)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.walls.map((w) => [w.id, "wall", w.wall.name, () => wallSection(p, w)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.floors.map((f) => [f.id, "floor", f.floor.name, () => floorSection(p, f)] as [string, SectionKind, string, () => Promise<Section>]),
     ...p.joints.map((j) => [j.id, "joint", j.name, () => jointSection(p, j)] as [string, SectionKind, string, () => Promise<Section>]),
@@ -804,8 +909,10 @@ export function usedMaterials(p: Project): string[] {
   for (const r of p.roofs) if (!ex.has(r.id)) Object.values(r.roof.members).forEach(add);
   for (const t of p.trusses) if (!ex.has(t.id)) Object.values(t.truss.members).forEach(add);
   for (const w of p.walls) if (!ex.has(w.id)) Object.values(w.wall.members).forEach(add);
+  for (const st of p.structures ?? []) if (!ex.has(st.id)) st.spec.sections.forEach((g) => add(g.member));
   for (const j of p.joints) {
     if (ex.has(j.id) || j.connector) continue;
+    if (j.notch) { out.add(j.notch.spec.strut); out.add(j.notch.spec.chord); continue; }
     if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
     if (j.shoe) { out.add(j.shoe.spec.member.material); continue; }
     if (j.assembly) { for (const m of j.assembly.spec.members) out.add(m.material); continue; }

@@ -25,7 +25,7 @@
   let gen = 0;
   $effect(() => {
     if (!store.reportOpen) return;
-    const key = JSON.stringify([p.elements, p.roofs, p.trusses, p.joints, p.walls, p.actions, p.snow, p.wind, p.seismic, o.excluded]);
+    const key = JSON.stringify([p.elements, p.roofs, p.trusses, p.structures, p.floors, p.joints, p.walls, p.actions, p.snow, p.wind, p.seismic, o.excluded]);
     void key;
     clearTimeout(timer);
     timer = setTimeout(run, 200);
