@@ -120,6 +120,7 @@
   let braceLen = $state(0.6);
   let lenText = $state("");
   let linkMsg = $state("");
+  let showValues = $state(false);
   let lenEl = $state<HTMLInputElement | null>(null);
   const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
   let snapStep = $state(0.1);
@@ -460,6 +461,7 @@
         <div role="group" aria-label="Ce se afișează" class="segmented">
           {#each DISPLAYS as d}<button class:active={display === d.id} aria-pressed={display === d.id} onclick={() => (display = d.id)}>{d.label}</button>{/each}
         </div>
+        {#if analysis && display !== "util" && display !== "section"}<label class="inline small"><input type="checkbox" bind:checked={showValues} /> valori</label>{/if}
         {#if analysis && display !== "util"}
           <label><span>Combinația</span>
             <select value={combo ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
@@ -469,7 +471,7 @@
           </label>
         {/if}
       </div>
-      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} onpick={pick} />
+      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {showValues} onpick={pick} />
       {#if selNodes.length === 1 && selection.length === 1}
         <div class="panel small nodebox"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
       {/if}

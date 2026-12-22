@@ -36,6 +36,7 @@
     onload,
     loadAction = null,
     postTop = 0,
+    showValues = false,
     onpost,
     onview,
   }: {
@@ -63,6 +64,8 @@
     loadAction?: number | null;
     /** Cota vârfului stâlpului (previzualizarea uneltei „Stâlp”; baza = planul de lucru) */
     postTop?: number;
+    /** Valorile pe diagrame / deformată (etichete) */
+    showValues?: boolean;
     /** Stâlpi în punctele (x, y) date: un click sau toate punctele grilei dintr-un dreptunghi */
     onpost?: (pts: [number, number][]) => void;
     /** S-a ales o vedere (Sus / Față / Lateral / Izometric) */
@@ -98,8 +101,27 @@
   const UTIL_COLOR = (u: number | null | undefined) => (u == null ? 0xc4c9cf : ({ ok: 0x7cc495, warn: 0xf0c05a, bad: 0xe0706a })[utilClass(u)]);
   const v3 = (p: V3) => new THREE.Vector3(p[0], p[1], p[2]);
 
+  /** Etichetele de valori: punctul 3D și textul; pe ecran se așază la fiecare desenare */
+  let anchors: { p: V3; text: string; w: number }[] = [];
+  let labels = $state<{ x: number; y: number; text: string }[]>([]);
+  function placeLabels() {
+    if (!renderer || !anchors.length) { if (labels.length) labels = []; return; }
+    const r = renderer.domElement.getBoundingClientRect();
+    const out: { x: number; y: number; text: string }[] = [];
+    // cele mai mari valori întâi; o etichetă prea aproape de una pusă deja se sare
+    for (const a of [...anchors].sort((p, q) => q.w - p.w)) {
+      const v = v3(a.p).project(camera);
+      if (v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) continue;
+      const x = ((v.x + 1) / 2) * r.width, y = ((1 - v.y) / 2) * r.height;
+      if (out.some((o) => Math.abs(o.x - x) < 44 && Math.abs(o.y - y) < 14)) continue;
+      out.push({ x, y, text: a.text });
+      if (out.length > 160) break;
+    }
+    labels = out;
+  }
   function render() {
     if (renderer) renderer.render(scene, camera);
+    placeLabels();
   }
 
   function clear() {
@@ -187,6 +209,7 @@
       }
     });
 
+    anchors = [];
     // diagrame
     if (diagram && analysis && factors) {
       let vmax = 1e-9;
@@ -222,6 +245,19 @@
         root.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false })));
         // valoarea maximă pe bară, ca etichetă la hover: pe bara însăși
         const vm = st.reduce((m, s) => (Math.abs(diagValue(s)) > Math.abs(m) ? diagValue(s) : m), 0);
+        if (showValues) {
+          // capetele și extremul din câmp, pe vârful diagramei
+          const sgn = display === "my" || display === "mz" ? -1 : 1;
+          const at = (s0: Station) => add(add(pi, scale(ex, s0.x)), scale(dir, sgn * diagValue(s0) * k0));
+          const pick: Station[] = [st[0], st[st.length - 1]];
+          const ext = st.reduce((m, s0) => (Math.abs(diagValue(s0)) > Math.abs(diagValue(m)) ? s0 : m), st[0]);
+          if (ext.x > 1e-3 && ext.x < st[st.length - 1].x - 1e-3) pick.push(ext);
+          for (const s0 of pick) {
+            const v = diagValue(s0);
+            if (Math.abs(v) < vmax * 0.02) continue;
+            anchors.push({ p: at(s0), text: fmtNum(v), w: Math.abs(v) });
+          }
+        }
         const mesh = pickables.find((o) => (o.userData.pick as Pick).kind === "bar" && (o.userData.pick as Pick).index === k);
         if (mesh) mesh.userData.value = vm;
       });
@@ -244,6 +280,11 @@
         }
         const mesh = pickables.find((o) => (o.userData.pick as Pick).kind === "bar" && (o.userData.pick as Pick).index === k);
         if (mesh) mesh.userData.value = st.reduce((m, s) => Math.max(m, Math.hypot(...s.u)), 0);
+        if (showValues) {
+          const ext = st.reduce((m, s0) => (Math.hypot(...s0.u) > Math.hypot(...m.u) ? s0 : m), st[0]);
+          const u = Math.hypot(...ext.u);
+          if (u > umax * 0.05) anchors.push({ p: add(add(pi, scale(ex, ext.x)), scale(ext.u, k0 / 1000)), text: `${fmtNum(u, 1)} mm`, w: u });
+        }
       });
       root.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xc0392b })));
       root.userData.deformScale = k0;
@@ -262,16 +303,32 @@
         pickables.push(s);
       });
     }
-    // reazemele: piramidă sub nod (verde = și rotiri blocate)
+    // reazemele: încastrare = cub verde, articulație = piramidă, reazem simplu (doar Z) =
+    // piramidă pe două role, alte combinații = piramidă portocalie
     for (const sp of spec.supports) {
       const p = nodes[sp.node];
       if (!p) continue;
-      const fixed = sp.rx && sp.ry && sp.rz;
+      const tr = sp.ux && sp.uy && sp.uz, rot = sp.rx && sp.ry && sp.rz;
       const hS = Math.min(Math.max(size * 0.02, 0.12), 0.3);
-      const c = new THREE.Mesh(new THREE.ConeGeometry(hS * 0.7, hS, 4), new THREE.MeshLambertMaterial({ color: fixed ? 0x3d8b5a : 0x6b7684 }));
+      if (tr && rot) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(hS, hS, hS), new THREE.MeshLambertMaterial({ color: 0x3d8b5a }));
+        c.position.set(p[0], p[1], p[2] - hS / 2);
+        root.add(c);
+        continue;
+      }
+      const roller = !sp.ux && !sp.uy && sp.uz && !sp.rx && !sp.ry && !sp.rz;
+      const plain = tr && !sp.rx && !sp.ry && !sp.rz;
+      const c = new THREE.Mesh(new THREE.ConeGeometry(hS * 0.7, hS, 4), new THREE.MeshLambertMaterial({ color: plain || roller ? 0x6b7684 : 0xd08a1e }));
       c.rotation.x = Math.PI / 2;
       c.position.set(p[0], p[1], p[2] - hS / 2);
       root.add(c);
+      if (roller) {
+        for (const dx of [-0.3, 0.3]) {
+          const r0 = new THREE.Mesh(new THREE.SphereGeometry(hS * 0.18, 10, 8), new THREE.MeshLambertMaterial({ color: 0x6b7684 }));
+          r0.position.set(p[0] + dx * hS, p[1], p[2] - hS - hS * 0.18);
+          root.add(r0);
+        }
+      }
     }
     // suprafețele
     if (showSurfaces) {
@@ -749,7 +806,7 @@
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads);
+    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads);
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru
@@ -771,6 +828,7 @@
 
 <div class="view" bind:this={host}>
   {#if !webgl}<p class="muted small pad">WebGL nu e disponibil pe acest calculator, vederea 3D nu se poate afișa.</p>{/if}
+  {#each labels as l}<div class="vlabel" style="left:{l.x}px; top:{l.y}px">{l.text}</div>{/each}
   {#if tip}<div class="tip small" style="left:{tip.x}px; top:{tip.y}px">{tip.text}</div>{/if}
   <div class="views">
     <button class="small ghost" onclick={() => preset("iso")}>Izometric</button>
@@ -790,4 +848,5 @@
   .hint { position: absolute; left: 8px; bottom: 6px; right: 8px; background: rgba(255, 255, 255, .85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
   .pad { padding: 12px; }
   .box { position: absolute; border: 1px dashed #2f7fe0; background: rgba(47, 127, 224, .08); pointer-events: none; }
+  .vlabel { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font: 11px/1.2 ui-monospace, monospace; background: rgba(255, 255, 255, 0.85); padding: 0 3px; border-radius: 3px; color: #1f2d3a; white-space: nowrap; }
 </style>
