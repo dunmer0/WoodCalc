@@ -129,6 +129,8 @@ export interface JointState {
   shoe?: ShoeState;
   /** Piesă metalică liberă (plăci în spațiu, editorul 3D) */
   assembly?: AssemblyState;
+  /** Chertare (prag), EC5 6.2.2 */
+  notch?: import("./notch").NotchState;
   /** Nodul vine dintr-o structură 3D (pentru actualizarea eforturilor și întoarcere) */
   from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string };
 }

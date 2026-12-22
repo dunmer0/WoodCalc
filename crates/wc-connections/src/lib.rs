@@ -23,6 +23,7 @@ pub mod joint;
 pub mod panel;
 pub mod slip;
 pub mod spacing;
+pub mod step_joint;
 
 pub use connector::{check_connector, ConnectorCase, ConnectorReport, ConnectorSpec};
 pub use fastener::{Fastener, FastenerKind};

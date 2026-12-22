@@ -54,6 +54,13 @@ fn structure3d_node(
 }
 
 #[tauri::command]
+fn analyze_notch(
+    input: woodcalc_core::notch::NotchAnalysisInput,
+) -> woodcalc_core::connections::step_joint::StepReport {
+    woodcalc_core::notch::analyze_notch(&input)
+}
+
+#[tauri::command]
 fn structure3d_gazebo(
     params: woodcalc_core::structure3d_templates::GazeboParams,
 ) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
@@ -319,7 +326,8 @@ pub fn run() {
             structure3d_gazebo,
             structure3d_from_roof,
             structure3d_node_planes,
-            structure3d_node
+            structure3d_node,
+            analyze_notch
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");
