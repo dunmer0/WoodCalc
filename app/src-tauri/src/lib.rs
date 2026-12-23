@@ -13,6 +13,22 @@ use woodcalc_core::truss::{self, TrussAnalysis, TrussInput};
 use woodcalc_core::wall::{self, WallAnalysis, WallInput};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
+// `async`: rulează calculul de zeci de ori, pe alt fir decât fereastra
+#[tauri::command(async)]
+fn size_design(
+    model: woodcalc_core::sizing::DesignModel,
+    options: woodcalc_core::sizing::SizingOptions,
+) -> Result<woodcalc_core::sizing::SizingResult, String> {
+    woodcalc_core::sizing::size_design(&model, &options)
+}
+
+#[tauri::command(async)]
+fn design_summary(
+    model: woodcalc_core::sizing::DesignModel,
+) -> Result<woodcalc_core::sizing::DesignSummary, String> {
+    woodcalc_core::sizing::summarize(&model)
+}
+
 #[tauri::command]
 fn analyze_structure3d(
     input: woodcalc_core::structure3d::Structure3dInput,
@@ -323,6 +339,8 @@ pub fn run() {
             steel_profiles,
             analyze_structure3d,
             structure3d_garage,
+            size_design,
+            design_summary,
             structure3d_gazebo,
             structure3d_from_roof,
             structure3d_node_planes,

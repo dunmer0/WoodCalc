@@ -1,0 +1,8 @@
+[package]
+name = "wc-sizing"
+description = "Alegerea automată a secțiunilor dreptunghiulare: cea mai mică arie care trece, dintr-o listă de dimensiuni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
