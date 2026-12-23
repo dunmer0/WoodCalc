@@ -111,7 +111,16 @@
   let tip = $state<{ x: number; y: number; text: string } | null>(null);
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene;
-  let camera: THREE.PerspectiveCamera;
+  let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  let persp: THREE.PerspectiveCamera;
+  let orthoCam: THREE.OrthographicCamera;
+  /** Vedere 2D (fără perspectivă, fără rotire): plan, fațade */
+  let is2d = $state(false);
+  /** Secțiune: doar ce e la cel mult `secDepth` de planul de lucru */
+  let section = $state(false);
+  let secDepth = $state(0.3);
+  let orthoH = 5;
+  let curView: "iso" | "top" | "front" | "side" = "iso";
   let controls: OrbitControls;
   let ro: ResizeObserver | undefined;
   const root = new THREE.Group();
@@ -239,7 +248,7 @@
     nodeHidden = seen.map(([a, h]) => a > 0 && a === h);
     if (!nodes.length) {
       if (grid) drawGrid(grid);
-      if (!framed) { const b2 = new THREE.Box3().setFromObject(root); if (!b2.isEmpty()) { b2.getCenter(bounds.c); bounds.r = Math.max(b2.getSize(new THREE.Vector3()).length() / 2, 2); } preset("iso"); framed = true; }
+      if (!framed) { const b2 = new THREE.Box3().setFromObject(root); if (!b2.isEmpty()) { b2.getCenter(bounds.c); bounds.r = Math.max(b2.getSize(new THREE.Vector3()).length() / 2, 2); } preset(curView, true); framed = true; }
       render();
       return;
     }
@@ -452,7 +461,7 @@
       root.add(new THREE.ArrowHelper(new THREE.Vector3(...d), new THREE.Vector3(bb.min.x - axL * 0.6, bb.min.y - axL * 0.6, 0), axL, c, axL * 0.2, axL * 0.1));
     }
     if (!framed || lastCount !== spec.nodes.length) {
-      if (!framed || Math.abs(lastCount - spec.nodes.length) > 4) preset("iso");
+      if (!framed || Math.abs(lastCount - spec.nodes.length) > 4) preset(curView, true);
       framed = true;
       lastCount = spec.nodes.length;
     }
@@ -946,24 +955,69 @@
   export function focus(p: V3) {
     if (!renderer) return;
     const t = v3(p), d = camera.position.clone().sub(controls.target);
-    const L = Math.min(d.length(), Math.max(bounds.r * 0.8, 3));
-    controls.target.copy(t);
-    camera.position.copy(t).addScaledVector(d.normalize(), L);
+    if (camera instanceof THREE.OrthographicCamera) {
+      controls.target.copy(t);
+      camera.position.copy(t).add(d);
+      camera.zoom = Math.max(camera.zoom, Math.min(4, orthoH / 3));
+      camera.updateProjectionMatrix();
+    } else {
+      const L = Math.min(d.length(), Math.max(bounds.r * 0.8, 3));
+      controls.target.copy(t);
+      camera.position.copy(t).addScaledVector(d.normalize(), L);
+    }
     controls.update();
     render();
   }
-  export function preset(k: "iso" | "top" | "front" | "side") {
+  /** Comenzile vederii pentru camera dată (rotirea doar în 3D; în 2D stânga mută vederea) */
+  function makeControls(c: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
+    const target = controls?.target.clone() ?? new THREE.Vector3();
+    const enabled = controls?.enabled ?? true;
+    controls?.dispose();
+    controls = new OrbitControls(c, renderer!.domElement);
+    controls.enableDamping = false;
+    controls.target.copy(target);
+    controls.enabled = enabled;
+    controls.enableRotate = c === persp;
+    controls.addEventListener("change", render);
+    setLeftButton();
+  }
+  function setLeftButton() {
+    if (!controls) return;
+    const draws = tool === "box" || tool === "post" || tool === "stretch";
+    controls.mouseButtons.LEFT = draws ? null : is2d ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+  }
+  function frustum() {
+    const w = host.clientWidth || 800, h = host.clientHeight || 520, a = w / h;
+    orthoCam.left = -orthoH * a; orthoCam.right = orthoH * a; orthoCam.top = orthoH; orthoCam.bottom = -orthoH;
+    orthoCam.updateProjectionMatrix();
+  }
+  export function preset(k: "iso" | "top" | "front" | "side", quiet = false) {
     if (!renderer) return;
-    const c = bounds.c, d = (bounds.r / Math.tan((camera.fov * Math.PI) / 360)) * 1.1;
-    const dir = { iso: new THREE.Vector3(-0.9, -1.3, 0.85), top: new THREE.Vector3(0, -0.001, 1), front: new THREE.Vector3(0, -1, 0.08), side: new THREE.Vector3(1, 0, 0.08) }[k].normalize();
-    camera.position.copy(c).addScaledVector(dir, d);
+    curView = k;
+    const flat = k !== "iso";
+    const cam = flat ? orthoCam : persp;
+    if (cam !== camera) { camera = cam; is2d = flat; makeControls(cam); }
+    const c = bounds.c;
+    const dir = { iso: new THREE.Vector3(-0.9, -1.3, 0.85), top: new THREE.Vector3(0, -0.0001, 1), front: new THREE.Vector3(0, -1, 0), side: new THREE.Vector3(1, 0, 0) }[k].normalize();
+    if (flat) {
+      const d = bounds.r * 4;
+      orthoH = bounds.r * 1.05;
+      orthoCam.zoom = 1;
+      frustum();
+      orthoCam.position.copy(c).addScaledVector(dir, d);
+      orthoCam.near = 0.01;
+      orthoCam.far = d * 10;
+    } else {
+      const d = (bounds.r / Math.tan((persp.fov * Math.PI) / 360)) * 1.1;
+      persp.position.copy(c).addScaledVector(dir, d);
+      persp.near = d / 200;
+      persp.far = d * 50;
+    }
     controls.target.copy(c);
-    camera.near = d / 200;
-    camera.far = d * 50;
     camera.updateProjectionMatrix();
     controls.update();
     render();
-    onview?.(k);
+    if (!quiet) onview?.(k);
   }
 
   function hit(e: MouseEvent): THREE.Object3D | null {
@@ -1245,20 +1299,22 @@
     renderer.setClearColor(0xf7f9fb);
     host.appendChild(renderer.domElement);
     scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(35, 1, 0.05, 2000);
-    camera.up.set(0, 0, 1);
+    persp = new THREE.PerspectiveCamera(35, 1, 0.05, 2000);
+    persp.up.set(0, 0, 1);
+    orthoCam = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.01, 2000);
+    orthoCam.up.set(0, 0, 1);
+    camera = persp;
     scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec6, 2.2));
     const sun = new THREE.DirectionalLight(0xffffff, 1.3);
     sun.position.set(-0.5, -0.9, 1.1);
-    scene.add(sun, camera, root, preview);
-    controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = false;
-    controls.addEventListener("change", render);
+    scene.add(sun, persp, orthoCam, root, preview);
+    makeControls(persp);
     const resize = () => {
       const w = host.clientWidth || 800, h = host.clientHeight || 520;
       renderer!.setSize(w, h);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      persp.aspect = w / h;
+      persp.updateProjectionMatrix();
+      frustum();
       render();
     };
     ro = new ResizeObserver(resize);
@@ -1294,10 +1350,19 @@
   $effect(() => {
     const t = tool;
     // la dreptunghi și la stâlpi, trasul cu stânga desenează; rotița și click dreapta rămân pentru vedere
-    if (controls) controls.mouseButtons.LEFT = t === "box" || t === "post" || t === "stretch" ? null : THREE.MOUSE.ROTATE;
+    void t;
+    untrack(setLeftButton);
     untrack(() => { start = null; hover = null; xp = []; rpts = []; fillA = null; snodes = []; editDim = null; drawPreview(); });
   });
 
+  // secțiunea: două plane de tăiere la ± adâncime de planul de lucru
+  $effect(() => {
+    const on = section, d = secDepth, k = plane.kind, v = plane.value;
+    if (!renderer) return;
+    const n = k === "z" ? new THREE.Vector3(0, 0, 1) : k === "x" ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    renderer.clippingPlanes = on ? [new THREE.Plane(n.clone(), -(v - d)), new THREE.Plane(n.clone().negate(), v + d)] : [];
+    untrack(render);
+  });
   /** Tragerea terminată în afara vederii */
   function onWindowUp(e: PointerEvent) {
     if (drag && e.target !== renderer?.domElement) endDrag();
@@ -1331,6 +1396,10 @@
     <button class="small ghost" onclick={() => preset("top")}>Sus</button>
     <button class="small ghost" onclick={() => preset("front")}>Față</button>
     <button class="small ghost" onclick={() => preset("side")}>Lateral</button>
+    <span class="vsep"></span>
+    <label class="small sec" title="Arată doar ce e aproape de planul de lucru (cadrul sau nivelul ales)"><input type="checkbox" bind:checked={section} /> secțiune</label>
+    {#if section}<label class="small sec">± <input class="num" type="number" step="0.1" min="0.05" bind:value={secDepth} aria-label="Adâncimea secțiunii [m]" /> m</label>{/if}
+    {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
   <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe nivelul streașinii); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
@@ -1340,6 +1409,9 @@
   .view { position: relative; height: calc(100vh - 300px); min-height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #f7f9fb; }
   .view :global(canvas) { display: block; }
   .tip { position: absolute; pointer-events: none; background: rgba(28, 33, 39, .9); color: #fff; padding: 3px 7px; border-radius: 4px; white-space: nowrap; z-index: 2; }
+  .vsep { width: 1px; background: var(--line); margin: 2px 4px; }
+  .sec { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 3px; padding: 0 4px; white-space: nowrap; margin: 0; }
+  .sec input.num { width: 52px; padding: 1px 3px; min-height: 0; }
   .views { position: absolute; top: 6px; left: 6px; display: flex; gap: 4px; background: rgba(255, 255, 255, .85); border-radius: 6px; padding: 2px; }
   .hint { position: absolute; left: 8px; bottom: 6px; right: 8px; background: rgba(255, 255, 255, .85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
   .pad { padding: 12px; }
