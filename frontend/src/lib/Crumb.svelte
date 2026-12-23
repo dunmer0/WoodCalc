@@ -1,6 +1,7 @@
 <script lang="ts">
   // Calea elementului deschis (categorie › nume) și întoarcerea la planul clădirii când elementul vine din plan.
   import { select, store } from "./project.svelte";
+  import DesignTools from "./DesignTools.svelte";
 
   const p = $derived(store.project);
   const v = $derived(store.view);
@@ -17,6 +18,7 @@
   });
 </script>
 
+<div class="crumb-row">
 <nav class="crumb muted small" aria-label="Cale">
   {#if fromPlan}
     <button class="link small" onclick={() => select("building")}>Clădire › Plan pe niveluri</button>
@@ -25,7 +27,10 @@
     <span>{CATEGORY[v.kind]}</span>
   {/if}
 </nav>
+<DesignTools />
+</div>
 
 <style>
+  .crumb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .crumb { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 </style>

@@ -680,7 +680,7 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
             .collect()
     };
     let top = of_role(Role::TopChord);
-    let bottom = of_role(Role::BottomChord);
+    let bottom: Vec<usize> = t.bottom.iter().copied().filter(has_span).collect();
     let collar = of_role(Role::Collar);
     // (bara, pe apa din stânga)
     let top_sides: Vec<(usize, bool)> = top
@@ -1165,7 +1165,9 @@ pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisErr
                     .iter()
                     .zip(&w_inst)
                     .map(|(r, w0)| {
-                        mm(((-in_mm(r.members[bi].stations[k].w)).max(0.0) - in_mm(*w0)).max(0.0))
+                        let q = &r.members[bi].stations[k];
+                        let v = -(in_mm(q.u) * s + in_mm(q.w) * c);
+                        mm((v.max(0.0) - in_mm(*w0)).max(0.0))
                     })
                     .collect(),
                 None => vec![],
@@ -1558,6 +1560,7 @@ mod tests {
                 panels: 6,
                 room_width: None,
                 room_height: None,
+                bottom_slope_deg: None,
             });
             inp.continuous_chords = false;
             inp.roof_dead_load = 1.0;
@@ -1584,6 +1587,7 @@ mod tests {
             panels: 4,
             room_width: None,
             room_height: None,
+            bottom_slope_deg: None,
         });
         inp.auto_snow = true;
         inp.auto_wind = true;
@@ -1649,6 +1653,7 @@ mod tests {
             panels: 6,
             room_width: None,
             room_height: None,
+            bottom_slope_deg: None,
         });
         inp.auto_snow = true;
         inp.roof_dead_load = 0.6;
@@ -1673,6 +1678,7 @@ mod tests {
             panels: 4,
             room_width: Some(6.0),
             room_height: Some(2.6),
+            bottom_slope_deg: None,
         });
         inp.members.bottom_chord = member(100.0, 240.0);
         inp.auto_snow = true;
@@ -1712,6 +1718,51 @@ mod tests {
             .sum();
         close(gsum, r.self_weight + 0.6 * top_len + 0.3 * collar_len, 1e-6);
         assert!(r.bars.iter().any(|b| b.role == Role::Collar));
+    }
+
+    #[test]
+    fn scissor_truss_forces_and_ceiling() {
+        let (l, ta, tb) = (8.0, 40f64.to_radians().tan(), 20f64.to_radians().tan());
+        let mut inp = input(TrussType::Roof {
+            web: RoofWeb::Scissor,
+            span: l,
+            slope_deg: 40.0,
+            overhang: 0.0,
+            panels: 4,
+            room_width: None,
+            room_height: None,
+            bottom_slope_deg: Some(20.0),
+        });
+        inp.continuous_chords = false;
+        inp.ceiling_dead_load = 0.3;
+        inp.auto_snow = true;
+        let r = analyze_truss(&inp).unwrap();
+        // tavanul stă numai pe jumătățile de jos ale tălpilor inferioare
+        let g = action(&r, "G");
+        let gsum: f64 = r.action_reactions[g].iter().map(|x| x[1]).sum();
+        close(
+            gsum,
+            r.self_weight + 0.3 * l / 20f64.to_radians().cos(),
+            1e-6,
+        );
+        // zăpadă q pe toată deschiderea: V = qL/2, iar echilibrul nodului de reazem dă tălpile
+        let s = action(&r, "S");
+        let rv: f64 = r.action_reactions[s][0][1];
+        let q = 2.0 * rv / l;
+        // panoul de jos al tălpii superioare e grindă simplă: x_p = L − L·tanα/(tanα+tanβ)
+        let xp = l - l * ta / (ta + tb);
+        let v = rv - q * xp / 2.0;
+        // N_sus·cosα + N_jos·cosβ = 0; N_sus·sinα + N_jos·sinβ + V = 0
+        let cb = 20f64.to_radians().cos();
+        let n_bottom = v / (cb * (ta - tb));
+        let ti = r
+            .layout
+            .bottom
+            .iter()
+            .map(|&b| r.bars[b].n_per_action[s])
+            .fold(f64::MIN, f64::max);
+        close(ti, n_bottom, 1e-6);
+        assert!(r.sls.max_utilization > 0.0);
     }
 
     #[test]
