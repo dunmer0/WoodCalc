@@ -462,11 +462,16 @@ fn wall_pressure_under_overhangs() {
     );
     let up = 0.5 * 12.0 * (w(WallZone::D, 10.0) + w(WallZone::E, 10.0))
         + 2.0 * 0.3 * (1.1 * a + 6.4 * b + 1.5 * c);
+    // la apăsare, cu sucțiunea de sub streașini; la ridicare, doar presiunea de la D
+    let diff = total(&on, "W+X (+/−)")[2] - total(&off, "W+X (+/−)")[2];
+    assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
+    let up = 0.5 * 12.0 * w(WallZone::D, 10.0);
     let diff = total(&on, "W+X (−/−)")[2] - total(&off, "W+X (−/−)")[2];
     assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
     // vânt pe +Y: b = 10, d = 12, e = 8; D și E sub frontoane, A, B, C sub streșini
     let w = |z| w(z, 12.0);
-    let up = 0.3 * 10.0 * (w(WallZone::D) + w(WallZone::E))
+    let up = 0.3 * 10.0 * w(WallZone::D);
+    let suction = 0.3 * 10.0 * w(WallZone::E)
         + 2.0 * 0.5 * (1.3 * w(WallZone::A) + 6.4 * w(WallZone::B) + (4.0 - 0.3) * w(WallZone::C));
     let diff = total(&on, "W+Y")[2] - total(&off, "W+Y")[2];
     assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
@@ -482,7 +487,9 @@ fn wall_pressure_under_overhangs() {
     );
     let (x, y) = (total(&r, "W+Y cpi +0,2"), total(&r, "W+Y cpi −0,3"));
     let inner = (10.0 - 1.0) * (12.0 - 0.6);
-    assert!((x[2] - y[2] - q * 0.5 * inner).abs() < 1e-3 * q * inner);
+    // (cu cpi = −0,3 rămâne și sucțiunea de sub streașini, în jos)
+    let hand = q * (0.5 * inner - suction);
+    assert!((x[2] - y[2] - hand).abs() < 0.02 * q * 12.0);
 
     // reazeme chiar pe margine: automat nu e streașină
     assert!(run(&mut inp, Overhang::Auto).overhangs.is_empty());

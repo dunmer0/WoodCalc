@@ -21,7 +21,7 @@ use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
-use wc_loads::wall_wind::{soffit_cpe, WallZone};
+use wc_loads::wall_wind::{soffit_cpe, soffit_used, WallZone};
 use wc_loads::wind::{
     duopitch_wind_90, hipped_wind, roof_wind, RoofWind, RoofZone, WindRoof, WindSite,
 };
@@ -600,7 +600,8 @@ pub struct WindStrip {
 }
 
 /// Vântul pe fața de jos a streașinii, într-o ipoteză de vânt: presiunea zonei de perete alăturate
-/// în locul celei interioare (CR 1-1-4 4.2.1(4)).
+/// în locul celei interioare (CR 1-1-4 4.2.1(4)). La ridicare, sucțiunea de sub streașină (favorabilă)
+/// nu se ia în calcul.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EaveWind {
     pub zone: WallZone,
@@ -628,19 +629,19 @@ impl EaveWind {
         }
         let (zone, cpe) = soffit_cpe(site, theta, roof, area);
         let (cpi_p, cpi_s) = site.cpi();
-        let q = |cpi: f64| site.design_qp() * (cpi - cpe) * w;
+        let q = |cpi: f64, uplift| site.design_qp() * (cpi - soffit_used(cpe, uplift)) * w;
         Some(Self {
             zone,
             cpe,
             width,
             // la θ = 90° nu există ipoteza de presiune
-            q_pressure: if theta == 90 { 0.0 } else { q(cpi_p) },
-            q_suction: q(cpi_s),
+            q_pressure: if theta == 90 { 0.0 } else { q(cpi_p, false) },
+            q_suction: q(cpi_s, true),
         })
     }
-    /// Ce se adaugă pentru o presiune interioară dată [kN/m]
+    /// Ce se adaugă în ipoteza mixtă, pentru o presiune interioară dată [kN/m]
     pub(crate) fn q(&self, site: &WindSite, cpi: f64, w: f64) -> f64 {
-        site.design_qp() * (cpi - self.cpe) * w
+        site.design_qp() * (cpi - soffit_used(self.cpe, cpi >= 0.0)) * w
     }
     fn load(&self, action: usize, q: f64) -> ElementLoad {
         ElementLoad {
@@ -2903,12 +2904,16 @@ pub(crate) mod tests {
         let zone = |code: &str| {
             let c = r.rafter_wind.iter().find(|c| c.code == code).unwrap();
             let e = c.eave.unwrap();
-            assert!((e.q_suction - q * (0.2 - e.cpe)).abs() < 1e-9);
+            assert!((e.q_suction - q * (0.2 - e.cpe.max(0.0))).abs() < 1e-9);
             let got = fz(&r.rafter, c.action_suction.unwrap());
             assert!(
                 (got - sum(&c.strips) - 0.8 * e.q_suction).abs() < 1e-6,
                 "{code}"
             );
+            // sucțiunea de sub streașină rămâne doar la apăsare
+            if c.theta == 0 {
+                assert!((e.q_pressure - q * (-0.3 - e.cpe)).abs() < 1e-9);
+            }
             e.zone
         };
         assert_eq!(zone("0°/F"), WallZone::D);

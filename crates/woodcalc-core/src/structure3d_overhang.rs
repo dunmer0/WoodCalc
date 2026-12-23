@@ -1,6 +1,7 @@
 //! Streșinile acoperișului unei construcții închise: pe fața lor de jos nu e presiunea interioară,
 //! ci presiunea zonei de perete de lângă ele (CR 1-1-4/2012 4.2.1(4) și Fig. 4.3, ca în
 //! SR EN 1991-1-4 7.2.1(3)). La copertine nu e nevoie: cp,net cuprinde ambele fețe.
+//! La ipotezele de ridicare, sucțiunea de sub streașină (favorabilă) nu se ia în calcul.
 //!
 //! Lățimea streșinii se măsoară pe fiecare margine liberă a acoperișului (margine care nu e comună
 //! cu altă apă), în plan, până la cea mai apropiată linie de perete:

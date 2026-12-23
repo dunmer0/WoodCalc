@@ -192,6 +192,16 @@ pub fn soffit_cpe(site: &WindSite, theta: u16, roof: RoofZone, area: f64) -> (Wa
     (zone, wall_cpe(zone, HD[0], area))
 }
 
+/// Presiunea luată sub streașină: sucțiunea, care o trage în jos, se ia doar în ipotezele de apăsare;
+/// în cele de ridicare ar fi un efect favorabil și se ignoră (acoperitor față de normă).
+pub fn soffit_used(cpe: f64, uplift: bool) -> f64 {
+    if uplift {
+        cpe.max(0.0)
+    } else {
+        cpe
+    }
+}
+
 /// Lățimile zonelor pe pereții paraleli cu vântul: (A, B) [m]; C e restul până la d.
 pub fn wall_zone_widths(e: f64, d: f64) -> (f64, f64) {
     let a = (e / 5.0).min(d);

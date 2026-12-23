@@ -547,7 +547,7 @@
               {/each}
             </tbody>
           </table>
-          {#if analysis.rafter_wind.some((c) => c.eave)}<Hint>Pe fața de jos a streașinii vântul apasă ca pe peretele de lângă ea (CR 1-1-4, 4.2.1(4)), în locul presiunii interioare. Valoarea „streașină” se adună la zona de deasupra; negativ înseamnă că ridică.</Hint>{/if}
+          {#if analysis.rafter_wind.some((c) => c.eave)}<Hint>Pe fața de jos a streașinii vântul apasă ca pe peretele de lângă ea (CR 1-1-4, 4.2.1(4)), în locul presiunii interioare. Valoarea „streașină” se adună la zona de deasupra; negativ înseamnă că ridică. La suctiune, efectul favorabil (peretele cu sucțiune trage streașina în jos) nu se ia în calcul.</Hint>{/if}
           {#if !analysis.wind_e}<Hint>Fără dimensiunile clădirii („Date proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</Hint>{/if}
         {/if}
         {:else if current?.plate}

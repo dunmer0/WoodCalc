@@ -27,7 +27,7 @@ use wc_common::geom::{add3, dot, dot3, norm3, scale3, seg_dist, sub3, V3};
 use wc_frame3d::{BarLoad, Dir, LoadCase};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
-use wc_loads::wall_wind::{wall_cpe, WallZone};
+use wc_loads::wall_wind::{soffit_used, wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone, WindSite};
 
 use crate::structure3d::{
@@ -1162,6 +1162,8 @@ impl WindCtx<'_> {
                             continue;
                         }
                     }
+                    // cu sucțiune interioară, sau cu presiune pe o apă, e o ipoteză de apăsare
+                    let uplift = !(cpi < 0.0 || cpi == 0.0 && (sf || sr));
                     let mut bl = Builder::new(self.fs);
                     for (fi, bs) in buckets.iter().enumerate() {
                         let n = inward(&self.fs[fi]);
@@ -1171,7 +1173,8 @@ impl WindCtx<'_> {
                         }
                         for b in &under[fi] {
                             // presiunea de pe perete în locul celei interioare
-                            let p = self.q * (cpi - cpe(fi, b.k, Spot::Wall(b.zone), sf, sr));
+                            let c = cpe(fi, b.k, Spot::Wall(b.zone), sf, sr);
+                            let p = self.q * (cpi - soffit_used(c, uplift));
                             bl.add(fi, b.k, b.bin, scale3(n, p * b.a));
                         }
                     }
