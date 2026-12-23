@@ -2,14 +2,18 @@
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
 
 export interface SNode { x: number; y: number; z: number }
-export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean }
+export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean;
+  /** Reazem elastic: rigiditatea pe grade [kN/mm], [kNm/rad]; null = rigid */
+  k?: (number | null)[];
+  /** Doar apasă: nu ține la smulgere */
+  compression_only?: boolean }
 export interface SBar {
   name: string; i: number; j: number; section: number;
   hinge_i: boolean; hinge_j: boolean; roll_deg: number;
@@ -20,6 +24,8 @@ export interface SBar {
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
+  /** Bară doar comprimată (iese din lucru când ar fi întinsă) */
+  compression_only?: boolean;
   /** Excentricitatea axei față de noduri, în axele locale [mm]; calc = brațe rigide în calcul */
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
@@ -35,12 +41,22 @@ export interface SectionGroup { name: string; member: MemberDesign; sls: Deflect
 export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
 /** Eticheta scurtă: „2×50×200 C24” */
 export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
-export type SurfaceLoad =
+/** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface SurfaceOpening extends Rect { name: string; glazed: boolean }
+/** `zone` = doar pe o parte a suprafeței */
+export type SurfaceLoad = (
   | { type: "area"; action: number; value: number; projected: boolean }
   | { type: "snow"; action: number; factor: number }
   | { type: "wind"; action: number; cp: number }
-  | { type: "normal"; action: number; value: number };
-export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[] }
+  | { type: "normal"; action: number; value: number }
+  | { type: "point"; action: number; value: number; x: number; y: number }
+) & { zone?: Rect | null };
+export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[]; openings?: SurfaceOpening[]; bracing?: PanelBracing | null }
+/** Placă OSB / placaj care contravântuiește suprafața; foile b × h și distanța dintre barele de sub ele în m, tijele la `spacing` mm */
+export interface PanelBracing { panel: SheathingPanel; sides: number; spacing: number; sheet_b: number; sheet_h: number; rib_spacing: number }
+/** Rezultatul plăcii: rigiditatea (Gt)ef și fluxul de forfecare în kN/m; `idle` = de ce nu lucrează */
+export interface PanelResult { surface: number; idle: string | null; gt: number; v_ed: number; v_rd: number; combo: number; per_action: number[]; checks: CheckResult[]; utilization: number }
 export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean }
 export interface SNodeLoad { action: number; node: number; f: [number, number, number, number, number, number] }
 
@@ -111,7 +127,10 @@ export interface BarCheck {
   max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
   sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
 }
-export interface SurfaceInfo { area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
+export interface SurfaceInfo {
+  /** Goluri [m²]; colțul de jos, orizontala și panta (axele x, y ale golurilor), dimensiunile */
+  openings: number; origin: V3; u: V3; v: V3; size: [number, number];
+  area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
 export interface DrawnLoad { bar: number; a: number; b: number; q: V3 }
 export interface Structure3dAnalysis {
   combos: Combination[];
@@ -129,6 +148,11 @@ export interface Structure3dAnalysis {
   /** Cu bare doar întinse: barele ieșite din lucru pe combinații SLU și pe acțiuni */
   combo_slack?: number[][];
   case_slack?: number[][];
+  /** Reazemele care se ridică, pe combinații SLU */
+  combo_lifted?: number[][];
+  /** Stâlpii cu un capăt care se poate deplasa lateral (dir 0 = X, 1 = Y) și β-ul necesar */
+  sway_posts?: { element: number; dir: number; strong: boolean; alpha: number; beta: number }[];
+  panels?: PanelResult[];
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
