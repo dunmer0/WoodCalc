@@ -19,13 +19,13 @@ use serde::{Deserialize, Serialize};
 use wc_actions::Combination;
 use wc_common::geom::{dot3, norm3, scale3, sub3, V3};
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
-use wc_connections::fastener::FastenerKind;
 use wc_connections::panel::{
-    panel_fastener_capacity, panel_fastener_design, panel_fastener_rules, PanelKind, Sheathing,
+    max_edge_spacing, panel_fastener_capacity, panel_fastener_design, panel_fastener_rules,
+    sheet_ci, sheet_counts, Sheathing, EDGE_FASTENER_FACTOR, MAX_PANEL_SLENDERNESS,
 };
 use wc_connections::slip::{k_ser, k_u};
 use wc_frame3d::ShearPanel;
-use wc_materials::panels::{osb3, GAMMA_M_OSB};
+use wc_materials::panels::GAMMA_M_OSB;
 
 /// Placa care contravântuiește o suprafață.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -75,22 +75,6 @@ pub(crate) struct Prepared {
     c: f64,
     timber: wc_materials::StrengthClass,
     sc: ServiceClass,
-}
-
-/// G mediu [N/mm²]: OSB/3 din SR EN 12369-1; placaj de rășinoase, valoare mică orientativă.
-fn g_mean(k: PanelKind) -> f64 {
-    match k {
-        PanelKind::Osb3 => 1080.0,
-        PanelKind::Plywood => 350.0,
-    }
-}
-
-/// fv,k pe grosime [N/mm²] (placaj: valoare mică orientativă, rășinoase)
-fn f_v_k(p: &Sheathing) -> f64 {
-    match p.kind {
-        PanelKind::Osb3 => osb3(p.t).f_v_k,
-        PanelKind::Plywood => 3.5,
-    }
 }
 
 /// Lungimea acoperită de intervale
@@ -168,7 +152,7 @@ pub(crate) fn prepare(inp: &Structure3dInput) -> Vec<Prepared> {
                 "are goluri: împarte peretele în suprafețe pline, câte una între goluri"
                     .to_string(),
             )
-        } else if wall && b < high / 4.0 - 1e-9 {
+        } else if wall && !sheet_counts(b, high) {
             Some("foile sunt mai înguste decât h/4 (EC5 9.2.4.2(2))".to_string())
         } else if net < 0.3 {
             Some("golurile lasă prea puțină placă".to_string())
@@ -181,7 +165,7 @@ pub(crate) fn prepare(inp: &Structure3dInput) -> Vec<Prepared> {
         // ρm al lemnului și pentru placă, ca la planșeele compuse
         let ks = k_ser(&br.panel.fastener, rho, Some(rho));
         let gt = |k: f64| {
-            let sheet = 1.0 / (g_mean(br.panel.kind) * br.panel.t);
+            let sheet = 1.0 / (br.panel.kind.g_mean() * br.panel.t);
             let slip = 2.0 * (b + h) * br.spacing / (k * b * h * 1e3);
             // N/mm = kN/m
             br.sides.clamp(1, 2) as f64 * net / (sheet + slip)
@@ -198,11 +182,7 @@ pub(crate) fn prepare(inp: &Structure3dInput) -> Vec<Prepared> {
             },
             gt_u: gt(k_u(ks)),
             net,
-            c: if wall {
-                (b / (high / 2.0)).min(1.0)
-            } else {
-                1.0
-            },
+            c: if wall { sheet_ci(b, high) } else { 1.0 },
             timber,
             sc,
         });
@@ -276,7 +256,7 @@ pub(crate) fn check(
             let rd = |d: LoadDuration| {
                 let ff = panel_fastener_design(&cap, br.panel.kind, p.sc, d).unwrap_or(0.0);
                 // N/mm = kN/m
-                1.2 * ff / br.spacing.max(1.0) * p.c * sides
+                EDGE_FASTENER_FACTOR * ff / br.spacing.max(1.0) * p.c * sides
             };
             let mut best = -1.0;
             for (ci, c) in combos.iter().enumerate() {
@@ -300,7 +280,7 @@ pub(crate) fn check(
             });
             // forfecarea plăcii, cu aceeași regulă pe combinații
             let f_rd = |d: LoadDuration| {
-                br.panel.kind.k_mod(p.sc, d).unwrap_or(0.0) * f_v_k(&br.panel) / GAMMA_M_OSB
+                br.panel.kind.k_mod(p.sc, d).unwrap_or(0.0) * br.panel.f_v_k() / GAMMA_M_OSB
             };
             let (tau, frd) = combos
                 .iter()
@@ -322,17 +302,13 @@ pub(crate) fn check(
             r.checks.push(CheckResult {
                 reference: "EC5 9.2.4.2(11)".into(),
                 title: "Voalarea plăcii".into(),
-                utilization: br.rib_spacing * 1e3 / br.panel.t.max(0.1) / 100.0,
+                utilization: br.rib_spacing * 1e3 / br.panel.t.max(0.1) / MAX_PANEL_SLENDERNESS,
                 values: vec![
                     v("b/t", br.rib_spacing * 1e3 / br.panel.t.max(0.1), ""),
-                    v("max", 100.0, ""),
+                    v("max", MAX_PANEL_SLENDERNESS, ""),
                 ],
             });
-            let s_max = if br.panel.fastener.kind == FastenerKind::Screw {
-                200.0
-            } else {
-                150.0
-            };
+            let s_max = max_edge_spacing(br.panel.fastener.kind);
             r.checks.push(CheckResult {
                 reference: "EC5 10.8".into(),
                 title: "Distanța dintre tije pe margini".into(),

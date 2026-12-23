@@ -17,7 +17,7 @@ use geo_straight_skeleton::Skeleton;
 
 pub mod weighted;
 use serde::{Deserialize, Serialize};
-use wc_common::geom::{dist, polygon_area as area};
+use wc_common::geom::{dist, inside, polygon_area as area};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -301,7 +301,7 @@ pub fn generate_slopes(
                 [mid[0] - uy * e, mid[1] + ux * e],
                 [mid[0] + uy * e, mid[1] - ux * e],
             ];
-            let p0 = side.iter().copied().find(|&p| inside(p, &f0));
+            let p0 = side.iter().copied().find(|&p| inside(&f0, p));
             let hip = match p0 {
                 Some(p) => h(w0, p) < h(w1, p),
                 // apa 0 nu se găsește lângă mijloc: partea cealaltă e a apei 1
@@ -348,22 +348,6 @@ pub fn generate_slopes(
         purlin_rings,
         area_plan,
     })
-}
-
-/// Punctul e în poligon (raza orizontală).
-fn inside(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let n = poly.len();
-    let mut c = false;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) {
-            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if p[0] < x {
-                c = !c;
-            }
-        }
-    }
-    c
 }
 
 /// Conturul se intersectează cu el însuși (două laturi neînvecinate se taie).

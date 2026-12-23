@@ -1,5 +1,6 @@
 <script lang="ts">
   import Hint from "./Hint.svelte";
+  import { clamp } from "./util";
   // Editorul peretelui: montanți și goluri trase cu mouse-ul (sau introduși în câmpuri).
   import { fmtNum, type WallSpec } from "./types";
   import { gridStuds, inOpening, studPositions } from "./wallGeometry";
@@ -27,7 +28,6 @@
   const studs = $derived(studPositions(wall));
   const clean = (v: number) => Math.round(v * 1000) / 1000;
   const round = (v: number) => clean(snap > 0 ? Math.round(v / snap) * snap : v);
-  const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
 
   function world(e: PointerEvent | MouseEvent): [number, number] {
     const ctm = svg!.getScreenCTM()!;

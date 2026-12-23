@@ -173,14 +173,13 @@ pub fn wall_zone_widths(e: f64, d: f64) -> (f64, f64) {
 /// suctiune la E, pe aria dată [kN pe m² de fațadă]: γIw · qp · (cpe,10,D − cpe,10,E).
 /// Presiunea interioară se anulează între cele două fețe. Se ia h/d cel mai defavorabil.
 pub fn facade_pressure(site: &WindSite) -> f64 {
-    let g = site.importance.gamma_iw();
-    let qp = site.profile().qp;
+    let q = site.design_qp();
     wall_h_over_d(site)
         .iter()
         .map(|&r| {
             let (d, _) = wall_cpe_10_1(WallZone::D, r);
             let (e, _) = wall_cpe_10_1(WallZone::E, r);
-            g * qp * (d - e)
+            q * (d - e)
         })
         .fold(0.0, f64::max)
 }

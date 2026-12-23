@@ -2,7 +2,7 @@
 // și se poate exporta / importa ca fișier JSON.
 import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
-import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks, type PostLine } from "./types";
+import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type SheathingPanel, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks, type PostLine } from "./types";
 import type { NodeState } from "./nodes";
 import type { Building } from "./building";
 import type { ShoeState } from "./shoe";
@@ -22,6 +22,9 @@ export interface ElementState {
   /** Ultima utilizare calculată, pentru arbore */
   lastUtil: number | null;
 }
+
+/** Placa implicită a pereților și a suprafețelor 3D: OSB/3 de 12 mm cu cuie inelate 2,8×60. */
+export const defaultSheathingPanel = (): SheathingPanel => ({ kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } });
 
 export interface Project {
   version: 1;
@@ -471,7 +474,7 @@ export function newWall(name: string): WallState {
       end_studs: 2,
       sheathing: {
         sides: 1,
-        panel: { kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } },
+        panel: defaultSheathingPanel(),
         spacing: 150,
         panel_width: 1.25,
         second: null,

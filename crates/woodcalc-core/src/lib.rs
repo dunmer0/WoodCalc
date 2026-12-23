@@ -28,6 +28,7 @@ pub mod deck;
 pub mod floor;
 pub mod generated_roof;
 pub mod hip_roof;
+pub mod ipc;
 pub mod joints;
 pub mod nodes;
 pub mod notch;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Hint from "./Hint.svelte";
+  import { projectActions } from "./util";
   // Seismul global simplificat: masa din elementele proiectului, Fb = c·W, împărțit pe pereți.
   import { analyzeBuildingSeismic, analyzeFloor, analyzeRoof } from "./api";
   import { floorInput, seismicSite, store } from "./project.svelte";
@@ -13,7 +14,7 @@
   let applied = $state(false);
 
   const snap = <T,>(x: T): T => $state.snapshot(x) as T;
-  const actionsOf = (): Action[] => p.actions.map((a) => ({ ...snap(a), exclusive_group: a.exclusive_group || null }));
+  const actionsOf = (): Action[] => projectActions(p);
   /** lungimea plină a peretelui (fără goluri) */
   const solidLength = (w: { length: number; openings: { width: number }[] }) =>
     Math.max(0, w.length - (w.openings ?? []).reduce((s, o) => s + (o.width ?? 0), 0));

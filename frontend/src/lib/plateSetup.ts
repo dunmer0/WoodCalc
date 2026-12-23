@@ -4,6 +4,7 @@
 import type { FastenerGroup, NodeMember, NodePlate, NodeSpec, PerforatedPlate, PlatePosition } from "./nodes";
 import { ETA_SCREWS, screwFromEta } from "./screwsEta";
 import { defaultFastener, type Fastener, type FastenerKind } from "./types";
+import { clamp } from "./util";
 
 export type PlatePlace = "slot" | "both" | "one";
 export type PlateFix = "nail" | "screw" | "bolt" | "dowel";
@@ -68,7 +69,6 @@ export function fixSetup(s: PlateSetup): PlateSetup {
 }
 
 const floor10 = (x: number) => Math.floor(x / 10) * 10;
-const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 function proposeFastener(s: PlateSetup, b: number, t: number): Fastener {
   // din ambele fețe: vârfurile nu trebuie să se întâlnească la mijlocul piesei

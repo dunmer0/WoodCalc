@@ -26,7 +26,7 @@ use crate::joint::{check_joint, JointCase, JointMember, JointSpec, JointType};
 pub const UNDEFINED_UTILIZATION: f64 = 9.99;
 
 /// γM0 pentru oțel (SR EN 1993-1-1 6.1, NA România)
-pub const GAMMA_M0: f64 = 1.0;
+pub use wc_materials::steel::GAMMA_M0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

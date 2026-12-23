@@ -7,6 +7,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import type { AsmCaseResult, AssemblyReport, AssemblySpec } from "./assembly";
   import type { V3 } from "./shoe";
+  import { cross, normalize as unit } from "./structure3d";
   import { fmtNum, utilClass } from "./types";
 
   let { spec, report, result, selected = null }: { spec: AssemblySpec; report: AssemblyReport | null; result: AsmCaseResult | null; selected?: number | null } = $props();
@@ -105,11 +106,6 @@
 
   const v3 = (p: V3) => new THREE.Vector3(p[0], p[1], p[2]);
   const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const unit = (a: V3): V3 => {
-    const l = Math.hypot(...a) || 1;
-    return [a[0] / l, a[1] / l, a[2] / l];
-  };
 
   // deplasarea unui punct al piesei de lemn (corp rigid): t + θ × r
   function memberDisp(mi: number, p: V3): V3 {

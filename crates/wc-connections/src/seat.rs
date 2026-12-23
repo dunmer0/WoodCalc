@@ -98,7 +98,7 @@ pub struct SeatAnchor {
 }
 
 /// γ_M al tablei plăcuței-ancoră (SR EN 1993-1-1/NA, γ_M2: ruperea în secțiunea cu găuri)
-const GAMMA_M_ANCHOR: f64 = 1.25;
+use wc_materials::steel::GAMMA_M2 as GAMMA_M_ANCHOR;
 /// Ultimul cui e la atât de capătul plăcuței [mm] (ETA-08/0186, anexa A)
 const ANCHOR_END: f64 = 20.0;
 

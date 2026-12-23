@@ -1,5 +1,6 @@
 // Reacțiunile la baza pereților: export CSV pentru aplicația de fundații.
 import { ACTION_KINDS, type Action, type WallAnalysis } from "./types";
+import { csvNum } from "./util";
 
 /** Un perete pentru export: numele, nivelul și capetele din plan (dacă există). */
 export interface BaseExportWall {
@@ -12,7 +13,7 @@ export interface BaseExportWall {
 
 const kindLabel = (a: Action) => ACTION_KINDS.find((k) => k.id === a.kind)?.label ?? a.kind;
 // Excel în română: separator „;”, zecimale cu virgulă
-const num = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? "" : x.toFixed(d).replace(".", ","));
+const num = csvNum;
 const txt = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 const line = (cells: (string | number)[]) => cells.map((c) => (typeof c === "number" ? num(c) : txt(c))).join(";");
 

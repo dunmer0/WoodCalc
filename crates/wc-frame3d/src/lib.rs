@@ -114,7 +114,7 @@ pub struct Bar {
     pub iz: f64,
     /// It [mm⁴]
     pub it: f64,
-    #[serde(default = "kappa_rect")]
+    #[serde(default = "wc_common::defaults::kappa_rect")]
     pub kappa: f64,
     #[serde(default)]
     pub hinge_i: bool,
@@ -184,10 +184,6 @@ fn end_springs(e: &EndSprings, hinge: bool, off: usize) -> Vec<(usize, f64)> {
         v.extend([(4, 0.0), (5, 0.0)]);
     }
     v.into_iter().map(|(d, k)| (d + off, k)).collect()
-}
-
-fn kappa_rect() -> f64 {
-    5.0 / 6.0
 }
 
 /// Direcția unei încărcări pe bară.

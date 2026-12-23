@@ -6,9 +6,9 @@ import { structureFromBuilding, trussStructure } from "./buildingStructure";
 import type { Project } from "./project.svelte";
 import { analyzeStructure3d, applyWallLinks, newStructure, structureFromRoof, type StructureSource, type StructureSpec, type StructureState } from "./structure3d";
 import type { TrussLayout } from "./types";
+import { projectActions, snap } from "./util";
 
-const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-const actionsOf = (p: Project) => snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+const actionsOf = projectActions;
 
 /** Modelul (fără nume, legături cu pereții și sursă), pentru a ști dacă a fost editat. */
 export const modelKey = (s: StructureSpec) =>

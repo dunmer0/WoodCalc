@@ -39,16 +39,13 @@ pub struct Cell {
     #[serde(default)]
     pub value: String,
     /// Partea din lățimea rândului, față de celelalte celule
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub width: f64,
     /// Înălțimea textului [mm]
     #[serde(default = "text")]
     pub size: f64,
 }
 
-fn one() -> f64 {
-    1.0
-}
 fn text() -> f64 {
     3.0
 }

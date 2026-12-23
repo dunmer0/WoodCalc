@@ -313,14 +313,7 @@ fn ratio(e: f64, r: f64) -> f64 {
 
 /// Distanța de la un punct la un segment (2D).
 fn seg_dist(p: P2, a: P2, b: P2) -> f64 {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let l2 = d[0] * d[0] + d[1] * d[1];
-    let t = if l2 > 0.0 {
-        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1])
+    wc_common::geom::seg_dist(p, a, b).0
 }
 
 /// Distanța de la un punct din interior la conturul poligonului.
@@ -2684,7 +2677,7 @@ fn base_plate(
     let a_eff = cells.len() as f64 * hc * hc;
     let kc = 100.0 * hc * hc;
     let des_h = a.design.as_ref().map(|d| d.h_ef).unwrap_or(10.0 * a.d);
-    let ka = 210_000.0 * crate::steel::stress_area(a.d) / (des_h + pl.t);
+    let ka = crate::fe::E_STEEL * crate::steel::stress_area(a.d) / (des_h + pl.t);
     for p in &a.positions {
         if !inside(&pl.outline, *p) {
             ch.push(CheckResult::new_or_zero(

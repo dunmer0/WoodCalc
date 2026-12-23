@@ -19,12 +19,8 @@ pub struct ViewSpec {
     #[serde(default)]
     pub cut: Option<f64>,
     /// Cote (fals la axonometrii)
-    #[serde(default = "yes")]
+    #[serde(default = "wc_common::defaults::yes")]
     pub dims: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// Vederea în mm reali (scara 1:1), cu originea în colțul din stânga jos al pieselor.

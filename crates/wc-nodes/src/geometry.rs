@@ -1,27 +1,8 @@
 //! Geometrie plană: vectori, poligoane (conturul plăcii), înfășurătoarea convexă.
 
-pub use wc_common::geom::{add, cross, dir, dot, norm, perp, polygon_area as area, scale, sub, P2};
-
-/// Punctul e în interiorul poligonului (regula par-impar)?
-pub fn inside(poly: &[P2], p: P2) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut c = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[j]);
-        if (a[1] > p[1]) != (b[1] > p[1]) {
-            let x = (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
-            if p[0] < x {
-                c = !c;
-            }
-        }
-        j = i;
-    }
-    c
-}
+pub use wc_common::geom::{
+    add, cross, dir, dot, inside, norm, perp, polygon_area as area, scale, sub, P2,
+};
 
 /// Distanța de la `p`, pe direcția `d` (versor), până la conturul poligonului (prima intersecție);
 /// `None` dacă raza nu intersectează conturul.

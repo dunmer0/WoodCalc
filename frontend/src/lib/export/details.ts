@@ -8,12 +8,11 @@ import type { StepJointSpec } from "../notch";
 import { fmtNum, type Fastener, type JointSpec } from "../types";
 import { fastenerHw, perFace } from "./hardware";
 import type { Detail, Entity, Layer } from "./types";
+import { rad, snap } from "../util";
 
-const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const SCALES = [2, 5, 10, 20, 25, 50];
 /** Spațiul pe hârtie pentru un detaliu [mm] */
 const MAX: P2 = [185, 118];
-const rad = (d: number) => (d * Math.PI) / 180;
 const n0 = (x: number) => fmtNum(x, Math.abs(x - Math.round(x)) < 0.05 ? 0 : 1);
 
 /** Desen în mm reali; textele și cotele au mărimea de pe hârtie, deci depind de scară */

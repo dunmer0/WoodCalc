@@ -14,7 +14,7 @@ use wc_materials::coefficients::{k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::{MaterialKind, StrengthClass};
 
 use crate::capacity::{f_h_k, johansen, ShearCapacity, ShearConfig};
-use crate::fastener::Fastener;
+use crate::fastener::{Fastener, FastenerKind};
 
 /// Materialul plăcii.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +42,14 @@ impl PanelKind {
         }
     }
 
+    /// G mediu în planul plăcii [N/mm²].
+    pub fn g_mean(self) -> f64 {
+        match self {
+            PanelKind::Osb3 => wc_materials::panels::OSB3_G_MEAN,
+            PanelKind::Plywood => wc_materials::panels::PLYWOOD_G_MEAN,
+        }
+    }
+
     /// fh,k [N/mm²] pentru tija de diametru d [mm] în placa de grosime t [mm] și densitate ρk.
     pub fn f_h_k(self, d: f64, t: f64, rho_k: f64) -> f64 {
         match self {
@@ -61,6 +69,45 @@ pub struct Sheathing {
     #[serde(default = "default_rho")]
     pub rho_k: f64,
     pub fastener: Fastener,
+}
+
+impl Sheathing {
+    /// fv,k pe grosime [N/mm²].
+    pub fn f_v_k(&self) -> f64 {
+        match self.kind {
+            PanelKind::Osb3 => wc_materials::panels::osb3(self.t).f_v_k,
+            PanelKind::Plywood => wc_materials::panels::PLYWOOD_F_V_K,
+        }
+    }
+}
+
+/// Capacitatea tijelor de pe marginile foilor se mărește cu 1,2 (EC5 9.2.4.2(5)).
+pub const EDGE_FASTENER_FACTOR: f64 = 1.2;
+/// Voalarea plăcii din forfecare: b_net / t ≤ 100 (EC5 9.2.4.2(11)).
+pub const MAX_PANEL_SLENDERNESS: f64 = 100.0;
+
+/// O foaie mai îngustă decât h/4 nu contravântuiește (EC5 9.2.4.2(2)).
+pub fn sheet_counts(b: f64, h: f64) -> bool {
+    b >= h / 4.0 - 1e-9
+}
+
+/// ci = b / b0 cu b0 = h/2, cel mult 1 (EC5 9.2.4.2(3)).
+pub fn sheet_ci(b: f64, h: f64) -> f64 {
+    let b0 = h / 2.0;
+    if b >= b0 {
+        1.0
+    } else {
+        b / b0
+    }
+}
+
+/// Distanța maximă dintre tije pe marginile plăcii [mm] (EC5 10.8.2(1)).
+pub fn max_edge_spacing(kind: FastenerKind) -> f64 {
+    if kind == FastenerKind::Screw {
+        200.0
+    } else {
+        150.0
+    }
 }
 
 fn default_rho() -> f64 {
