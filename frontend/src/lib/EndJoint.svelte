@@ -1,21 +1,13 @@
 <script lang="ts">
   // Legătura unui capăt de bară: rigidă, articulată sau semi-rigidă (arcuri în axele locale).
   import Hint from "./Hint.svelte";
-  import type { EndSprings, SBar } from "./structure3d";
+  import { endMode, setEndMode, type EndMode, type EndSprings, type SBar } from "./structure3d";
 
   let { bar, end, node }: { bar: SBar; end: "i" | "j"; node: number } = $props();
 
   const key = $derived(end === "i" ? "end_i" : "end_j") as "end_i" | "end_j";
-  const hingeKey = $derived(end === "i" ? "hinge_i" : "hinge_j") as "hinge_i" | "hinge_j";
   const springs = $derived<EndSprings>(bar[key] ?? {});
-  const hasSprings = $derived(Object.values(springs).some((v) => v !== null && v !== undefined));
-  const mode = $derived(bar[hingeKey] ? "hinge" : hasSprings ? "semi" : "rigid");
-
-  function setMode(m: string) {
-    if (m === "rigid") { bar[hingeKey] = false; bar[key] = {}; }
-    else if (m === "hinge") { bar[hingeKey] = true; bar[key] = { ux: springs.ux ?? null }; }
-    else { bar[hingeKey] = false; bar[key] = { ry: 100, rz: 100, ux: springs.ux ?? null }; }
-  }
+  const mode = $derived(endMode(bar, end));
   function set(d: keyof EndSprings, v: string) {
     const x = v.trim() === "" ? null : Number(v.replace(",", "."));
     bar[key] = { ...springs, [d]: x !== null && Number.isFinite(x) ? Math.max(0, x) : null };
@@ -30,7 +22,7 @@
 
 <div class="end">
   <label class="row"><span>La nodul {node}</span>
-    <select value={mode} onchange={(e) => setMode(e.currentTarget.value)}>
+    <select value={mode} onchange={(e) => setEndMode(bar, end, e.currentTarget.value as EndMode)}>
       <option value="rigid">rigidă (continuă)</option>
       <option value="hinge">articulată</option>
       <option value="semi">semi-rigidă (arcuri)</option>
