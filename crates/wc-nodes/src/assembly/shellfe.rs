@@ -316,7 +316,7 @@ impl ShellModel {
         if let (Some(ap), Some(a)) = (anchored, sp.anchors.as_ref()) {
             let pl = &sp.plates[ap];
             let des_h = a.design.as_ref().map(|d| d.h_ef).unwrap_or(10.0 * a.d);
-            ka = 210_000.0 * crate::steel::stress_area(a.d) / (des_h + pl.t);
+            ka = E_STEEL * crate::steel::stress_area(a.d) / (des_h + pl.t);
             ks = ka;
             for p in &a.positions {
                 let rr = (a.d + 2.0)

@@ -5,6 +5,7 @@ import { invoke } from "./invoke";
 import { floorAnalysisInput, newBeam, newFloor, newPaecoPartition, newPaecoWall, newWall, wallAnalysisInput, type ElementState, type FloorState, type Project, type WallState } from "./project.svelte";
 import type { FloorAnalysis, MemberDesign, Fastener, WallFloorRef } from "./types";
 import type { WallAnalysis } from "./types";
+import { projectActions, roundTo, snap } from "./util";
 
 export type Pt = { x: number; y: number };
 export type PlanWallKind = "paeco" | "partition" | "tf";
@@ -62,7 +63,7 @@ export function thickness(ws: WallState | undefined): number {
   return (f && f.kind === "double" ? f.thickness : ws.wall.members.stud.section.h) / 1000;
 }
 
-const round = (v: number, n = 3) => Math.round(v * 10 ** n) / 10 ** n;
+const round = (v: number, n = 3) => roundTo(v, n);
 
 function direction(w: PlanWall): "X" | "Y" | null {
   const a = ((Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI + 180) % 180;
@@ -478,8 +479,7 @@ export function loadPathWarnings(p: Project, lp: LoadPaths): string[] {
 /** Datele de calcul ale grinzii din plan: pereții și planșeele care stau pe ea. */
 export function planBeamInput(p: Project, pb: PlanBeam, lp: LoadPaths) {
   const bd = p.building!;
-  const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-  const actions = snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   const walls = lp.on_beams.filter((o) => o.beam === pb.id).flatMap((o) => {
     const up = bd.walls.find((w) => w.id === o.upper);
     const ws = up && p.walls.find((w) => w.id === up.wall);

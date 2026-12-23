@@ -18,8 +18,9 @@ function restoreInfinity(x: unknown): void {
   }
 }
 
+// Toate calculele trec prin comanda Rust `command` (woodcalc_core::ipc), cu numele și argumentele.
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const r = await call<T>(cmd, args);
+  const r = await call<T>("command", { cmd, args: args ?? {} });
   restoreInfinity(r);
   return r;
 }

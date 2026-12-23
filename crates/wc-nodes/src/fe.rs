@@ -13,8 +13,7 @@ use crate::body::{Body, PointMap};
 use crate::geometry::{inside, P2};
 use crate::shell::{cst_b, plane_d};
 
-pub const E_STEEL: f64 = 210_000.0;
-pub const NU_STEEL: f64 = 0.3;
+pub use wc_materials::steel::{E_STEEL, NU_STEEL};
 
 /// Rețeaua plăcii (pentru desen): nodurile și triunghiurile.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

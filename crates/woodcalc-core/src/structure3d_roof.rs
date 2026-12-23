@@ -16,26 +16,13 @@
 //! - căpriorii sunt ținuți din plan de șipci / astereală (β_z), ca în calculul șarpantei.
 
 use wc_ec5::sls::DeflectionCategory;
-use wc_ec5::{MemberDesign, Stability};
 use wc_frame3d::Support;
 
 use crate::roof::{roof_layout, PurlinRoofInput, RafterJoint};
-use crate::structure3d::{SectionGroup, Surface};
+use crate::structure3d::Surface;
 use crate::structure3d_templates::{
-    roof_loads, sorted_unique, Builder, TemplateActions, TemplateModel,
+    roof_loads, roof_section, sorted_unique, Builder, TemplateActions, TemplateModel,
 };
-
-fn sec(name: &str, m: &MemberDesign, sls: Option<DeflectionCategory>) -> SectionGroup {
-    SectionGroup {
-        name: name.into(),
-        member: MemberDesign {
-            stability: Stability::default(),
-            ..m.clone()
-        },
-        sls,
-        pieces: 1,
-    }
-}
 
 /// Structura spațială a unei șarpante pe scaune (două ape).
 pub fn from_purlin_roof(
@@ -75,11 +62,11 @@ pub fn from_purlin_roof(
     let m = &inp.members;
     let rr = Some(DeflectionCategory::RaftersAndPurlins);
     let sections = vec![
-        sec("Căpriori", &m.rafter, rr),
-        sec("Pane", &m.purlin, rr),
-        sec("Popi", &m.post, None),
-        sec("Contrafișe", &m.brace, None),
-        sec("Clești", &m.collar, None),
+        roof_section("Căpriori", &m.rafter, rr),
+        roof_section("Pane", &m.purlin, rr),
+        roof_section("Popi", &m.post, None),
+        roof_section("Contrafișe", &m.brace, None),
+        roof_section("Clești", &m.collar, None),
     ];
     let (s_raf, s_pur, s_post, s_brace, s_col) = (0, 1, 2, 3, 4);
     let mut b = Builder {

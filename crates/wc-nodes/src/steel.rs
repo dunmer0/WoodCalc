@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use wc_connections::axial::GAMMA_M2;
 
-pub const GAMMA_M0: f64 = 1.0;
+pub use wc_materials::steel::GAMMA_M0;
 /// γc pentru beton (SR EN 1992-1-1)
 pub const GAMMA_C: f64 = 1.5;
 

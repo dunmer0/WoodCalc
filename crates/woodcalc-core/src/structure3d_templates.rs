@@ -88,6 +88,23 @@ pub struct TemplateModel {
     pub surfaces: Vec<Surface>,
 }
 
+/// Grupul de secțiuni al unei piese din șarpantă, fără datele de stabilitate din calculul 2D.
+pub(crate) fn roof_section(
+    name: &str,
+    m: &MemberDesign,
+    sls: Option<DeflectionCategory>,
+) -> SectionGroup {
+    SectionGroup {
+        name: name.into(),
+        member: MemberDesign {
+            stability: Stability::default(),
+            ..m.clone()
+        },
+        sls,
+        pieces: 1,
+    }
+}
+
 pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>) -> SectionGroup {
     SectionGroup {
         name: name.into(),

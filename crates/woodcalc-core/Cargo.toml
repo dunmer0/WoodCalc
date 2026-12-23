@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 wc-common = { path = "../wc-common" }
 wc-materials = { path = "../wc-materials" }
 wc-actions = { path = "../wc-actions" }
@@ -25,5 +26,3 @@ wc-takeoff = { path = "../wc-takeoff" }
 wc-drawing = { path = "../wc-drawing" }
 wc-ifc = { path = "../wc-ifc" }
 
-[dev-dependencies]
-serde_json.workspace = true

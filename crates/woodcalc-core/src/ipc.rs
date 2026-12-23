@@ -1,0 +1,318 @@
+//! Comenzile interfeței: un singur loc care primește numele comenzii și argumentele JSON și
+//! întoarce rezultatul JSON. Îl folosesc și aplicația Tauri, și exemplul `invoke` (testarea
+//! interfeței în browser, fără fereastra Tauri).
+
+use crate::beam_analysis::{analyze_beam, BeamAnalysisInput};
+use crate::catalog;
+use crate::common::LoadDuration;
+use crate::ec5::{check_member, DesignForces, MemberDesign};
+use crate::joints::{analyze_connector, analyze_joint, ConnectorAnalysisInput, JointAnalysisInput};
+use crate::loads::{roof_snow, roof_wind_zones, RoofShape, SnowSite, WindRoof, WindSite};
+use crate::roof::{analyze_purlin_roof, PurlinRoofInput};
+use crate::structure3d::Structure3dInput;
+use crate::structure3d_nodes;
+use crate::truss::{analyze_truss, TrussInput};
+use crate::workflows::{check_element_with_actions, ElementWithActions};
+use serde_json::Value;
+
+fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args[name].clone()).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Execută comanda `cmd` cu argumentele `args` (un obiect JSON cu numele din interfață,
+/// ca `alphaDeg`, `otherMoment`) și întoarce rezultatul ca JSON.
+pub fn run(cmd: &str, args: &Value) -> Result<Value, String> {
+    let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    match cmd {
+        "list_materials" => to(serde_json::to_value(catalog::materials())),
+        "list_deflection_categories" => to(serde_json::to_value(catalog::deflection_categories())),
+        "check_member_forces" => {
+            let m: MemberDesign = arg(args, "member")?;
+            let f: DesignForces = arg(args, "forces")?;
+            let d: LoadDuration = arg(args, "duration")?;
+            to(serde_json::to_value(check_member(&m, &f, d)))
+        }
+        "nm_diagram" => {
+            let m: MemberDesign = arg(args, "member")?;
+            let d: LoadDuration = arg(args, "duration")?;
+            let axis: crate::ec5::interaction::NmAxis = arg(args, "axis")?;
+            let o: f64 = arg(args, "otherMoment")?;
+            to(serde_json::to_value(crate::ec5::interaction::nm_diagram(
+                &m, d, axis, o, 60,
+            )))
+        }
+        "check_element_with_actions" => {
+            let i: ElementWithActions = arg(args, "input")?;
+            to(serde_json::to_value(
+                check_element_with_actions(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_beam" => {
+            let i: BeamAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                analyze_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_node_planes" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            let n: usize = arg(args, "node")?;
+            to(serde_json::to_value(
+                structure3d_nodes::structure_node_planes(&i, n),
+            ))
+        }
+        "structure3d_joints" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(structure3d_nodes::structure_joints(
+                &i,
+                arg(args, "kind")?,
+            )?))
+        }
+        "structure3d_seats" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::seat::structure_seats(&i)?))
+        }
+        "analyze_seat" => to(serde_json::to_value(crate::seat::analyze_seat(&arg(
+            args, "input",
+        )?))),
+        "size_seat" => {
+            let f: Vec<crate::connections::Fastener> = arg(args, "fasteners")?;
+            to(serde_json::to_value(crate::seat::size_seat(
+                &arg(args, "input")?,
+                &f,
+            )))
+        }
+        "critical_node_cases" => to(serde_json::to_value(crate::nodes::critical_node_cases(
+            &arg(args, "input")?,
+        ))),
+        "structure3d_node" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                structure3d_nodes::node_from_structure(
+                    &i,
+                    arg(args, "node")?,
+                    arg(args, "normal")?,
+                    arg(args, "kind")?,
+                )?,
+            ))
+        }
+        "roof_snow" => {
+            let site: SnowSite = arg(args, "site")?;
+            let roof: RoofShape = arg(args, "roof")?;
+            to(serde_json::to_value(roof_snow(&site, roof)))
+        }
+        "roof_wind_zones" => {
+            let site: WindSite = arg(args, "site")?;
+            let roof: WindRoof = arg(args, "roof")?;
+            let alpha: f64 = arg(args, "alphaDeg")?;
+            let area: f64 = arg(args, "area")?;
+            to(serde_json::to_value(roof_wind_zones(
+                &site, roof, alpha, area,
+            )))
+        }
+        "analyze_joint" => {
+            let i: JointAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(analyze_joint(&i)))
+        }
+        "analyze_connector" => {
+            let i: ConnectorAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(analyze_connector(&i)))
+        }
+        "analyze_node" => {
+            let i: crate::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::nodes::analyze_node(&i)))
+        }
+        "analyze_shoe" => {
+            let i: crate::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::nodes::analyze_shoe(&i)))
+        }
+        "analyze_assembly" => {
+            let i: crate::nodes::AssemblyAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::nodes::analyze_assembly(&i)))
+        }
+        "shoe_to_assembly" => {
+            let i: crate::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::nodes::shoe_to_assembly(&i)))
+        }
+        "node_to_assembly" => {
+            let i: crate::nodes::NodeAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::nodes::node_to_assembly(&i)?))
+        }
+        "model_node_candidates" => {
+            let src: crate::nodes::ModelSource = arg(args, "source")?;
+            to(serde_json::to_value(crate::nodes::model_node_candidates(
+                &src,
+            )?))
+        }
+        "node_from_model" => {
+            let src: crate::nodes::ModelSource = arg(args, "source")?;
+            let id: String = arg(args, "id")?;
+            to(serde_json::to_value(crate::nodes::node_from_model(
+                &src, &id,
+            )?))
+        }
+        "shoe_from_model" => {
+            let src: crate::nodes::ModelSource = arg(args, "source")?;
+            let id: String = arg(args, "id")?;
+            to(serde_json::to_value(crate::nodes::shoe_from_model(
+                &src, &id,
+            )?))
+        }
+        "analyze_roof" => {
+            let i: PurlinRoofInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                analyze_purlin_roof(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_truss" => {
+            let i: TrussInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                analyze_truss(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_wall" => {
+            let i: crate::wall::WallInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::wall::analyze_wall(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_building_seismic" => {
+            let i: crate::building_seismic::BuildingSeismicInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::building_seismic::analyze_building_seismic(&i),
+            ))
+        }
+        "analyze_floor" => {
+            let i: crate::floor::FloorInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::floor::analyze_floor(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "design_summary" => {
+            let m: crate::sizing::DesignModel = arg(args, "model")?;
+            to(serde_json::to_value(crate::sizing::summarize(&m)?))
+        }
+        "size_design" => {
+            let m: crate::sizing::DesignModel = arg(args, "model")?;
+            let o: crate::sizing::SizingOptions = arg(args, "options")?;
+            to(serde_json::to_value(crate::sizing::size_design(&m, &o)?))
+        }
+        "truss_layout" => {
+            let t: crate::truss_geometry::TrussType = arg(args, "truss")?;
+            to(serde_json::to_value(crate::truss::truss_layout(&t)?))
+        }
+        "analyze_structure3d" => {
+            let i: crate::structure3d::Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_garage" => to(serde_json::to_value(crate::structure3d_templates::garage(
+            &arg(args, "params")?,
+        )?)),
+        "structure3d_gazebo" => to(serde_json::to_value(crate::structure3d_templates::gazebo(
+            &arg(args, "params")?,
+        )?)),
+        "structure3d_terrace" => to(serde_json::to_value(crate::structure3d_library::terrace(
+            &arg(args, "params")?,
+        )?)),
+        "structure3d_carport" => to(serde_json::to_value(crate::structure3d_library::carport(
+            &arg(args, "params")?,
+        )?)),
+        "structure3d_mansard" => to(serde_json::to_value(crate::structure3d_library::mansard(
+            &arg(args, "params")?,
+        )?)),
+        "structure3d_from_roof" => {
+            let r: PurlinRoofInput = arg(args, "roof")?;
+            let a: crate::structure3d_templates::TemplateActions = arg(args, "actions")?;
+            to(serde_json::to_value(
+                crate::structure3d_roof::from_purlin_roof(&r, &a).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_notch" => {
+            let i: crate::notch::NotchAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::notch::analyze_notch(&i)))
+        }
+        "analyze_building_plan" => {
+            let i: crate::building::PlanInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::building::analyze(&i)))
+        }
+        "building_floor_layouts" => {
+            let i: crate::building::FloorsInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::building::floor_layouts(&i)))
+        }
+        "building_stacking" => {
+            let i: crate::building::PlanInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::building::stacking(&i)))
+        }
+        "building_load_paths" => {
+            let i: crate::building::BuildingInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::building::load_paths(&i)))
+        }
+        "export_takeoff" => {
+            let i: crate::takeoff::ExportModel = arg(args, "model")?;
+            to(serde_json::to_value(crate::takeoff::takeoff(&i)))
+        }
+        "export_xlsx" => {
+            let i: crate::takeoff::ExportModel = arg(args, "model")?;
+            to(serde_json::to_value(
+                crate::takeoff::xlsx::workbook(&i.info, &crate::takeoff::takeoff(&i), i.waste)
+                    .map_err(|e| e.to_string())?,
+            ))
+        }
+        "export_ifc" => {
+            let i: crate::takeoff::ExportModel = arg(args, "model")?;
+            let s: crate::ifc::Schema = arg(args, "schema")?;
+            let t: String = arg(args, "stamp")?;
+            let e: i64 = arg(args, "epoch")?;
+            to(serde_json::to_value(crate::ifc::ifc(&i, s, &t, e)))
+        }
+        "export_sheets" => {
+            let i: crate::drawing::sheet::SheetsRequest = arg(args, "request")?;
+            to(serde_json::to_value(crate::drawing::sheet::sheets(&i)))
+        }
+        "title_block_preview" => {
+            let b: Option<crate::drawing::title::TitleBlock> = arg(args, "block")?;
+            let i: crate::takeoff::Info = arg(args, "info")?;
+            let p: crate::drawing::sheet::Paper = arg(args, "paper")?;
+            to(serde_json::to_value(crate::drawing::title::preview(
+                b.as_ref(),
+                &i,
+                p.size(),
+                arg(args, "logo")?,
+            )))
+        }
+        "export_dxf" => {
+            let i: crate::drawing::sheet::SheetsRequest = arg(args, "request")?;
+            to(serde_json::to_value(crate::drawing::dxf::dxf(
+                &crate::drawing::sheet::sheets(&i),
+                &i.details,
+                i.logo.as_ref(),
+            )))
+        }
+        "analyze_plan_beam" => {
+            let i: crate::plan_beam::PlanBeamInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::plan_beam::analyze_plan_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_plan_steel_beam" => {
+            let i: crate::plan_beam::PlanSteelBeamInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                crate::plan_beam::analyze_plan_steel_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "steel_profiles" => to(serde_json::to_value(
+            crate::steel::catalog()
+                .into_iter()
+                .map(|p| p.name)
+                .collect::<Vec<String>>(),
+        )),
+        "building_room_at" => {
+            let p: crate::building::Pt = arg(args, "p")?;
+            let walls: Vec<crate::building::PlanWall> = arg(args, "walls")?;
+            let refs: Vec<&crate::building::PlanWall> = walls.iter().collect();
+            to(serde_json::to_value(crate::building::room_at(p, &refs)))
+        }
+        _ => Err(format!("comandă necunoscută: {cmd}")),
+    }
+}

@@ -3,7 +3,8 @@
 // cu z în sus, în metri; `u` = de-a lungul coamei, `v` = peste deschidere.
 import type { RoofState, TrussState } from "./project.svelte";
 import type { TrussLayout } from "./types";
-import { barAxes, groupB, type StructureState } from "./structure3d";
+import { barAxes, cross, groupB, normalize as norm, type StructureState } from "./structure3d";
+import { rad } from "./util";
 
 export type V3 = [number, number, number];
 /** Bară cu secțiune dreptunghiulară: `w` pe direcția `side` (⊥ axă, ⊥ up), `h` pe direcția `up`. */
@@ -15,7 +16,6 @@ export const WOOD = { rafter: 0xb98a52, plate: 0x9c6b38, purlin: 0x8f6234, post:
 /** Dreptunghiul de rezemare al acoperișului: axele pereților de streașină și de fronton. */
 export interface RoofFrame { u0: number; u1: number; v0: number; v1: number; zt: number; ridgeX: boolean }
 
-const rad = (d: number) => (d * Math.PI) / 180;
 const mm = (x: number | undefined, d: number) => (x ?? d) / 1000;
 
 /** Pozițiile egale între a și b cu pasul cel mult s (inclusiv capetele). */
@@ -186,8 +186,6 @@ export function trussModel(ts: TrussState, lay: TrussLayout, f: RoofFrame): Roof
   return { bars, cover: [], gables: [] };
 }
 
-export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const norm = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Structura 3D pusă pe clădire (nodurile sunt deja în coordonatele planului): bare și suprafețe. */
 export function structureModel(st: StructureState): RoofModel {

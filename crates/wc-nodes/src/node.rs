@@ -33,7 +33,7 @@ use crate::rest::{contact, PostRest};
 use crate::solver::{solve, Load, Solution, Spring};
 
 /// γM0 pentru oțelul plăcii (SR EN 1993-1-1 6.1).
-pub const GAMMA_M0: f64 = 1.0;
+pub use wc_materials::steel::GAMMA_M0;
 
 /// Poziția plăcii față de piese.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

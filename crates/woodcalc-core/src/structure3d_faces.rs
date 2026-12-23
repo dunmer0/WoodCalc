@@ -15,27 +15,17 @@
 //! - căpriorii sunt ținuți din plan de șipci / astereală (β_z), ca în calculul șarpantei.
 
 use wc_ec5::sls::DeflectionCategory;
-use wc_ec5::{MemberDesign, Stability};
+use wc_ec5::MemberDesign;
 use wc_frame3d::{Node, Support};
 use wc_roofgen::{generate_slopes, GeneratedRoof, LineKind, RoofFace, RoofLine, GABLE};
 
 use crate::roof::{PurlinRoofInput, RoofGeometry};
-use crate::structure3d::{SectionGroup, Surface};
-use crate::structure3d_templates::{roof_loads, Builder, TemplateActions, TemplateModel};
+use crate::structure3d::Surface;
+use crate::structure3d_templates::{
+    roof_loads, roof_section, Builder, TemplateActions, TemplateModel,
+};
 
-fn sec(name: &str, m: &MemberDesign, sls: Option<DeflectionCategory>) -> SectionGroup {
-    SectionGroup {
-        name: name.into(),
-        member: MemberDesign {
-            stability: Stability::default(),
-            ..m.clone()
-        },
-        sls,
-        pieces: 1,
-    }
-}
-
-type P3 = [f64; 3];
+use wc_common::geom::{dist3, dot3, lerp3, sub3, V3 as P3};
 /// O linie frântă în plan (pana) [m]
 pub type Polyline = Vec<[f64; 2]>;
 
@@ -51,24 +41,6 @@ struct Seg {
     face: Option<usize>,
     /// Interaxul șipcilor care țin căpriorul lateral [m]; 0 = astereală continuă
     restraint_z: Option<f64>,
-}
-
-fn sub(a: P3, b: P3) -> P3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn dot(a: P3, b: P3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn lerp(a: P3, b: P3, t: f64) -> P3 {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-fn dist(a: P3, b: P3) -> f64 {
-    let d = sub(a, b);
-    dot(d, d).sqrt()
 }
 
 /// Pozițiile egale pe lungimea `len` cu pasul cel mult s (fără capete).
@@ -125,7 +97,7 @@ fn line(kind: LineKind, a: P3, b: P3) -> RoofLine {
         a,
         b,
         plan_length: plan,
-        true_length: dist(a, b),
+        true_length: dist3(a, b),
         slope_deg: (b[2] - a[2]).abs().atan2(plan).to_degrees(),
         faces: [0, 0],
         from_corner: None,
@@ -284,10 +256,10 @@ pub fn from_generated(
     let m = &inp.members;
     let rr = Some(DeflectionCategory::RaftersAndPurlins);
     let sections = vec![
-        sec("Căpriori", &m.rafter, rr),
-        sec("Căpriori de colț și dolii", hip, rr),
-        sec("Coame și pane", &m.purlin, rr),
-        sec("Popi", &m.post, None),
+        roof_section("Căpriori", &m.rafter, rr),
+        roof_section("Căpriori de colț și dolii", hip, rr),
+        roof_section("Coame și pane", &m.purlin, rr),
+        roof_section("Popi", &m.post, None),
     ];
     let (s_raf, s_hip, s_pur, s_post) = (0, 1, 2, 3);
     let outline = &roof.outline;
@@ -299,7 +271,7 @@ pub fn from_generated(
     // muchiile: coame, căpriori de colț, dolii
     let (mut nr, mut nh, mut nv) = (0, 0, 0);
     for l in &roof.lines {
-        if dist(l.a, l.b) < 1e-3 {
+        if dist3(l.a, l.b) < 1e-3 {
             continue;
         }
         let name = match l.kind {
@@ -480,11 +452,11 @@ pub fn from_generated(
     // popi sub coame (pana de coamă): la capete și la interaxul cadrelor
     if g.ridge_purlin {
         for l in roof.lines.iter().filter(|l| l.kind == LineKind::Ridge) {
-            let len = dist(l.a, l.b);
+            let len = dist3(l.a, l.b);
             posts.push(l.a);
             posts.push(l.b);
             for s in inner_stations(len, fs) {
-                posts.push(lerp(l.a, l.b, s / len));
+                posts.push(lerp3(l.a, l.b, s / len));
             }
         }
         // acoperiș piramidal: vârful fără coamă
@@ -502,7 +474,7 @@ pub fn from_generated(
     let mut seen: Vec<P3> = Vec::new();
     let mut np = 0;
     for p in posts {
-        if p[2] < 0.3 || seen.iter().any(|q| dist(*q, p) < 1e-3) {
+        if p[2] < 0.3 || seen.iter().any(|q| dist3(*q, p) < 1e-3) {
             continue;
         }
         seen.push(p);
@@ -528,16 +500,16 @@ pub fn from_generated(
     };
     let mut cuts: Vec<Vec<f64>> = segs.iter().map(|_| vec![0.0, 1.0]).collect();
     for i in 0..segs.len() {
-        let (a1, d1) = (segs[i].a, sub(segs[i].b, segs[i].a));
-        let l1 = dot(d1, d1);
+        let (a1, d1) = (segs[i].a, sub3(segs[i].b, segs[i].a));
+        let l1 = dot3(d1, d1);
         for j in 0..segs.len() {
             if i == j {
                 continue;
             }
             // capetele celuilalt segment pe acesta
             for p in [segs[j].a, segs[j].b] {
-                let t = dot(sub(p, a1), d1) / l1;
-                if t > 1e-6 && t < 1.0 - 1e-6 && dist(lerp(segs[i].a, segs[i].b, t), p) < 1e-3 {
+                let t = dot3(sub3(p, a1), d1) / l1;
+                if t > 1e-6 && t < 1.0 - 1e-6 && dist3(lerp3(segs[i].a, segs[i].b, t), p) < 1e-3 {
                     cuts[i].push(t);
                 }
             }
@@ -545,26 +517,34 @@ pub fn from_generated(
                 continue;
             }
             // încrucișări
-            let (a2, d2) = (segs[j].a, sub(segs[j].b, segs[j].a));
-            let (a11, a22, a12) = (l1, dot(d2, d2), dot(d1, d2));
+            let (a2, d2) = (segs[j].a, sub3(segs[j].b, segs[j].a));
+            let (a11, a22, a12) = (l1, dot3(d2, d2), dot3(d1, d2));
             let det = a11 * a22 - a12 * a12;
             if det < 1e-9 * a11 * a22 {
                 continue;
             }
-            let r = sub(a2, a1);
-            let t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det;
-            let u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
+            let r = sub3(a2, a1);
+            let t = (dot3(r, d1) * a22 - dot3(r, d2) * a12) / det;
+            let u = (dot3(r, d1) * a12 - dot3(r, d2) * a11) / det;
             if !(1e-6..=1.0 - 1e-6).contains(&t) || !(1e-6..=1.0 - 1e-6).contains(&u) {
                 continue;
             }
-            if dist(lerp(segs[i].a, segs[i].b, t), lerp(segs[j].a, segs[j].b, u)) < 1e-3 {
+            if dist3(
+                lerp3(segs[i].a, segs[i].b, t),
+                lerp3(segs[j].a, segs[j].b, u),
+            ) < 1e-3
+            {
                 cuts[i].push(t);
                 cuts[j].push(u);
             }
         }
     }
     let node_at = |b: &mut Builder, p: P3| -> usize {
-        if let Some(k) = b.nodes.iter().position(|n| dist([n.x, n.y, n.z], p) < 1e-3) {
+        if let Some(k) = b
+            .nodes
+            .iter()
+            .position(|n| dist3([n.x, n.y, n.z], p) < 1e-3)
+        {
             return k;
         }
         b.nodes.push(Node {
@@ -578,10 +558,10 @@ pub fn from_generated(
     for (i, s) in segs.iter().enumerate() {
         let mut ts = cuts[i].clone();
         ts.sort_by(f64::total_cmp);
-        ts.dedup_by(|a, b| (*a - *b).abs() * dist(s.a, s.b) < 1e-3);
+        ts.dedup_by(|a, b| (*a - *b).abs() * dist3(s.a, s.b) < 1e-3);
         let ids: Vec<usize> = ts
             .iter()
-            .map(|&t| node_at(&mut b, lerp(s.a, s.b, t)))
+            .map(|&t| node_at(&mut b, lerp3(s.a, s.b, t)))
             .collect();
         let parts = ids.len() - 1;
         for w in 0..parts {

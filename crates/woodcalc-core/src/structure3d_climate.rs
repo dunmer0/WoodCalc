@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
-use wc_common::geom::{add3, dot, dot3, norm3, scale3, sub3, V3};
+use wc_common::geom::{add3, dot, dot3, norm3, scale3, seg_dist, sub3, V3};
 use wc_frame3d::{BarLoad, Dir, LoadCase};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
@@ -29,7 +29,7 @@ use wc_loads::wall_wind::{wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone, WindSite};
 
 use crate::structure3d::{
-    bars_in_surface, seg_dist, Cell, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
+    bars_in_surface, Cell, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
 };
 
 /// O latură a structurii, după axele globale.
@@ -865,7 +865,7 @@ pub(crate) fn wind_cases(
     let (u, v) = axes(&fs);
     let dirs: [P; 4] = [u, v, neg(u), neg(v)];
     let kind = roof_type(&fs, &dirs);
-    let q = site.importance.gamma_iw() * site.profile().qp;
+    let q = site.design_qp();
     let group = inp.actions[b0]
         .exclusive_group
         .clone()

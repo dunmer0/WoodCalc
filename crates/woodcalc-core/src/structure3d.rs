@@ -21,7 +21,7 @@ use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, Combination};
-use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
+use wc_common::geom::{add3, cross3, dot3, inside, norm3, scale3, seg_dist, sub3, unit3, V3};
 use wc_common::units::{kn, knm, m};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
@@ -645,32 +645,6 @@ pub(crate) fn plane_of(pts: &[V3]) -> Option<(Plane, f64)> {
     Some((Plane { o: c, n, u, v }, area))
 }
 
-fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let mut c = false;
-    let n = poly.len();
-    for k in 0..n {
-        let (a, b) = (poly[k], poly[(k + n - 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
-        {
-            c = !c;
-        }
-    }
-    c
-}
-
-pub(crate) fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let l2 = d[0] * d[0] + d[1] * d[1];
-    let t = if l2 > 0.0 {
-        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let q = [a[0] + t * d[0] - p[0], a[1] + t * d[1] - p[1]];
-    ((q[0] * q[0] + q[1] * q[1]).sqrt(), t)
-}
-
 /// Barele din planul suprafeței care intră în contur (capetele la cel mult 2 cm de plan).
 pub(crate) fn bars_in_surface(inp: &Structure3dInput, pl: &Plane, poly: &[[f64; 2]]) -> Vec<usize> {
     let mut out = Vec::new();
@@ -1053,7 +1027,7 @@ fn surface_loads(
             },
             SurfaceLoad::Wind { .. } if inp.wind_zones.is_some() => continue,
             SurfaceLoad::Wind { cp, .. } => match site_w {
-                Some(w) => scale3(tr.pl.n, -w.importance.gamma_iw() * w.profile().qp * cp),
+                Some(w) => scale3(tr.pl.n, -w.design_qp() * cp),
                 None => continue,
             },
             SurfaceLoad::Normal { value, .. } => scale3(tr.pl.n, -value),

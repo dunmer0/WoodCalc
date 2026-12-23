@@ -77,7 +77,7 @@ pub struct Member {
     #[serde(with = "serde_mm4")]
     pub inertia: SecondMoment,
     /// Factorul de formă pentru forfecare (5/6 pentru dreptunghi). 0 = fără deformație din forfecare.
-    #[serde(default = "kappa_rect")]
+    #[serde(default = "wc_common::defaults::kappa_rect")]
     pub shear_factor: f64,
     #[serde(default)]
     pub hinge_i: bool,
@@ -86,10 +86,6 @@ pub struct Member {
     /// Articulații interioare (de tip Gerber): distanțele de la nodul i, în lungul barei [m]
     #[serde(default)]
     pub hinges: Vec<f64>,
-}
-
-fn kappa_rect() -> f64 {
-    5.0 / 6.0
 }
 
 /// Direcția unei încărcări pe bară.

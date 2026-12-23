@@ -149,6 +149,10 @@ impl WindSite {
     pub fn profile(&self) -> WindProfile {
         wind_profile(self.q_b, self.terrain, self.z_e)
     }
+    /// Presiunea de vârf de calcul γIw · qp(z_e) [kN/m²], care se înmulțește cu cp.
+    pub fn design_qp(&self) -> f64 {
+        self.importance.gamma_iw() * self.profile().qp
+    }
     /// (cpi cel mai defavorabil la presiune, cpi cel mai defavorabil la suctiune)
     pub fn cpi(&self) -> (f64, f64) {
         if self.internal_pressure {

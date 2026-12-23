@@ -5,8 +5,8 @@ import type { JointState } from "../project.svelte";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { fmtNum, type Fastener, type JointSpec, type RoofAnalysis, type RoofJointResult, type RoofSpec, type TrussAnalysis, type TrussSpec } from "../types";
 import type { Hardware } from "./types";
+import { snap } from "../util";
 
-const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const num = (x: number) => fmtNum(x, Number.isInteger(x) ? 0 : 1);
 /** Clasa buloanelor după fu; la dorni oțelul profilului */
 const BOLT_GRADE: Record<number, string> = { 400: "4.6", 500: "5.6", 600: "6.8", 800: "8.8", 1000: "10.9" };

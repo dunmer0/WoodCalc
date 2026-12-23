@@ -2,6 +2,7 @@
   // Editorul cartușului: desenul e cel de pe planșe; clic pe o celulă și i se schimbă titlul,
   // conținutul, lățimea și rândul. Cartușul e al utilizatorului (Setări), nu al proiectului.
   import Modal from "../Modal.svelte";
+  import { snap } from "../util";
   import { store } from "../project.svelte";
   import { readLogo, saveSettings, settings } from "../report/settings.svelte";
   import { exportInfo } from "./collect";
@@ -15,7 +16,6 @@
   let sel = $state({ row: 0, cell: 0 });
   let content = $state<HTMLInputElement>();
 
-  const snap = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
   const block = $derived(settings.value.title_block ?? view?.block ?? null);
   const row = $derived(block?.rows[sel.row]);
   const cell = $derived(row?.cells[sel.cell]);

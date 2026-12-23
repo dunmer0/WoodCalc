@@ -2,6 +2,7 @@
   // Fereastra „Extras și planșe”: ce elemente intră și de câte ori, extrasul de materiale (Excel),
   // planșele (PDF prin tipărire, DXF) și modelul IFC. Toate pleacă din aceleași piese.
   import { analyzeRoof } from "../api";
+  import { snap } from "../util";
   import { seismicSite, store, type Project } from "../project.svelte";
   import { fmtNum } from "../types";
   import { countOf, collect, exportModel, type Collected } from "./collect";
@@ -28,7 +29,6 @@
   let titleOpen = $state(false);
 
   const o = $derived(store.project.export);
-  const snap = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
   const kinds = $derived((Object.keys(KINDS) as SourceKind[]).filter((k) => all.some((s) => s.kind === k)));
   const notes = $derived(all.filter((s) => o && !s.error && s.notes.length && countOf(s, o) > 0));
   const n2 = (x: number, d = 2) => fmtNum(x, d);

@@ -15,6 +15,10 @@ pub fn one_usize() -> usize {
 pub fn two_usize() -> usize {
     2
 }
+/// Coeficientul de forfecare al secțiunii dreptunghiulare (Timoshenko), κ = 5/6.
+pub fn kappa_rect() -> f64 {
+    5.0 / 6.0
+}
 pub fn zero_length() -> Length {
     mm(0.0)
 }

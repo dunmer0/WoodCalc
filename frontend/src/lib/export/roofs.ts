@@ -6,8 +6,8 @@ import type { MemberDesign, RoofAnalysis, RoofSpec } from "../types";
 import { addOverhang, plies, prism, structureParts } from "./parts";
 import { at, type Frame } from "./walls";
 import type { Part } from "./types";
+import { rad } from "../util";
 
-const rad = (d: number) => (d * Math.PI) / 180;
 const UP: V3 = [0, 0, 1];
 /** Lungimea tălpii de sub un pop [m] (nu e în calcul) */
 const SILL = 0.6;

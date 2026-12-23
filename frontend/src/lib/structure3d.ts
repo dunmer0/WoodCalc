@@ -4,6 +4,7 @@ import { setTemplateKind, templateParams, type CarportParams, type MansardParams
 import { invoke } from "./invoke";
 import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SeismicSite, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
+import { csvNum, roundTo } from "./util";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
@@ -293,6 +294,8 @@ export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const norm = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 export const unit = (a: V3): V3 => { const n = norm(a); return n > 1e-12 ? scale(a, 1 / n) : [1, 0, 0]; };
+/** Versorul lui `a`; vectorul nul rămâne nul. */
+export const normalize = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Axele locale ale barei, la fel ca în Rust (wc_frame3d::axes). */
 export function barAxes(pi: V3, pj: V3, rollDeg: number): [V3, V3, V3] {
@@ -384,7 +387,7 @@ export function splitBar(s: StructureSpec, k: number, t: number): number {
   return n;
 }
 
-export const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
+export const round = (x: number, d = 4) => roundTo(x, d);
 
 /** Renumerotarea acțiunilor după ștergerea acțiunii `i`. */
 export function removeActionFromStructure(s: StructureSpec, i: number) {
@@ -800,7 +803,7 @@ export function applyWallLinks(walls: { id: string; wall: { point_loads?: { name
 
 /** Reacțiunile pe acțiuni și înfășurătoarea, pentru fundații (CSV cu „;” și virgulă zecimală). */
 export function reactionsCsv(spec: StructureSpec, a: Structure3dAnalysis, actionNames: string[]): string {
-  const num = (x: number, d = 3) => (Number.isFinite(x) ? x.toFixed(d).replace(".", ",") : "");
+  const num = csvNum;
   const q = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
   const head = ["Nod", "x [m]", "y [m]", "z [m]", "Ce", ...q.map((c, i) => `${c} [${i < 3 ? "kN" : "kNm"}]`)];
   const rows = [head.join(";")];

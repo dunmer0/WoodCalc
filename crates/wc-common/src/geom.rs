@@ -38,6 +38,37 @@ pub fn dir(deg: f64) -> P2 {
 pub fn perp(a: P2) -> P2 {
     [-a[1], a[0]]
 }
+/// Punctul e în interiorul poligonului (regula par-impar)?
+pub fn inside(poly: &[P2], p: P2) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut c = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+            if p[0] < x {
+                c = !c;
+            }
+        }
+        j = i;
+    }
+    c
+}
+/// Distanța de la `p` la segmentul `a`–`b` și poziția relativă (0…1) a celui mai apropiat punct.
+pub fn seg_dist(p: P2, a: P2, b: P2) -> (f64, f64) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l2 = d[0] * d[0] + d[1] * d[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ((p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1]), t)
+}
 /// Aria cu semn a poligonului (pozitivă pentru parcurgere trigonometrică).
 pub fn polygon_area(poly: &[P2]) -> f64 {
     let n = poly.len();
@@ -74,6 +105,18 @@ pub fn cross3(a: V3, b: V3) -> V3 {
 pub fn norm3(a: V3) -> f64 {
     dot3(a, a).sqrt()
 }
+/// Distanța dintre două puncte din spațiu.
+pub fn dist3(a: V3, b: V3) -> f64 {
+    norm3(sub3(a, b))
+}
+/// Punctul de pe segmentul `a`–`b` la poziția relativă `t`.
+pub fn lerp3(a: V3, b: V3, t: f64) -> V3 {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
 /// Versorul lui `a` (sau `fallback` pentru vectorul nul).
 pub fn unit3(a: V3, fallback: V3) -> V3 {
     let n = norm3(a);
@@ -103,6 +146,16 @@ mod tests {
         let sq = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]];
         assert_eq!(polygon_area(&sq), 2.0);
         assert_eq!(triangle_area([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]]), 1.0);
+    }
+
+    #[test]
+    fn polygon_queries() {
+        let sq = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        assert!(inside(&sq, [5.0, 5.0]) && !inside(&sq, [15.0, 5.0]));
+        assert!(!inside(&sq[..2], [5.0, 0.0]));
+        let (d, t) = seg_dist([5.0, 3.0], [0.0, 0.0], [10.0, 0.0]);
+        assert_eq!((d, t), (3.0, 0.5));
+        assert_eq!(seg_dist([-4.0, 3.0], [0.0, 0.0], [10.0, 0.0]), (5.0, 0.0));
     }
 
     #[test]

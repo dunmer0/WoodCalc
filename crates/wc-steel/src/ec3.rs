@@ -7,11 +7,7 @@ use std::f64::consts::PI;
 
 use crate::profiles::{ISection, Shape};
 
-pub const E: f64 = 210_000.0;
-pub const G: f64 = 81_000.0;
-/// NA:2008, 6.1 (1)
-pub const GAMMA_M0: f64 = 1.0;
-pub const GAMMA_M1: f64 = 1.0;
+pub use wc_materials::steel::{E_STEEL as E, GAMMA_M0, GAMMA_M1, G_STEEL as G};
 /// NA 6.3.2.3: λ̄LT,0 și β
 pub const LAMBDA_LT0: f64 = 0.4;
 pub const BETA_LT: f64 = 0.75;

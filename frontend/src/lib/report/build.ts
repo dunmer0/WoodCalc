@@ -18,6 +18,7 @@ import { analyzeStructure3d, barName, groupLabel, SIDES, type Structure3dAnalysi
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
+import { projectActions, snap } from "../util";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -138,8 +139,7 @@ function empty(id: string, kind: SectionKind, label: string, title: string): Sec
   return { id, kind, label, title, subtitle: "", util: 0, data: [], tables: [], figs: [], blocks: [], joints: [], combos: [], notes: [] };
 }
 
-const actionsOf = (p: Project): Action[] => p.actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+const actionsOf = projectActions;
 
 // ---------------- Grinzi / căpriori individuali ----------------
 async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean }): Promise<Section> {

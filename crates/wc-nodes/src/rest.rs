@@ -19,12 +19,8 @@ const SPREAD: f64 = 30.0;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PostRest {
     pub post: usize,
-    #[serde(default = "one")]
+    #[serde(default = "wc_common::defaults::one")]
     pub k_c90: f64,
-}
-
-fn one() -> f64 {
-    1.0
 }
 
 /// Componenta efortului unei piese care apasă pe suprafața de contact.

@@ -4,6 +4,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import type { PanelResult, Rect, Surface, SurfaceInfo, SurfaceLoad, SurfaceOpening } from "./structure3d";
   import Hint from "./Hint.svelte";
+  import { defaultSheathingPanel } from "./project.svelte";
 
   let { surface: f, info, actions, plate = null }: { surface: Surface; info: SurfaceInfo | null; actions: Action[]; plate?: PanelResult | null } = $props();
 
@@ -37,7 +38,7 @@
   }
   const setBracing = (on: boolean) => {
     f.bracing = on
-      ? { panel: { kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } }, sides: 1, spacing: 150, sheet_b: 1.25, sheet_h: 2.5, rib_spacing: 0.625 }
+      ? { panel: defaultSheathingPanel(), sides: 1, spacing: 150, sheet_b: 1.25, sheet_h: 2.5, rib_spacing: 0.625 }
       : null;
   };
   const outside = (r: Rect) => !!info && (r.x < -0.005 || r.y < -0.005 || r.x + r.w > info.size[0] + 0.005 || r.y + r.h > info.size[1] + 0.005);

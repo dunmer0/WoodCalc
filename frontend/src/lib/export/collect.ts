@@ -7,15 +7,15 @@ import { roofFrame, structureFromBuilding, trussStructure } from "../buildingStr
 import { seismicSite, wallAnalysisInput, type ElementState, type FloorState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import { settings } from "../report/settings.svelte";
 import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure3d";
-import type { Action, RoofSpec, TrussLayout } from "../types";
+import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, roofHardware, trussHardware } from "./hardware";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";
 import { floorParts, wallParts, type Frame } from "./walls";
+import { projectActions, snap } from "../util";
 
-const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-const actionsOf = (p: Project): Action[] => snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+const actionsOf = projectActions;
 
 /** O sursă cu numărul propus de bucăți; `placed` = are locul ei în clădire */
 export interface Collected extends Source { proposed: number; placed: boolean; error?: string }

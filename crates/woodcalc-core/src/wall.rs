@@ -29,10 +29,11 @@ use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::units::{in_m, in_mm, kn, kn_per_m, knm, m, mm};
 use wc_common::{v, CheckResult};
 use wc_connections::panel::{
-    panel_fastener_capacity, panel_fastener_design, panel_fastener_rules, PanelFastenerCapacity,
-    Sheathing,
+    max_edge_spacing, panel_fastener_capacity, panel_fastener_design, panel_fastener_rules,
+    sheet_ci, sheet_counts, PanelFastenerCapacity, Sheathing, EDGE_FASTENER_FACTOR,
+    MAX_PANEL_SLENDERNESS,
 };
-use wc_connections::{check_joint, Fastener, FastenerKind, JointMember, JointSpec, JointType};
+use wc_connections::{check_joint, Fastener, JointMember, JointSpec, JointType};
 use wc_ec5::sls::{
     check_deflection, udl_deflection, BeamScheme, DeflectionCategory, DeflectionInput,
 };
@@ -2438,7 +2439,6 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             }
             x = x.max(*b);
         }
-        let b0 = h / 2.0;
         let pw = if sh.panel_width > 0.0 {
             sh.panel_width
         } else {
@@ -2458,8 +2458,8 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     .iter()
                     .map(|&b| RackingPanel {
                         b,
-                        c: if b >= b0 { 1.0 } else { b / b0 },
-                        counts: b >= h / 4.0 - 1e-9,
+                        c: sheet_ci(b, h),
+                        counts: sheet_counts(b, h),
                     })
                     .collect();
                 let sum_bc = panels.iter().filter(|p| p.counts).map(|p| p.b * p.c).sum();
@@ -2498,7 +2498,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     let b: f64 = g.panels.iter().filter(|p| p.counts).map(|p| p.b).sum();
                     match method {
                         RackingMethod::A => {
-                            row.push(1.2 * ff * g.sum_bc / sp);
+                            row.push(EDGE_FASTENER_FACTOR * ff * g.sum_bc / sp);
                             kk.push((1.0, 1.0));
                         }
                         RackingMethod::B => {
@@ -2527,7 +2527,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
                     ks_ff = (
                         kk,
                         if method == RackingMethod::A {
-                            1.2 * ff
+                            EDGE_FASTENER_FACTOR * ff
                         } else {
                             ff
                         },
@@ -2760,15 +2760,11 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         rules.push(CheckResult::new(
             "EC5 9.2.4.2(11)",
             "Voalarea plăcii din forfecare: b_net / t ≤ 100",
-            b_net / t_min / 100.0,
+            b_net / t_min / MAX_PANEL_SLENDERNESS,
             vec![v("b_net", b_net, "mm"), v("t", t_min, "mm")],
         ));
         for (k, (panel, sp)) in faces.iter().enumerate() {
-            let lim = if panel.fastener.kind == FastenerKind::Screw {
-                200.0
-            } else {
-                150.0
-            };
+            let lim = max_edge_spacing(panel.fastener.kind);
             rules.push(CheckResult::new(
                 "EC5 10.8.2(1)",
                 format!(
@@ -2850,6 +2846,7 @@ mod tests {
     use crate::panel::tests::md_sc1 as md;
     use wc_common::units::{in_kn, in_knm};
     use wc_connections::panel::PanelKind;
+    use wc_connections::FastenerKind;
     use wc_loads::wind::{Building, TerrainCategory};
     use wc_loads::ImportanceClass;
 

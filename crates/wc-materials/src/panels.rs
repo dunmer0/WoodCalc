@@ -54,6 +54,13 @@ pub fn osb3(t: f64) -> OsbProps {
 /// γM pentru OSB (EC5 Tabel 2.3).
 pub const GAMMA_M_OSB: f64 = 1.2;
 
+/// G mediu al OSB/3 în planul plăcii [N/mm²] (SR EN 12369-1).
+pub const OSB3_G_MEAN: f64 = 1080.0;
+/// G mediu al placajului de rășinoase [N/mm²]: valoare mică orientativă, nu din normă.
+pub const PLYWOOD_G_MEAN: f64 = 350.0;
+/// fv,k pe grosime al placajului de rășinoase [N/mm²]: valoare mică orientativă, nu din normă.
+pub const PLYWOOD_F_V_K: f64 = 3.5;
+
 /// kmod OSB/3, Tabel 3.1 (A1). În clasa de exploatare 3 OSB/3 nu e permis: `None`.
 pub fn k_mod_osb3(sc: ServiceClass, d: LoadDuration) -> Option<f64> {
     use LoadDuration::*;

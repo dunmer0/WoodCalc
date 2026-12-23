@@ -2,12 +2,12 @@
   // Desenul nodului în plan: piesele (la unghiul lor, cu înălțimea reală), placa (conturul dat
   // sau generat), tijele colorate după utilizare și forța pe fiecare tijă (săgeată la scară).
   import type { NodeCaseResult, NodeReport, NodeSpec, P2 } from "./nodes";
+  import { rad } from "./util";
   import { fmtNum, utilClass } from "./types";
 
   let { spec, report, result }: { spec: NodeSpec; report: NodeReport | null; result: NodeCaseResult | null } = $props();
 
   const W = 760, H = 460;
-  const rad = (d: number) => (d * Math.PI) / 180;
   const dirOf = (deg: number): P2 => [Math.cos(rad(deg)), Math.sin(rad(deg))];
 
   // dreptunghiul fiecărei piese, în mm (coordonate globale, y în sus)

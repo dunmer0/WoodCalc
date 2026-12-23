@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::fastener::{Fastener, FastenerKind};
 
 /// γM2 pentru ruperea tijei din oțel la întindere (SR EN 1993-1-8).
-pub const GAMMA_M2: f64 = 1.25;
+pub use wc_materials::steel::GAMMA_M2;
 
 /// Capacitatea axială a unei tije.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
