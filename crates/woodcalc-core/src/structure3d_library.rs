@@ -416,7 +416,7 @@ pub fn mansard(p: &MansardParams) -> Result<TemplateModel, String> {
         group("Stâlpi", 140.0, 140.0, None),
         group("Pane la frângere", 140.0, 200.0, ROOF),
         group("Căpriori de jos", 80.0, 160.0, ROOF),
-        group("Căpriori de sus", 80.0, 160.0, ROOF),
+        group("Căpriori de sus", 80.0, 180.0, ROOF),
         group("Clești", 80.0, 180.0, ROOF),
         group("Contrafișe", 100.0, 100.0, None),
     ];

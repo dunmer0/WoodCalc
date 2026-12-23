@@ -90,5 +90,6 @@
 {/if}
 
 <style>
-  .kinds { flex-wrap: wrap; display: inline-flex; align-self: flex-start; }
+  .kinds { flex-wrap: wrap; align-self: flex-start; }
+  .kinds button { margin-top: 0 !important; }
 </style>

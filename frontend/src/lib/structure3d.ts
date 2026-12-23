@@ -131,7 +131,7 @@ export interface Structure3dAnalysis {
   case_slack?: number[][];
 }
 
-const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
+export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
   ...spec, point_loads: [], segments: spec.segments ?? null, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow, wind,
 });
 export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
