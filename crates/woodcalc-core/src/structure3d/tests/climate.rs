@@ -26,7 +26,7 @@ fn roof(faces: &[[[f64; 3]; 4]]) -> Structure3dInput {
     }
     let ends: Vec<usize> = bars.iter().flat_map(|&(a, b)| [a, b]).collect();
     let mut inp = plain(80.0, 200.0, nodes, &bars);
-    inp.supports = ends.into_iter().map(|n| Support::fixed(n)).collect();
+    inp.supports = ends.into_iter().map(Support::fixed).collect();
     inp.surfaces = outlines
         .into_iter()
         .enumerate()
