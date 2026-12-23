@@ -1158,8 +1158,8 @@
             {#if supportOf(n)}
               {@const s = supportOf(n)!}
               {#if s.uz}<label class="inline"><input type="checkbox" checked={!!s.compression_only} onchange={(e) => (s.compression_only = e.currentTarget.checked)} /> doar apasă (nu ține la smulgere)</label>{/if}
-              <details open={!!s.k}>
-                <summary>Reazem elastic</summary>
+              <details>
+                <summary>Reazem elastic{s.k?.some((x) => x != null) ? " · setat" : ""}</summary>
                 <div class="xyz">
                   {#each DOFS as d, q}{#if s[d]}<label title="Rigiditatea reazemului pe acest grad; gol = rigid"><span>k {d} [{q < 3 ? "kN/mm" : "kNm/rad"}]</span><input type="number" min="0" step="any" placeholder="rigid" value={s.k?.[q] ?? ""} onchange={(e) => setSupportK(s, q, e.currentTarget.value)} /></label>{/if}{/each}
                 </div>
