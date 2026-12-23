@@ -18,6 +18,7 @@
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
+  import { jointGlyphs } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
@@ -232,6 +233,8 @@
   let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
   let cutsOpen = $state(false);
+  /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
+  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id) : []);
   const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
   function cutsCsv() {
     const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
@@ -1100,7 +1103,7 @@
       {/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
