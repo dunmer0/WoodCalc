@@ -7,6 +7,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { barShape } from "./cuts";
   import type { JointGlyph } from "./joints3d";
+  import { saveUi, ui } from "./ui.svelte";
   import { add, barAxes, eccOffset, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
@@ -346,7 +347,7 @@
       }
     });
 
-    if (showJoints && !thin) drawJoints(nodeR);
+    if (ui.joints3d && !thin) drawJoints(nodeR);
     anchors = [];
     // diagrame
     if (diagram && analysis && factors) {
@@ -517,7 +518,6 @@
     render();
   }
 
-  let showJoints = $state(true);
   /** Îmbinările: plăcile pe fețele lor, tijele și un inel în planul nodului, colorate după utilizare */
   function drawJoints(nodeR: number) {
     const pins: JointGlyph["pins"] = [];
@@ -1497,7 +1497,7 @@
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; showJoints;
+    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; ui.joints3d;
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru
@@ -1555,7 +1555,7 @@
     <span class="vsep"></span>
     <label class="small sec" title="Arată doar ce e aproape de planul de lucru (cadrul sau nivelul ales)"><input type="checkbox" bind:checked={section} /> secțiune</label>
     {#if section}<label class="small sec">± <input class="num" type="number" step="0.1" min="0.05" bind:value={secDepth} aria-label="Adâncimea secțiunii [m]" /> m</label>{/if}
-    {#if joints.length}<label class="small sec" title="Plăcile, tijele și utilizarea îmbinărilor din noduri"><input type="checkbox" bind:checked={showJoints} /> îmbinări</label>{/if}
+    {#if joints.length}<label class="small sec" title="Plăcile, tijele și utilizarea îmbinărilor din noduri"><input type="checkbox" bind:checked={ui.joints3d} onchange={saveUi} /> îmbinări</label>{/if}
     {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
