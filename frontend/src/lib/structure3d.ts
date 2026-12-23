@@ -17,7 +17,12 @@ export interface SBar {
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
+  /** Excentricitatea axei față de noduri, în axele locale [mm]; calc = brațe rigide în calcul */
+  ecc?: BarEcc;
+  /** Grupul repetat din care face parte bara și copia (instanța) ei */
+  grp?: string; inst?: number;
 }
+export interface BarEcc { y: number; z: number; calc: boolean }
 /** Translații [kN/mm], rotiri [kNm/rad] */
 export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
 export type DeflectionCategoryId = string;
@@ -62,7 +67,16 @@ export interface StructureSpec {
   wall_links?: WallLink[];
   /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
   source?: StructureSource;
+  /** Cotele permanente puse cu „Măsoară” */
+  dims?: { a: V3; b: V3 }[];
+  /** Grupuri repetate: cadre identice care se modifică împreună */
+  groups?: RepGroup[];
 }
+/** Transformare afină 3×4 (rânduri [a b c t]) */
+export type Affine = [number, number, number, number][];
+/** Un grup repetat: transformarea fiecărei copii față de original (null = copie scoasă) și
+ *  semnătura ei la ultima sincronizare (geometria în sistemul propriu). */
+export interface RepGroup { id: string; name: string; m: (Affine | null)[]; sig: string[] }
 
 /**
  * De unde vine structura: șarpanta sau ferma (`building` = pusă pe clădire). `inputKey` = datele
@@ -211,6 +225,12 @@ export function barAxes(pi: V3, pj: V3, rollDeg: number): [V3, V3, V3] {
   return [ex, ey, ez];
 }
 
+/** Deplasarea axei barei față de noduri [m] (excentricitatea, în coordonate globale) */
+export function eccOffset(b: SBar, pi: V3, pj: V3): V3 {
+  if (!b.ecc || (!b.ecc.y && !b.ecc.z)) return [0, 0, 0];
+  const [, ey, ez] = barAxes(pi, pj, b.roll_deg);
+  return add(scale(ey, b.ecc.y / 1000), scale(ez, b.ecc.z / 1000));
+}
 export const barName = (s: StructureSpec, k: number) => s.bars[k]?.name || `Bara ${k + 1}`;
 
 /** Stația combinată pe acțiuni (factori), pentru diagrame / deformată. */

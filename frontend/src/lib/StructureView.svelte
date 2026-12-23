@@ -17,11 +17,15 @@
   import { downloadCsv } from "./wallBase";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
+  import { checkModel, type ModelIssue } from "./modelCheck";
+  import { cutList } from "./cuts";
+  import { jointGlyphs } from "./joints3d";
+  import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
-    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale,
+    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
     type V3, type XForm, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
@@ -102,6 +106,15 @@
         hist = h;
         hpos = h.length - 1;
       }, 300);
+    });
+  });
+  // grupuri repetate: o copie modificată trece în toate celelalte
+  $effect(() => {
+    if (!spec?.groups?.length) return;
+    JSON.stringify([spec.nodes, spec.bars, spec.supports, spec.bar_loads]);
+    untrack(() => {
+      const m = syncGroups(spec!);
+      if (m) toolMsg = m;
     });
   });
   function restore(k: number) {
@@ -220,6 +233,14 @@
   let loadActionPick = $state(0);
   let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
+  let cutsOpen = $state(false);
+  /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
+  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id) : []);
+  const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
+  function cutsCsv() {
+    const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
+    downloadCsv(`${spec!.name} - debitare.csv`, rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\n"));
+  }
   /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
   function defaultSurfaceLoads(): SurfaceLoad[] {
     const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
@@ -258,12 +279,12 @@
     else if (e.key === "Delete" && selection.length) deleteSelected();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
+      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
       if (e.key === "Enter" && tool === "roof") { frame?.finishSurface(); return; }
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
-      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill";
+      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure";
       else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
@@ -279,7 +300,7 @@
   }
 
   // ---- transformări ----
-  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false });
+  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false, group: false });
   const selCenter = $derived.by(() => {
     if (!spec) return [0, 0, 0];
     const ns = selectionNodes(spec, selNodes, selBars);
@@ -287,14 +308,31 @@
     const c = ns.reduce((a, n) => [a[0] + spec.nodes[n].x, a[1] + spec.nodes[n].y, a[2] + spec.nodes[n].z], [0, 0, 0]);
     return c.map((v) => round(v / ns.length, 3));
   });
+  /** Barele care se mută odată cu selecția (selectate + cele dintre nodurile mutate) */
+  function movedBars(): SBar[] {
+    const ns = new Set(selectionNodes(spec!, selNodes, selBars));
+    return spec!.bars.filter((b, k) => selBars.includes(k) || (ns.has(b.i) && ns.has(b.j)));
+  }
+  /** Copiile ca grup repetat: barele noi selectate sau mesajul de eroare */
+  function groupCopy(f: (p: V3) => V3, count: number) {
+    const r = copyAsGroup(spec!, selBars.map((k) => spec!.bars[k]), f, count);
+    if (typeof r === "string") { toolMsg = r; return; }
+    toolMsg = "Copiile formează un grup repetat: modifici una și se schimbă toate.";
+    selection = r.map((b) => ({ kind: "bar" as const, index: spec!.bars.indexOf(b) })).filter((x) => x.index >= 0);
+  }
+  function runXf(f: (p: V3) => V3, copy: boolean, count: number, link: { section: number; hinged: boolean } | null) {
+    if (copy && tf.group) { groupCopy(f, count); return; }
+    if (!copy) moveInstances(spec!, movedBars(), affineOf(f));
+    const added = transformSelection(spec!, selNodes, selBars, f, { copy, count, link });
+    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+  }
   function applyTransform() {
     if (!spec) return;
-    let added: number[] = [];
-    if (tf.op === "move") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: false, count: 1 });
-    else if (tf.op === "copy") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: true, count: tf.count, link: tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null });
-    else if (tf.op === "mirror") added = transformSelection(spec, selNodes, selBars, mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), { copy: tf.mirrorCopy, count: 1 });
-    else added = transformSelection(spec, selNodes, selBars, rotateZ(tf.angle, tf.cx, tf.cy), { copy: tf.rotCopy, count: tf.rotCopy ? tf.count : 1 });
-    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+    const link = tf.link && !tf.group ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
+    if (tf.op === "move") runXf(translate([tf.dx, tf.dy, tf.dz]), false, 1, null);
+    else if (tf.op === "copy") runXf(translate([tf.dx, tf.dy, tf.dz]), true, tf.count, link);
+    else if (tf.op === "mirror") runXf(mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), tf.mirrorCopy, 1, null);
+    else runXf(rotateZ(tf.angle, tf.cx, tf.cy), tf.rotCopy, tf.rotCopy ? tf.count : 1, null);
   }
 
   // ---- transformări cu click-uri în vedere ----
@@ -306,11 +344,13 @@
       // după mutare barele se regăsesc după poziție (nodurile se pot uni, barele se pot împărți)
       const segs = selBars.map((k) => { const b = spec.bars[k]; return [f(nodeV(spec.nodes[b.i])), f(nodeV(spec.nodes[b.j]))] as [V3, V3]; });
       const nodesTo = selNodes.map((n) => f(nodeV(spec.nodes[n])));
+      moveInstances(spec, movedBars(), affineOf(f));
       transformSelection(spec, selNodes, selBars, f, { copy: false, count: 1 });
       const nodes = nodesTo.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0);
       selection = [...barsAtPositions(spec, segs).map((k) => ({ kind: "bar" as const, index: k })), ...nodes.map((k) => ({ kind: "node" as const, index: k }))];
     } else {
       const count = x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count));
+      if (tf.group) { groupCopy(f, count); error = ""; tool = "select"; return; }
       const link = x.op === "copy" && tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
       const added = transformSelection(spec, selNodes, selBars, f, { copy: true, count, link });
       selection = added.map((k) => ({ kind: "bar" as const, index: k }));
@@ -340,6 +380,70 @@
     mergeNodes(spec);
     connectAll(spec);
     selection = barsAtPositions(spec, [[ni, nj]]).map((x) => ({ kind: "bar" as const, index: x }));
+  }
+
+  let keepDim = $state(false);
+  function onMeasure(a: V3, b: V3) {
+    if (!spec) return;
+    const d = sub(b, a);
+    toolMsg = `Distanța: ${fmtNum(Math.hypot(...d))} m (Δx ${fmtNum(d[0])}, Δy ${fmtNum(d[1])}, Δz ${fmtNum(d[2])} m).`;
+    if (keepDim) { if (!spec.dims) spec.dims = []; spec.dims.push({ a, b }); }
+  }
+  /** „Întinde”: nodurile prinse se mută, barele care ies din ele se lungesc */
+  function onStretch(nodes: number[], d: V3) {
+    if (!spec || !nodes.length) return;
+    const to = nodes.map((n) => add(nodeV(spec.nodes[n]), d));
+    transformSelection(spec, nodes, [], translate(d), { copy: false, count: 1 });
+    selection = to.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0).map((k) => ({ kind: "node" as const, index: k }));
+    tool = "select";
+  }
+  /**
+   * „Prelungește” / „Taie” bara `target` la bara `edge` (dreptele lor trebuie să se întâlnească, 5 mm).
+   * Prelungirea mută capătul cel mai apropiat dacă e liber, altfel adaugă o bucată în continuare; tăierea
+   * împarte bara la încrucișare și șterge partea apăsată. Întoarce noul indice al barei `edge`.
+   */
+  function onEdge(mode: "extend" | "trim", edge: number, target: number, t: number): number | null {
+    if (!spec) return null;
+    const E = spec.bars[edge], T = spec.bars[target];
+    const e0 = nodeV(spec.nodes[E.i]), de = sub(nodeV(spec.nodes[E.j]), e0);
+    const t0 = nodeV(spec.nodes[T.i]), dt = sub(nodeV(spec.nodes[T.j]), t0);
+    const a11 = dot(dt, dt), a22 = dot(de, de), a12 = dot(dt, de), det = a11 * a22 - a12 * a12;
+    if (det < 1e-9 * a11 * a22) { toolMsg = "Barele sunt paralele: nu se întâlnesc."; return edge; }
+    const r = sub(e0, t0);
+    const u = (dot(r, dt) * a22 - dot(r, de) * a12) / det; // pe bara țintă
+    const v = (dot(r, dt) * a12 - dot(r, de) * a11) / det; // pe bara margine
+    const pt = add(t0, scale(dt, u)), pe = add(e0, scale(de, v));
+    if (Math.hypot(...sub(pt, pe)) > 0.005) { toolMsg = `${barName(spec, target)} și ${barName(spec, edge)} nu se întâlnesc (dreptele trec la ${fmtNum(Math.hypot(...sub(pt, pe)) * 1000, 0)} mm una de alta).`; return edge; }
+    if (v < -1e-6 || v > 1 + 1e-6) { toolMsg = `Punctul de întâlnire e în afara barei ${barName(spec, edge)}.`; return edge; }
+    const edgeObj = E;
+    const q: V3 = [round(pt[0]), round(pt[1]), round(pt[2])];
+    if (mode === "extend") {
+      if (u > -1e-6 && u < 1 + 1e-6) { toolMsg = `${barName(spec, target)} ajunge deja la ${barName(spec, edge)}.`; return edge; }
+      const end = u > 1 ? T.j : T.i;
+      const deg = spec.bars.filter((b) => b.i === end || b.j === end).length;
+      if (deg === 1 && !supportOf(end)) spec.nodes[end] = { x: q[0], y: q[1], z: q[2] };
+      else {
+        const n = nodeOnStructure(spec, q);
+        addBarConnected(spec, { ...structuredClone($state.snapshot(T)), name: T.name ? `${T.name} (prel.)` : "", i: end, j: n, hinge_i: false });
+      }
+      mergeNodes(spec);
+      connectAll(spec);
+    } else {
+      if (u < -1e-3 || u > 1 + 1e-3) { toolMsg = `${barName(spec, edge)} nu ajunge la ${barName(spec, target)}.`; return edge; }
+      // bara se oprește deja în margine (barele legate se împart la încrucișări): se șterge toată bucata apăsată
+      const atEnd = u <= 1e-3 || u >= 1 - 1e-3;
+      const n = atEnd ? (u <= 1e-3 ? T.i : T.j) : splitBar(spec, target, u);
+      // bucata apăsată: înainte (target) sau după (target + 1) punctul de tăiere
+      const dead = atEnd ? target : t < u ? target : target + 1;
+      const other = spec.bars[dead].i === n ? spec.bars[dead].j : spec.bars[dead].i;
+      removeBars(spec, new Set([dead]));
+      if (!spec.bars.some((b) => b.i === other || b.j === other) && !supportOf(other)) removeNode(spec, other);
+      connectAll(spec);
+    }
+    toolMsg = "";
+    selection = [];
+    const k = spec.bars.indexOf(edgeObj);
+    return k >= 0 ? k : null;
   }
 
   // ---- umplere între două bare ----
@@ -445,8 +549,33 @@
     selection = spec.bars.map((b, q) => ({ b, q })).filter(({ b, q }) => b.section === sec && !hidden?.has(q)).map(({ q }) => ({ kind: "bar" as const, index: q }));
   }
   let snaps = $state<Snaps>({ perp: true, par: true, ext: true });
+
+  // ---- verificarea modelului ----
+  let checkOpen = $state(false);
+  const issues = $derived(spec && (tab as string) === "model" ? checkModel(spec, /mecanism/.test(error) ? error : null) : []);
+  const issueErrors = $derived(issues.filter((x) => x.level === "error").length);
+  function goIssue(x: ModelIssue) {
+    selection = [...x.bars.map((k) => ({ kind: "bar" as const, index: k })), ...x.nodes.map((n) => ({ kind: "node" as const, index: n }))];
+    if (hidden) showAll();
+    if (x.at) frame?.focus(x.at);
+  }
+  function fixIssue(x: ModelIssue) {
+    if (!spec || !x.fix) return;
+    selection = [];
+    x.fix.run(spec);
+  }
   /** Observația ultimei comenzi (acoperiș, umplere), până la schimbarea uneltei */
   let toolMsg = $state("");
+  /** Grupurile repetate atinse de selecție */
+  const selGroups = $derived.by(() => {
+    if (!spec?.groups?.length) return [];
+    const out: { id: string; name: string; count: number; insts: number[] }[] = [];
+    for (const g of spec.groups) {
+      const insts = [...new Set(selBars.map((k) => spec.bars[k]).filter((b) => b?.grp === g.id).map((b) => b.inst!))].sort((a, b) => a - b);
+      if (insts.length) out.push({ id: g.id, name: g.name, count: g.m.filter(Boolean).length, insts });
+    }
+    return out;
+  });
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
 
   async function recalc(key: string) {
@@ -633,6 +762,45 @@
   }
   const DOFS = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
   const barsAt = (n: number) => spec!.bars.map((b, k) => (b.i === n || b.j === n ? k : -1)).filter((k) => k >= 0);
+  // ---- aliniere / excentricități ----
+  /** Jumătatea dimensiunii secțiunii barei k pe direcția d (plus excentricitatea ei pe d) [m] */
+  function halfExtent(k: number, d: V3): number {
+    const b = spec!.bars[k], g = spec!.sections[b.section];
+    const pi = nodeV(spec!.nodes[b.i]), pj = nodeV(spec!.nodes[b.j]);
+    const [, ey, ez] = barAxes(pi, pj, b.roll_deg);
+    const bw = groupB(g) / 1000, h = (g?.member.section.h ?? 100) / 1000;
+    return (bw / 2) * Math.abs(dot(d, ey)) + (h / 2) * Math.abs(dot(d, ez)) + dot(eccOffset(b, pi, pj), d);
+  }
+  /** Așază barele selectate deasupra / dedesubt / lângă barele pe care se reazemă la capete */
+  function align(mode: "axis" | "top" | "bottom" | "left" | "right") {
+    if (!spec) return;
+    let n = 0;
+    for (const k of selBars) {
+      const b = spec.bars[k];
+      if (mode === "axis") { delete b.ecc; continue; }
+      const pi = nodeV(spec.nodes[b.i]), pj = nodeV(spec.nodes[b.j]);
+      const [ex, ey, ez] = barAxes(pi, pj, b.roll_deg);
+      const g = spec.sections[b.section];
+      const own = mode === "top" || mode === "bottom" ? (g?.member.section.h ?? 100) / 2000 : groupB(g) / 2000;
+      // direcția: z local spre în sus (sau în jos), y local spre stânga / dreapta
+      const up = ez[2] >= 0 ? 1 : -1;
+      const sign = mode === "top" ? up : mode === "bottom" ? -up : mode === "left" ? 1 : -1;
+      const d = scale(mode === "top" || mode === "bottom" ? ez : ey, sign);
+      let best = 0;
+      spec.bars.forEach((o, q) => {
+        if (q === k || (o.i !== b.i && o.j !== b.i && o.i !== b.j && o.j !== b.j)) return;
+        const eo = unit(sub(nodeV(spec!.nodes[o.j]), nodeV(spec!.nodes[o.i])));
+        if (Math.abs(dot(eo, ex)) > 0.95) return; // în prelungire
+        best = Math.max(best, halfExtent(q, d));
+      });
+      if (!best) continue;
+      const v = round((best + own) * 1000 * sign, 1);
+      b.ecc = mode === "top" || mode === "bottom" ? { y: b.ecc?.y ?? 0, z: v, calc: b.ecc?.calc ?? false } : { y: v, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false };
+      n++;
+    }
+    toolMsg = mode === "axis" ? "Barele stau pe axa nodurilor." : n ? `Am aliniat ${n} ${n === 1 ? "bară" : "bare"}.` : "Nu am găsit bare pe care să se reazeme la capete.";
+  }
+  const setEcc = (b: SBar, key: "y" | "z", v: number) => { b.ecc = { y: b.ecc?.y ?? 0, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false, [key]: v || 0 }; };
   const len = (b: SBar) => Math.hypot(...sub(nodeV(spec!.nodes[b.j]), nodeV(spec!.nodes[b.i])));
 
   // ---- încărcări ----
@@ -816,6 +984,10 @@
           <button class:active={tool === "copy"} aria-pressed={tool === "copy"} title="Copiază selecția: punct de bază → destinație (D)" onclick={() => (tool = "copy")}>Copiază</button>
           <button class:active={tool === "rotate"} aria-pressed={tool === "rotate"} title="Rotește selecția: centru, referință, țintă (T)" onclick={() => (tool = "rotate")}>Rotește</button>
           <button class:active={tool === "mirror"} aria-pressed={tool === "mirror"} title="Oglindește selecția față de o axă dată din două puncte (O)" onclick={() => (tool = "mirror")}>Oglindește</button>
+          <button class:active={tool === "stretch"} aria-pressed={tool === "stretch"} title="Întinde: dreptunghi peste nodurile de mutat, barele legate se lungesc (W)" onclick={() => (tool = "stretch")}>Întinde</button>
+          <button class:active={tool === "extend"} aria-pressed={tool === "extend"} title="Prelungește bare până la o bară (E)" onclick={() => (tool = "extend")}>Prelungește</button>
+          <button class:active={tool === "measure"} aria-pressed={tool === "measure"} title="Măsoară distanța dintre două puncte; poate lăsa o cotă în model (Q)" onclick={() => (tool = "measure")}>Măsoară</button>
+          <button class:active={tool === "trim"} aria-pressed={tool === "trim"} title="Taie bare la o bară (K)" onclick={() => (tool = "trim")}>Taie</button>
         </div>
         {#if tool === "post" || tool === "beam"}
           {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
@@ -847,12 +1019,15 @@
         {/if}
         {#if tool === "copy"}
           <label class="inline small">Copii <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-          <label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>
+          <label class="inline small" title="Modifici o copie și se schimbă toate"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>
+          {#if !tf.group}<label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>{/if}
         {:else if tool === "rotate"}
           <label class="inline small"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază</label>
+          {#if tf.rotCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
           {#if tf.rotCopy}<label class="inline small">de <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /> ori</label>{/if}
         {:else if tool === "mirror"}
           <label class="inline small"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul</label>
+          {#if tf.mirrorCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
         {:else if tool === "roof"}
           <label class="inline small">Pantă <input class="num" type="number" step="1" min="5" max="75" bind:value={roofOpt.slope} />°</label>
           <label class="inline small">Interax căpriori <input class="num" type="number" step="0.05" min="0.2" bind:value={roofOpt.spacing} /> m</label>
@@ -863,6 +1038,8 @@
           <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
           <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
           {#if roofBusy}<span class="muted small">se generează…</span>{/if}
+        {:else if tool === "measure"}
+          <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
         {:else if tool === "fill"}
           <label class="inline small">Interax <input class="num" type="number" step="0.05" min="0.1" bind:value={fillSpacing} /> m</label>
           {#if drawLike}
@@ -880,7 +1057,7 @@
           <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
         {/if}
-        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate"}
+        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch"}
           <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
         {/if}
         {#if tool === "load"}
@@ -904,6 +1081,8 @@
             <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
           </div>
         </details>
+        <button class="small outline" onclick={() => (cutsOpen = true)} title="Bucățile de debitat, cu lungimile reale și unghiurile tăieturilor">Listă de debitare</button>
+        <button class="small {issueErrors ? 'dark' : 'outline'}" onclick={() => (checkOpen = !checkOpen)} title="Noduri nelegate, bare suprapuse, zone instabile">Verifică modelul{issues.length ? ` (${issueErrors ? `${issueErrors} erori` : issues.length})` : " ✓"}</button>
         <span class="spacer"></span>
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
         <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
@@ -912,9 +1091,21 @@
         <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
+      {#if checkOpen}
+        <div class="issues panel small">
+          <div class="row"><strong>Verificarea modelului</strong> <span class="muted">{issues.length ? `${issues.length} observații` : "nicio problemă găsită"}</span> <span class="spacer"></span><button class="ghost small" aria-label="Închide" onclick={() => (checkOpen = false)}>✕</button></div>
+          {#each issues as x}
+            <div class="issue {x.level}">
+              <span class="dot"></span>
+              <button class="link" onclick={() => goIssue(x)} disabled={!x.at && !x.nodes.length && !x.bars.length}>{x.text}</button>
+              {#if x.fix}<button class="small outline" onclick={() => fixIssue(x)}>{x.fix.label}</button>{/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -998,7 +1189,7 @@
               <label title="Lungimea de flambaj / L pentru flambajul în planul lui b"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
               {#if l.bar === k}
                 <div class="loadrow">
@@ -1053,6 +1244,42 @@
             {/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
           {/if}
+          {#if selBars.length && selBars.length === selection.length}
+            {@const one = selBars.length === 1 ? spec.bars[selBars[0]] : null}
+            <div class="grp">
+              <strong>Aliniere</strong>
+              <div class="row">
+                <button class="outline small" onclick={() => align("top")} title="Pe bara de dedesubt (căprior pe pană)">Așază deasupra</button>
+                <button class="outline small" onclick={() => align("bottom")} title="Sub bara de deasupra">Sub</button>
+                <button class="outline small" onclick={() => align("left")} title="Lângă fața barei, pe +y local">Lateral +y</button>
+                <button class="outline small" onclick={() => align("right")} title="Lângă fața barei, pe −y local">Lateral −y</button>
+                <button class="outline small" onclick={() => align("axis")}>Pe axă</button>
+              </div>
+              {#if one}
+                <div class="xyz">
+                  <label><span>excentricitate y [mm]</span><input type="number" step="10" value={one.ecc?.y ?? 0} onchange={(e) => setEcc(one, "y", Number(e.currentTarget.value))} /></label>
+                  <label><span>excentricitate z [mm]</span><input type="number" step="10" value={one.ecc?.z ?? 0} onchange={(e) => setEcc(one, "z", Number(e.currentTarget.value))} /></label>
+                </div>
+              {/if}
+              {#if selBars.some((k) => spec.bars[k].ecc?.y || spec.bars[k].ecc?.z)}
+                {@const withEcc = selBars.map((k) => spec.bars[k]).filter((b) => b.ecc && (b.ecc.y || b.ecc.z))}
+                <label class="inline"><input type="checkbox" checked={withEcc.every((b) => b.ecc!.calc)} onchange={(e) => { for (const b of withEcc) b.ecc!.calc = e.currentTarget.checked; }} /> excentricitatea intră în calcul (brațe rigide la capete)</label>
+              {/if}
+              <Hint>Bara se desenează deplasată paralel față de axa nodurilor (y, z în axele ei locale), cu brațele punctate până la noduri. Implicit e doar desen. Bifat, calculul pune brațe rigide de la noduri la capetele barei, deci apar momentele din excentricitate (de ex. N·e în stâlp). „Așază deasupra” ia jumătatea înălțimii barei de reazem plus jumătate din a ei.</Hint>
+            </div>
+          {/if}
+          {#each selGroups as sg (sg.id)}
+            <div class="grp">
+              <strong>{sg.name}</strong> · {sg.count} copii{#if sg.insts.length === 1} · aceasta e copia {sg.insts[0] + 1}{/if}
+              <p class="muted small">Ce modifici la o copie (bare, secțiuni, articulații, reazeme, încărcări pe bare) se copiază în toate celelalte.</p>
+              <label class="inline"><span>Nume</span><input value={sg.name} onchange={(e) => { const g = spec.groups?.find((x) => x.id === sg.id); if (g) g.name = e.currentTarget.value; }} /></label>
+              <div class="row">
+                {#if sg.insts.length === 1}<button class="outline small" onclick={() => detach(spec, sg.id, sg.insts[0])}>Scoate copia din grup</button>{/if}
+                <button class="outline small" onclick={() => { ungroup(spec, sg.id); toolMsg = "Grupul s-a desfăcut: copiile rămân bare obișnuite."; }}>Desfă grupul</button>
+                <button class="outline small" onclick={() => (selection = spec.bars.map((b, k) => (b.grp === sg.id ? { kind: "bar" as const, index: k } : null)).filter((x) => x !== null))}>Selectează tot grupul</button>
+              </div>
+            </div>
+          {/each}
           {#if selNodes.length || selBars.length}
             <details class="tf" open={selBars.length > 1 || selNodes.length > 2}>
               <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare)</summary>
@@ -1070,8 +1297,9 @@
                 </div>
                 {#if tf.op === "copy"}
                   <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-                  <label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>
-                  {#if tf.link}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
+                  <label class="inline"><input type="checkbox" bind:checked={tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
+                  {#if !tf.group}<label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>{/if}
+                  {#if tf.link && !tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
                 {/if}
               {:else if tf.op === "mirror"}
                 <div class="row">
@@ -1315,6 +1543,23 @@
     {/if}
   </main>
   <ChecksPanel {groups} />
+  {#if spec && cutsOpen}
+    <Modal bind:open={cutsOpen} title="Listă de debitare" width={900}>
+      <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). Fără adaosuri pentru chertări sau prelucrare.</p>
+      <table class="cuts">
+        <thead><tr><th>Secțiune</th><th>Buc.</th><th>Lungime [m]</th><th>Tăieturi</th><th>Bare</th></tr></thead>
+        <tbody>
+          {#each cuts as r}<tr><td>{r.section}</td><td class="mono">{r.count}</td><td class="mono">{fmtNum(r.length)}</td><td>{r.angles}</td><td class="small muted">{r.bars.join(", ")}</td></tr>{/each}
+        </tbody>
+        <tfoot>
+          {#each [...new Set(cuts.map((r) => r.section))] as sec}
+            <tr><td>{sec}</td><td class="mono">{cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count, 0)}</td><td class="mono">Σ {fmtNum(cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count * r.length, 0))} m</td><td colspan="2"></td></tr>
+          {/each}
+        </tfoot>
+      </table>
+      <button class="outline small" onclick={cutsCsv}>Exportă CSV</button>
+    </Modal>
+  {/if}
   {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}
 {/if}
 
@@ -1322,6 +1567,19 @@
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  table.cuts { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.85rem; }
+  table.cuts th, table.cuts td { border-bottom: 1px solid #e3e7ec; padding: 3px 6px; text-align: left; vertical-align: top; }
+  table.cuts tfoot td { font-weight: 600; border-bottom: none; }
+  .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
+  .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
+  .issues .row { display: flex; gap: 8px; align-items: center; }
+  .issue { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+  .issue .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #6b7684; }
+  .issue.error .dot { background: #d0453a; }
+  .issue.warn .dot { background: #e0a020; }
+  .issue button.link { text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; }
+  .issue button.link:hover { text-decoration: underline; }
   .notice { margin: 6px 0 0; padding: 4px 8px; background: #fff7e6; border: 1px solid #f0d49a; border-radius: 6px; }
   .ctx-back { position: fixed; inset: 0; z-index: 40; }
   .ctx { position: fixed; z-index: 41; display: flex; flex-direction: column; min-width: 220px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); background: #fff; }
