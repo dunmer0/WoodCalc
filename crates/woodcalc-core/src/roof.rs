@@ -21,6 +21,7 @@ use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
+use wc_loads::wall_wind::{soffit_cpe, soffit_used, WallZone};
 use wc_loads::wind::{
     duopitch_wind_90, hipped_wind, roof_wind, RoofWind, RoofZone, WindRoof, WindSite,
 };
@@ -598,6 +599,64 @@ pub struct WindStrip {
     pub q_suction: f64,
 }
 
+/// Vântul pe fața de jos a streașinii, într-o ipoteză de vânt: presiunea zonei de perete alăturate
+/// în locul celei interioare (CR 1-1-4 4.2.1(4)). La ridicare, sucțiunea de sub streașină (favorabilă)
+/// nu se ia în calcul.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EaveWind {
+    pub zone: WallZone,
+    pub cpe: f64,
+    /// Lățimea streașinii, pe orizontală [m]
+    pub width: f64,
+    /// Ce se adaugă pe streașină la presiune și la suctiune, peste zonele de pe acoperiș [kN/m]
+    /// (negativ = ridică)
+    pub q_pressure: f64,
+    pub q_suction: f64,
+}
+
+impl EaveWind {
+    /// `roof` = zona acoperișului de la streașină; `w` = distanța dintre elemente [m]
+    pub(crate) fn new(
+        site: &WindSite,
+        theta: u16,
+        roof: RoofZone,
+        area: f64,
+        width: f64,
+        w: f64,
+    ) -> Option<Self> {
+        if width.is_nan() || width <= 1e-6 {
+            return None;
+        }
+        let (zone, cpe) = soffit_cpe(site, theta, roof, area);
+        let (cpi_p, cpi_s) = site.cpi();
+        let q = |cpi: f64, uplift| site.design_qp() * (cpi - soffit_used(cpe, uplift)) * w;
+        Some(Self {
+            zone,
+            cpe,
+            width,
+            // la θ = 90° nu există ipoteza de presiune
+            q_pressure: if theta == 90 { 0.0 } else { q(cpi_p, false) },
+            q_suction: q(cpi_s, true),
+        })
+    }
+    /// Ce se adaugă în ipoteza mixtă, pentru o presiune interioară dată [kN/m]
+    pub(crate) fn q(&self, site: &WindSite, cpi: f64, w: f64) -> f64 {
+        site.design_qp() * (cpi - soffit_used(self.cpe, cpi >= 0.0)) * w
+    }
+    fn load(&self, action: usize, q: f64) -> ElementLoad {
+        ElementLoad {
+            action,
+            load: LoadSpec::LineRange {
+                value: q,
+                value_end: None,
+                x1: 0.0,
+                x2: self.width,
+                direction: LoadDirection::Perpendicular,
+            },
+        }
+    }
+}
+
 /// O ipoteză de vânt pe căprior: o poziție pe acoperiș, cu zonele ei pe porțiuni.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RafterWindCase {
@@ -618,6 +677,11 @@ pub struct RafterWindCase {
     /// câte una pentru fiecare cpi
     #[serde(default)]
     pub actions_mixed: Vec<usize>,
+    /// Vântul pe fața de jos a streașinii (la pereche, și pe apa din dreapta)
+    #[serde(default)]
+    pub eave: Option<EaveWind>,
+    #[serde(default)]
+    pub eave_right: Option<EaveWind>,
 }
 
 /// Lățimea fâșiilor folosite (pentru afișare).
@@ -864,8 +928,16 @@ pub(crate) fn rafter_wind_cases(
                 q_suction: rw.w_suction * w,
             });
         }
-        let mut action_for = |sign: &str, q: fn(&WindStrip) -> f64, actions: &mut Vec<Action>| {
-            if strips.iter().all(|s| q(s) == 0.0) {
+        let eave = strips
+            .first()
+            .and_then(|s| EaveWind::new(&site, theta, s.zone, area, inp.geometry.overhang, w));
+        // `lone` = ce e pe streașină când pe acoperiș nu e nimic (cpe = 0 la suctiune)
+        let mut action_for = |sign: &str,
+                              q: fn(&WindStrip) -> f64,
+                              under: f64,
+                              lone: bool,
+                              actions: &mut Vec<Action>| {
+            if strips.iter().all(|s| q(s) == 0.0) && !(lone && under != 0.0) {
                 return None;
             }
             let a = take(format!("W{sign} {code}"), actions);
@@ -883,10 +955,14 @@ pub(crate) fn rafter_wind_cases(
                     });
                 }
             }
+            if let (Some(e), true) = (&eave, under != 0.0) {
+                loads.push(e.load(a, under));
+            }
             Some(a)
         };
-        let ap = action_for("+", |s| s.q_pressure, actions);
-        let asu = action_for("−", |s| s.q_suction, actions);
+        let (up, us) = eave.map_or((0.0, 0.0), |e| (e.q_pressure, e.q_suction));
+        let ap = action_for("+", |s| s.q_pressure, up, false, actions);
+        let asu = action_for("−", |s| s.q_suction, us, true, actions);
         out.push(RafterWindCase {
             code: code.into(),
             label: label.into(),
@@ -897,6 +973,8 @@ pub(crate) fn rafter_wind_cases(
             action_suction: asu,
             strips_right: vec![],
             actions_mixed: vec![],
+            eave,
+            eave_right: None,
         });
     }
     Ok((out, e.map(|(e0, e90)| WindStripWidths { e0, e90 })))
@@ -945,11 +1023,13 @@ pub(crate) fn pair_snow(
 /// Ipotezele de vânt pe perechea de căpriori (vântul bate din stânga). Pe fiecare ipoteză:
 /// apa din stânga (expusă) și apa din dreapta, fiecare cu zonele ei, ca acțiuni din același grup
 /// exclusiv: presiune, suctiune și, la θ = 0°, presiune pe apa expusă + suctiune pe cealaltă.
-/// `w` = distanța dintre elementele încărcate (căpriori, ferme) [m].
+/// `w` = distanța dintre elementele încărcate (căpriori, ferme) [m], `overhang` = streașina [m].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pair_wind_cases(
     site: Option<WindSite>,
     hipped: Option<HippedFace>,
     w: f64,
+    overhang: f64,
     beam: &BeamModel,
     actions: &mut Vec<Action>,
     loads_l: &mut Vec<ElementLoad>,
@@ -1080,19 +1160,36 @@ pub(crate) fn pair_wind_cases(
     for (code, label, theta, zl, zr) in cases {
         let sl = strips(theta, &zl)?;
         let sr = strips(theta, &zr)?;
+        let under = |s: &[WindStrip]| {
+            s.first()
+                .and_then(|s| EaveWind::new(&site, theta, s.zone, area, overhang, w))
+        };
+        let (el, er) = (under(&sl), under(&sr));
+        let push_eaves = |loads_l: &mut Vec<ElementLoad>,
+                          loads_r: &mut Vec<ElementLoad>,
+                          a: usize,
+                          q: &dyn Fn(&EaveWind) -> f64| {
+            for (loads, e) in [(loads_l, &el), (loads_r, &er)] {
+                if let Some(e) = e.as_ref().filter(|e| q(e) != 0.0) {
+                    loads.push(e.load(a, q(e)));
+                }
+            }
+        };
         let any = |f: fn(&WindStrip) -> f64| sl.iter().chain(&sr).any(|s| f(s) != 0.0);
         let mut ap = None;
         if any(|s| s.q_pressure) {
             let a = take(format!("W+ {code}"), actions);
             sl.iter().for_each(|s| push(loads_l, a, s, s.q_pressure));
             sr.iter().for_each(|s| push(loads_r, a, s, s.q_pressure));
+            push_eaves(loads_l, loads_r, a, &|e| e.q_pressure);
             ap = Some(a);
         }
         let mut asu = None;
-        if any(|s| s.q_suction) {
+        if any(|s| s.q_suction) || el.iter().chain(&er).any(|e| e.q_suction != 0.0) {
             let a = take(format!("W− {code}"), actions);
             sl.iter().for_each(|s| push(loads_l, a, s, s.q_suction));
             sr.iter().for_each(|s| push(loads_r, a, s, s.q_suction));
+            push_eaves(loads_l, loads_r, a, &|e| e.q_suction);
             asu = Some(a);
         }
         // presiune pe apa expusă, suctiune pe cea neexpusă, cu același cpi pe toată clădirea
@@ -1110,6 +1207,7 @@ pub(crate) fn pair_wind_cases(
                     let q = s.wind.gamma_iw * s.wind.profile.qp * (s.wind.cpe.cpe_neg - cpi) * w;
                     push(loads_r, a, s, q);
                 }
+                push_eaves(loads_l, loads_r, a, &|e| e.q(&site, cpi, w));
                 mixed.push(a);
             }
         }
@@ -1122,6 +1220,8 @@ pub(crate) fn pair_wind_cases(
             action_suction: asu,
             strips_right: sr,
             actions_mixed: mixed,
+            eave: el,
+            eave_right: er,
         });
     }
     Ok((out, e.map(|(e0, e90)| WindStripWidths { e0, e90 })))
@@ -1517,6 +1617,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 inp.wind,
                 inp.hipped_wind,
                 g.rafter_spacing,
+                g.overhang,
                 &rafter_beam,
                 &mut actions,
                 &mut loads,
@@ -2773,6 +2874,90 @@ pub(crate) mod tests {
         g.ridge_purlin = false;
         g.rafter_joint = RafterJoint::OverPurlin;
         assert!(analyze_purlin_roof(&input(g)).is_err());
+    }
+
+    /// Vântul pe fața de jos a streașinii: suma reacțiunilor = zonele + streașina, pe proiecție
+    #[test]
+    fn eave_soffit_wind_on_rafters() {
+        let site = |internal_pressure| WindSite {
+            q_b: 0.5,
+            terrain: wc_loads::TerrainCategory::III,
+            z_e: 6.0,
+            importance: wc_loads::ImportanceClass::III,
+            internal_pressure,
+            building: Some(wc_loads::wind::Building {
+                length: 14.0,
+                width: 8.0,
+            }),
+        };
+        let fz = |a: &BeamAnalysis, i: usize| -> f64 {
+            a.action_reactions[i].iter().map(|x| in_kn(x.fz)).sum()
+        };
+        let sum = |s: &[WindStrip]| -> f64 { s.iter().map(|s| s.q_suction * (s.x2 - s.x1)).sum() };
+        let mut g = geom();
+        g.overhang = 0.8;
+        let mut inp = input(g);
+        inp.wind_all_zones = true;
+        inp.wind = Some(site(true));
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let q = site(true).design_qp() * inp.geometry.rafter_spacing;
+        let zone = |code: &str| {
+            let c = r.rafter_wind.iter().find(|c| c.code == code).unwrap();
+            let e = c.eave.unwrap();
+            assert!((e.q_suction - q * (0.2 - e.cpe.max(0.0))).abs() < 1e-9);
+            let got = fz(&r.rafter, c.action_suction.unwrap());
+            assert!(
+                (got - sum(&c.strips) - 0.8 * e.q_suction).abs() < 1e-6,
+                "{code}"
+            );
+            // sucțiunea de sub streașină rămâne doar la apăsare
+            if c.theta == 0 {
+                assert!((e.q_pressure - q * (-0.3 - e.cpe)).abs() < 1e-9);
+            }
+            e.zone
+        };
+        assert_eq!(zone("0°/F"), WallZone::D);
+        assert_eq!(zone("0°/IJ"), WallZone::E);
+        assert_eq!(zone("90°/FG"), WallZone::A);
+        assert_eq!(zone("90°/H"), WallZone::B);
+        // d = 14 m > e = 8 m
+        assert_eq!(zone("90°/I"), WallZone::C);
+
+        // fără streașină nu se schimbă nimic
+        inp.geometry.overhang = 0.0;
+        let r = analyze_purlin_roof(&inp).unwrap();
+        assert!(r.rafter_wind.iter().all(|c| c.eave.is_none()));
+
+        // la 60°, F și H nu au suctiune: fără presiune interioară rămâne doar streașina ridicată
+        inp.geometry.overhang = 0.8;
+        inp.geometry.slope_deg = 60.0;
+        inp.wind = Some(site(false));
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let c = r.rafter_wind.iter().find(|c| c.code == "0°/F").unwrap();
+        let e = c.eave.unwrap();
+        assert!((fz(&r.rafter, c.action_suction.unwrap()) - 0.8 * e.q_suction).abs() < 1e-6);
+        assert!(e.q_suction < 0.0);
+
+        // perechea de căpriori
+        let mut inp = arch(false, false);
+        inp.geometry.overhang = 0.8;
+        inp.wind_all_zones = true;
+        inp.wind = Some(site(true));
+        let r = analyze_purlin_roof(&inp).unwrap();
+        let right = r.rafter_right.as_ref().unwrap();
+        let c = &r.rafter_wind[0];
+        let (el, er) = (c.eave.unwrap(), c.eave_right.unwrap());
+        assert_eq!((el.zone, er.zone), (WallZone::D, WallZone::E));
+        let a = c.action_suction.unwrap();
+        // forța din coamă e în echilibru între ape: se compară suma
+        let got: f64 = wall_vertical(&r, a);
+        let hand = sum(&c.strips) + sum(&c.strips_right) + 0.8 * (el.q_suction + er.q_suction);
+        assert!((got - hand).abs() < 1e-6, "{got} {hand} {}", fz(right, a));
+    }
+
+    /// Suma verticală pe cele două cosoroabe la perechea de căpriori
+    fn wall_vertical(r: &RoofAnalysis, a: usize) -> f64 {
+        r.wall_plates.iter().map(|p| p.v_per_action[a]).sum()
     }
 
     #[test]

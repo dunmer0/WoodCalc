@@ -9,7 +9,9 @@
 //! (Fig. 4.5–4.9), cu e = min(b, 2h) din dimensiunile în plan ale suprafețelor. cpe se ia după
 //! aria aferentă a barei purtătoare. Valorile pozitive și negative nu se amestecă pe aceeași apă.
 //! Copertinele (4.3) folosesc cp,net pe zonele A–D (Tab. 4.6 / 4.7), o apă încărcată și cealaltă
-//! nu, cf pe jumătatea din vânt la o pantă, plus frecarea și vântul pe bare.
+//! nu, cf pe jumătatea din vânt la o pantă, plus frecarea și vântul pe bare. La construcțiile
+//! închise, pe fața de jos a streșinilor e presiunea zonei de perete de lângă ele
+//! ([`crate::structure3d_overhang`]), în locul presiunii interioare.
 //!
 //! **Zăpada (CR 1-1-3/2012).** Pe lângă cazul neaglomerat: 0,5·μ1 pe o apă (Fig. 5.3), μ2 în dolii
 //! (Fig. 5.4: scade liniar de la dolie la coamă) și aglomerarea lângă construcții mai înalte sau
@@ -25,12 +27,13 @@ use wc_common::geom::{add3, dot, dot3, norm3, scale3, seg_dist, sub3, V3};
 use wc_frame3d::{BarLoad, Dir, LoadCase};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
-use wc_loads::wall_wind::{wall_cpe, WallZone};
+use wc_loads::wall_wind::{soffit_used, wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone, WindSite};
 
 use crate::structure3d::{
     bars_in_surface, Cell, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
 };
+use crate::structure3d_overhang::{self as overhang, Overhang, OverhangInfo};
 
 /// O latură a structurii, după axele globale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +85,9 @@ pub struct WindZones {
     /// Aria încărcată pentru cpe [m²]; `None` = aria aferentă fiecărei bare purtătoare
     #[serde(default)]
     pub area: Option<f64>,
+    /// Streșinile unei construcții închise, pentru vântul pe fața lor de jos
+    #[serde(default)]
+    pub overhang: Overhang,
 }
 
 /// Un obstacol lângă care se aglomerează zăpada, pe toată latura dată.
@@ -131,16 +137,16 @@ pub(crate) fn wind_site(inp: &Structure3dInput) -> Option<WindSite> {
 // ---------- geometria fețelor ----------
 
 /// O față de acoperiș sau de perete, în plan orizontal.
-struct Face<'a> {
-    si: usize,
-    tr: &'a Tributary,
+pub(crate) struct Face<'a> {
+    pub si: usize,
+    pub tr: &'a Tributary,
     /// Conturul în plan (x, y)
-    plan: Vec<P>,
+    pub plan: Vec<P>,
     slope: f64,
     /// Direcția în jos pe pantă, în plan (la pereți: normala exterioară)
-    down: P,
-    wall: bool,
-    centroid: P,
+    pub down: P,
+    pub wall: bool,
+    pub centroid: P,
     /// Fața are sus o muchie orizontală (coamă), nu doar un vârf
     ridge: bool,
     /// Fețele coplanare cu ea (inclusiv ea însăși)
@@ -652,23 +658,29 @@ struct Around {
     high: f64,
 }
 
+/// Zona peretelui cu cosinusul `c` între normala exterioară și vânt, la distanța `sb` de marginea
+/// din vânt a construcției (Fig. 4.5).
+fn wall_zone(c: f64, sb: f64, e: f64) -> WallZone {
+    if c < -0.7 {
+        WallZone::D
+    } else if c > 0.7 {
+        WallZone::E
+    } else if sb < e / 5.0 {
+        WallZone::A
+    } else if sb < e {
+        WallZone::B
+    } else {
+        WallZone::C
+    }
+}
+
 fn spot(f: &Face, kind: RoofType, w: P, e: f64, upstream: bool, a: &Around) -> Spot {
     use CpeTable as T;
     use RoofZone::*;
     let r = |t, z, p| Spot::Roof(t, TableZone::of(z), p);
     let c = dot(f.down, w);
     if f.wall {
-        return Spot::Wall(if c < -0.7 {
-            WallZone::D
-        } else if c > 0.7 {
-            WallZone::E
-        } else if a.sb < e / 5.0 {
-            WallZone::A
-        } else if a.sb < e {
-            WallZone::B
-        } else {
-            WallZone::C
-        });
+        return Spot::Wall(wall_zone(c, a.sb, e));
     }
     let fgh = |t: CpeTable, p: Part| {
         let z = if a.s < e / 10.0 {
@@ -758,12 +770,20 @@ fn bucketize<Z: Copy + PartialEq>(
     tr: &Tributary,
     mut zone: impl FnMut(&Cell) -> Z,
 ) -> Vec<Bucket<Z>> {
+    bucketize_part(tr, |c| Some((zone(c), 1.0)))
+}
+
+/// La fel, dar numai cu partea dată din fiecare celulă.
+fn bucketize_part<Z: Copy + PartialEq>(
+    tr: &Tributary,
+    mut zone: impl FnMut(&Cell) -> Option<(Z, f64)>,
+) -> Vec<Bucket<Z>> {
     let mut slots: Vec<Vec<(Z, f64)>> = vec![Vec::new(); tr.carriers.len() * BINS];
     for c in &tr.cells {
-        let z = zone(c);
+        let Some((z, part)) = zone(c) else { continue };
         let s = &mut slots[c.k * BINS + c.bin];
         // vântul nu apasă pe golurile fără fereastră
-        let a = c.a * (1.0 - c.open[1]);
+        let a = c.a * part * (1.0 - c.open[1]);
         match s.iter_mut().find(|x| x.0 == z) {
             Some(x) => x.1 += a,
             None => s.push((z, a)),
@@ -838,6 +858,37 @@ fn inward(f: &Face) -> V3 {
     }
 }
 
+/// Fețele cu vânt și liniile de perete ale structurii.
+fn wind_faces<'a>(
+    inp: &Structure3dInput,
+    trs: &'a [(usize, Tributary)],
+) -> (Vec<Face<'a>>, overhang::WallLines) {
+    let mut fs = faces(inp, trs);
+    let lines = overhang::WallLines::new(inp, &fs);
+    fs.retain(|f| {
+        inp.surfaces[f.si]
+            .loads
+            .iter()
+            .any(|l| matches!(l.load, SurfaceLoad::Wind { .. }))
+    });
+    (fs, lines)
+}
+
+/// Streșinile pe care s-a pus vânt pe dedesubt (pentru afișare).
+pub(crate) fn overhang_info(
+    inp: &Structure3dInput,
+    trs: &[(usize, Tributary)],
+) -> Vec<OverhangInfo> {
+    match (inp.wind_zones, inp.wind) {
+        (Some(z), Some(_)) if matches!(z.kind, WindKind::Enclosed { .. }) => {
+            let (fs, lines) = wind_faces(inp, trs);
+            let edges = overhang::edges(inp, &fs, &lines, z.overhang, &mut Vec::new());
+            overhang::info(&fs, &edges)
+        }
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn wind_cases(
     inp: &Structure3dInput,
     trs: &[(usize, Tributary)],
@@ -850,15 +901,7 @@ pub(crate) fn wind_cases(
     let Some(&b0) = base.first() else {
         return Vec::new();
     };
-    let fs: Vec<Face> = faces(inp, trs)
-        .into_iter()
-        .filter(|f| {
-            inp.surfaces[f.si]
-                .loads
-                .iter()
-                .any(|l| matches!(l.load, SurfaceLoad::Wind { .. }))
-        })
-        .collect();
+    let (fs, lines) = wind_faces(inp, trs);
     if fs.iter().all(|f| f.tr.cells.is_empty()) {
         return Vec::new();
     }
@@ -886,7 +929,10 @@ pub(crate) fn wind_cases(
         area: zones.area,
     };
     let list = match zones.kind {
-        WindKind::Enclosed { dominant } => ctx.enclosed(dominant, warnings),
+        WindKind::Enclosed { dominant } => {
+            let eaves = overhang::edges(inp, &fs, &lines, zones.overhang, warnings);
+            ctx.enclosed(dominant, &eaves, warnings)
+        }
         WindKind::Canopy { obstruction } => ctx.canopy(obstruction, warnings),
     };
     list.into_iter()
@@ -924,7 +970,12 @@ impl WindCtx<'_> {
         [p[0], p[1]]
     }
 
-    fn enclosed(&self, dominant: Option<Side>, warnings: &mut Vec<String>) -> Vec<NamedCase> {
+    fn enclosed(
+        &self,
+        dominant: Option<Side>,
+        eaves: &[Vec<overhang::Edge>],
+        warnings: &mut Vec<String>,
+    ) -> Vec<NamedCase> {
         let h = self.site.z_e;
         let mut out = Vec::new();
         let areas: Vec<Vec<f64>> = self
@@ -1013,6 +1064,32 @@ impl WindCtx<'_> {
                     })
                 })
                 .collect();
+            // fața de jos a streșinilor: zona de perete de lângă ele (4.2.1(4)); la colț, unde se
+            // întâlnesc doi pereți, cel cu presiunea mai mare (ridică mai mult)
+            let under: Vec<Vec<Bucket<WallZone>>> = self
+                .fs
+                .iter()
+                .enumerate()
+                .map(|(fi, f)| {
+                    if eaves[fi].is_empty() {
+                        return Vec::new();
+                    }
+                    let (pl, c) = (&f.tr.pl, f.tr.cell);
+                    let half = [
+                        [0.5 * c[0] * pl.u[0], 0.5 * c[0] * pl.u[1]],
+                        [0.5 * c[1] * pl.v[0], 0.5 * c[1] * pl.v[1]],
+                    ];
+                    bucketize_part(f.tr, |c| {
+                        let p = self.plan(f, c);
+                        overhang::cover(self.fs, fi, &eaves[fi], p, half)
+                            .map(|(out, part)| (wall_zone(dot(out, w), dot(p, w) - a0, e), part))
+                            .max_by(|x, y| {
+                                let c = |z| wall_cpe(z, h / d.max(0.1), 10.0);
+                                c(x.0).total_cmp(&c(y.0))
+                            })
+                    })
+                })
+                .collect();
             let cpe = |fi: usize, k: usize, s: Spot, front_pos: bool, rear_pos: bool| -> f64 {
                 let f = &self.fs[fi];
                 let area = self.area.unwrap_or(areas[fi][k]);
@@ -1085,11 +1162,19 @@ impl WindCtx<'_> {
                             continue;
                         }
                     }
+                    // cu sucțiune interioară, sau cu presiune pe o apă, e o ipoteză de apăsare
+                    let uplift = !(cpi < 0.0 || cpi == 0.0 && (sf || sr));
                     let mut bl = Builder::new(self.fs);
                     for (fi, bs) in buckets.iter().enumerate() {
                         let n = inward(&self.fs[fi]);
                         for b in bs {
                             let p = self.q * (cpe(fi, b.k, b.zone, sf, sr) - cpi);
+                            bl.add(fi, b.k, b.bin, scale3(n, p * b.a));
+                        }
+                        for b in &under[fi] {
+                            // presiunea de pe perete în locul celei interioare
+                            let c = cpe(fi, b.k, Spot::Wall(b.zone), sf, sr);
+                            let p = self.q * (cpi - soffit_used(c, uplift));
                             bl.add(fi, b.k, b.bin, scale3(n, p * b.a));
                         }
                     }

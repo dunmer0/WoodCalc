@@ -36,7 +36,7 @@ use crate::beam_analysis::{
     LoadSpec, SlsOptions, SnowDetail,
 };
 use crate::joints::{envelope_cases, size_truss_group, TrussJoints, TrussNodeGroup};
-use crate::roof::{RafterWindCase, RoofError};
+use crate::roof::{EaveWind, RafterWindCase, RoofError};
 use crate::roof_pair::mirror_load;
 use wc_connections::JointCase;
 
@@ -587,6 +587,39 @@ fn truss_wind(
             });
         }
     };
+    // streașina: de la capătul tălpii până la reazemul de lângă el
+    let sup = || t.supports.iter().map(|s| t.nodes[s.node][0]);
+    let over = [
+        sup().fold(f64::MAX, f64::min) - x_min,
+        x_max - sup().fold(f64::MIN, f64::max),
+    ];
+    let push_eave =
+        |per_bar: &mut [Vec<ElementLoad>], a: usize, e: &EaveWind, left: bool, q: f64| {
+            if q == 0.0 {
+                return;
+            }
+            let (g1, g2) = if left {
+                (x_min, x_min + e.width)
+            } else {
+                (x_max - e.width, x_max)
+            };
+            for &(b, _) in top.iter().filter(|x| x.1 == left) {
+                let (xi, xj) = bar_x(t, b);
+                let (p, c) = (g1.max(xi.min(xj)), g2.min(xi.max(xj)));
+                if c - p > 1e-9 {
+                    per_bar[b].push(ElementLoad {
+                        action: a,
+                        load: LoadSpec::LineRange {
+                            value: q,
+                            value_end: None,
+                            x1: (p - xi).abs().min((c - xi).abs()),
+                            x2: (p - xi).abs().max((c - xi).abs()),
+                            direction: LoadDirection::Perpendicular,
+                        },
+                    });
+                }
+            }
+        };
     let mut out = Vec::new();
     for ((code, label, theta, zl), (_, _, _, zr)) in left_cases.into_iter().zip(right_cases) {
         let pl = pieces(theta, true, &zl)?;
@@ -594,16 +627,31 @@ fn truss_wind(
         let all = || pl.iter().chain(&pr);
         let qp = |r: &RoofWind| if theta == 90 { 0.0 } else { r.w_pressure * w };
         let qs = |r: &RoofWind| r.w_suction * w;
+        let under = |z: &Z, k: usize| {
+            z.first()
+                .and_then(|z| EaveWind::new(&site, theta, z.0, areas[k], over[k], w))
+        };
+        let (el, er) = (under(&zl, 0), under(&zr, 1));
+        let push_eaves =
+            |per_bar: &mut [Vec<ElementLoad>], a: usize, q: &dyn Fn(&EaveWind) -> f64| {
+                for (e, left) in [(&el, true), (&er, false)] {
+                    if let Some(e) = e {
+                        push_eave(per_bar, a, e, left, q(e));
+                    }
+                }
+            };
         let mut ap = None;
         if all().any(|p| qp(&p.3) != 0.0) {
             let a = take(format!("W+ {code}"), actions);
             all().for_each(|p| push(per_bar, a, p, qp(&p.3)));
+            push_eaves(per_bar, a, &|e| e.q_pressure);
             ap = Some(a);
         }
         let mut asu = None;
-        if all().any(|p| qs(&p.3) != 0.0) {
+        if all().any(|p| qs(&p.3) != 0.0) || el.iter().chain(&er).any(|e| e.q_suction != 0.0) {
             let a = take(format!("W− {code}"), actions);
             all().for_each(|p| push(per_bar, a, p, qs(&p.3)));
+            push_eaves(per_bar, a, &|e| e.q_suction);
             asu = Some(a);
         }
         let mut mixed = Vec::new();
@@ -630,6 +678,7 @@ fn truss_wind(
                         r.gamma_iw * r.profile.qp * (r.cpe.cpe_neg - cpi) * w,
                     );
                 }
+                push_eaves(per_bar, a, &|e| e.q(&site, cpi, w));
                 mixed.push(a);
             }
         }
@@ -642,6 +691,8 @@ fn truss_wind(
             action_suction: asu,
             strips_right: vec![],
             actions_mixed: mixed,
+            eave: el,
+            eave_right: er,
         });
     }
     Ok(out)
@@ -1612,6 +1663,28 @@ mod tests {
         close(total2, 0.75 * total, 1e-6);
         assert!(r.action_reactions[s2][1][1] > r.action_reactions[s2][0][1]);
         assert!(!r.wind_cases.is_empty());
+        // vântul pe fața de jos a streșinilor: D la stânga, E la dreapta; suma reacțiunilor
+        // verticale = rezultanta zonelor + a streșinilor, pe proiecție
+        let c = &r.wind_cases[0];
+        let (l, rt) = (c.eave.unwrap(), c.eave_right.unwrap());
+        close(l.width, 0.6, 1e-9);
+        close(rt.width, 0.6, 1e-9);
+        assert!(l.cpe > 0.79 && rt.cpe < 0.0);
+        let q = inp.wind.unwrap().design_qp();
+        close(l.q_suction, q * (0.2 - l.cpe), 1e-9);
+        let area = 5.1 / 30f64.to_radians().cos();
+        let cpe = |z| {
+            wc_loads::wind::roof_cpe(WindRoof::Duopitch, z, 30.0, area)
+                .unwrap()
+                .cpe_neg
+        };
+        let hand = 5.1 * q * (cpe(RoofZone::F) + cpe(RoofZone::J) - 0.4)
+            + 0.6 * (l.q_suction + rt.q_suction);
+        let up: f64 = r.action_reactions[c.action_suction.unwrap()]
+            .iter()
+            .map(|x| x[1])
+            .sum();
+        close(up, hand, 1e-6);
         assert!(r
             .wind_cases
             .iter()

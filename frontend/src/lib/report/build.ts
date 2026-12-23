@@ -11,11 +11,11 @@ import {
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
-  type NmDiagram, type NmPoint,
+  type NmDiagram, type NmPoint, eaveText,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
 import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
-import { analyzeStructure3d, barName, groupLabel, joinedOf, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
@@ -237,8 +237,9 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.tables.push({
       title: `Vânt pe căprior, toate pozițiile (CR 1-1-4${a.wind_e ? `, e = ${f2(a.wind_e.e0)} m la 0°, ${f2(a.wind_e.e90)} m la 90°` : ""})`,
       head: ["Poziția căpriorului", "Zone pe căprior", "w suctiune [kN/m]", "w presiune [kN/m]"],
-      rows: a.rafter_wind.map((c) => [c.label, c.strips.map((x) => `${x.zone} ${f2(x.x1)}–${f2(x.x2)} m`).join(" · "), c.strips.map((x) => f2(x.q_suction)).join(" / "), c.action_pressure === null ? "–" : c.strips.map((x) => f2(x.q_pressure)).join(" / ")]),
+      rows: a.rafter_wind.map((c) => [c.label, c.strips.map((x) => `${x.zone} ${f2(x.x1)}–${f2(x.x2)} m`).join(" · ") + (c.eave ? ` · ${eaveText(c.eave)}` : ""), c.strips.map((x) => f2(x.q_suction)).join(" / ") + (c.eave ? ` / streașină ${f2(c.eave.q_suction)}` : ""), c.action_pressure === null ? "–" : c.strips.map((x) => f2(x.q_pressure)).join(" / ") + (c.eave ? ` / streașină ${f2(c.eave.q_pressure)}` : "")]),
     });
+    if (a.rafter_wind.some((c) => c.eave)) s.data.push(["Vânt sub streașină", "pe fața de jos, presiunea zonei de perete alăturate (CR 1-1-4, 4.2.1(4)), în locul celei interioare; la ridicare, sucțiunea de sub streașină (favorabilă) nu se ia în calcul; valoarea „streașină” se adună la zona de deasupra"]);
   }
   if (roof.hip && a.hip) {
     const h = a.hip;
@@ -462,6 +463,8 @@ function climateData(spec: StructureSpec, a: Structure3dAnalysis): [string, stri
     out.push(["Vânt", `pe zone, din patru direcții, ${k.type === "canopy"
       ? `ca pentru copertine (CR 1-1-4, 4.3), obstrucția φ ${k.obstruction === null ? "cea mai defavorabilă" : `= ${f2(k.obstruction)}`}; cu frecarea (0,04) și vântul pe barele descoperite (c_f = 2,0)`
       : `ca pentru construcții închise (CR 1-1-4, 4.2)${k.dominant ? `, goluri dominante pe latura ${side(k.dominant)}: c_pi = 0,9·c_pe` : ""}`}. Cazuri: ${w}`]);
+    const over = overhangText(spec, a);
+    if (over) out.push(["Vânt sub streașină", `pe fața de jos, presiunea zonei de perete alăturate (CR 1-1-4, 4.2.1(4)), în locul celei interioare; la ridicare, sucțiunea de sub streașină (favorabilă) nu se ia în calcul; lățimi în plan: ${over}`]);
   } else if (a.surfaces.some((x) => x.qp !== null)) out.push(["Vânt", "un c_p dat pe fiecare suprafață, fără zonele CR 1-1-4"]);
   const sn = names("snow");
   if (sn) out.push(["Zăpadă aglomerată", `${sn}${(spec.snow_drift?.obstacles ?? []).map((o, k) => `; latura ${side(o.side)}: h = ${f2(o.h)} m, μ_2 = ${f2(a.snow_drifts[k]?.mu2 ?? 0)}, l_s = ${f2(a.snow_drifts[k]?.l_s ?? 0)} m`).join("")} (CR 1-1-3)`]);

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Vântul pe zone, zăpada aglomerată, seismul și ordinul 2 ale unei structuri 3D (fila „Date”).
   import Hint from "./Hint.svelte";
-  import { climateDefaults, SIDES, type Side, type Structure3dAnalysis, type StructureSpec } from "./structure3d";
+  import { climateDefaults, overhangText, SIDES, type Side, type Structure3dAnalysis, type StructureSpec } from "./structure3d";
   import { fmtNum, type SnowSite, type WindSite } from "./types";
 
   let { spec, analysis, snow, wind, seismicOn }: { spec: StructureSpec; analysis: Structure3dAnalysis | null; snow: SnowSite | null; wind: WindSite | null; seismicOn: boolean } = $props();
@@ -18,6 +18,13 @@
   function setMode(m: string) {
     if (m === "cp") spec.wind_zones = null;
     else spec.wind_zones = { kind: m === "canopy" ? { type: "canopy", obstruction: null } : { type: "enclosed", dominant: null }, z_e: wz?.z_e ?? null, area: wz?.area ?? null };
+  }
+  const over = $derived(wz?.overhang ?? { type: "auto" as const });
+  const overText = $derived(analysis && mode === "enclosed" ? overhangText(spec, analysis) : "");
+  function setOverhang(m: string) {
+    if (!wz) return;
+    const max = (gable: boolean) => Math.max(0, ...(analysis?.overhangs ?? []).filter((o) => o.gable === gable).map((o) => Math.round(o.width * 100) / 100));
+    wz.overhang = m === "given" ? { type: "given", eave: max(false), gable: max(true) } : m === "off" ? { type: "off" } : { type: "auto" };
   }
   const opt = (v: string) => (v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 </script>
@@ -46,10 +53,24 @@
         </select>
       </label>
       <label><span>Aria pentru c_pe [m²]</span><input type="number" min="0.1" step="0.5" value={wz.area ?? ""} placeholder="a fiecărei bare" onchange={(e) => (wz.area = opt(e.currentTarget.value))} /></label>
+      <label><span>Vântul pe sub streașină</span>
+        <select value={over.type} onchange={(e) => setOverhang(e.currentTarget.value)}>
+          <option value="auto">automat, până la pereți</option>
+          <option value="given">cu lățimile date de mine</option>
+          <option value="off">fără</option>
+        </select>
+      </label>
+      {#if over.type === "given"}
+        <label><span>Lățimea la streașină [m]</span><input type="number" min="0" step="0.05" value={over.eave} onchange={(e) => (over.eave = Math.max(0, opt(e.currentTarget.value) ?? 0))} /></label>
+        <label><span>Lățimea la fronton [m]</span><input type="number" min="0" step="0.05" value={over.gable} onchange={(e) => (over.gable = Math.max(0, opt(e.currentTarget.value) ?? 0))} /></label>
+      {/if}
     {/if}
   </div>
+  {#if mode === "enclosed" && wind && analysis && over.type !== "off"}
+    <p class="muted small">{overText ? `Vânt și pe fața de jos a streșinii: ${overText}.` : "Nu am găsit streșini în afara pereților."}</p>
+  {/if}
 {/if}
-<Hint>Programul recunoaște forma acoperișului din suprafețele care au încărcare de vânt și pune coeficienții pe margini, colțuri și coamă, pentru vânt din patru direcții. c_p-ul scris la suprafață nu mai contează. La copertine intră și vântul pe stâlpi și grinzi, frecarea și încărcarea doar pe o parte. Dacă o latură e deschisă (de ex. poarta unui garaj cu pereți), alege-o la goluri dominante.</Hint>
+<Hint>Programul recunoaște forma acoperișului din suprafețele care au încărcare de vânt și pune coeficienții pe margini, colțuri și coamă, pentru vânt din patru direcții. c_p-ul scris la suprafață nu mai contează. La copertine intră și vântul pe stâlpi și grinzi, frecarea și încărcarea doar pe o parte. Dacă o latură e deschisă (de ex. poarta unui garaj cu pereți), alege-o la goluri dominante. La construcțiile închise, pe sub streașină vântul apasă ca pe peretele de lângă ea (CR 1-1-4, 4.2.1(4)): o ridică pe partea din vânt. Pe laturile cu sucțiune o trage în jos, dar asta se ia doar la cazurile de apăsare, nu și la cele de ridicare, unde ar fi favorabil. Lățimea se măsoară în plan, de la margine până la peretele sau reazemul cel mai apropiat.</Hint>
 
 <h3 class="sub">Zăpadă</h3>
 <label class="inline"><input type="checkbox" checked={!!drift} onchange={(e) => (spec.snow_drift = e.currentTarget.checked ? { obstacles: [] } : null)} /> zăpadă aglomerată: jumătate pe o apă, în dolii, lângă obstacole (CR 1-1-3)</label>

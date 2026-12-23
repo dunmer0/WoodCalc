@@ -375,7 +375,10 @@ export interface AxialMember { name: string; length: number; n_per_action: numbe
 export interface PurlinLateral { h_per_action: number[]; h_d: number; post_top_d: number[] }
 export interface PurlinResult { name: string; analysis: BeamAnalysis; x: number; rafters: number; posts: AxialMember[]; braces: AxialMember[]; lateral?: PurlinLateral | null }
 export interface WindStrip { zone: RoofZone; x1: number; x2: number; wind: RoofWind; q_pressure: number; q_suction: number }
-export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[] }
+export interface RafterWindCase { code: string; label: string; theta: number; strips: WindStrip[]; action_pressure: number | null; action_suction: number | null; strips_right: WindStrip[]; actions_mixed: number[]; eave?: EaveWind | null; eave_right?: EaveWind | null }
+/** Vântul pe fața de jos a streașinii: zona de perete alăturată și ce se adaugă peste zonele acoperișului [kN/m] */
+export interface EaveWind { zone: string; cpe: number; width: number; q_pressure: number; q_suction: number }
+export const eaveText = (e: EaveWind) => `sub streașină ${e.zone} (c_pe ${e.cpe > 0 ? "+" : ""}${fmtNum(e.cpe)}) 0,00–${fmtNum(e.width)} m`;
 export interface WallPlateResult {
   name: string; length: number; anchor_spacing: number; anchors: number;
   /** pe acțiuni, de la un căprior [kN]: orizontal (+ spre exterior), vertical (+ apasă, − ridică) */

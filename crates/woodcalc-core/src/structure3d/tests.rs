@@ -203,6 +203,20 @@ fn roof_fixture(name: &str) -> crate::roof::PurlinRoofInput {
     serde_json::from_str(s).unwrap()
 }
 
+/// Streșinile găsite automat pe un acoperiș trecut în 3D: (lățimea, la fronton)
+fn found_overhangs(t: crate::structure3d_templates::TemplateModel) -> Vec<(f64, bool)> {
+    let mut inp = input(t);
+    inp.wind_zones = Some(crate::structure3d_climate::WindZones {
+        kind: crate::structure3d_climate::WindKind::Enclosed { dominant: None },
+        z_e: None,
+        area: None,
+        overhang: Default::default(),
+    });
+    let r = analyze_structure3d(&inp).unwrap();
+    assert!(!r.warnings.iter().any(|w| w.contains("streașină")));
+    r.overhangs.iter().map(|o| (o.width, o.gable)).collect()
+}
+
 fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
     let t = crate::structure3d_roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
     let inp = input(t);
@@ -252,6 +266,16 @@ fn roof_with_ridge_purlin_and_braces_converts() {
 #[test]
 fn roof_with_ridge_hinge_and_collar_converts() {
     roof_equilibrium(&roof_fixture("collar"), "articulație la coamă + clești");
+}
+
+#[test]
+fn gable_roof_overhang_is_found() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.overhang = 0.7;
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let found = found_overhangs(t);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|&(x, g)| !g && (x - 0.7).abs() < 1e-6));
 }
 
 #[test]
@@ -339,6 +363,11 @@ fn hip_roof_has_overhang_all_around() {
         let r = analyze_structure3d(&input(t.clone())).unwrap();
         let exp = (12.0 + 2.0 * oe) * (w + 1.2);
         assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+        let found = found_overhangs(t.clone());
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found
+            .iter()
+            .all(|&(x, g)| !g && ((x - 0.6).abs() < 1e-6 || (x - oe).abs() < 1e-6)));
         // reazemele rămân pe pereți, iar capetele streașinii sunt în aer
         for s in &t.supports {
             assert!(t.nodes[s.node].z > -1e-6);
@@ -383,6 +412,12 @@ fn gable_and_valley_roofs_have_overhang() {
     let exp = 11.0 * 7.0 + 6.0 * 4.5;
     let r = analyze_structure3d(&input(t.clone())).unwrap();
     assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+    let found = found_overhangs(t.clone());
+    assert!(found.len() >= 4, "{found:?}");
+    assert!(
+        found.iter().all(|&(x, g)| !g && (x - 0.5).abs() < 1e-6),
+        "{found:?}"
+    );
     // la fronton nu iese nimic și stă un căprior chiar pe margine
     assert!(t.nodes.iter().all(|n| n.y < 11.0 + 1e-6));
     assert!(t.bars.iter().any(|b| b.name.starts_with("Căprior")
@@ -402,6 +437,12 @@ fn gable_and_valley_roofs_have_overhang() {
         let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
         assert!(t.warnings.is_empty());
         assert!(t.nodes.iter().any(|n| n.z < -1e-3));
+        let found = found_overhangs(t);
+        assert!(found.iter().filter(|o| !o.1).count() >= 3, "{found:?}");
+        assert!(
+            found.iter().all(|&(x, g)| !g && (x - 0.5).abs() < 0.05),
+            "{found:?}"
+        );
     }
 }
 
