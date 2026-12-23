@@ -19,6 +19,7 @@ const F: [RegExp, string[]][] = [
     "w_{net,fin} = w_{fin} − w_c ≤ w_{lim}",
   ]],
   [/8\.1\.4/, ["F_{90,Rk} = 14 · b · w · √(h_e / (1 − h_e / h));  F_{v,Ed} ≤ k_{mod} · F_{90,Rk} / γ_M"]],
+  [/EC5 Anexa A/, ["F_{bs,Rk} = max(1,5 · A_{net,t} · f_{t,0,k};  0,7 · A_{net,v} · f_{v,k});  N ≤ k_{mod} · F_{bs,Rk} / γ_M", "A_{net,t} = L_{net,t} · t_1;  A_{net,v} = L_{net,v} · t_1 (modurile c, f, j/l, k, m) sau L_{net,v} / 2 · (L_{net,t} + 2 · t_{ef})"]],
   [/\(8\.18\)/, ["F_{v,Rd} = k_{mod} · F_{v,Rk} / γ_M;  F_{v,ef,Rk} = n_{ef} · F_{v,Rk}"]],
   [/\(8\.23\)|\(8\.24\)/, ["F_{ax,Rk} = min(f_{ax,k} · d · t_{pen};  f_{ax,k} · d · t + f_{head,k} · d_h²)"]],
   [/\(8\.28\)/, ["F_{ax,Ed} / F_{ax,Rd} + F_{v,Ed} / F_{v,Rd} ≤ 1"]],

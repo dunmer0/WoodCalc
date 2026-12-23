@@ -16,6 +16,7 @@
 pub mod anchors;
 pub mod assembly;
 pub mod body;
+mod brittle;
 mod convergence;
 mod defaults;
 pub mod fe;

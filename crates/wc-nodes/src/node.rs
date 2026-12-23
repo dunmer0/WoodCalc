@@ -23,6 +23,7 @@ use wc_materials::coefficients::{gamma_m, k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::StrengthClass;
 
 use crate::body::{Body, RigidBody};
+use crate::brittle::{block_shear, splitting};
 use crate::fe::{mesh_polygon, FePlate, PlateMesh};
 use crate::geometry::{
     add, chord_length, dir, dot, hull_with_margin, inside, norm, perp, ray_to_edge, scale, sub, P2,
@@ -1325,38 +1326,25 @@ fn run_case(
         }
 
         // 5. ruperea în bloc (Anexa A), oțel-lemn, piesă întinsă care se termină în nod
-        if pg.steel && n_g > 0.0 && !m.continuous {
-            let d = f.d;
-            let l_v = g.a3 + (per as f64 - 1.0) * g.a1 - (per as f64 - 0.5) * d;
-            let l_net_v = 2.0 * l_v.max(0.0);
-            let l_net_t = ((rows as f64 - 1.0) * (g.a2 - d)).max(0.0);
-            let t_tim = (m.b - slot).max(0.0);
-            let fs = fastener_shear(&pg.spec, 0.0, 0.0);
-            let fh = fs.fh1.max(1e-9);
-            let t_ef = 2.0 * (f.m_y_rk() / (fh * d)).sqrt();
-            let faces = match pg.position {
-                Some(PlatePosition::OuterOne) => 1.0,
-                _ => 2.0,
-            };
-            let a_t = l_net_t * t_tim;
-            let a_v =
-                (l_net_v * t_tim).min(l_net_v / 2.0 * (l_net_t + 2.0 * t_ef.min(t_tim)) * faces);
-            let ftk = wc_common::units::in_n_mm2(props.f_t0_k);
-            let fvk = wc_common::units::in_n_mm2(props.f_v_k);
-            let rk = (1.5 * a_t * ftk).max(0.7 * a_v * fvk);
-            let rd = kmod * rk / GAMMA_M_CONNECTIONS;
-            member_checks[mi].checks.push(CheckResult::new_or_zero(
-                "EC5 Anexa A (A.1)",
+        if pg.steel && !m.continuous {
+            let pts: Vec<P2> = range()
+                .map(|b| {
+                    let (x, y, _) = bolt_local[b];
+                    [x - m.end - y * m.end_cut_deg.to_radians().tan(), y]
+                })
+                .collect();
+            if let Some(r) = block_shear(
+                &pg.spec,
+                &pts,
+                n_g,
+                pg.faces,
+                wc_common::units::in_n_mm2(props.f_t0_k),
+                wc_common::units::in_n_mm2(props.f_v_k),
+                kmod,
                 "Ruperea în bloc a lemnului din dreptul tijelor",
-                utilization(n_g, rd),
-                vec![
-                    v("N", n_g / 1000.0, "kN"),
-                    v("A_net,t", a_t, "mm²"),
-                    v("A_net,v", a_v, "mm²"),
-                    v("t_ef", t_ef, "mm"),
-                    v("F_bs,Rd", rd / 1000.0, "kN"),
-                ],
-            ));
+            ) {
+                member_checks[mi].checks.push(r);
+            }
         }
 
         // 6. oțelul: forfecarea tijei și strivirea găurii în placă
@@ -1588,43 +1576,6 @@ fn run_case(
             utilization
         },
     }
-}
-
-/// Despicarea la forța perpendiculară pe fibre (EC5 8.1.4): `ys` = pozițiile tijelor pe y local,
-/// `fy` = suma forțelor tijelor pe piesă pe y local [N].
-fn splitting(
-    b: f64,
-    h: f64,
-    ys: impl Iterator<Item = f64>,
-    fy: f64,
-    share: f64,
-    kmod: f64,
-    name: &str,
-) -> Option<CheckResult> {
-    if fy.abs() <= 1e-6 || h <= 0.0 {
-        return None;
-    }
-    // marginea solicitată: spre care împing tijele; he = de la ea la tija cea mai depărtată
-    let s = fy.signum();
-    let he = ys
-        .map(|y| h / 2.0 - s * y)
-        .fold(0.0, f64::max)
-        .min(h * 0.999);
-    let rk = 14.0 * b * (he / (1.0 - he / h)).sqrt();
-    let rd = kmod * rk / GAMMA_M_CONNECTIONS;
-    let fe = fy.abs() * share;
-    Some(CheckResult::new_or_zero(
-        "EC5 8.1.4 (8.4)",
-        format!("Despicarea {name} (forță ⊥ fibre)"),
-        utilization(fe, rd),
-        vec![
-            v("F_v,Ed", fe / 1000.0, "kN"),
-            v("he", he, "mm"),
-            v("h", h, "mm"),
-            v("b", b, "mm"),
-            v("F90,Rd", rd / 1000.0, "kN"),
-        ],
-    ))
 }
 
 #[cfg(test)]
