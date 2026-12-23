@@ -251,6 +251,7 @@ pub fn node_from_structure(
                 margin: 0.0,
                 fe: true,
                 mesh: 0.0,
+                perforated: None,
             }),
         ),
         Node3dKind::Nails => (

@@ -1,5 +1,6 @@
 // Noduri cu mai multe piese prinse cu tije (crate-ul Rust wc-nodes): tipuri, valori implicite, apel.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
+import { applySetup } from "./plateSetup";
 import { newJoint, type JointState } from "./project.svelte";
 import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass, type Value } from "./types";
 
@@ -11,7 +12,19 @@ export interface NodePlate {
   fe?: boolean;
   /** latura ochiului rețelei [mm], 0 = automat */
   mesh?: number;
+  /** plăcuță perforată din catalog: conturul și pozițiile tijelor vin din găurile ei */
+  perforated?: PerforatedPlate | null;
 }
+export interface PerforatedPlate {
+  model: string; width: number; length: number; hole_d: number;
+  /** poziția aleasă de program; altfel centrul (cx, cy) [mm] și direcția lungimii [°] */
+  auto_place: boolean; cx: number; cy: number; angle_deg: number;
+  /** distanța minimă față de capătul / marginea pieselor [mm], 0 = EC5 */
+  a3_min: number; a4_min: number;
+  /** toate găurile, chiar sub distanțele minime dintre tije */
+  all_holes: boolean;
+}
+export interface PerforatedInfo { cx: number; cy: number; angle_deg: number; holes: P2[]; f_y_eq: number }
 export interface PlateMesh { nodes: P2[]; tris: [number, number, number][]; h: number }
 export type Link =
   | { kind: "plate" }
@@ -51,6 +64,8 @@ export interface GroupInfo { member: number; title: string; fasteners: number; s
 export interface NodeReport {
   bolts: BoltInfo[]; outline: P2[]; groups: GroupInfo[]; geometry: CheckResult[]; cases: NodeCaseResult[];
   governing: number | null; max_utilization: number; notes: string[];
+  /** plăcuța perforată: poziția folosită și toate găurile ei */
+  perforated?: PerforatedInfo;
   plate_mesh?: PlateMesh;
 }
 
@@ -76,12 +91,6 @@ export interface NodeFromModel { name: string; input: { spec: NodeSpec; actions:
 export const modelNodeCandidates = (source: ModelSource) => invoke<NodeCandidate[]>("model_node_candidates", { source });
 export const nodeFromModel = (source: ModelSource, id: string) => invoke<NodeFromModel>("node_from_model", { source, id });
 
-export const PLATE_POSITIONS: { id: PlatePosition; label: string }[] = [
-  { id: "slot", label: "În fanta pieselor (două tăieri)" },
-  { id: "outer_both", label: "Pe ambele fețe (două tăieri)" },
-  { id: "outer_one", label: "Pe o singură față (o tăietură)" },
-  { id: "both_faces_single", label: "Pe ambele fețe, tije din fiecare parte (cuie, holzșuruburi)" },
-];
 export const PLATE_STEELS: { label: string; f_y: number; f_u: number }[] = [
   { label: "S235", f_y: 235, f_u: 360 },
   { label: "S275", f_y: 275, f_u: 430 },
@@ -116,6 +125,21 @@ export function newNode(name: string): JointState {
       [zeroForces(), { n: -10, v: 0, m: 0 }, { n: 10, v: 0, m: 0 }],
     ],
     direct: [{ name: "Ipoteza 1", duration: "short_term", forces: [zeroForces(), { n: -20, v: 0, m: 0 }, { n: 20, v: 0, m: 0 }] }],
+  };
+  return j;
+}
+
+/** Stâlp sub grindă, prins cu plăcuțe perforate pe ambele fețe. */
+export function newPlateNode(name: string): JointState {
+  const j = newJoint(name);
+  const beam: NodeMember = { ...newMember(0, 0), name: "Grindă", h: 200, continuous: true, end: 0 };
+  const post: NodeMember = { ...newMember(1, -90), name: "Stâlp", h: 120, end: 100 };
+  const spec: NodeSpec = { members: [beam, post], plate: null, bearing: 0, service_class: "SC2", plastic: true, slip_limit: 10 };
+  applySetup(spec, { place: "both", perforated: true, fix: "nail" });
+  j.node = {
+    spec,
+    forces: [[zeroForces(), { n: 1, v: 0.5, m: 0 }], [zeroForces(), { n: 2, v: 1, m: 0 }]],
+    direct: [{ name: "Ipoteza 1", duration: "short_term", forces: [zeroForces(), { n: 5, v: 2, m: 0 }] }],
   };
   return j;
 }

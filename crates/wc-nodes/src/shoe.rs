@@ -304,6 +304,7 @@ pub(crate) fn node_spec(sp: &ShoeSpec) -> NodeSpec {
             margin: 0.0,
             fe: false,
             mesh: 0.0,
+            perforated: None,
         }),
         bearing: 1,
         service_class: sp.service_class,
@@ -976,6 +977,7 @@ pub fn template_inclined_post() -> ShoeSpec {
                 a3: 120.0,
                 offset: 0.0,
                 plate_position: Some(PlatePosition::OuterBoth),
+                points: vec![],
             },
             FastenerGroup {
                 fastener: screw,
@@ -987,6 +989,7 @@ pub fn template_inclined_post() -> ShoeSpec {
                 a3: 80.0,
                 offset: 0.0,
                 plate_position: Some(PlatePosition::BothFacesSingle),
+                points: vec![],
             },
         ],
         anchors: Some(Anchors {

@@ -416,7 +416,7 @@ export function utilClass(u: number): "ok" | "warn" | "bad" {
 }
 
 export const fmtNum = (x: number, d = 2) => x.toLocaleString("ro-RO", { minimumFractionDigits: d, maximumFractionDigits: d });
-export const pct = (u: number) => `${Math.round(u * 100)}%`;
+export const pct = (u: number) => (Number.isFinite(u) ? `${Math.round(u * 100)}%` : "∞");
 
 // ---------------- Ferme (etapa 4) ----------------
 export type RoofWeb = "king_post" | "fink" | "howe" | "pratt" | "attic";

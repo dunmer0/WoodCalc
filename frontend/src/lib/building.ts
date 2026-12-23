@@ -1,7 +1,7 @@
 // Modelul clădirii în plan: niveluri și pereți desenați ca segmente pe axă. Fiecare perete din plan
 // e legat de un perete din proiect (WallState), pe care îl calculează motorul existent: lungimea
 // vine din plan, înălțimea din nivel, direcția pentru seism din orientare.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { floorAnalysisInput, newBeam, newFloor, newPaecoPartition, newPaecoWall, newWall, wallAnalysisInput, type ElementState, type FloorState, type Project, type WallState } from "./project.svelte";
 import type { FloorAnalysis, MemberDesign, Fastener, WallFloorRef } from "./types";
 import type { WallAnalysis } from "./types";

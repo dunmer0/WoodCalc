@@ -1,7 +1,7 @@
 // Planul clădirii → structură 3D: șarpanta legată de clădire devine un model spațial pus peste
 // pereții ultimului nivel (în coordonatele planului), iar reazemele ei stau pe pereții de dedesubt
 // (reacțiunile verticale pe acțiuni ajung ca forțe concentrate pe pereți, la fiecare calcul).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { topLevel, type PlanWall } from "./building";
 import type { Project, TrussState } from "./project.svelte";
 import { newBar, newMember, newStructure, round, structureFromRoof, templateActions, type StructureState, type SurfaceLoad, type WallLink } from "./structure3d";

@@ -19,7 +19,7 @@ use crate::axial::{axial_capacity, AxialCapacity};
 use crate::capacity::{f_h_k, johansen, Mode, ShearCapacity, ShearConfig};
 use crate::fastener::{Fastener, FastenerKind};
 use crate::slip::k_ser;
-use crate::spacing::{k_ef, min_spacing, MinSpacing};
+use crate::spacing::{k_ef, min_spacing, opposite_faces, MinSpacing};
 
 /// NP 005-2022 4.5.1: factorul de suprarezistență și factorul de degradare.
 pub const GAMMA_RD: f64 = 1.2;
@@ -438,6 +438,22 @@ pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
             vec![
                 v("t_pen", ctx.th.t_pen, "mm"),
                 v("t_pen,min", need * d, "mm"),
+            ],
+        ));
+    }
+    if s.both_faces
+        && matches!(s.joint, JointType::SteelSingle { .. })
+        && !matches!(f.kind, FastenerKind::Bolt | FastenerKind::Dowel)
+    {
+        let (u, reference) = opposite_faces(f, s.member1.t, ctx.th.t_pen);
+        geometry.push(CheckResult::new(
+            reference,
+            "Tijele din cele două fețe nu se lovesc",
+            u,
+            vec![
+                v("b", s.member1.t, "mm"),
+                v("t_pen", ctx.th.t_pen, "mm"),
+                v("d", d, "mm"),
             ],
         ));
     }

@@ -1,5 +1,5 @@
 // Papuci metalici sudați (crate-ul Rust wc-nodes::shoe): tipuri, șabloane, apel.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { newJoint, type JointState } from "./project.svelte";
 import { defaultFastener, type Action, type CheckResult, type LoadDuration, type ServiceClass } from "./types";
 import type { FastenerGroup, ModelSource, NodeReport, P2 } from "./nodes";

@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "./invoke";
   import { beamName, beamUtil, beamWidth, distToWall, elementOf, thickness, topLevel, wallLength } from "./building";
   import { roofModel, structureModel, trussModel, type Bar3, type RoofFrame, type V3 } from "./building3d";
   import { studPositions } from "./wallGeometry";

@@ -12,3 +12,7 @@ pub fn fu() -> f64 {
 pub fn slip() -> f64 {
     10.0
 }
+/// Găurile plăcuțelor perforate [mm].
+pub fn perforated_hole() -> f64 {
+    5.0
+}

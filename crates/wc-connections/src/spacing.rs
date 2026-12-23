@@ -105,6 +105,24 @@ pub fn min_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64, steel: bool) -> Min
     }
 }
 
+/// Depărtarea dintre două tije raportată la minime: `along` în lungul fibrelor, `across`
+/// perpendicular; ≥ 1 = destul de departe. Pe același rând decide a1, pe aceeași coloană a2, iar la
+/// găurile decalate elipsa de semiaxe a1 și a2 (EC5 dă doar cele două direcții).
+pub fn pair_distance(along: f64, across: f64, a1: f64, a2: f64) -> f64 {
+    (along / a1.max(1e-9)).hypot(across / a2.max(1e-9))
+}
+
+/// Cuie / șuruburi bătute din ambele fețe în aceleași poziții, într-o piesă de grosime `b`, cu
+/// pătrunderea `t_pen`: utilizarea și referința. Cuiele se pot suprapune dacă b − t_pen > 4d
+/// (EC5 8.3.1.1(7)); șuruburile groase nu trebuie să se întâlnească.
+pub fn opposite_faces(f: &Fastener, b: f64, t_pen: f64) -> (f64, &'static str) {
+    if f.nail_rules() {
+        (4.0 * f.d / (b - t_pen).max(1e-9), "EC5 8.3.1.1(7)")
+    } else {
+        (2.0 * t_pen / b.max(1e-9), "geometrie")
+    }
+}
+
 /// Raportul nef / n pentru un rând de `n` tije în lungul fibrelor, la distanța a1, cu forța la
 /// unghiul α față de fibre. α = 0: (8.17) cuie / (8.34) buloane; α = 90°: nef = n; între ele se
 /// interpolează liniar (EC5 8.5.1.1(4)).

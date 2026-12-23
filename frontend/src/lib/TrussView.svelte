@@ -11,7 +11,7 @@
   import Crumb from "./Crumb.svelte";
   import LoadsTable from "./LoadsTable.svelte";
   import { defaultTrussJoints, defaultTrussType, store, seismicSite, select as openView } from "./project.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "./invoke";
   import { trussStructure } from "./buildingStructure";
   import { setSource } from "./structureLink";
   import TrussJointsPanel from "./TrussJointsPanel.svelte";

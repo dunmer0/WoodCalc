@@ -26,7 +26,7 @@ use wc_materials::StrengthClass;
 
 use crate::anchors::{check_group, GroupLoad};
 use crate::geometry::{area, inside, P2};
-use crate::node::hole_steel;
+use crate::node::{closest_pair, hole_steel, opposite_check};
 use crate::shoe::{Anchors, Hole3, Plate3, PlateItem};
 use crate::solver::solve_dense;
 use crate::steel::{bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, GAMMA_M0};
@@ -98,6 +98,10 @@ pub struct AsmGroup {
     pub fastener: Fastener,
     pub layout: AsmLayout,
     pub points: Vec<P2>,
+    /// Găuri decalate (plăcuță perforată): distanța dintre tije după elipsa a1, a2, nu separat pe
+    /// rând și între rânduri
+    #[serde(default)]
+    pub staggered: bool,
 }
 
 /// Capătul piesei apasă pe placă (contact doar la compresiune).
@@ -810,6 +814,35 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
             });
         }
     }
+    // cuie / șuruburi din plăci pe fețe opuse, în aceleași poziții
+    for (a, ga) in sp.groups.iter().enumerate() {
+        for (b, gb) in sp.groups.iter().enumerate().skip(a + 1) {
+            if ga.member != gb.member
+                || ga.layout != AsmLayout::Single
+                || gb.layout != AsmLayout::Single
+                || matches!(ga.fastener.kind, FastenerKind::Bolt | FastenerKind::Dowel)
+            {
+                continue;
+            }
+            let of = |g: usize| fx.iter().filter(move |f| f.group == g);
+            let meet = of(a).any(|x| {
+                of(b).any(|y| {
+                    let d = sub3(y.points[0].1, x.points[0].1);
+                    let along = dot3(d, x.nrm);
+                    let side = norm3(sub3(d, scale3(x.nrm, along)));
+                    along.abs() > x.js.member1.t && side < ga.fastener.d + gb.fastener.d
+                })
+            });
+            if let (true, Some(x), Some(y)) = (meet, of(a).next(), of(b).next()) {
+                geometry.push(opposite_check(
+                    &ga.fastener,
+                    x.js.member1.t,
+                    x.t_pen.max(y.t_pen),
+                    &sp.members[ga.member].name,
+                ));
+            }
+        }
+    }
     // nef: tijele pe un rând paralel cu fibrele
     let mut kef: Vec<(usize, f64)> = Vec::new();
     for gi in 0..sp.groups.len() {
@@ -1201,7 +1234,16 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
 /// → z), grosimea pieselor în lungul lui y; plăcile după poziția lor (în fantă, pe o față, pe
 /// ambele fețe), tijele în pozițiile din nod; piesa-reazem a nodului devine piesa ținută fix.
 pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, String> {
-    use crate::node::{check_node, group_local, Link, PlatePosition};
+    use crate::node::{check_node, group_local, unheld_members, Link, PlatePosition};
+    // placa perforată: conturul și tijele din găurile ei
+    let (resolved, _) = crate::perforated::resolve(ns);
+    if let Some(&i) = unheld_members(ns, &resolved).first() {
+        return Err(format!(
+            "{}: nicio gaură a plăcii perforate nu cade pe piesă",
+            ns.members[i].name
+        ));
+    }
+    let ns = &resolved;
     let Some(pl) = ns.plate.as_ref() else {
         return Err("nodul nu are placă metalică".into());
     };
@@ -1266,6 +1308,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
                     fastener: g.fastener,
                     layout,
                     points: pts.clone(),
+                    staggered: pl.perforated.is_some(),
                 })
             };
             match pos {
@@ -1396,6 +1439,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
                     fastener: g.fastener,
                     layout: AsmLayout::Single,
                     points: points.clone(),
+                    staggered: false,
                 });
             }
         } else {
@@ -1405,6 +1449,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
                 fastener: g.fastener,
                 layout: AsmLayout::Through { plate2: 2 },
                 points,
+                staggered: false,
             });
         }
     }
@@ -2012,7 +2057,7 @@ fn run_case_with(
                 req[3] = req[3].max(if to_edge { ms.a4_t } else { ms.a4_c });
                 have[3] = have[3].min(fi.face / 2.0 - fi.y.abs());
                 for &j in &idx {
-                    if j == i {
+                    if j == i || g.staggered {
                         continue;
                     }
                     let fj = &pr.fx[j];
@@ -2031,6 +2076,13 @@ fn run_case_with(
                     us = us.max(ratio(req[k], have[k].max(0.0)));
                     sv.push(v(names[k], have[k], "mm"));
                     sv.push(v(&format!("{},min", names[k]), req[k], "mm"));
+                }
+            }
+            if g.staggered {
+                let pts: Vec<P2> = idx.iter().map(|&i| [pr.fx[i].s, pr.fx[i].y]).collect();
+                if let Some((u, pair)) = closest_pair(&pts, req[0], req[1]) {
+                    us = us.max(u);
+                    sv.extend(pair);
                 }
             }
             if !sv.is_empty() {
@@ -2772,6 +2824,7 @@ mod tests {
                 fastener: bolt(),
                 layout: AsmLayout::Through { plate2: 2 },
                 points: vec![[80.0, 70.0], [80.0, 160.0]],
+                staggered: false,
             }],
             contacts: vec![AsmContact {
                 member: 0,
@@ -3009,7 +3062,11 @@ mod cmp_shoe {
                 forces: vec![shoe_forces(&f)],
             }],
         );
-        assert!(r2.geometry.is_empty(), "{:?}", r2.geometry);
+        assert!(
+            r2.geometry.iter().all(|c| c.utilization <= 1.0),
+            "{:?}",
+            r2.geometry
+        );
         assert_eq!(r2.welds.len(), 4);
         let rod1 = r1.node.cases[0].bolts[0].f_abs;
         let rod2 = r2.cases[0].fasteners[0].f_lat;

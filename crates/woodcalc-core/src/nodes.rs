@@ -135,6 +135,7 @@ pub(crate) fn bolt_group(
         a3,
         offset: 0.0,
         plate_position: None,
+        points: vec![],
     }
 }
 
@@ -373,6 +374,7 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
                     margin: 0.0,
                     fe: true,
                     mesh: 0.0,
+                    perforated: None,
                 }),
                 bearing,
                 service_class: sc,

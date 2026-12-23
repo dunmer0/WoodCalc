@@ -1,5 +1,5 @@
 // Singurul punct de contact cu backend-ul Rust.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import type {
   DesignForces, ElementReport, LoadDuration, MaterialEntry, MemberDesign, MemberReport, Action,
 } from "./types";

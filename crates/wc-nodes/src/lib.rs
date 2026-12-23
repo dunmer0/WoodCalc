@@ -21,6 +21,7 @@ mod defaults;
 pub mod fe;
 pub mod geometry;
 pub mod node;
+pub mod perforated;
 pub mod recovery;
 pub mod shell;
 pub mod shoe;
@@ -32,3 +33,4 @@ pub use node::{
     check_node, FastenerGroup, Link, MemberForces, NodeCase, NodeMember, NodePlate, NodeReport,
     NodeSpec, PlatePosition,
 };
+pub use perforated::PerforatedPlate;

@@ -1,7 +1,7 @@
 // Legătura dintre șarpantă / fermă și structura 3D făcută din ea: cât timp 3D-ul n-a fost editat
 // se refacere singur când se schimbă sursa; dacă a fost editat, structura arată ce s-ar pierde și
 // utilizatorul alege: regenerare din sursă sau dezlegare (alegerea lui Catalin, 2026-12-22).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { structureFromBuilding, trussStructure } from "./buildingStructure";
 import type { Project } from "./project.svelte";
 import { analyzeStructure3d, applyWallLinks, newStructure, structureFromRoof, type StructureSource, type StructureSpec, type StructureState } from "./structure3d";

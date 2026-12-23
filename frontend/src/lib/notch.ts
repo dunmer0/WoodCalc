@@ -1,5 +1,5 @@
 // Chertarea (prag): tipurile, calculul (woodcalc-core::notch) și o chertare nouă.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { newJoint, type JointState } from "./project.svelte";
 import type { Action, CheckResult, LoadDuration, ServiceClass } from "./types";
 

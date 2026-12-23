@@ -5,15 +5,18 @@
   // Nod cu mai multe piese prinse cu tije: piesele la unghiuri oarecare, placă metalică de formă
   // oarecare, forțele împărțite pe tije după rigiditate (cu redistribuire plastică).
   import Asm3dPanel from "./Asm3dPanel.svelte";
-  import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, nodeToAssembly, type AssemblyReport, type AssemblySpec } from "./assembly";
+  import { analyzeConverted, asmCheckGroups, SPACING_CHECKS, nodeToAssembly, nodeUtils, singular3d, type AssemblyReport, type AssemblySpec } from "./assembly";
   import ChecksPanel from "./ChecksPanel.svelte";
   import Crumb from "./Crumb.svelte";
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
-  import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
+  import PlateSection from "./PlateSection.svelte";
+  import PlateSetup from "./PlateSetup.svelte";
+  import { applySetup, fixProblem, PLATE_FIXES, plateText, setupOf } from "./plateSetup";
+  import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
   import { select, store } from "./project.svelte";
   import { structureNode, type Node3dKind } from "./structure3d";
-  import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
+  import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type FastenerKind, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
   const js = $derived(store.project.joints[store.view.index]);
@@ -56,6 +59,13 @@
     caseIdx = null;
   });
 
+  /** Calculele cu care se caută plăcuța după eforturi */
+  function utils() {
+    const n = $state.snapshot(ns!) as NonNullable<typeof ns>;
+    const actions = $state.snapshot(ns!.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+    return nodeUtils({ actions: js.mode === "actions" ? actions : null, forces: n.forces, direct: n.direct, engine3d: n.engine3d, spacing: n.spacing });
+  }
+
   let seq = 0;
   async function recalc(key: string) {
     lastKey = key;
@@ -87,6 +97,10 @@
           conv.spec.spacing = cur.node.spacing ?? "all";
           const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
           if (my !== seq) return; // a pornit între timp un calcul mai nou
+          if (singular3d(a))
+            throw s.plate!.position === "outer_one"
+              ? "tijele unei piese sunt pe o singură linie, deci piesa se poate răsuci; pune cel puțin două rânduri, pentru că în plan nu intră excentricitatea plăcii de pe o față"
+              : "tijele unei piese sunt pe o singură linie, deci în 3D piesa se poate răsuci";
           asmSpec = conv.spec;
           asmReport = a;
           asmNote = "";
@@ -163,8 +177,19 @@
 
   // ---------------- placa ----------------
   function setPlate(on: boolean) {
-    ns!.spec.plate = on ? { position: "slot", t: 8, f_y: 235, f_u: 360, outline: [], margin: 0, fe: true, mesh: 0 } : null;
+    if (on) applySetup(ns!.spec, { place: "both", perforated: true, fix: "nail" });
+    else ns!.spec.plate = null;
   }
+  const perforated = $derived(!!ns?.spec.plate?.perforated);
+  /** tijele care merg cu poziția și tipul plăcii */
+  const plateKinds = $derived.by((): FastenerKind[] | null => {
+    const s = ns && setupOf(ns.spec);
+    if (!s) return null;
+    // nici amestecate: alcătuirea (o tăietură din fiecare față / prin tot) e aceeași pe tot nodul
+    const through = ns!.spec.plate!.position === "outer_both";
+    const ok = PLATE_FIXES.map((f) => f.id).filter((f) => !fixProblem(s, f) && (s.place !== "both" || (f === "bolt") === through));
+    return ok.flatMap((f): FastenerKind[] => (f === "nail" ? ["nail_ring", "nail_smooth"] : [f]));
+  });
   const steelLabel = $derived(PLATE_STEELS.find((s) => s.f_y === ns?.spec.plate?.f_y)?.label ?? "");
   function setSteel(label: string) {
     const s = PLATE_STEELS.find((x) => x.label === label);
@@ -216,7 +241,7 @@
     <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
-      <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? " · placă de oțel" : ""}</span>
+      <span class="muted">{ns.spec.members.length} piese · {report?.bolts.length ?? 0} tije{ns.spec.plate ? ` · ${plateText(ns.spec.plate)}` : ""}</span>
     </div>
     {#if js.from3d}
       <div class="from3d small">
@@ -242,6 +267,7 @@
     <figure class="panel" use:expandable>
       <figcaption class="muted small">{use3d ? "Schema nodului în plan (datele de intrare). " : ""}Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
       <NodeDrawing spec={ns.spec} {report} {result} />
+      <PlateSection spec={ns.spec} />
       {#if report && report.cases.length && !use3d}
         <div class="grid">
           <label><span>Ipoteza afișată</span>
@@ -320,10 +346,9 @@
         <legend>Placa metalică</legend>
         <label class="inline"><input type="checkbox" checked={!!ns.spec.plate} onchange={(e) => setPlate(e.currentTarget.checked)} /> Nodul are placă de oțel</label>
         {#if ns.spec.plate}
+          <PlateSetup spec={ns.spec} {report} {utils} />
           <div class="grid">
-            <label><span>Poziția</span>
-              <select bind:value={ns.spec.plate.position}>{#each PLATE_POSITIONS as p}<option value={p.id}>{p.label}</option>{/each}</select>
-            </label>
+            {#if !perforated}
             <label><span>Grosimea unei plăci [mm]</span><input type="number" min="1" step="1" bind:value={ns.spec.plate.t} /></label>
             <label><span>Oțel</span>
               <select value={steelLabel} onchange={(e) => setSteel(e.currentTarget.value)}>
@@ -334,11 +359,13 @@
             {#if !ns.spec.plate.outline.length}
               <label><span>Margine contur automat [mm] (0 = 2·d<sub>0</sub>)</span><input type="number" min="0" step="5" bind:value={ns.spec.plate.margin} /></label>
             {/if}
+            {/if}
             <label class="inline" title="Placa se împarte în triunghiuri (stare plană de tensiune); forțele pe tije țin cont de deformarea plăcii și se verifică tensiunea von Mises. Debifat = placă rigidă."><input type="checkbox" checked={!!ns.spec.plate.fe} onchange={(e) => (ns!.spec.plate!.fe = e.currentTarget.checked)} /> Placa în elemente finite</label>
             {#if ns.spec.plate.fe}
               <label><span>Latura ochiului rețelei [mm] (0 = automat)</span><input type="number" min="0" step="1" value={ns.spec.plate.mesh ?? 0} onchange={(e) => (ns!.spec.plate!.mesh = Math.max(0, +e.currentTarget.value || 0))} /></label>
             {/if}
           </div>
+          {#if !perforated}
           <label><span>Conturul plăcii: colțurile x y [mm], câte unul pe rând (gol = contur automat în jurul găurilor)</span>
             <textarea rows="5" class="mono" value={outlineText} onchange={(e) => applyOutline(e.currentTarget.value)}></textarea>
           </label>
@@ -346,6 +373,7 @@
             <button class="small" onclick={copyAutoOutline} disabled={!report?.outline.length}>Pornește de la conturul automat</button>
             {#if ns.spec.plate.outline.length}<button class="small ghost" onclick={() => (ns!.spec.plate!.outline = [])}>Revino la contur automat</button>{/if}
           </div>
+          {/if}
         {/if}
       </fieldset>
 
@@ -378,16 +406,18 @@
                   {/each}
                 </select>
               </label>
+              {#if !(perforated && m.group.link.kind === "plate")}
               <label><span>Rânduri (⊥ fibre)</span><input type="number" min="1" max="20" bind:value={m.group.rows} /></label>
               <label><span>Tije pe rând</span><input type="number" min="1" max="40" bind:value={m.group.per_row} /></label>
               <label><span>a<sub>1</sub> [mm]</span><input type="number" min="0" bind:value={m.group.a1} /></label>
               <label><span>a<sub>2</sub> [mm]</span><input type="number" min="0" bind:value={m.group.a2} /></label>
               <label><span>{m.continuous ? "Centrul grupului pe axă, de la nod [mm]" : "a3: capăt → prima tijă [mm]"}</span><input type="number" step="5" bind:value={m.group.a3} /></label>
               <label><span>Excentricitate ⊥ axă [mm]</span><input type="number" step="5" bind:value={m.group.offset} /></label>
+              {/if}
             </div>
             <details>
               <summary class="small">Tija: {FASTENER_KINDS.find((k) => k.id === m.group!.fastener.kind)?.label ?? m.group.fastener.kind} Ø{m.group.fastener.d}</summary>
-              <FastenerForm bind:fastener={m.group.fastener} />
+              <FastenerForm bind:fastener={m.group.fastener} kinds={m.group.link.kind === "plate" ? plateKinds : null} />
             </details>
           {/if}
           {#if ns.spec.members.length > 1}<button class="small ghost" onclick={() => removeMember(i)}>Șterge piesa</button>{/if}

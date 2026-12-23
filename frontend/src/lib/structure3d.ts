@@ -1,6 +1,6 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
