@@ -22,6 +22,18 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, St
 fn run(cmd: &str, args: &Value) -> Result<Value, String> {
     let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
     match cmd {
+        "analyze_structure3d" => {
+            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_garage" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
+        )),
+        "structure3d_gazebo" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
+        )),
         "list_materials" => to(serde_json::to_value(catalog::materials())),
         "list_deflection_categories" => to(serde_json::to_value(catalog::deflection_categories())),
         "check_member_forces" => {

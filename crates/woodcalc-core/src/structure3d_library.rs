@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use wc_ec5::sls::DeflectionCategory;
 use wc_frame3d::Support;
 
-use crate::structure3d::{Surface, SurfaceLoad};
+use crate::structure3d::{Surface, SurfaceLoad, ZonedLoad};
 use crate::structure3d_templates::{
     group, roof_loads, sorted_unique, Builder, TemplateActions, TemplateModel,
 };
@@ -171,12 +171,14 @@ impl Frame {
     }
 }
 
-fn surface(name: &str, nodes: Vec<usize>, loads: Vec<SurfaceLoad>) -> Surface {
+fn surface(name: &str, nodes: Vec<usize>, loads: Vec<ZonedLoad>) -> Surface {
     Surface {
         name: name.into(),
         nodes,
         carriers: None,
         loads,
+        openings: Vec::new(),
+        bracing: None,
     }
 }
 
@@ -269,18 +271,24 @@ pub fn terrace(p: &TerraceParams) -> Result<TemplateModel, String> {
     let mut loads = Vec::new();
     for (action, value) in [(p.actions.dead, p.dead), (p.actions.imposed, p.live)] {
         if let Some(action) = action.filter(|_| value > 0.0) {
-            loads.push(SurfaceLoad::Area {
-                action,
-                value,
-                projected: false,
-            });
+            loads.push(
+                SurfaceLoad::Area {
+                    action,
+                    value,
+                    projected: false,
+                }
+                .into(),
+            );
         }
     }
     if let Some(action) = p.actions.snow {
-        loads.push(SurfaceLoad::Snow {
-            action,
-            factor: 1.0,
-        });
+        loads.push(
+            SurfaceLoad::Snow {
+                action,
+                factor: 1.0,
+            }
+            .into(),
+        );
     }
     let nodes = vec![
         f.b.node(0.0, 0.0, h),
@@ -543,7 +551,8 @@ pub fn mansard(p: &MansardParams) -> Result<TemplateModel, String> {
                 action,
                 value: p.ceiling_dead,
                 projected: false,
-            }],
+            }
+            .into()],
         ));
     }
     Ok(f.done(5, sections, surfaces))
