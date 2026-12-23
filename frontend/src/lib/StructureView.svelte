@@ -14,7 +14,7 @@
   import EndJoint from "./EndJoint.svelte";
   import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
-  import StructureJoints from "./StructureJoints.svelte";
+  import StructureJoints, { runOf } from "./StructureJoints.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import BarFilterPanel from "./BarFilterPanel.svelte";
   import BuildFromTable from "./BuildFromTable.svelte";
@@ -37,6 +37,7 @@
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import StructureShell from "./StructureShell.svelte";
+  import WallPieces from "./WallPieces.svelte";
   import { shellItems, type ShellMode } from "./shellMesh";
   import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
   import { counted } from "./util";
@@ -106,7 +107,7 @@
   });
   $effect(() => {
     store.view.index;
-    untrack(() => { rawAnalysis = null; shellCalc = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; });
+    untrack(() => { rawAnalysis = null; shellCalc = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; jointsOpen = false; });
   });
 
   // ---- anulare / refacere: instantanee ale modelului, după fiecare modificare ----
@@ -181,7 +182,8 @@
   let shellMode = $state<ShellMode>("solid");
   let wallKind = $state<SWall["kind"]>("paeco");
   let deckKind = $state<"panel" | "joists" | "roof">("panel");
-  const shell = $derived(spec ? shellItems(p, spec) : []);
+  // și după fiecare calcul: utilizarea pieselor vine din rezultatele peretelui
+  const shell = $derived.by(() => { void shellCalc; return spec ? shellItems(p, spec) : []; });
   function onWallDraw(a: V3, b: V3) {
     if (!st) return;
     if (postTop <= postBase + 0.3) { error = "Vârful peretelui trebuie să fie mai sus decât baza."; return; }
@@ -343,7 +345,10 @@
     else if (e.key === "Enter" && (tool === "surface" || tool === "roof")) frame?.finishSurface();
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
-    else if (e.key === "Delete" && selection.length) deleteSelected();
+    else if (e.key === "Delete" && selection.length) {
+      if (selection.some((s) => s.part)) toolMsg = "Piesele peretelui vin din datele lui: se schimbă de acolo. Ca să ștergi tot peretele, folosește butonul „Șterge” din dreapta.";
+      else deleteSelected();
+    }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
       if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
@@ -636,7 +641,7 @@
   }
   let menu = $state<{ x: number; y: number; pk: Pick | null } | null>(null);
   function onContext(pk: Pick | null, x: number, y: number) {
-    if (pk && !selection.some((q) => q.kind === pk.kind && q.index === pk.index)) selection = [pk];
+    if (pk && !selection.some((q) => q.kind === pk.kind && q.index === pk.index && (!pk.part || q.part === pk.part))) selection = [pk];
     menu = { x, y, pk };
   }
   function menuDo(f: () => void) {
@@ -660,6 +665,18 @@
     });
     return () => { live = false; };
   });
+
+  // ---- îmbinările, și din Model 3D ----
+  let jointsOpen = $state(false);
+  let jointsPanel = $state<ReturnType<typeof StructureJoints> | null>(null);
+  const jointCount = $derived(st ? p.joints.filter((j) => j.from3d?.structure === st.id && j.from3d.cover && (j.node || j.seat)).length : 0);
+  const jointsBusy = $derived(!!st && !!runOf(st.id).progress);
+  async function modelJoints() {
+    if (jointCount || jointsBusy) { jointsOpen = !jointsOpen; return; }
+    jointsOpen = true;
+    await tick();
+    void jointsPanel?.all();
+  }
 
   // ---- verificarea modelului ----
   let checkOpen = $state(false);
@@ -759,10 +776,16 @@
     const w = walls.reduce<SWall | null>((a, b) => (!a || util(b) > util(a) ? b : a), null);
     return w && util(w) > (analysis?.max_utilization ?? 0) ? w : null;
   });
+  // peretele deschis (dublu click) și piesa aleasă din el
+  const openWall = $derived(selection.length === 1 && selection[0].kind === "wall" && selection[0].part !== undefined ? shell.find((x) => x.kind === "wall" && x.index === selection[0].index) ?? null : null);
+  const openPiece = $derived(openWall?.pieces.find((q) => q.id === selection[0]?.part) ?? null);
+  function pickPiece(id: string | null) { if (openWall) selection = [{ kind: "wall", index: openWall.index, part: id ?? "" }]; }
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
     if (shownWall) {
       void wallState(p, shownWall)?.lastUtil;
-      const a = wallAnalysisOf(shownWall.id), k = a && worstRow(wallRows(a))?.key;
+      const a = wallAnalysisOf(shownWall.id);
+      if (a && openPiece) return openPiece.rows.flatMap((r) => wallGroups(a, r.key)).filter((g) => g.checks.length).map((g, i) => (i ? g : { ...g, title: `${shownWall.name} · ${g.title}` }));
+      const k = a && worstRow(wallRows(a))?.key;
       return a && k ? wallGroups(a, k).filter((g) => g.checks.length).map((g, i) => (i ? g : { ...g, title: `${shownWall.name} · ${g.title}` })) : [];
     }
     if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return [];
@@ -778,7 +801,8 @@
     return out;
   });
 
-  // dublu click: bara → calculul ei (Rezultate, diagramele barei), nodul → îmbinarea lui
+  // dublu click: bara → calculul ei (Rezultate, diagramele barei), nodul → îmbinarea lui, peretele →
+  // piesele lui, cu verificarea celei de sub cursor (în dreapta), panoul → pagina lui
   /** Pagina de calcul a peretelui sau a panoului */
   function openShell(x: Pick) {
     const w = x.kind === "wall" ? spec?.walls?.[x.index] : undefined, d = x.kind === "deck" ? spec?.decks?.[x.index] : undefined;
@@ -787,7 +811,8 @@
   }
   async function openPick(x: Pick) {
     selection = [x];
-    if (x.kind === "wall" || x.kind === "deck") { openShell(x); return; }
+    if (x.kind === "wall") return;
+    if (x.kind === "deck") { openShell(x); return; }
     if (x.kind === "surface") return;
     tab = "results";
     await tick();
@@ -1006,6 +1031,10 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet wallMode()}
+  {#if spec && hasShell(spec)}<label class="inline small">Pereți <select bind:value={shellMode}><option value="solid">plini</option><option value="glass">transparenți</option><option value="frame">ca piese</option><option value="off">ascunși</option></select></label>{/if}
+{/snippet}
+
 {#snippet table(kinds: TableKind[] | undefined, height: number, bulk = false)}
   <StructureTable spec={spec!} {analysis} actions={p.actions} materials={materialIds} {kinds} {selBars} {selNodes} {height} {bulk} onundo={undo} onselect={(kind, rows) => (selection = picks(kind, rows))} />
 {/snippet}
@@ -1060,6 +1089,7 @@
           {#each DISPLAYS as d}<button class:active={display === d.id} aria-pressed={display === d.id} onclick={() => (display = d.id)}>{d.label}</button>{/each}
         </div>
         {#if analysis && display !== "util" && display !== "section"}<label class="inline small"><input type="checkbox" bind:checked={showValues} /> valori</label>{/if}
+        {@render wallMode()}
         {#if analysis && display !== "util"}
           <label><span>Combinația</span>
             <select value={combo ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
@@ -1070,6 +1100,12 @@
         {/if}
       </div>
       <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {shell} {shellMode} {showValues} onpick={pick} ondblpick={openPick} />
+      {#if openWall}
+        <div class="panel small nodebox">
+          <div class="row"><strong>{openWall.name}</strong><span class="spacer"></span><button class="outline small" onclick={() => openShell(selection[0])}>Deschide calculul complet</button><button class="ghost small" onclick={() => (selection = [])}>Închide piesele</button></div>
+          <WallPieces pieces={openWall.pieces} piece={openPiece} analysis={wallAnalysisOf(spec.walls?.[openWall.index]?.id ?? "")} onselect={pickPiece} />
+        </div>
+      {/if}
       {#if hasShell(spec)}
         <details open>
           <summary>Pereții și panourile</summary>
@@ -1339,11 +1375,13 @@
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
         <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
         <button class="small outline" onclick={isolatePlane} title="Arată doar barele din planul de lucru: un cadru (x = / y =) sau un nivel (z =)">Doar planul</button>
-        {#if hasShell(spec)}<label class="inline small">Pereți <select bind:value={shellMode}><option value="solid">plini</option><option value="glass">transparenți</option><option value="off">ascunși</option></select></label>{/if}
+        {#if spec.bars.length}<button class="small outline" class:active={jointsOpen} aria-pressed={jointsOpen} disabled={!analysis && !jointCount} title="Îmbinările tuturor nodurilor: le creează sau le arată" onclick={modelJoints}>{jointsBusy ? "Îmbinări: se calculează…" : jointCount ? `Îmbinări (${jointCount})` : "Creează toate îmbinările"}</button>{/if}
+        {@render wallMode()}
         {#if hidden}<button class="small dark" onclick={showAll} title="Arată tot (Shift+H)">Arată tot ({hidden.size} ascunse)</button>{/if}
         <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
+      {#if jointsOpen && st}<div class="joints-pane"><button class="ghost small close" aria-label="Închide îmbinările" onclick={() => (jointsOpen = false)}>✕</button><StructureJoints bind:this={jointsPanel} {st} /></div>{/if}
       {#if checkOpen}
         <div class="issues panel small">
           <div class="row"><strong>Verificarea modelului</strong> <span class="muted">{issues.length ? `${issues.length} observații` : "nicio problemă găsită"}</span> <span class="spacer"></span><button class="ghost small" aria-label="Închide" onclick={() => (checkOpen = false)}>✕</button></div>
@@ -1386,6 +1424,10 @@
             <button class="outline small" onclick={addNode}>Adaugă nodul</button>
           {:else if st && selection.length === 1 && (selection[0].kind === "wall" || selection[0].kind === "deck")}
             {@const x = selection[0]}
+            {#if openWall}
+              <WallPieces pieces={openWall.pieces} piece={openPiece} analysis={wallAnalysisOf(spec.walls?.[x.index]?.id ?? "")} onselect={pickPiece} />
+              <div class="cut"></div>
+            {:else if x.kind === "wall"}<p class="muted">Dublu click pe perete îi arată piesele și verificarea fiecăreia.</p>{/if}
             <StructureShell {st} kind={x.kind as "wall" | "deck"} index={x.index} {analysis} error={shellCalc?.errors[(x.kind === "wall" ? spec.walls?.[x.index] : spec.decks?.[x.index])?.id ?? ""]} onopen={() => openShell(x)} ondelete={deleteSelected} />
           {:else if selNodes.length === 1 && selection.length === 1}
             {@const n = selNodes[0]}
@@ -1610,6 +1652,7 @@
               <strong>Suprafața „{spec.surfaces[pk.index]?.name}”</strong>
             {:else if pk?.kind === "wall" || pk?.kind === "deck"}
               <strong>{pk.kind === "wall" ? spec.walls?.[pk.index]?.name : spec.decks?.[pk.index]?.name}</strong>
+              {#if pk.kind === "wall"}<button role="menuitem" class="ghost" onclick={() => menuDo(() => (selection = [{ kind: "wall", index: pk.index, ...(openWall ? {} : { part: "" }) }]))}>{openWall ? "Închide piesele peretelui" : "Arată piesele peretelui"}</button>{/if}
               <button role="menuitem" class="ghost" onclick={() => menuDo(() => openShell(pk))}>Deschide calculul complet</button>
             {/if}
             {#if pk && pk.kind !== "surface"}
@@ -1625,7 +1668,7 @@
               {/if}
             {/if}
             {#if pk}
-              <button role="menuitem" class="ghost danger" onclick={() => menuDo(deleteSelected)}>Șterge{selection.length > 1 ? ` (${selection.length})` : ""}</button>
+              <button role="menuitem" class="ghost danger" onclick={() => menuDo(deleteSelected)}>Șterge{pk.kind === "wall" ? " peretele" : ""}{selection.length > 1 ? ` (${selection.length})` : ""}</button>
             {:else}
               <button role="menuitem" class="ghost" onclick={() => menuDo(isolatePlane)}>Doar planul de lucru</button>
               {#if hidden}<button role="menuitem" class="ghost" onclick={() => menuDo(showAll)}>Arată tot</button>{/if}
@@ -1737,6 +1780,9 @@
   .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
   .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
+  .cut { border-top: 1px solid var(--line); }
+  .joints-pane { position: relative; max-height: 40vh; overflow: auto; margin: 6px 0; }
+  .joints-pane .close { position: absolute; right: 6px; top: 6px; }
   .issues .row { display: flex; gap: 8px; align-items: center; }
   .issue { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
   .issue .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #6b7684; }

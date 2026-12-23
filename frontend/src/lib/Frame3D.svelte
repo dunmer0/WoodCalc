@@ -10,14 +10,15 @@
   import { cutNormal, cutPolygon, halfSpaces, inside, CUT_TOL, type HalfSpace } from "./section3d";
   import SectionBar from "./SectionBar.svelte";
   import type { JointGlyph } from "./joints3d";
-  import { deckEdges, shellEdges, shellObjects, wallEdges, type ShellItem, type ShellMode } from "./shellMesh";
+  import { deckEdges, pieceOnRay, shellEdges, shellObjects, wallEdges, type ShellItem, type ShellMode } from "./shellMesh";
   import { carrierFaces, fromSurface, surfaceFrame, toSurface, type SurfaceFrame } from "./openingFrame";
   import { saveUi, ui } from "./ui.svelte";
   import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type SectionCut, type Grid, type Rect, barName, combined, nodeV, norm, round, scale, selectionNodes, spacedOf, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
   import { inside as inPoly } from "./util";
 
-  export type Pick = { kind: "node" | "bar" | "surface" | "wall" | "deck"; index: number };
+  export type Pick = { kind: "node" | "bar" | "surface" | "wall" | "deck"; index: number;
+    /** Piesa peretelui deschis (WallPiece.id); "" = perete deschis, fără piesă aleasă */ part?: string };
   export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace" | "move" | "copy" | "rotate" | "mirror" | "roof" | "fill" | "stretch" | "extend" | "trim" | "measure" | "opening" | "wall" | "deck";
   /** Prinderile în plus (pe lângă nod, grilă, mijloc și punct pe bară) */
   export type Snaps = { perp: boolean; par: boolean; ext: boolean; bg: boolean };
@@ -305,6 +306,11 @@
 
   const isSel = (kind: Pick["kind"], i: number) => selection.some((s) => s.kind === kind && s.index === i);
 
+  /** Piesa aleasă a peretelui deschis ("" = niciuna); undefined = perete închis */
+  const openedPart = (i: number) => selection.find((s) => s.kind === "wall" && s.index === i)?.part;
+  /** La secțiune: fața tăiată a unei piese se colorează doar dacă ea (sau tot peretele) e aleasă */
+  const isPicked = (p: Pick) => isSel(p.kind, p.index) && (!p.part || !openedPart(p.index) || openedPart(p.index) === p.part);
+
   /** Valoarea afișată pe diagramă și direcția ei locală (y sau z) */
   function diagValue(s: Station): number {
     switch (display) {
@@ -500,7 +506,7 @@
     }
 
     // pereții și panourile
-    const sh = shellObjects(shell, { mode: thin && shellMode === "solid" ? "glass" : shellMode, util: display === "util", selected: isSel });
+    const sh = shellObjects(shell, { mode: thin && shellMode === "solid" ? "glass" : shellMode, faint: !!thin, util: display === "util", selected: isSel, opened: openedPart });
     root.add(sh.root);
     pickables.push(...sh.pickables);
 
@@ -614,7 +620,7 @@
         for (let i = 1; i + 1 < pts.length; i++) pos.push(...pts[0], ...pts[i], ...pts[i + 1]);
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: pick && isSel(pick.kind, pick.index) ? new THREE.Color(0x2f7fe0) : src.color.clone().multiplyScalar(0.6), side: THREE.DoubleSide }));
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: pick && isPicked(pick) ? new THREE.Color(0x2f7fe0) : src.color.clone().multiplyScalar(0.6), side: THREE.DoubleSide }));
         m.userData = o.userData;
         caps.add(m, new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(v3)), new THREE.LineBasicMaterial({ color: 0x2b1a0c })));
       };
@@ -1500,6 +1506,9 @@
     setRay(e);
     // fețele tăiate de secțiune țin loc de bara lor; ce e tăiat nu se mai poate alege
     const hits = raycaster.intersectObjects(half.length ? [...pickables, ...caps.children.filter((o) => o.userData.pick)] : pickables, false).filter((h) => shown([h.point.x, h.point.y, h.point.z]));
+    // conturul unui perete deschis contează doar dacă sub cursor nu e altceva
+    const solid = hits.filter((h) => !h.object.userData.envelope);
+    if (solid.length) hits.splice(0, hits.length, ...solid);
     // nodurile înaintea barelor, barele înaintea suprafețelor
     const rank = (o: THREE.Object3D) => ({ node: 0, bar: 1, wall: 2, deck: 2, surface: 3 })[(o.userData.pick as Pick).kind];
     const near = hits.filter((h) => h.distance < (hits[0]?.distance ?? 0) + 0.3);
@@ -1866,7 +1875,11 @@
     el.addEventListener("dblclick", (e) => {
       if (tool !== "select" || !ondblpick) return;
       const h = hit(e);
-      if (h) ondblpick(h.userData.pick as Pick);
+      if (!h) return;
+      const pk = h.userData.pick as Pick;
+      // un perete plin se deschide pe piesa de sub cursor (raza e cea din `hit`)
+      const it = pk.kind === "wall" && !pk.part ? shell.find((x) => x.kind === "wall" && x.index === pk.index) : undefined;
+      ondblpick(it ? { ...pk, part: pieceOnRay(it, raycaster.ray, shown)?.id ?? "" } : pk);
     });
     el.addEventListener("contextmenu", (e) => e.preventDefault());
     rebuild();
