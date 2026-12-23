@@ -165,6 +165,13 @@ export function raiseRafters(spec: StructureSpec, groups: SeatGroup[]): number {
     b.ecc = Math.abs(z) >= Math.abs(y) ? { y: 0, z: e * Math.sign(z), calc: false } : { y: e * Math.sign(y), z: 0, calc: false };
     n++;
   });
+  // jugurile golurilor urcă odată cu căpriorii tăiați de pe ele
+  for (const b of spec.bars) {
+    if (!b.opn || b.ecc) continue;
+    const near = spec.bars.find((x) => x.ecc && x !== b && [x.i, x.j].some((q) => q === b.i || q === b.j));
+    const e = Math.max(Math.abs(near?.ecc?.y ?? 0), Math.abs(near?.ecc?.z ?? 0));
+    if (e) b.ecc = { y: 0, z: e, calc: false };
+  }
   return n;
 }
 

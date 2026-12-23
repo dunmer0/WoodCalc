@@ -256,6 +256,8 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) pe fiecare combinație SLU și factorul critic α_cr (`wc-frame3d::second_order`)
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
+- [x] Goluri care taie barele, cu juguri de bordaj, bare scurte laterale și margini dublate (`openingFrame.ts`)
+- [x] Streașină la acoperișurile în patru ape, cu dolii și pe contur trecute în 3D (`structure3d_faces::eave_tips`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 

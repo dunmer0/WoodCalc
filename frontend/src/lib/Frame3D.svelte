@@ -7,12 +7,14 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { barShape } from "./cuts";
   import type { JointGlyph } from "./joints3d";
+  import { carrierFaces, fromSurface, surfaceFrame, toSurface, type SurfaceFrame } from "./openingFrame";
   import { saveUi, ui } from "./ui.svelte";
-  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
+  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type Grid, type Rect, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
+  import { inside as inPoly } from "./util";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
-  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace" | "move" | "copy" | "rotate" | "mirror" | "roof" | "fill" | "stretch" | "extend" | "trim" | "measure";
+  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace" | "move" | "copy" | "rotate" | "mirror" | "roof" | "fill" | "stretch" | "extend" | "trim" | "measure" | "opening";
   /** Prinderile în plus (pe lângă nod, grilă, mijloc și punct pe bară) */
   export type Snaps = { perp: boolean; par: boolean; ext: boolean };
   /** Planul de lucru: orizontal la z = value, sau vertical la x = value / y = value */
@@ -56,6 +58,7 @@
     onstretch,
     onedge,
     onmeasure,
+    onopening,
     ondimdelete,
     joints = [],
   }: {
@@ -114,6 +117,8 @@
     onedge?: (mode: "extend" | "trim", edge: number, target: number, t: number) => number | null;
     /** „Măsoară”: distanța dintre două puncte apăsate */
     onmeasure?: (a: V3, b: V3) => void;
+    /** Unealta „Gol”: dreptunghiul dat cu două click-uri pe suprafața k, în axele ei */
+    onopening?: (surface: number, r: Rect) => void;
     /** Șterge cota permanentă k */
     ondimdelete?: (k: number) => void;
   } = $props();
@@ -153,6 +158,8 @@
   let xp: V3[] = [];
   /** Conturul acoperișului în lucru */
   let rpts: V3[] = [];
+  /** Golul în lucru: suprafața, primul colț și colțul de sub cursor, în axele ei */
+  let hole: { k: number; F: SurfaceFrame; a: [number, number] | null; b: [number, number] } | null = null;
   /** Prima bară aleasă la „Umple” */
   let fillA: number | null = null;
   /** Nodul tras cu mouse-ul */
@@ -494,7 +501,7 @@
     }
 
     if (loadAction !== null) drawLoads(loadAction, size);
-    if (grid && tool !== "select" && tool !== "load" && tool !== "surface" && tool !== "brace") drawGrid(grid);
+    if (grid && tool !== "select" && tool !== "load" && tool !== "surface" && tool !== "brace" && tool !== "opening") drawGrid(grid);
     drawDims();
     const box = new THREE.Box3().setFromObject(root);
     if (!box.isEmpty()) {
@@ -578,9 +585,9 @@
   /** Golurile (roșu; albastru cu fereastră), zonele încărcate (portocaliu) și forțele concentrate
    *  ale suprafeței k; la suprafața selectată și colțul din care se măsoară x, y. */
   function drawSurfaceParts(k: number, sel: boolean) {
-    const f = spec.surfaces[k], i = analysis?.surfaces[k];
-    if (!i) return;
-    const at = (x: number, y: number) => v3(add(i.origin, add(scale(i.u, x), scale(i.v, y))));
+    const f = spec.surfaces[k], F = surfaceFrame(spec, f);
+    if (!F) return;
+    const at = (x: number, y: number) => v3(fromSurface(F, x, y));
     const rect = (r: { x: number; y: number; w: number; h: number }, color: number) => {
       const q = [at(r.x, r.y), at(r.x + r.w, r.y), at(r.x + r.w, r.y + r.h), at(r.x, r.y + r.h)];
       const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(q), new THREE.LineBasicMaterial({ color, depthTest: false }));
@@ -755,6 +762,31 @@
     if (Math.abs(det) < 1e-9 * Math.max(a11, 1)) return null;
     return (dot(w, d) - a12 * dot(w, R)) / det;
   }
+  /** Punctul de pe suprafața de sub cursor (cea din față sau cea dată), prins de fețele căpriorilor (6 cm)
+   *  și la 1 cm */
+  function surfaceAt(e: MouseEvent, only: number | null): { k: number; F: SurfaceFrame; p: [number, number] } | null {
+    setRay(e);
+    let best: { k: number; F: SurfaceFrame; p: [number, number] } | null = null, bd = Infinity;
+    spec.surfaces.forEach((f, k) => {
+      if (only !== null && k !== only) return;
+      const F = surfaceFrame(spec, f);
+      if (!F) return;
+      const q = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(v3(F.n), v3(F.o)), new THREE.Vector3());
+      if (!q) return;
+      const p = toSurface(F, [q.x, q.y, q.z]), d = q.distanceTo(raycaster.ray.origin);
+      if ((only === null && !inPoly(F.poly, p)) || d >= bd) return;
+      bd = d;
+      best = { k, F, p: [Math.min(Math.max(p[0], 0), F.size[0]), Math.min(Math.max(p[1], 0), F.size[1])] };
+    });
+    const hit = best as { k: number; F: SurfaceFrame; p: [number, number] } | null;
+    if (!hit) return null;
+    const { axis, at } = carrierFaces(spec, spec.surfaces[hit.k]);
+    hit.p = hit.p.map((x) => round(x, 2)) as [number, number];
+    const near = at.reduce((b, x) => (Math.abs(x - hit.p[axis]) < Math.abs(b - hit.p[axis]) ? x : b), Infinity);
+    if (Math.abs(near - hit.p[axis]) < 0.06) hit.p[axis] = round(near, 3);
+    return hit;
+  }
+  const holeRect = (a: [number, number], b: [number, number]): Rect => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: round(Math.abs(a[0] - b[0]), 3), h: round(Math.abs(a[1] - b[1]), 3) });
   const r4 = (p: V3) => p.map((x) => round(x, 4)) as V3;
   /** Axa normală pe planul de lucru și cele două axe din plan (pentru unghiuri) */
   const planeAxis = (): 0 | 1 | 2 => (plane.kind === "x" ? 0 : plane.kind === "y" ? 1 : 2);
@@ -1040,6 +1072,15 @@
       for (const q of rpts) dot3(q, 0xc0392b, 0.05);
       if (hover) live = [rpts[rpts.length - 1], hover.p];
     }
+    if (tool === "opening" && hole) {
+      const { F, a, b } = hole, at = (x: number, y: number) => fromSurface(F, x, y);
+      dot3(at(...b), 0xc0392b, 0.05);
+      if (a) {
+        const r = holeRect(a, b);
+        lineObj([at(r.x, r.y), at(r.x + r.w, r.y), at(r.x + r.w, r.y + r.h), at(r.x, r.y + r.h), at(r.x, r.y)], 0xc0392b);
+        live = [at(...a), at(...b), `${fmtNum(r.w)} × ${fmtNum(r.h)} m`];
+      }
+    }
     if (tool === "post" && hover) lineObj([hover.p, [hover.p[0], hover.p[1], postTop]], 0x2f7fe0);
     if (tool === "measure" && xp.length) {
       dot3(xp[0], 0x1d4f8c);
@@ -1102,8 +1143,9 @@
   }
   /** Anulează comanda în curs; întoarce `true` dacă era una începută (primul punct dat etc.) */
   export function cancelDraw(): boolean {
-    const busy = start !== null || surf.length > 0 || boxRect !== null || xp.length > 0 || rpts.length > 0 || fillA !== null || snodes.length > 0;
+    const busy = start !== null || surf.length > 0 || boxRect !== null || xp.length > 0 || rpts.length > 0 || fillA !== null || snodes.length > 0 || !!hole?.a;
     snodes = [];
+    hole = null;
     start = null;
     surf = [];
     boxRect = null;
@@ -1269,7 +1311,7 @@
     }
   }
   /** Comanda începută a uneltei curente (click dreapta o termină în loc de meniu) */
-  const busyNow = () => (chainTool(tool) && start !== null) || xp.length > 0 || rpts.length > 0 || fillA !== null || surf.length > 0 || snodes.length > 0;
+  const busyNow = () => (chainTool(tool) && start !== null) || xp.length > 0 || rpts.length > 0 || fillA !== null || surf.length > 0 || snodes.length > 0 || !!hole?.a;
   function onUp(e: PointerEvent) {
     if (drag) {
       const d = drag;
@@ -1360,6 +1402,19 @@
       if (!sp) return;
       if (rpts.length >= 3 && norm(sub(sp.p, rpts[0])) < 1e-3) { finishSurface(); return; }
       if (!rpts.some((q) => norm(sub(q, sp.p)) < 1e-3)) rpts = [...rpts, sp.p];
+      drawPreview();
+      return;
+    }
+    if (tool === "opening") {
+      const h = surfaceAt(e, hole?.a ? hole.k : null);
+      if (!h) return;
+      if (!hole?.a) hole = { k: h.k, F: h.F, a: h.p, b: h.p };
+      else {
+        const r = holeRect(hole.a, h.p), k = hole.k;
+        if (r.w < 0.05 || r.h < 0.05) return;
+        hole = null;
+        onopening?.(k, r);
+      }
       drawPreview();
       return;
     }
@@ -1467,6 +1522,14 @@
       boxRect = { ...boxRect, x1: e.clientX - r.left, y1: e.clientY - r.top };
       return;
     }
+    if (tool === "opening" && !e.buttons) {
+      const h = surfaceAt(e, hole?.a ? hole.k : null);
+      if (h) hole = { k: h.k, F: h.F, a: hole?.a ?? null, b: h.p };
+      else if (!hole?.a) hole = null;
+      drawPreview();
+      tip = h ? { x: e.clientX - r.left + 14, y: e.clientY - r.top + 14, text: `${spec.surfaces[h.k].name} · x = ${fmtNum(h.p[0])} m, y = ${fmtNum(h.p[1])} m` } : null;
+      return;
+    }
     if (snapTool(tool) && !e.buttons && !(xfTool(tool) && !selection.length)) {
       hover = snapFor(e);
       drawPreview();
@@ -1554,7 +1617,7 @@
     // la dreptunghi și la stâlpi, trasul cu stânga desenează; rotița și click dreapta rămân pentru vedere
     void t;
     untrack(setLeftButton);
-    untrack(() => { start = null; hover = null; xp = []; rpts = []; fillA = null; snodes = []; editDim = null; drawPreview(); });
+    untrack(() => { start = null; hover = null; xp = []; rpts = []; fillA = null; snodes = []; hole = null; editDim = null; drawPreview(); });
   });
 
   // secțiunea: două plane de tăiere la ± adâncime de planul de lucru
@@ -1607,7 +1670,7 @@
     {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
-  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe nivelul streașinii); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "measure"}Click pe două puncte: distanța și Δx, Δy, Δz apar lângă ele. Cu „păstrează cota” bifat, cota rămâne în model.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
+  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe axa pereților, la cota lor); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "opening"}Click pe o suprafață, în două colțuri opuse ale golului (fereastră, coș). Marginile se prind de fețele căpriorilor. Barele din dreptul golului se întrerup și se pun singure jugurile. Esc = renunță.{:else if tool === "measure"}Click pe două puncte: distanța și Δx, Δy, Δz apar lângă ele. Cu „păstrează cota” bifat, cota rămâne în model.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
 </div>
 
 <style>

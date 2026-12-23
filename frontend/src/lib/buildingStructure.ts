@@ -76,15 +76,16 @@ export async function structureFromBuilding(p: Project, from?: { kind: "roof" | 
   }
   const rs = p.roofs.find((r) => r.id === rf.id);
   if (!rs) throw new Error("Șarpanta legată de clădire nu mai există.");
-  const warnings: string[] = [];
   const st = newStructure(`${rs.roof.name} pe clădire`, "free");
   const roof = JSON.parse(JSON.stringify(rs.roof));
-  await structureFromRoof(st.spec, roof, actions, JSON.parse(JSON.stringify(p.snow)), JSON.parse(JSON.stringify(p.wind)));
+  const warnings = await structureFromRoof(st.spec, roof, actions, JSON.parse(JSON.stringify(p.snow)), JSON.parse(JSON.stringify(p.wind)));
   const s = st.spec;
   // modelul șarpantei: x de-a lungul coamei, y peste deschidere (0 … span), z de la talpa căpriorului
-  const xs = s.nodes.map((n) => n.x), ys = s.nodes.map((n) => n.y);
+  // reazemele stau pe pereți; streașina iese în afara lor
+  const held = s.supports.map((x) => s.nodes[x.node]);
+  const xs = held.map((n) => n.x), ys = held.map((n) => n.y);
   if (!xs.length || !Number.isFinite(Math.min(...ys))) throw new Error("Șarpanta nu are noduri.");
-  // lățimea: din noduri (pentru contur nu e deschiderea șarpantei)
+  // lățimea: din reazeme (pentru contur nu e deschiderea șarpantei)
   const span = Math.max(...ys) - Math.min(...ys);
   const len = Math.max(...xs) - Math.min(...xs);
   const du = f.u0 + (f.u1 - f.u0 - len) / 2 - Math.min(...xs);

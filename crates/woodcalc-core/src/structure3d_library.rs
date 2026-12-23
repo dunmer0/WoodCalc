@@ -167,6 +167,7 @@ impl Frame {
             sections,
             supports: self.supports,
             surfaces,
+            warnings: Vec::new(),
         }
     }
 }

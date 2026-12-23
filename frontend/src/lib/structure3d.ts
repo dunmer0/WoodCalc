@@ -33,6 +33,8 @@ export interface SBar {
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
   grp?: string; inst?: number;
+  /** Bordajul unui gol (jug, bară scurtă): id-ul din `OpeningFrame` */
+  opn?: string;
   /** Vederile salvate (id) în care bara e ascunsă */
   hid?: string[];
 }
@@ -48,7 +50,24 @@ export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b *
 export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
 /** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface SurfaceOpening extends Rect { name: string; glazed: boolean }
+export interface SurfaceOpening extends Rect { name: string; glazed: boolean;
+  /** Golul taie barele: bordajul lui și ce trebuie pus la loc când se mută sau se șterge */
+  frame?: OpeningFrame }
+/** O bară tăiată de gol, pe dreapta de la `e` (în axele suprafeței): bucățile scoase, între `lo` și `hi` pe
+ *  lungimea ei (`flip` = nodul i e la `hi`), și dacă bucățile rămase erau articulate acolo */
+export interface CutBar { e: number; removed: { lo: number; hi: number; flip: boolean; bar: SBar }[]; hinge_lo: boolean; hinge_hi: boolean }
+export interface OpeningFrame {
+  id: string;
+  /** Secțiunea jugurilor */
+  section: number;
+  /** Barele întregi de pe margini se dublează */
+  double: boolean;
+  /** Bare scurte între juguri, pe marginile golului */
+  sides: boolean;
+  cuts: CutBar[];
+  /** Barele dublate: poziția și numele secțiunii de dinainte */
+  doubled: { e: number; from: string }[];
+}
 /** `zone` = doar pe o parte a suprafeței */
 export type SurfaceLoad = (
   | { type: "area"; action: number; value: number; projected: boolean }
@@ -141,6 +160,8 @@ export interface StructureSource {
   kind: "roof" | "truss"; id: string; building: boolean;
   inputKey: string; modelKey: string;
   counts: { nodes: number; bars: number; loads: number; supports: number };
+  /** Ce nu s-a putut pune în model la ultima generare */
+  notes?: string[];
   /** Sursa s-a schimbat, dar 3D-ul e editat: se așteaptă alegerea (regenerare sau dezlegare) */
   pending?: boolean;
 }
@@ -217,7 +238,7 @@ export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow
 export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
   invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind, seismic), node, normal, kind });
 
-interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[] }
+interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[]; warnings?: string[] }
 
 /** Acțiunile proiectului folosite de șablon: prima permanentă, prima zăpadă, vânturile (cp alternativ). */
 export function templateActions(actions: Action[], cpPressure: number, cpSuction: number) {
@@ -256,8 +277,9 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
 /**
  * Structura spațială a unei șarpante pe scaune (două ape), pusă ca model liber: căpriori, pane,
  * popi, contrafișe și clești pe axe, cu încărcările pe cele două ape (c_p de vânt din `spec.template`).
+ * Întoarce ce nu s-a putut pune în model.
  */
-export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) {
+export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null): Promise<string[]> {
   const acts = templateActions(actions, spec.template.cp_pressure, spec.template.cp_suction);
   const m = await invoke<TemplateModel>("structure3d_from_roof", { roof: { ...roof, actions, snow, wind, seismic: null }, actions: acts });
   spec.nodes = m.nodes;
@@ -270,6 +292,7 @@ export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, act
   spec.grid = undefined;
   spec.template.kind = "free";
   Object.assign(spec, climateDefaults("enclosed"));
+  return m.warnings ?? [];
 }
 
 export const defaultGarage = (): GarageParams => ({
@@ -423,13 +446,30 @@ export function splitBar(s: StructureSpec, k: number, t: number): number {
   const p = add(pi, scale(sub(pj, pi), t));
   s.nodes.push({ x: round(p[0]), y: round(p[1]), z: round(p[2]) });
   const n = s.nodes.length - 1;
-  const second: SBar = { ...b, name: b.name ? `${b.name}b` : "", i: n, hinge_i: false };
+  const L = norm(sub(pj, pi)), at = t * L;
+  // îmbinările semi-rigide și lunecarea rămân la capetele lor; în nodul nou bara e continuă
+  const second: SBar = { ...b, name: b.name ? `${b.name}b` : "", i: n, hinge_i: false, end_i: {} };
+  if (b.slip === "i") delete second.slip;
+  else if (b.slip === "j") delete b.slip;
   b.j = n;
   b.hinge_j = false;
+  b.end_j = {};
   if (b.name && !b.name.endsWith("a")) b.name = `${b.name}a`;
   s.bars.splice(k + 1, 0, second);
   // renumerotarea încărcărilor de după k
-  s.bar_loads = s.bar_loads.map((l) => ({ ...l, bar: l.bar > k ? l.bar + 1 : l.bar }));
+  s.bar_loads = s.bar_loads.flatMap((l) => {
+    if (l.bar !== k) return [{ ...l, bar: l.bar > k ? l.bar + 1 : l.bar }];
+    // încărcarea barei împărțite trece pe bucățile peste care stă
+    const x0 = l.a, x1 = l.b ?? L, q2 = l.q2 ?? l.q1;
+    const q = (x: number) => (x1 - x0 > 1e-9 ? round(l.q1 + ((q2 - l.q1) * (x - x0)) / (x1 - x0), 4) : l.q1);
+    const part = (bar: number, a: number, b2: number, from: number, len: number): SBarLoad => ({
+      ...l, bar, q1: q(a), q2: l.q2 === null ? null : q(b2), a: round(a - from), b: b2 > from + len - 1e-6 ? null : round(b2 - from),
+    });
+    return [
+      ...(x0 < at - 1e-6 ? [part(k, x0, Math.min(x1, at), 0, at)] : []),
+      ...(x1 > at + 1e-6 ? [part(k + 1, Math.max(x0, at), x1, at, L - at)] : []),
+    ];
+  });
   for (const f of s.surfaces) if (f.carriers) f.carriers = f.carriers.flatMap((c) => (c === k ? [k, k + 1] : [c > k ? c + 1 : c]));
   return n;
 }
@@ -446,6 +486,15 @@ export function removeActionFromStructure(s: StructureSpec, i: number) {
 }
 
 // ---------- modelare liberă ----------
+/** Renumerotarea secțiunilor (după adăugare sau ștergere): barele și bordajele golurilor */
+export function remapSections(s: StructureSpec, f: (k: number) => number) {
+  for (const b of s.bars) b.section = f(b.section);
+  for (const o of s.surfaces.flatMap((x) => x.openings ?? [])) if (o.frame) {
+    o.frame.section = f(o.frame.section);
+    for (const c of o.frame.cuts) for (const r of c.removed) r.bar.section = f(r.bar.section);
+  }
+}
+
 export const newMember = (b: number, h: number, material = "C24") => ({ ...member(b, h), material }) as MemberDesign;
 const member = (b: number, h: number) => ({
   material: "C24", section: { b, h }, service_class: "SC2" as const, k_sys: 1,
@@ -676,7 +725,8 @@ export function fillBetween(s: StructureSpec, ka: number, kb: number, spacing: n
 
 /** Proprietățile unei bare (fără capete și nume) pentru „desenează la fel”. */
 export function barLike(b: SBar): SBar {
-  return { ...structuredClone(b), name: "", i: 0, j: 0 };
+  const { opn: _o, ...c } = structuredClone(b);
+  return { ...c, name: "", i: 0, j: 0 };
 }
 
 /** Nodul din p: unul existent, unul nou pe o bară care trece prin p (bara se împarte) sau unul liber. */
