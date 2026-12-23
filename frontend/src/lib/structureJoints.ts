@@ -2,7 +2,7 @@
 // oglindite) fac o singură îmbinare, dimensionată la eforturile fiecărui nod din grup.
 import { nodeUtils } from "./assembly";
 import { invoke } from "./invoke";
-import type { ForceSet, MemberForces, NodeFromModel, NodeSpec } from "./nodes";
+import { criticalCases, type ForceSet, type MemberForces, type NodeCase, type NodeFromModel, type NodeSpec } from "./nodes";
 import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "./plateSetup";
 import { newJoint, seismicSite, type JointState, type Project } from "./project.svelte";
 import { analyzeSeat, sizeSeat, structureSeats, type SeatGroup, type SeatLoads, type SeatReport, type SeatState } from "./seat";
@@ -255,9 +255,16 @@ export class JointPlanner {
     return newJoint(`J${n} · ${role(g.names[0])} pe ${role(g.names[1]).toLowerCase()}${where} (${this.st.spec.name})`);
   }
 
-  private utils(g: JointGroup, loads: JointLoads[]) {
+  private critical = new Map<string, Promise<NodeCase[]>>();
+  /** `quick` și `full` doar cu ipotezele care pot hotărî (vântul pe zone × noduri dă mii);
+   *  `all` = verificarea finală, cu toate */
+  private async utils(g: JointGroup, loads: JointLoads[]) {
     const [first, ...others] = setsOf(loads);
-    return nodeUtils({ actions: g.joint.input.actions, forces: first.forces, direct: [], others });
+    const input = { actions: g.joint.input.actions, forces: first.forces, direct: [], others };
+    const key = `${g.key} ${g.joint.input.spec.members.length} ${nodeList(loads.flatMap((l) => l.places), Infinity)}`;
+    let few = this.critical.get(key);
+    if (!few) this.critical.set(key, (few = criticalCases(g.joint.input.spec, input)));
+    return { ...nodeUtils({ actions: null, forces: [], direct: await few }), all: nodeUtils(input).full };
   }
 
   /** Dimensionează un grup cu alcătuirea dată; `loads` = nodurile de care răspunde */
@@ -265,10 +272,13 @@ export class JointPlanner {
     const opt = OPTIONS.find((o) => o.id === id)!;
     const g = (await this.groups(opt.kind))[k];
     const spec = structuredClone(g.joint.input.spec);
-    const { quick, full } = this.utils(g, loads);
+    const { quick, full, all } = await this.utils(g, loads);
     if (opt.setup) applySetup(spec, opt.setup);
-    if (spec.plate?.perforated) return { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec, option: id };
-    return { ...(await growFasteners(spec, quick, full)), option: id };
+    const r = spec.plate?.perforated
+      ? { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec }
+      : await growFasteners(spec, quick, full);
+    if (passes(r.utilization)) r.utilization = await all(r.spec).catch(() => Infinity);
+    return { ...r, option: id };
   }
 
   /** Prima alcătuire care trece; dacă niciuna nu trece, cea mai puțin depășită */

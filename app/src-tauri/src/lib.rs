@@ -100,6 +100,14 @@ fn structure3d_joints(
     woodcalc_core::structure3d_nodes::structure_joints(&input, kind)
 }
 
+/// Ipotezele care pot hotărî dimensionarea nodului.
+#[tauri::command(async)]
+fn critical_node_cases(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> Vec<woodcalc_core::nodes::NodeCase> {
+    woodcalc_core::nodes::critical_node_cases(&input)
+}
+
 /// Reazemele căpriorilor pe pane, grupate.
 #[tauri::command(async)]
 fn structure3d_seats(
@@ -449,6 +457,7 @@ pub fn run() {
             structure3d_node,
             structure3d_joints,
             structure3d_seats,
+            critical_node_cases,
             analyze_seat,
             size_seat,
             analyze_notch,

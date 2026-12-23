@@ -60,6 +60,32 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 structure3d_nodes::structure_node_planes(&i, n),
             ))
         }
+        "structure3d_joints" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(structure3d_nodes::structure_joints(
+                &i,
+                arg(args, "kind")?,
+            )?))
+        }
+        "structure3d_seats" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::seat::structure_seats(
+                &i,
+            )?))
+        }
+        "analyze_seat" => to(serde_json::to_value(woodcalc_core::seat::analyze_seat(
+            &arg(args, "input")?,
+        ))),
+        "size_seat" => {
+            let f: Vec<woodcalc_core::connections::Fastener> = arg(args, "fasteners")?;
+            to(serde_json::to_value(woodcalc_core::seat::size_seat(
+                &arg(args, "input")?,
+                &f,
+            )))
+        }
+        "critical_node_cases" => to(serde_json::to_value(
+            woodcalc_core::nodes::critical_node_cases(&arg(args, "input")?),
+        )),
         "structure3d_node" => {
             let i: Structure3dInput = arg(args, "input")?;
             to(serde_json::to_value(

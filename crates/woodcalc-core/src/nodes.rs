@@ -1,9 +1,11 @@
 //! Noduri cu mai multe piese (vezi crate-ul `wc-nodes`): eforturi caracteristice pe acțiuni,
 //! combinate după CR 0, sau ipoteze de calcul date direct.
 
+use crate::critical::{critical_cases, keep_worst};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
-use wc_nodes::{check_node, MemberForces, NodeCase, NodeReport, NodeSpec};
+pub use wc_nodes::NodeCase;
+use wc_nodes::{check_node, MemberForces, NodeReport, NodeSpec};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeAnalysisInput {
@@ -74,6 +76,32 @@ pub fn node_cases_from_actions(
 }
 
 pub fn analyze_node(inp: &NodeAnalysisInput) -> NodeReport {
+    let mut r = check_node(&inp.spec, &all_cases(inp));
+    keep_worst(&mut r.cases, &mut r.governing, &mut r.notes, |c| {
+        if c.mechanism {
+            f64::INFINITY
+        } else {
+            c.utilization
+        }
+    });
+    r
+}
+
+/// Doar ipotezele care pot hotărî dimensionarea nodului, ca ipoteze directe.
+pub fn critical_node_cases(inp: &NodeAnalysisInput) -> Vec<NodeCase> {
+    let cases = all_cases(inp);
+    let efforts: Vec<_> = cases
+        .iter()
+        .map(|c| {
+            let row = c.forces.iter().flat_map(|f| [f.n, f.v, f.m, f.p]);
+            (c.duration, row.collect())
+        })
+        .collect();
+    let keep = critical_cases(&efforts);
+    keep.into_iter().map(|k| cases[k].clone()).collect()
+}
+
+fn all_cases(inp: &NodeAnalysisInput) -> Vec<NodeCase> {
     let n = inp.actions.len().min(inp.forces.len());
     let mut cases = if n > 0 {
         node_cases_from_actions(&inp.actions[..n], &inp.forces[..n], inp.spec.members.len())
@@ -86,7 +114,7 @@ pub fn analyze_node(inp: &NodeAnalysisInput) -> NodeReport {
         |f| node_cases_from_actions(&inp.actions, f, inp.spec.members.len()),
         |c| &mut c.name,
     ));
-    check_node(&inp.spec, &cases)
+    cases
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -909,7 +937,15 @@ pub fn analyze_assembly(inp: &AssemblyAnalysisInput) -> AssemblyReport {
         |f| assembly_cases(&inp.actions, f, nm),
         |c| &mut c.name,
     ));
-    check_assembly(&inp.spec, &cases)
+    let mut r = check_assembly(&inp.spec, &cases);
+    keep_worst(&mut r.cases, &mut r.governing, &mut r.notes, |c| {
+        if c.mechanism {
+            f64::INFINITY
+        } else {
+            c.utilization
+        }
+    });
+    r
 }
 
 /// Papucul (șablon sau papuc existent) ca piesă liberă, cu eforturile lui pe acțiuni.

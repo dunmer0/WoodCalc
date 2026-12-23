@@ -10,6 +10,7 @@ use wc_connections::seat::{
 };
 use wc_connections::{Fastener, FastenerKind};
 
+use crate::critical::{critical_cases, keep_worst};
 use crate::structure3d::{
     analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
 };
@@ -69,12 +70,36 @@ fn cases_of(inp: &SeatAnalysisInput) -> Vec<SeatCase> {
 }
 
 pub fn analyze_seat(inp: &SeatAnalysisInput) -> SeatReport {
-    check_seat(&inp.spec, &cases_of(inp))
+    let mut r = check_seat(&inp.spec, &cases_of(inp));
+    keep_worst(&mut r.cases, &mut r.governing, &mut r.notes, |c| {
+        c.max_utilization
+    });
+    r
 }
 
 /// Dimensionează îmbinarea cu tijele din listă (de la cea mai mică la cea mai mare).
 pub fn size_seat(inp: &SeatAnalysisInput, fasteners: &[Fastener]) -> SeatSpec {
-    design_seat(&inp.spec, &cases_of(inp), fasteners)
+    let cases = cases_of(inp);
+    let efforts: Vec<_> = cases
+        .iter()
+        .map(|c| (c.duration, c.forces.row().to_vec()))
+        .collect();
+    let mut few: Vec<SeatCase> = critical_cases(&efforts)
+        .into_iter()
+        .map(|k| cases[k].clone())
+        .collect();
+    let mut best = design_seat(&inp.spec, &few, fasteners);
+    // dacă o ipoteză lăsată deoparte hotărăște, intră și ea în căutare
+    for _ in 0..4 {
+        let ok = check_seat(&best, &few).max_utilization <= 1.0;
+        let all = check_seat(&best, &cases);
+        let Some(worst) = all.governing.filter(|_| ok && all.max_utilization > 1.0) else {
+            break;
+        };
+        few.push(cases[worst].clone());
+        best = design_seat(&inp.spec, &few, fasteners);
+    }
+    best
 }
 
 /// Un reazem de căprior din structură.
@@ -486,10 +511,7 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
         let all: Vec<_> = g
             .loads
             .iter()
-            .map(|l| {
-                let row = |f: &SeatForces| vec![f.fv, f.fh, f.fl, f.fh_mate, f.n, f.v1, f.v2, f.m];
-                l.forces.iter().map(row).collect()
-            })
+            .map(|l| l.forces.iter().map(|f| f.row().to_vec()).collect())
             .collect();
         let keep = extreme_cases(inp.actions.len(), &g.input.actions, &all);
         pick(&mut g.input.actions, &keep);

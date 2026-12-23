@@ -105,6 +105,19 @@ pub struct SeatForces {
 }
 
 impl SeatForces {
+    /// Toate forțele, la rând
+    pub fn row(&self) -> [f64; 8] {
+        [
+            self.fv,
+            self.fh,
+            self.fl,
+            self.fh_mate,
+            self.n,
+            self.v1,
+            self.v2,
+            self.m,
+        ]
+    }
     /// self + k·o
     pub fn plus(&self, o: &Self, k: f64) -> Self {
         Self {

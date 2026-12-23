@@ -23,6 +23,7 @@ pub mod beam_analysis;
 pub mod building_seismic;
 pub mod catalog;
 pub mod collar_wall;
+pub mod critical;
 pub mod deck;
 pub mod floor;
 pub mod generated_roof;

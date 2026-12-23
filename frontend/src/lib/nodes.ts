@@ -154,3 +154,6 @@ export function newPlateNode(name: string): JointState {
 
 export const analyzeNode = (spec: NodeSpec, actions: Action[], forces: MemberForces[][], direct: NodeCase[], others: ForceSet[] = []) =>
   invoke<NodeReport>("analyze_node", { input: { spec, actions, forces, direct, others } });
+/** Ipotezele care pot hotărî dimensionarea, din combinațiile tuturor nodurilor */
+export const criticalCases = (spec: NodeSpec, i: { actions: Action[]; forces: MemberForces[][]; direct: NodeCase[]; others?: ForceSet[] }) =>
+  invoke<NodeCase[]>("critical_node_cases", { input: { spec, ...i } });
