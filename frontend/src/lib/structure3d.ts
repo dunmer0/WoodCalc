@@ -62,6 +62,8 @@ export interface StructureSpec {
   wall_links?: WallLink[];
   /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
   source?: StructureSource;
+  /** Cotele permanente puse cu „Măsoară” */
+  dims?: { a: V3; b: V3 }[];
 }
 
 /**

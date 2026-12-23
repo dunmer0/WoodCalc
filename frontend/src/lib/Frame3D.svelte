@@ -9,7 +9,7 @@
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
-  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace" | "move" | "copy" | "rotate" | "mirror" | "roof" | "fill" | "stretch" | "extend" | "trim";
+  export type Tool = "select" | "bar" | "node" | "box" | "surface" | "load" | "post" | "beam" | "brace" | "move" | "copy" | "rotate" | "mirror" | "roof" | "fill" | "stretch" | "extend" | "trim" | "measure";
   /** Prinderile în plus (pe lângă nod, grilă, mijloc și punct pe bară) */
   export type Snaps = { perp: boolean; par: boolean; ext: boolean };
   /** Planul de lucru: orizontal la z = value, sau vertical la x = value / y = value */
@@ -52,6 +52,8 @@
     oncontext,
     onstretch,
     onedge,
+    onmeasure,
+    ondimdelete,
   }: {
     spec: StructureSpec;
     analysis?: Structure3dAnalysis | null;
@@ -104,6 +106,10 @@
     onstretch?: (nodes: number[], d: V3) => void;
     /** „Prelungește” / „Taie” bara `target` până la / la bara `edge` (t = punctul apăsat pe ea); întoarce noul indice al lui edge */
     onedge?: (mode: "extend" | "trim", edge: number, target: number, t: number) => number | null;
+    /** „Măsoară”: distanța dintre două puncte apăsate */
+    onmeasure?: (a: V3, b: V3) => void;
+    /** Șterge cota permanentă k */
+    ondimdelete?: (k: number) => void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -134,7 +140,7 @@
   /** Uneltele care transformă selecția cu click-uri */
   const xfTool = (t: Tool) => t === "move" || t === "copy" || t === "rotate" || t === "mirror";
   /** Uneltele care prind puncte (cu marcaj și etichetă) */
-  const snapTool = (t: Tool) => chainTool(t) || xfTool(t) || t === "node" || t === "surface" || t === "load" || t === "post" || t === "brace" || t === "roof" || t === "fill" || t === "stretch" || t === "extend" || t === "trim";
+  const snapTool = (t: Tool) => chainTool(t) || xfTool(t) || t === "node" || t === "surface" || t === "load" || t === "post" || t === "brace" || t === "roof" || t === "fill" || t === "stretch" || t === "extend" || t === "trim" || t === "measure";
   /** Nodurile prinse în dreptunghi la „Întinde” */
   let snodes = $state.raw<number[]>([]);
   /** Punctele date pentru transformare (bază, destinație / centru, referință, țintă) */
@@ -152,6 +158,12 @@
   let dims = $state<{ x: number; y: number; k: number; text: string }[]>([]);
   let liveDim = $state<{ x: number; y: number; text: string } | null>(null);
   let editDim = $state<{ k: number; text: string } | null>(null);
+  /** Numele axelor grilei și cotele dintre ele, apoi cotele permanente (puncte 3D → ecran la desenare) */
+  let axisAnchors: { p: V3; text: string; kind: "axis" | "span" }[] = [];
+  let axisLabels = $state<{ x: number; y: number; text: string; kind: "axis" | "span" }[]>([]);
+  let permLabels = $state<{ x: number; y: number; k: number; text: string }[]>([]);
+  /** Numele axei k: X = 1, 2, 3…, Y = A, B, C… */
+  const axisName = (dir: "x" | "y", k: number) => (dir === "x" ? String(k + 1) : k < 26 ? String.fromCharCode(65 + k) : `A${k - 25}`);
   let boxRect = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const raycaster = new THREE.Raycaster();
   let pickables: THREE.Object3D[] = [];
@@ -185,6 +197,18 @@
     if (renderer) renderer.render(scene, camera);
     placeLabels();
     placeDims();
+    placeAxes();
+  }
+  function placeAxes() {
+    if (!renderer) return;
+    const vis = (p: V3) => { const v = v3(p).project(camera); return v.z <= 1 && Math.abs(v.x) <= 1.05 && Math.abs(v.y) <= 1.05; };
+    axisLabels = axisAnchors.filter((a) => vis(a.p)).map((a) => { const [x, y] = toScreen(a.p); return { x, y, text: a.text, kind: a.kind }; });
+    permLabels = (spec.dims ?? []).map((d, k) => {
+      const m = scale(add(d.a, d.b), 0.5);
+      if (!vis(m)) return null;
+      const [x, y] = toScreen(m);
+      return { x, y: y - 10, k, text: `${fmtNum(norm(sub(d.b, d.a)))} m` };
+    }).filter((x): x is { x: number; y: number; k: number; text: string } => x !== null);
   }
   function placeDims() {
     if (!renderer || tool !== "select" || drag?.on) { if (dims.length) dims = []; return; }
@@ -241,6 +265,7 @@
   function rebuild() {
     if (!renderer) return;
     clear();
+    axisAnchors = [];
     const nodes = spec.nodes.map(nodeV);
     // nodurile cu bare, toate ascunse, se ascund și ele
     const seen = spec.nodes.map(() => [0, 0]);
@@ -248,6 +273,7 @@
     nodeHidden = seen.map(([a, h]) => a > 0 && a === h);
     if (!nodes.length) {
       if (grid) drawGrid(grid);
+      drawDims();
       if (!framed) { const b2 = new THREE.Box3().setFromObject(root); if (!b2.isEmpty()) { b2.getCenter(bounds.c); bounds.r = Math.max(b2.getSize(new THREE.Vector3()).length() / 2, 2); } preset(curView, true); framed = true; }
       render();
       return;
@@ -445,6 +471,7 @@
 
     if (loadAction !== null) drawLoads(loadAction, size);
     if (grid && tool !== "select" && tool !== "load" && tool !== "surface" && tool !== "brace") drawGrid(grid);
+    drawDims();
     const box = new THREE.Box3().setFromObject(root);
     if (!box.isEmpty()) {
       box.getCenter(bounds.c);
@@ -468,6 +495,21 @@
     render();
   }
 
+  /** Cotele permanente: linia și capetele */
+  function drawDims() {
+    if (!spec.dims?.length) return;
+    const pts: V3[] = [];
+    for (const d of spec.dims) pts.push(d.a, d.b);
+    const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts.map(v3)), new THREE.LineBasicMaterial({ color: 0x1d4f8c, depthTest: false }));
+    l.renderOrder = 15;
+    root.add(l);
+    for (const q of pts) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0x1d4f8c, depthTest: false }));
+      m.position.copy(v3(q));
+      m.renderOrder = 15;
+      root.add(m);
+    }
+  }
   /** Săgețile încărcărilor unei acțiuni: cele generate de calcul (greutate proprie, suprafețe)
    *  și cele date direct pe bare / în noduri. Lungimea ∝ valoarea. */
   function drawLoads(a: number, size: number) {
@@ -534,6 +576,22 @@
     const ext = (v: number[]) => { const a = Math.min(...v), b = Math.max(...v); const m = Math.max((b - a) * 0.15, 0.5); return [a - m, b + m]; };
     const [x0, x1] = ext(g.xs), [y0, y1] = ext(g.ys), [z0, z1] = ext(g.levels);
     const pts: V3[] = [];
+    // numele axelor la capătul liniilor și distanțele dintre ele (cote permanente ale grilei)
+    const names = (vals: number[], dir: "x" | "y" | "z", at: (v: number) => V3, span: (a: number, b: number) => V3) => {
+      vals.forEach((v, k) => axisAnchors.push({ p: at(v), text: dir === "z" ? `${v >= 0 ? "+" : ""}${fmtNum(v)}` : axisName(dir, k), kind: "axis" }));
+      for (let k = 0; k + 1 < vals.length; k++) axisAnchors.push({ p: span(vals[k], vals[k + 1]), text: fmtNum(vals[k + 1] - vals[k]), kind: "span" });
+    };
+    const pz = plane.value;
+    if (plane.kind === "z") {
+      names(g.xs, "x", (x) => [x, y0, pz], (a, b) => [(a + b) / 2, y0 + 0.25 * (Math.min(...g.ys) - y0), pz]);
+      names(g.ys, "y", (y) => [x0, y, pz], (a, b) => [x0 + 0.25 * (Math.min(...g.xs) - x0), (a + b) / 2, pz]);
+    } else if (plane.kind === "x") {
+      names(g.ys, "y", (y) => [pz, y, z1], (a, b) => [pz, (a + b) / 2, z1 - 0.25 * (z1 - Math.max(...g.levels))]);
+      names(g.levels, "z", (z) => [pz, y0, z], (a, b) => [pz, y0 + 0.25 * (Math.min(...g.ys) - y0), (a + b) / 2]);
+    } else {
+      names(g.xs, "x", (x) => [x, pz, z1], (a, b) => [(a + b) / 2, pz, z1 - 0.25 * (z1 - Math.max(...g.levels))]);
+      names(g.levels, "z", (z) => [x0, pz, z], (a, b) => [x0 + 0.25 * (Math.min(...g.xs) - x0), pz, (a + b) / 2]);
+    }
     if (plane.kind === "z") {
       const z = plane.value;
       for (const x of g.xs) pts.push([x, y0, z], [x, y1, z]);
@@ -595,7 +653,7 @@
   /** Punctul de la care se măsoară (perpendicular, paralel, Shift): începutul barei, baza mutării, ultimul colț */
   function fromPoint(): V3 | null {
     if (chainTool(tool) && start) return start.p;
-    if ((tool === "move" || tool === "copy" || tool === "mirror" || tool === "stretch") && xp.length === 1) return xp[0];
+    if ((tool === "move" || tool === "copy" || tool === "mirror" || tool === "stretch" || tool === "measure") && xp.length === 1) return xp[0];
     if (tool === "roof" && rpts.length) return rpts[rpts.length - 1];
     return null;
   }
@@ -874,6 +932,14 @@
       if (hover) live = [rpts[rpts.length - 1], hover.p];
     }
     if (tool === "post" && hover) lineObj([hover.p, [hover.p[0], hover.p[1], postTop]], 0x2f7fe0);
+    if (tool === "measure" && xp.length) {
+      dot3(xp[0], 0x1d4f8c);
+      if (hover) {
+        lineObj([xp[0], hover.p], 0x1d4f8c);
+        const d = sub(hover.p, xp[0]);
+        live = [xp[0], hover.p, `${fmtNum(norm(d))} m · Δx ${fmtNum(d[0])} · Δy ${fmtNum(d[1])} · Δz ${fmtNum(d[2])}`];
+      }
+    }
     if (tool === "stretch" && snodes.length) {
       for (const n of snodes) dot3(nodeV(spec.nodes[n]), 0xd08a1e, 0.05);
       for (const q of xp) dot3(q, 0xd08a1e);
@@ -1171,6 +1237,14 @@
       drawPreview();
       return;
     }
+    if (tool === "measure") {
+      const sp = snapFor(e);
+      if (!sp) return;
+      xp = [...xp, sp.p];
+      if (xp.length >= 2) { const [a, c] = xp; xp = []; onmeasure?.(a, c); }
+      drawPreview();
+      return;
+    }
     if (tool === "stretch") {
       if (!snodes.length) return;
       const sp = snapFor(e);
@@ -1343,7 +1417,7 @@
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden;
+    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []);
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru
@@ -1381,6 +1455,8 @@
   {#if !webgl}<p class="muted small pad">WebGL nu e disponibil pe acest calculator, vederea 3D nu se poate afișa.</p>{/if}
   {#each labels as l}<div class="vlabel" style="left:{l.x}px; top:{l.y}px">{l.text}</div>{/each}
   {#if tip}<div class="tip small" style="left:{tip.x}px; top:{tip.y}px">{tip.text}</div>{/if}
+  {#each axisLabels as a}<div class="axl {a.kind}" style="left:{a.x}px; top:{a.y}px">{a.text}</div>{/each}
+  {#each permLabels as d (d.k)}<span class="perm" style="left:{d.x}px; top:{d.y}px">{d.text}{#if ondimdelete}<button class="ghost x" title="Șterge cota" onclick={() => ondimdelete(d.k)}>✕</button>{/if}</span>{/each}
   {#if liveDim}<div class="dim live" style="left:{liveDim.x}px; top:{liveDim.y}px">{liveDim.text}</div>{/if}
   {#each dims as d (d.k)}
     {#if editDim?.k === d.k}
@@ -1402,13 +1478,18 @@
     {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
-  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe nivelul streașinii); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
+  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe nivelul streașinii); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "measure"}Click pe două puncte: distanța și Δx, Δy, Δz apar lângă ele. Cu „păstrează cota” bifat, cota rămâne în model.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
 </div>
 
 <style>
   .view { position: relative; height: calc(100vh - 300px); min-height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #f7f9fb; }
   .view :global(canvas) { display: block; }
   .tip { position: absolute; pointer-events: none; background: rgba(28, 33, 39, .9); color: #fff; padding: 3px 7px; border-radius: 4px; white-space: nowrap; z-index: 2; }
+  .axl { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font: 600 11px/1 ui-sans-serif, system-ui, sans-serif; color: #1d4f8c; z-index: 1; }
+  .axl.axis { background: #fff; border: 1.5px solid #3f7fc8; border-radius: 50%; min-width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; padding: 0 3px; }
+  .axl.span { font-weight: 400; font-family: ui-monospace, monospace; background: rgba(255, 255, 255, .8); padding: 0 2px; }
+  .perm { position: absolute; transform: translate(-50%, -50%); font: 11px/1.3 ui-monospace, monospace; color: #1d4f8c; background: rgba(255, 255, 255, .9); border-radius: 3px; padding: 0 2px 0 4px; z-index: 2; white-space: nowrap; display: inline-flex; align-items: center; }
+  .perm .x { padding: 0 2px !important; font-size: 10px; min-height: 0; line-height: 1; }
   .vsep { width: 1px; background: var(--line); margin: 2px 4px; }
   .sec { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 3px; padding: 0 4px; white-space: nowrap; margin: 0; }
   .sec input.num { width: 52px; padding: 1px 3px; min-height: 0; }

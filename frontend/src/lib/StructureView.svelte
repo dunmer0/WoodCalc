@@ -263,7 +263,7 @@
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
-      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim";
+      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure";
       else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
@@ -342,6 +342,13 @@
     selection = barsAtPositions(spec, [[ni, nj]]).map((x) => ({ kind: "bar" as const, index: x }));
   }
 
+  let keepDim = $state(false);
+  function onMeasure(a: V3, b: V3) {
+    if (!spec) return;
+    const d = sub(b, a);
+    toolMsg = `Distanța: ${fmtNum(Math.hypot(...d))} m (Δx ${fmtNum(d[0])}, Δy ${fmtNum(d[1])}, Δz ${fmtNum(d[2])} m).`;
+    if (keepDim) { if (!spec.dims) spec.dims = []; spec.dims.push({ a, b }); }
+  }
   /** „Întinde”: nodurile prinse se mută, barele care ies din ele se lungesc */
   function onStretch(nodes: number[], d: V3) {
     if (!spec || !nodes.length) return;
@@ -889,6 +896,7 @@
           <button class:active={tool === "mirror"} aria-pressed={tool === "mirror"} title="Oglindește selecția față de o axă dată din două puncte (O)" onclick={() => (tool = "mirror")}>Oglindește</button>
           <button class:active={tool === "stretch"} aria-pressed={tool === "stretch"} title="Întinde: dreptunghi peste nodurile de mutat, barele legate se lungesc (W)" onclick={() => (tool = "stretch")}>Întinde</button>
           <button class:active={tool === "extend"} aria-pressed={tool === "extend"} title="Prelungește bare până la o bară (E)" onclick={() => (tool = "extend")}>Prelungește</button>
+          <button class:active={tool === "measure"} aria-pressed={tool === "measure"} title="Măsoară distanța dintre două puncte; poate lăsa o cotă în model (Q)" onclick={() => (tool = "measure")}>Măsoară</button>
           <button class:active={tool === "trim"} aria-pressed={tool === "trim"} title="Taie bare la o bară (K)" onclick={() => (tool = "trim")}>Taie</button>
         </div>
         {#if tool === "post" || tool === "beam"}
@@ -937,6 +945,8 @@
           <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
           <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
           {#if roofBusy}<span class="muted small">se generează…</span>{/if}
+        {:else if tool === "measure"}
+          <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
         {:else if tool === "fill"}
           <label class="inline small">Interax <input class="num" type="number" step="0.05" min="0.1" bind:value={fillSpacing} /> m</label>
           {#if drawLike}
@@ -1001,7 +1011,7 @@
       {/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
