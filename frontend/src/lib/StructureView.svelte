@@ -8,6 +8,7 @@
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
+  import SurfaceEditor from "./SurfaceEditor.svelte";
   import EndJoint from "./EndJoint.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
@@ -815,20 +816,6 @@
 
   // ---- încărcări ----
   const actionName = (i: number) => p.actions[i]?.name ?? "?";
-  const LOAD_TYPES: { id: SurfaceLoad["type"]; label: string }[] = [
-    { id: "area", label: "Permanentă / utilă [kN/m²], verticală" },
-    { id: "snow", label: "Zăpadă din proiect (μ1 după pantă)" },
-    { id: "wind", label: "Vânt din proiect, c_p" },
-    { id: "normal", label: "Presiune normală [kN/m²]" },
-  ];
-  function addSurfaceLoad(si: number) {
-    spec!.surfaces[si].loads.push({ type: "area", action: 0, value: 0.5, projected: false });
-  }
-  function setLoadType(si: number, li: number, t: SurfaceLoad["type"]) {
-    const a = spec!.surfaces[si].loads[li].action;
-    const l: SurfaceLoad = t === "area" ? { type: t, action: a, value: 0.5, projected: false } : t === "snow" ? { type: t, action: a, factor: 1 } : t === "wind" ? { type: t, action: a, cp: -0.6 } : { type: t, action: a, value: 0.5 };
-    spec!.surfaces[si].loads[li] = l;
-  }
   const DIRS: { id: Dir; label: string }[] = [
     { id: "z", label: "Z global (− = în jos)" }, { id: "x", label: "X global" }, { id: "y", label: "Y global" },
     { id: "local_z", label: "z local (pe h)" }, { id: "local_y", label: "y local (pe b)" }, { id: "local_x", label: "x local (axial)" },
@@ -1250,15 +1237,7 @@
             <h3>Suprafața „{f.name}”</h3>
             <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
             <label><span>Nume</span><input bind:value={f.name} /></label>
-            {#each f.loads as l, li}
-              <div class="loadrow">
-                <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                <select value={l.type} onchange={(e) => setLoadType(selSurface, li, e.currentTarget.value as SurfaceLoad["type"])} aria-label="Tipul">{#each LOAD_TYPES as t}<option value={t.id}>{t.label}</option>{/each}</select>
-                {#if l.type === "area" || l.type === "normal"}<input class="num" type="number" step="0.05" bind:value={l.value} aria-label="kN/m²" />{:else if l.type === "snow"}<input class="num" type="number" step="0.1" bind:value={l.factor} aria-label="factor" />{:else}<input class="num" type="number" step="0.1" bind:value={l.cp} aria-label="c_p" />{/if}
-                <button class="ghost small" aria-label="Șterge" onclick={() => f.loads.splice(li, 1)}>✕</button>
-              </div>
-            {/each}
-            <button class="outline small" onclick={() => addSurfaceLoad(selSurface)}>+ Încărcare pe suprafață</button>
+            <SurfaceEditor surface={f} info={analysis?.surfaces[selSurface] ?? null} actions={p.actions} />
             <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
           {:else}
@@ -1500,23 +1479,7 @@
                 <span class="muted small">noduri {f.nodes.map((n) => n + 1).join(", ")}{analysis?.surfaces[si] ? ` · A = ${fmtNum(analysis.surfaces[si].area)} m², ${fmtNum(analysis.surfaces[si].slope_deg, 1)}°` : ""}</span>
                 <button class="ghost small" onclick={() => spec.surfaces.splice(si, 1)} aria-label="Șterge suprafața">✕</button>
               </div>
-              {#each f.loads as l, li}
-                <div class="row">
-                  <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                  <select value={l.type} onchange={(e) => setLoadType(si, li, e.currentTarget.value as SurfaceLoad["type"])} aria-label="Tipul încărcării">{#each LOAD_TYPES as t}<option value={t.id}>{t.label}</option>{/each}</select>
-                  {#if l.type === "area"}
-                    <input class="num" type="number" step="0.05" bind:value={l.value} aria-label="Valoarea" /> <label class="inline small"><input type="checkbox" bind:checked={l.projected} /> pe proiecție</label>
-                  {:else if l.type === "snow"}
-                    <label class="inline small">× <input class="num" type="number" step="0.1" bind:value={l.factor} aria-label="Factor zăpadă" /></label>
-                  {:else if l.type === "wind"}
-                    <label class="inline small">c_p <input class="num" type="number" step="0.1" bind:value={l.cp} /></label>
-                  {:else}
-                    <input class="num" type="number" step="0.05" bind:value={l.value} aria-label="Presiunea" />
-                  {/if}
-                  <button class="ghost small" onclick={() => f.loads.splice(li, 1)} aria-label="Șterge încărcarea">✕</button>
-                </div>
-              {/each}
-              <button class="outline small" onclick={() => addSurfaceLoad(si)}>+ Încărcare pe suprafață</button>
+              <SurfaceEditor surface={f} info={analysis?.surfaces[si] ?? null} actions={p.actions} />
             </div>
           {:else}
             <p class="muted small">Nicio suprafață. În „Model 3D”, selectează cu Shift nodurile conturului și apasă „Suprafață de încărcare din noduri”.</p>

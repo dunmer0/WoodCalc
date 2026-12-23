@@ -47,7 +47,7 @@ export function signature(s: StructureSpec, g: RepGroup, inst: number): string {
   }
   for (const n of nodes) {
     const sp = s.supports.find((x) => x.node === n);
-    if (sp) items.push(`S${key(n)};${+sp.ux}${+sp.uy}${+sp.uz}${+sp.rx}${+sp.ry}${+sp.rz};${(sp.k ?? []).some((x) => x != null) ? sp.k!.join(",") : ""};${!!sp.compression_only}`);
+    if (sp) items.push(`S${key(n)};${+sp.ux}${+sp.uy}${+sp.uz}${+sp.rx}${+sp.ry}${+sp.rz}${(sp.k ?? []).some((x) => x != null) ? `;${sp.k!.join(",")}` : ""}${sp.compression_only ? ";c" : ""}`);
   }
   return items.sort().join("\n");
 }

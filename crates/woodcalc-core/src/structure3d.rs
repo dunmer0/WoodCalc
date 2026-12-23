@@ -142,6 +142,62 @@ pub enum SurfaceLoad {
     Wind { action: usize, cp: f64 },
     /// Presiune perpendiculară pe suprafață (> 0 apasă) [kN/m²]
     Normal { action: usize, value: f64 },
+    /// Forță verticală concentrată (> 0 în jos) [kN], în punctul (x, y) al suprafeței
+    Point {
+        action: usize,
+        value: f64,
+        x: f64,
+        y: f64,
+    },
+}
+
+/// Dreptunghi pe o suprafață [m]: `x` pe orizontală, `y` în sus pe pantă, măsurate din colțul de
+/// jos al suprafeței (`SurfaceInfo::origin`, `u`, `v`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Rect {
+    /// Partea acoperită din celula de dimensiuni `c` cu centrul în `p`
+    fn cover(&self, p: [f64; 2], c: [f64; 2]) -> f64 {
+        let part = |x: f64, d: f64, a: f64, l: f64| {
+            ((x + d / 2.0).min(a + l) - (x - d / 2.0).max(a)).max(0.0) / d
+        };
+        part(p[0], c[0], self.x, self.w) * part(p[1], c[1], self.y, self.h)
+    }
+}
+
+/// Gol într-o suprafață: coș, luminator, fereastră de mansardă.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Opening {
+    #[serde(default)]
+    pub name: String,
+    #[serde(flatten)]
+    pub rect: Rect,
+    /// Închis cu fereastră: zăpada, vântul și presiunile rămân, lipsește doar încărcarea pe
+    /// suprafață (învelitoarea)
+    #[serde(default)]
+    pub glazed: bool,
+}
+
+/// O încărcare a suprafeței, eventual doar pe o zonă a ei.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ZonedLoad {
+    #[serde(flatten)]
+    pub load: SurfaceLoad,
+    /// `None` = toată suprafața, fără goluri; o zonă dată nu se scade cu golurile
+    #[serde(default)]
+    pub zone: Option<Rect>,
+}
+
+impl From<SurfaceLoad> for ZonedLoad {
+    fn from(load: SurfaceLoad) -> Self {
+        Self { load, zone: None }
+    }
 }
 
 impl SurfaceLoad {
@@ -150,7 +206,8 @@ impl SurfaceLoad {
             SurfaceLoad::Area { action, .. }
             | SurfaceLoad::Snow { action, .. }
             | SurfaceLoad::Wind { action, .. }
-            | SurfaceLoad::Normal { action, .. } => action,
+            | SurfaceLoad::Normal { action, .. }
+            | SurfaceLoad::Point { action, .. } => action,
         }
     }
 }
@@ -164,7 +221,9 @@ pub struct Surface {
     #[serde(default)]
     pub carriers: Option<Vec<usize>>,
     #[serde(default)]
-    pub loads: Vec<SurfaceLoad>,
+    pub loads: Vec<ZonedLoad>,
+    #[serde(default)]
+    pub openings: Vec<Opening>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,6 +301,19 @@ pub struct SurfaceInfo {
     pub snow: Option<f64>,
     /// qp(ze) [kN/m²]
     pub qp: Option<f64>,
+    /// Aria golurilor [m²]
+    #[serde(default)]
+    pub openings: f64,
+    /// Sistemul de coordonate al golurilor și zonelor: colțul de jos, orizontala, panta în sus,
+    /// și dimensiunile dreptunghiului care cuprinde suprafața [m]
+    #[serde(default)]
+    pub origin: V3,
+    #[serde(default)]
+    pub u: V3,
+    #[serde(default)]
+    pub v: V3,
+    #[serde(default)]
+    pub size: [f64; 2],
     /// Partea din arie care nu a ajuns pe nicio bară (nu există purtătoare)
     pub lost: bool,
 }
@@ -608,6 +680,48 @@ fn auto_carriers(inp: &Structure3dInput, cands: &[usize]) -> Vec<usize> {
     }
 }
 
+/// Barele care preiau o forță concentrată din punctul `p`: cea mai apropiată și, dacă există, cea
+/// mai apropiată de partea cealaltă, cu regula pârghiei. Întoarce (bara, poziția 0…1, partea).
+fn point_carriers(segs: &[([f64; 2], [f64; 2], f64)], p: [f64; 2]) -> Vec<(usize, f64, f64)> {
+    let feet: Vec<(f64, f64, [f64; 2])> = segs
+        .iter()
+        .map(|(a, c, _)| {
+            let (d, t) = seg_dist(p, *a, *c);
+            let q = [
+                a[0] + t * (c[0] - a[0]) - p[0],
+                a[1] + t * (c[1] - a[1]) - p[1],
+            ];
+            (d, t, q)
+        })
+        .collect();
+    let min = |f: &dyn Fn(usize) -> bool| {
+        (0..feet.len())
+            .filter(|&k| f(k))
+            .min_by(|&a, &b| feet[a].0.total_cmp(&feet[b].0))
+    };
+    let Some(k1) = min(&|_| true) else {
+        return Vec::new();
+    };
+    let (d1, t1, q1) = feet[k1];
+    // pe o bară (sub 1 mm): toată forța pe ea
+    let other = (d1 > 1e-3)
+        .then(|| {
+            min(&|k| {
+                let (d, _, q) = feet[k];
+                // opus: unghiul dintre picioarele perpendicularelor aproape de 180°
+                q[0] * q1[0] + q[1] * q1[1] < -0.9 * d * d1
+            })
+        })
+        .flatten();
+    match other {
+        Some(k2) => {
+            let (d2, t2, _) = feet[k2];
+            vec![(k1, t1, d2 / (d1 + d2)), (k2, t2, d1 / (d1 + d2))]
+        }
+        None => vec![(k1, t1, 1.0)],
+    }
+}
+
 const BINS: usize = 16;
 
 /// Încărcările unei suprafețe, pe acțiuni. Întoarce informația despre suprafață.
@@ -644,8 +758,56 @@ fn surface_loads(
         .snow
         .map(|site| site.roof_load(mu1(slope, site.snow_guards)));
     let qp = inp.wind.map(|w| w.profile().qp);
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in &poly {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    // punctul global din coordonatele planului
+    let to3 = |p: [f64; 2]| {
+        let (a, b) = (scale3(pl.u, p[0]), scale3(pl.v, p[1]));
+        [
+            pl.o[0] + a[0] + b[0],
+            pl.o[1] + a[1] + b[1],
+            pl.o[2] + a[2] + b[2],
+        ]
+    };
+    let h = (area / 20000.0).sqrt().max(0.01);
+    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
+    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
+    let (hx, hy) = ((x1 - x0) / nx as f64, (y1 - y0) / ny as f64);
+    // celulele din contur (centrul, în coordonatele suprafeței) și partea lor acoperită de goluri
+    // (toate; doar cele fără fereastră)
+    let mut cells: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    for ix in 0..nx {
+        for iy in 0..ny {
+            let q = [(ix as f64 + 0.5) * hx, (iy as f64 + 0.5) * hy];
+            if !inside(&poly, [x0 + q[0], y0 + q[1]]) {
+                continue;
+            }
+            let cov = |all: bool| {
+                s.openings
+                    .iter()
+                    .filter(|o| all || !o.glazed)
+                    .map(|o| o.rect.cover(q, [hx, hy]))
+                    .sum::<f64>()
+                    .min(1.0)
+            };
+            cells.push((q, [cov(true), cov(false)]));
+        }
+    }
+    // corecția ariei (grila aproximează conturul)
+    let da = area / cells.len().max(1) as f64;
+    let openings: f64 = cells.iter().map(|c| c.1[0] * da).sum();
     let info = |lost| SurfaceInfo {
         area,
+        openings,
+        origin: to3([x0, y0]),
+        u: pl.u,
+        v: pl.v,
+        size: [x1 - x0, y1 - y0],
         slope_deg: slope,
         normal: pl.n,
         carriers: carriers.clone(),
@@ -668,25 +830,11 @@ fn surface_loads(
             (pl.to2(a), pl.to2(c), norm3(sub3(c, a)))
         })
         .collect();
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in &poly {
-        x0 = x0.min(p[0]);
-        y0 = y0.min(p[1]);
-        x1 = x1.max(p[0]);
-        y1 = y1.max(p[1]);
-    }
-    let h = (area / 20000.0).sqrt().max(0.01);
-    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
-    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
-    let (hx, hy) = ((x1 - x0) / nx as f64, (y1 - y0) / ny as f64);
-    let mut bins = vec![[0.0_f64; BINS]; carriers.len()];
-    let mut total = 0.0;
-    for ix in 0..nx {
-        for iy in 0..ny {
-            let p = [x0 + (ix as f64 + 0.5) * hx, y0 + (iy as f64 + 0.5) * hy];
-            if !inside(&poly, p) {
-                continue;
-            }
+    // bara cea mai apropiată de fiecare celulă și intervalul din lungul ei
+    let near: Vec<(usize, usize)> = cells
+        .iter()
+        .map(|(q, _)| {
+            let p = [x0 + q[0], y0 + q[1]];
             let mut best = (f64::MAX, 0usize, 0.0);
             for (k, (a, c, _)) in segs.iter().enumerate() {
                 let (d, t) = seg_dist(p, *a, *c);
@@ -694,22 +842,18 @@ fn surface_loads(
                     best = (d, k, t);
                 }
             }
-            let bin = ((best.2 * BINS as f64) as usize).min(BINS - 1);
-            bins[best.1][bin] += hx * hy;
-            total += hx * hy;
-        }
-    }
-    // corecția ariei (grila aproximează conturul)
-    let corr = if total > 0.0 { area / total } else { 1.0 };
+            (best.1, ((best.2 * BINS as f64) as usize).min(BINS - 1))
+        })
+        .collect();
     for ld in &s.loads {
-        let a = ld.action();
+        let a = ld.load.action();
         if a >= cases.len() {
             return Err(Structure3dError::BadAction {
                 what: format!("suprafața {}", si + 1),
             });
         }
         // vectorul forței pe unitatea de arie a suprafeței [kN/m²], global
-        let f: V3 = match *ld {
+        let f: V3 = match ld.load {
             SurfaceLoad::Area {
                 value, projected, ..
             } => [0.0, 0.0, -value * if projected { cos_a } else { 1.0 }],
@@ -722,7 +866,30 @@ fn surface_loads(
                 None => continue,
             },
             SurfaceLoad::Normal { value, .. } => scale3(pl.n, -value),
+            SurfaceLoad::Point { value, x, y, .. } => {
+                for (k, t, part) in point_carriers(&segs, [x0 + x, y0 + y]) {
+                    cases[a].bar_points.push(BarPoint {
+                        bar: carriers[k],
+                        f: -value * part,
+                        at: t * segs[k].2,
+                        dir: Dir::Z,
+                    });
+                }
+                continue;
+            }
         };
+        // aria aferentă barelor, pe intervale: fără goluri, doar în zona încărcării
+        let covering = matches!(ld.load, SurfaceLoad::Area { .. }) as usize;
+        let mut bins = vec![[0.0_f64; BINS]; carriers.len()];
+        for ((q, open), &(k, bin)) in cells.iter().zip(&near) {
+            // o zonă dată explicit nu se mai scade cu golurile (de ex. greutatea ferestrei)
+            bins[k][bin] += da
+                * match ld.zone {
+                    Some(z) => z.cover(*q, [hx, hy]),
+                    // golurile cu fereastră scot doar învelitoarea
+                    None => 1.0 - open[1 - covering],
+                };
+        }
         for (k, &bar) in carriers.iter().enumerate() {
             let l = segs[k].2;
             let dl = l / BINS as f64;
@@ -730,7 +897,7 @@ fn surface_loads(
                 if da <= 0.0 {
                     continue;
                 }
-                let w = da * corr / dl;
+                let w = da / dl;
                 let (ba, bb) = (q as f64 * dl, (q + 1) as f64 * dl);
                 let qv = scale3(f, w);
                 for (c, dir) in [(0usize, Dir::X), (1, Dir::Y), (2, Dir::Z)] {
@@ -885,7 +1052,7 @@ pub fn analyze_structure3d(
     if inp.surfaces.iter().any(|s| {
         s.loads
             .iter()
-            .any(|l| matches!(l, SurfaceLoad::Snow { .. }))
+            .any(|l| matches!(l.load, SurfaceLoad::Snow { .. }))
     }) && inp.snow.is_none()
     {
         warnings.push(
@@ -896,7 +1063,7 @@ pub fn analyze_structure3d(
     if inp.surfaces.iter().any(|s| {
         s.loads
             .iter()
-            .any(|l| matches!(l, SurfaceLoad::Wind { .. }))
+            .any(|l| matches!(l.load, SurfaceLoad::Wind { .. }))
     }) && inp.wind.is_none()
     {
         warnings.push(

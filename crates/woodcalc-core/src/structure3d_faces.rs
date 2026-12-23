@@ -630,6 +630,7 @@ pub fn from_generated(
             nodes,
             carriers: (!face_bars[fi].is_empty()).then(|| face_bars[fi].clone()),
             loads: loads.clone(),
+            openings: Vec::new(),
         });
     }
     // un colț al unei ape fără nicio bară (nu se întâmplă de obicei) e ținut complet

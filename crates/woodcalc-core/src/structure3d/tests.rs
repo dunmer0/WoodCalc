@@ -987,3 +987,101 @@ fn wind_uplift_needs_anchor() {
         free.warnings
     );
 }
+
+/// Acoperiș plan 4×4 m pe 5 grinzi la 1 m (pe X), cu încărcările și golurile date.
+fn deck(loads: Vec<ZonedLoad>, openings: Vec<Opening>) -> Structure3dAnalysis {
+    let mut nodes = Vec::new();
+    let mut bars = Vec::new();
+    for k in 0..5 {
+        nodes.push([0.0, k as f64, 3.0]);
+        nodes.push([4.0, k as f64, 3.0]);
+        bars.push((2 * k, 2 * k + 1));
+    }
+    let mut inp = plain(80.0, 200.0, nodes, &bars);
+    for k in 0..5 {
+        let mut s = Support::pinned(2 * k);
+        s.rx = true;
+        inp.supports.push(s);
+        inp.supports.push(Support::pinned(2 * k + 1));
+    }
+    inp.self_weight = false;
+    inp.surfaces = vec![Surface {
+        name: "A".into(),
+        nodes: vec![0, 1, 9, 8],
+        carriers: None,
+        loads,
+        openings,
+    }];
+    analyze_structure3d(&inp).unwrap()
+}
+
+fn area(value: f64) -> SurfaceLoad {
+    SurfaceLoad::Area {
+        action: 0,
+        value,
+        projected: false,
+    }
+}
+
+#[test]
+fn surface_openings_zones_and_points() {
+    let hole = |glazed| Opening {
+        name: "coș".into(),
+        rect: Rect {
+            x: 1.03,
+            y: 1.51,
+            w: 0.77,
+            h: 1.13,
+        },
+        glazed,
+    };
+    let ah = 0.77 * 1.13;
+    let normal = SurfaceLoad::Normal {
+        action: 1,
+        value: 2.0,
+    };
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-3 * b.abs().max(1.0), "{a} vs {b}");
+    // gol: nimic nu mai apasă pe el; fereastră: doar învelitoarea lipsește
+    let r = deck(vec![area(1.0).into(), normal.into()], vec![hole(false)]);
+    close(r.surfaces[0].openings, ah);
+    close(sum_fz(&r, 0), 16.0 - ah);
+    close(sum_fz(&r, 1), 2.0 * (16.0 - ah));
+    let r = deck(vec![area(1.0).into(), normal.into()], vec![hole(true)]);
+    close(sum_fz(&r, 0), 16.0 - ah);
+    close(sum_fz(&r, 1), 32.0);
+    // zonă: 1,6 × 1,0 m pe jumătatea de la x = 0; momentul față de capete e cel al zonei
+    let zone = Rect {
+        x: 0.4,
+        y: 1.5,
+        w: 1.6,
+        h: 1.0,
+    };
+    let r = deck(
+        vec![ZonedLoad {
+            load: area(3.0),
+            zone: Some(zone),
+        }],
+        vec![hole(true)],
+    );
+    close(sum_fz(&r, 0), 3.0 * 1.6);
+    // toată zona e mai aproape de grinda din mijloc (y = 2)
+    let f = |n: usize| r.reactions.iter().find(|x| x.node == n).unwrap().per_action[0][2];
+    close(f(4) + f(5), 4.8);
+    // centrul zonei la x = 1,2 m din 4
+    assert!((f(5) - 4.8 * 1.2 / 4.0).abs() < 0.05, "{}", f(5));
+    // forță concentrată la y = 1,25: 75% pe grinda de la y = 1, 25% pe cea de la y = 2
+    let r = deck(
+        vec![SurfaceLoad::Point {
+            action: 0,
+            value: 2.0,
+            x: 1.0,
+            y: 1.25,
+        }
+        .into()],
+        vec![],
+    );
+    let f = |n: usize| r.reactions.iter().find(|x| x.node == n).unwrap().per_action[0][2];
+    close(f(2), 2.0 * 0.75 * 0.75);
+    close(f(3), 2.0 * 0.75 * 0.25);
+    close(f(4) + f(5), 0.5);
+}
