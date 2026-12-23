@@ -9,13 +9,14 @@
 //!    și în noduri;
 //! 3. calcul static spațial cu element finit de bară (`wc-frame3d`), câte o dată pe acțiune;
 //! 4. combinațiile SLU CR 0 prin suprapunere și verificările EC5 (cap. 6) pe fiecare bară, în
-//!    stațiile cele mai solicitate; SLS: săgeata fiecărei bare față de coarda ei (sau a consolei).
+//!    stațiile cele mai solicitate; SLS: săgeata față de coarda dintre reazemele elementului (sau a consolei).
 //!
 //! Împărțirea încărcării unei suprafețe: fiecare punct al suprafeței merge la cea mai apropiată
 //! bară purtătoare din planul ei. Implicit purtătoarele sunt barele paralele cele mai numeroase
 //! pe drepte distincte (căpriorii, dacă sunt cel puțin 3), altfel toate barele din plan (de ex. la un foișor, fața
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
+use crate::structure3d_elements::{elements, spans, Demand, Element};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, Combination};
 use wc_common::geom::{cross3, dot3, norm3, scale3, sub3, unit3, V3};
@@ -75,11 +76,16 @@ pub struct StructBar {
     /// Rotirea secțiunii în jurul axei barei [°] (0: h pe verticală, la stâlpi h pe X)
     #[serde(default)]
     pub roll_deg: f64,
-    /// Coeficienții lungimii de flambaj față de lungimea barei, pe y-y (în planul lui h) și z-z
+    /// Coeficienții lungimii de flambaj față de lungimea dintre reazemele laterale ale elementului
+    /// din care face parte bara, pe y-y (în planul lui h) și z-z
     #[serde(default = "wc_common::defaults::one")]
     pub beta_y: f64,
     #[serde(default = "wc_common::defaults::one")]
     pub beta_z: f64,
+    /// Legături laterale dese (șipci, astereală) la acest interax [m]; 0 = continuu. Limitează
+    /// lungimea de flambaj în planul lui b; `None` = doar reazemele laterale din model
+    #[serde(default)]
+    pub restraint_z: Option<f64>,
     /// Bara e legată lateral continuu (fără deversare)
     #[serde(default)]
     pub ltb_braced: bool,
@@ -240,6 +246,19 @@ pub struct SurfaceInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BarCheck {
     pub length: f64,
+    /// Elementul continuu din care face parte (indice în `Structure3dAnalysis::elements`)
+    #[serde(default)]
+    pub element: usize,
+    /// Lungimile de calcul [m]: flambaj y-y și z-z (cu β), deversare (`None` = legată)
+    #[serde(default)]
+    pub l_y: f64,
+    #[serde(default)]
+    pub l_z: f64,
+    #[serde(default)]
+    pub l_ltb: Option<f64>,
+    /// Deschiderea la care s-a verificat săgeata determinantă [m]
+    #[serde(default)]
+    pub sls_span: f64,
     pub max_utilization: f64,
     /// Combinația SLU determinantă (indice în `combos`)
     pub combo: usize,
@@ -272,6 +291,9 @@ pub struct Structure3dAnalysis {
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
     pub cases: Vec<CaseResult>,
     pub bars: Vec<BarCheck>,
+    /// Elementele continue (bare coliniare legate rigid), verificate ca o singură piesă
+    #[serde(default)]
+    pub elements: Vec<Element>,
     pub max_utilization: f64,
     pub governing_bar: Option<usize>,
     pub reactions: Vec<ReactionEnvelope>,
@@ -327,13 +349,17 @@ impl std::fmt::Display for Structure3dError {
 
 impl std::error::Error for Structure3dError {}
 
-fn member_of(inp: &Structure3dInput, b: usize, l: f64) -> MemberDesign {
+/// `ly`, `lz`, `lt`: distanța dintre reazemele laterale ale elementului pe fiecare direcție [m].
+fn member_of(inp: &Structure3dInput, b: usize, ly: f64, lz: f64, lt: f64) -> MemberDesign {
     let bar = &inp.bars[b];
     let mut md = inp.sections[bar.section].design();
     md.stability = Stability {
-        l_ef_y: Some(m(bar.beta_y.max(0.01) * l)),
-        l_ef_z: Some(m(bar.beta_z.max(0.01) * l)),
-        l_ef_ltb: if bar.ltb_braced { None } else { Some(m(l)) },
+        l_ef_y: Some(m(bar.beta_y.max(0.01) * ly)),
+        l_ef_z: Some(m(bar
+            .restraint_z
+            .map_or(f64::INFINITY, |x| x.max(0.01))
+            .min(bar.beta_z.max(0.01) * lz))),
+        l_ef_ltb: if bar.ltb_braced { None } else { Some(m(lt)) },
         beta_y: None,
         beta_z: None,
         ltb_case: None,
@@ -983,9 +1009,53 @@ pub fn analyze_structure3d(
         .map(|n| inp.supports.iter().any(|s| s.node == n))
         .collect();
     let free = |n: usize| degree[n] == 1 && !supported[n];
+    // eforturile combinate, pe bare și combinații
+    let stations = |b: usize, ci: usize| -> Vec<Station> {
+        match &combo_results {
+            Some(cr) => cr[ci].bars[b].stations.clone(),
+            None => (0..results.first().map_or(0, |r| r.bars[b].stations.len()))
+                .map(|s| combine(&results, &combos[ci].factors, b, s))
+                .collect(),
+        }
+    };
+    // elementele continue și deschiderile lor
+    let sections: Vec<usize> = inp.bars.iter().map(|b| b.section).collect();
+    let els = elements(&model_u, &sections);
+    let demand: Vec<Demand> = els
+        .iter()
+        .map(|e| {
+            let mut d = Demand::default();
+            if e.bars.len() < 2 {
+                return d;
+            }
+            let h = wc_common::units::in_mm(
+                inp.sections[inp.bars[e.bars[0]].section].design().section.h,
+            ) * 1e-3;
+            for &b in &e.bars {
+                for ci in 0..combos.len() {
+                    for s in stations(b, ci) {
+                        d.n = d.n.max(-s.n);
+                        d.flange = d.flange.max((-s.n).max(0.0) + s.my.abs() / h);
+                    }
+                }
+            }
+            d
+        })
+        .collect();
+    let el_spans = spans(&model_u, &els, &demand).map_err(ferr)?;
+    // bara → (elementul, poziția în element)
+    let mut place = vec![(0, 0); inp.bars.len()];
+    for (k, e) in els.iter().enumerate() {
+        for (q, &b) in e.bars.iter().enumerate() {
+            place[b] = (k, q);
+        }
+    }
     #[allow(clippy::needless_range_loop)]
     for b in 0..inp.bars.len() {
-        let md = member_of(inp, b, lengths[b]);
+        let (ke, q) = place[b];
+        let (el, sp) = (&els[ke], &el_spans[ke]);
+        let len = |s: (usize, usize)| el.at[s.1] - el.at[s.0];
+        let md = member_of(inp, b, len(sp.y[q]), len(sp.z[q]), len(sp.ltb[q]));
         let sec = md.section;
         let (a_, wy, wz) = (
             wc_common::units::in_mm2(sec.area()),
@@ -995,12 +1065,7 @@ pub fn analyze_structure3d(
         let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
         let mut best: Option<(f64, usize, Station, MemberReport)> = None;
         for (ci, c) in combos.iter().enumerate() {
-            let st: Vec<Station> = match &combo_results {
-                Some(cr) => cr[ci].bars[b].stations.clone(),
-                None => (0..ns)
-                    .map(|s| combine(&results, &c.factors, b, s))
-                    .collect(),
-            };
+            let st = stations(b, ci);
             // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim
             let sigma =
                 |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
@@ -1027,46 +1092,66 @@ pub fn analyze_structure3d(
                 }
             }
         }
-        let cantilever = free(inp.bars[b].i) || free(inp.bars[b].j);
         // SLS
         let (mut sls, mut sls_u, mut sls_x) = (Vec::new(), 0.0, 0.0);
+        let (mut cantilever, mut sls_span) = (false, lengths[b]);
         if let Some(cat) = inp.sections[inp.bars[b].section].sls {
             let kdef = coef::k_def(md.material.kind(), md.service_class);
-            let dinp = DeflectionInput {
-                material: md.material,
-                service_class: md.service_class,
-                section: md.section,
-                scheme: if cantilever {
-                    BeamScheme::Cantilever
-                } else {
-                    BeamScheme::SimplySupported
-                },
-                span: m(lengths[b]),
-                category: cat,
-                provisional: false,
-                precamber: m(0.0),
-                inst_limit: None,
-            };
             let r = model_axes(&model, b);
-            let fixed_end_i = !free(inp.bars[b].i);
-            for s in 0..ns {
-                for comp in 0..2 {
+            // bara e parcursă în sensul elementului?
+            let forward = el.nodes[q] == inp.bars[b].i;
+            for comp in 0..2 {
+                let (k0, k1) = sp.defl[comp][q];
+                let (n0, n1) = (el.nodes[k0], el.nodes[k1]);
+                let span = el.at[k1] - el.at[k0];
+                let console = free(n0) || free(n1);
+                let dinp = DeflectionInput {
+                    material: md.material,
+                    service_class: md.service_class,
+                    section: md.section,
+                    scheme: if console {
+                        BeamScheme::Cantilever
+                    } else {
+                        BeamScheme::SimplySupported
+                    },
+                    span: m(span),
+                    category: cat,
+                    provisional: false,
+                    precamber: m(0.0),
+                    inst_limit: None,
+                };
+                for s in 0..ns {
                     for sign in [-1.0, 1.0] {
                         let w: Vec<f64> = results_sls
                             .iter()
                             .map(|c| {
-                                let st = &c.bars[b].stations;
-                                let v = if cantilever {
-                                    let base = if fixed_end_i {
+                                let st = &c.bars[b].stations[s];
+                                // deplasarea axei elementului (cu excentricitatea ei) în nodul k
+                                let d = |k: usize| {
+                                    let e = k.min(el.bars.len() - 1);
+                                    let bar = el.bars[e];
+                                    let st = &c.bars[bar].stations;
+                                    // capătul i al barei e în nodul k?
+                                    if inp.bars[bar].i == el.nodes[k] {
                                         st[0].u
                                     } else {
                                         st[st.len() - 1].u
-                                    };
-                                    dot3(sub3(st[s].u, base), r[comp + 1])
-                                } else {
-                                    st[s].w[comp]
+                                    }
                                 };
-                                sign * v
+                                let base = if console {
+                                    // consolă: față de capătul ținut
+                                    d(if free(n0) { k1 } else { k0 })
+                                } else {
+                                    let x = if forward {
+                                        el.at[q] + st.x
+                                    } else {
+                                        el.at[q + 1] - st.x
+                                    };
+                                    let t = (x - el.at[k0]) / span;
+                                    let (a, b) = (d(k0), d(k1));
+                                    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+                                };
+                                sign * dot3(sub3(st.u, base), r[comp + 1])
                             })
                             .collect();
                         let creep = |i: usize, psi: f64| psi * kdef * w[i];
@@ -1074,6 +1159,8 @@ pub fn analyze_structure3d(
                         let u = chk.iter().map(|c| c.utilization).fold(0.0, f64::max);
                         if u > sls_u || sls.is_empty() {
                             sls_u = u;
+                            cantilever = console;
+                            sls_span = span;
                             sls_x = results_sls[0].bars[b].stations[s].x;
                             sls = chk
                                 .into_iter()
@@ -1108,6 +1195,11 @@ pub fn analyze_structure3d(
         };
         bars_out.push(BarCheck {
             length: lengths[b],
+            element: ke,
+            l_y: md.stability.l_ef_y.map_or(0.0, wc_common::units::in_m),
+            l_z: md.stability.l_ef_z.map_or(0.0, wc_common::units::in_m),
+            l_ltb: md.stability.l_ef_ltb.map(wc_common::units::in_m),
+            sls_span,
             max_utilization: u,
             combo: ci,
             x: st.x,
@@ -1171,6 +1263,7 @@ pub fn analyze_structure3d(
         combos,
         cases: results,
         bars: bars_out,
+        elements: els,
         max_utilization,
         governing_bar,
         reactions,
