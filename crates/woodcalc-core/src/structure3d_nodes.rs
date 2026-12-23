@@ -11,7 +11,7 @@ use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePositio
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
 use crate::seat::{on_purlin, OnPurlin};
 use crate::structure3d::{
-    analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
+    analyze_structure3d, surface_carriers, SectionGroup, Structure3dAnalysis, Structure3dInput,
 };
 
 /// Alcătuirea propusă pentru nod.
@@ -329,6 +329,110 @@ fn post_rest(
     Some((post, loads))
 }
 
+/// Bara din piese distanțate, văzută din planul cu normala `nrm`: golul e pe grosimea nodului
+/// (piesele una în spatele alteia)?
+fn gap_across(inp: &Structure3dInput, bar: usize, nrm: V3) -> bool {
+    let b = &inp.bars[bar];
+    let ax = wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
+    dot3(ax[1], nrm).abs() > 0.9
+}
+
+/// Piesa din nod, cu bucățile și golul ei dacă bara e din piese distanțate (`gap` = golul se vede pe
+/// grosimea nodului)
+fn member_of(name: &str, g: &SectionGroup, gap: bool, angle: f64) -> NodeMember {
+    match g.spaced().filter(|_| gap) {
+        Some(s) => NodeMember {
+            pieces: g.pieces,
+            gap: s.gap,
+            ..member(name, &g.member, angle, None)
+        },
+        None => member(name, &g.design(), angle, None),
+    }
+}
+
+/// Cum se intercalează piesa `m` cu reazemul `t`, când măcar una e distanțată: `Some(center)`, cu
+/// `center` = piesa intră în golul reazemului; `None` = nu se potrivesc.
+fn interleave(m: &NodeMember, t: &NodeMember) -> Option<bool> {
+    let into = |inner: &NodeMember, outer: &NodeMember| inner.b <= outer.gap + 0.5;
+    if (m.angle_deg - t.angle_deg).to_radians().sin().abs() < 0.2 {
+        return None;
+    }
+    match (m.split(), t.split()) {
+        (false, true) if t.pieces == 2 && into(m, t) => Some(true),
+        (true, false) if m.pieces == 2 && into(t, m) => Some(false),
+        (true, true) if m.pieces.abs_diff(t.pieces) < 2 && into(m, t) && into(t, m) => Some(false),
+        _ => None,
+    }
+}
+
+/// Piesele care trec printre bucățile reazemului (sau îl cuprind) se prind cu buloane M12 prin tot,
+/// centrate pe el. Întoarce indicii lor.
+fn slide_between(
+    members: &mut [NodeMember],
+    bearing: usize,
+    notes: &mut Vec<String>,
+) -> Vec<usize> {
+    let t = members[bearing].clone();
+    let slid: Vec<(usize, bool)> = (0..members.len())
+        .filter(|&i| i != bearing)
+        .filter_map(|i| Some((i, interleave(&members[i], &t)?)))
+        .collect();
+    let f = Fastener::bolt(12.0, 400.0);
+    let d = f.d;
+    for &(i, center) in &slid {
+        // altă piesă care vine din partea opusă în același loc: capetele se întâlnesc în nod
+        let butt = slid.iter().any(|&(k, _)| {
+            let da = (members[k].angle_deg - members[i].angle_deg).to_radians();
+            k != i && da.cos() < -0.2
+        });
+        let m = &mut members[i];
+        let (s, c) = (m.angle_deg - t.angle_deg).to_radians().sin_cos();
+        let rows = if m.h >= 140.0 { 2 } else { 1 };
+        let a2 = 4.0 * d;
+        // cât încap două coloane, cu 4d până la marginea reazemului
+        let across = (rows as f64 - 1.0) * a2 * c.abs();
+        let room = ((t.h - 8.0 * d - across) / s.abs() / 5.0 + 1e-9).floor() * 5.0;
+        let (per, a1) = if room >= 5.0 * d {
+            (2, room.min(7.0 * d))
+        } else {
+            (1, 7.0 * d)
+        };
+        let a3 = (7.0 * d).max(80.0);
+        let link = Link::Timber {
+            target: bearing,
+            double: true,
+            center,
+        };
+        let end = if m.continuous { 0.0 } else { a3 };
+        m.group = Some(bolt_group(f, rows, per, a1, a2, end, link));
+        if !m.continuous {
+            m.end = if butt {
+                5.0
+            } else {
+                -(a3 + (per as f64 - 1.0) * a1 / 2.0)
+            };
+        }
+        let how = match (m.split(), t.split()) {
+            (true, true) => format!(
+                "piesele lui {} se intercalează cu ale lui {}",
+                m.name, t.name
+            ),
+            (true, false) => format!("{} cuprinde {} între piesele sale", m.name, t.name),
+            _ => format!("{} trece printre piesele lui {}", m.name, t.name),
+        };
+        notes.push(format!(
+            "Golul real dintre piese: {how}, cu buloane prin tot."
+        ));
+        if butt {
+            notes.push(format!(
+                "{} se întâlnește cap la cap în gol cu piesa din partea opusă și nu rămâne loc de buloane. Fă-le o singură piesă continuă (fără articulație în nod) sau prinde-le altfel.",
+                m.name
+            ));
+        }
+    }
+    slid.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Nodul `n` în planul dat, cu structura deja calculată și cu toate cazurile ei.
 fn node_in_plane(
     inp: &Structure3dInput,
@@ -368,30 +472,33 @@ fn node_in_plane(
                 && inp.bars[inc[c].bar].section == ba.section
                 && dot3(inc[a].d, inc[c].d) < -0.999
         });
-        let g = inp
-            .sections
-            .get(ba.section)
-            .ok_or("secțiune lipsă")?
-            .design();
+        let g = inp.sections.get(ba.section).ok_or("secțiune lipsă")?;
+        let gap = gap_across(inp, inc[a].bar, plane.normal);
+        if g.spaced().is_some() && !gap {
+            notes.push(format!(
+                "{}: în planul acesta golul dintre piese e pe înălțimea nodului, nu pe grosime, iar piesele intră ca și cum ar fi alăturate.",
+                bar_name(inp, inc[a].bar)
+            ));
+        }
         match partner {
             Some(c) => {
                 used[c] = true;
-                let mut m = member(
+                let mut m = member_of(
                     &format!(
                         "{} / {}",
                         bar_name(inp, inc[a].bar),
                         bar_name(inp, inc[c].bar)
                     ),
-                    &g,
+                    g,
+                    gap,
                     ang(inc[a].d),
-                    None,
                 );
                 m.continuous = true;
                 members.push(m);
                 parts.push(vec![a, c]);
             }
             None => {
-                members.push(member(&bar_name(inp, inc[a].bar), &g, ang(inc[a].d), None));
+                members.push(member_of(&bar_name(inp, inc[a].bar), g, gap, ang(inc[a].d)));
                 parts.push(vec![a]);
             }
         }
@@ -400,7 +507,7 @@ fn node_in_plane(
         return Err("în planul ales nodul are o singură piesă".into());
     }
     // piesa-reazem: cea continuă cu secțiunea cea mai mare, apoi stâlpul de sub nod, apoi cea mai mare
-    let area = |m: &NodeMember| m.b * m.h;
+    let area = |m: &NodeMember| m.b * m.h * if m.split() { m.pieces as f64 } else { 1.0 };
     let bearing = (0..members.len())
         .filter(|&i| members[i].continuous)
         .max_by(|&a, &b| area(&members[a]).total_cmp(&area(&members[b])))
@@ -412,7 +519,7 @@ fn node_in_plane(
         });
 
     // tijele
-    let (fastener, plate) = match kind {
+    let (fastener, mut plate) = match kind {
         Node3dKind::Plates => (
             Fastener::new(FastenerKind::NailRing, 4.0, 50.0, 600.0),
             Some(NodePlate {
@@ -478,8 +585,16 @@ fn node_in_plane(
         m.group = Some(bolt_group(f, rows, per, a1, a2, a3, link));
     }
     clear_ends(&mut members, bearing);
+    let slid = slide_between(&mut members, bearing, &mut notes);
+    // placa rămâne doar dacă mai prinde ceva în afară de reazem
+    if !slid.is_empty() && slid.len() + 1 == members.len() {
+        plate = None;
+        members[bearing].group = None;
+    }
 
-    let rest = post_rest(&incident(inp, n), plane, &parts, &inc, seats);
+    // grinda trecută printre piesele stâlpului (sau invers) nu stă pe el
+    let rest = post_rest(&incident(inp, n), plane, &parts, &inc, seats)
+        .filter(|(post, _)| !(slid.contains(post) || (*post == bearing && !slid.is_empty())));
 
     // eforturile: forța și momentul cu care fiecare bară acționează asupra nodului, în planul lui
     let nrm = plane.normal;
@@ -554,9 +669,15 @@ fn node_in_plane(
                 .into(),
         );
     }
+    let rods = match (slid.is_empty(), slid.len() + 1 == members.len()) {
+        (true, _) => String::new(),
+        (false, true) => "buloane M12 prin toate piesele".into(),
+        (false, false) => "buloane M12 prin piesele intercalate, la rest ".into(),
+    };
     notes.push(format!(
-        "Tijele sunt propuse ({}), nu dimensionate; ajustează numărul și distanțele. Capetele pieselor sunt estimate.",
+        "Tijele sunt propuse ({rods}{}), nu dimensionate; ajustează numărul și distanțele. Capetele pieselor sunt estimate.",
         match kind {
+            _ if slid.len() + 1 == members.len() => "",
             Node3dKind::Plates => "plăcuțe de 2 mm pe ambele fețe, cuie cu profil 4×50",
             Node3dKind::Nails => "cuie 4,2×120",
             Node3dKind::Screws => "șuruburi 8×200",
@@ -707,10 +828,15 @@ fn canonical(j: &mut NodeFromModel) -> (String, f64) {
             .map(|&(_, a, i, _)| {
                 let m = &spec.members[i];
                 format!(
-                    "{:?} {:.0}x{:.0} {a} {}{:.0}",
+                    "{:?} {:.0}x{:.0}{} {a} {}{:.0}",
                     m.material,
                     m.b,
                     m.h,
+                    if m.split() {
+                        format!(" {}/{:.0}", m.pieces, m.gap)
+                    } else {
+                        String::new()
+                    },
                     if m.continuous { "c" } else { "" },
                     m.end
                 )

@@ -1090,6 +1090,89 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
     assert!(!rep.cases.is_empty());
 }
 
+/// Stâlp continuu 2×60×160 cu gol de 60, cu o grindă 60×160 articulată pe el, la 3 m.
+fn post_with_beam_in_the_gap() -> Structure3dInput {
+    let mut inp = spaced_post(4.0, 5.0, 1);
+    let at = |x, z| Node { x, y: 0.0, z };
+    inp.nodes = vec![at(0.0, 0.0), at(0.0, 3.0), at(0.0, 4.0), at(2.0, 3.0)];
+    let post = inp.bars[0].clone();
+    let bar = |i, j, section, hinge_i| StructBar {
+        i,
+        j,
+        section,
+        hinge_i,
+        ..post.clone()
+    };
+    inp.bars = vec![bar(0, 1, 0, false), bar(1, 2, 0, false), bar(1, 3, 1, true)];
+    let beam = crate::structure3d_templates::group("Grindă", 60.0, 160.0, None);
+    inp.sections.push(beam);
+    inp.supports[1].node = 2;
+    inp.supports.push(Support {
+        node: 3,
+        uy: true,
+        uz: true,
+        ..Default::default()
+    });
+    inp.node_loads[0].node = 2;
+    inp.bar_loads = vec![StructBarLoad {
+        bar: 2,
+        action: 0,
+        q1: -4.0,
+        q2: None,
+        a: 0.0,
+        b: None,
+        dir: Dir::Z,
+        projected: false,
+    }];
+    inp
+}
+
+#[test]
+fn beam_passes_between_the_pieces_of_a_spaced_post() {
+    use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
+    use wc_nodes::Link;
+    let inp = post_with_beam_in_the_gap();
+    // oricare ar fi alcătuirea cerută, grinda trece prin gol și se prinde cu buloane prin tot
+    for kind in [Node3dKind::Plates, Node3dKind::Nails, Node3dKind::Bolts] {
+        let r = node_from_structure(&inp, 1, None, kind).unwrap();
+        let s = &r.input.spec;
+        let post = &s.members[s.bearing];
+        assert_eq!((post.b, post.pieces, post.gap), (60.0, 2, 60.0));
+        assert!(s.plate.is_none() && s.rest.is_none());
+        let beam = &s.members[1 - s.bearing];
+        let g = beam.group.as_ref().unwrap();
+        assert!(matches!(
+            g.link,
+            Link::Timber {
+                double: true,
+                center: true,
+                ..
+            }
+        ));
+        // grupul e centrat pe axa stâlpului
+        assert!((beam.end + g.a3 + g.a1 * (g.per_row as f64 - 1.0) / 2.0).abs() < 1e-9);
+        let rep = crate::nodes::analyze_node(&r.input);
+        assert_eq!(rep.groups[0].shear_planes, 2);
+        assert!(rep.max_utilization <= 1.0 + 1e-9, "{}", rep.max_utilization);
+        assert!(r.notes.iter().any(|n| n.contains("trece printre")));
+    }
+    let g = structure_joints(&inp, Node3dKind::Plates).unwrap();
+    assert!(g.iter().any(|g| g.key.contains("2/60")));
+    // o grindă mai lată decât golul nu intră: rămâne pe plăci, care nu se așază pe amândouă
+    let mut wide = inp.clone();
+    wide.sections[1].member.section.b = wc_common::units::mm(100.0);
+    let r = node_from_structure(&wide, 1, None, Node3dKind::Plates).unwrap();
+    assert!(r.input.spec.plate.is_some());
+    assert!(crate::nodes::analyze_node(&r.input).max_utilization > 1.0);
+    // stâlpul rotit cu 90°: golul e în planul nodului
+    let mut turned = inp.clone();
+    turned.bars[0].roll_deg = 90.0;
+    turned.bars[1].roll_deg = 90.0;
+    let r = node_from_structure(&turned, 1, None, Node3dKind::Bolts).unwrap();
+    assert!(r.input.spec.members.iter().all(|m| !m.split()));
+    assert!(r.notes.iter().any(|n| n.contains("pe înălțimea nodului")));
+}
+
 #[test]
 fn rafters_sit_on_the_purlins() {
     use crate::seat::{analyze_seat, structure_seats, SeatForceSet};
