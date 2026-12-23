@@ -1,8 +1,9 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
+import type { Backdrop } from "./backdrop/types";
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "./invoke";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SeismicSite, SheathingPanel, SnowSite, WindSite } from "./types";
+import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 import { csvNum, roundTo } from "./util";
 
@@ -33,6 +34,8 @@ export interface SBar {
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
   grp?: string; inst?: number;
+  /** Bordajul unui gol (jug, bară scurtă): id-ul din `OpeningFrame` */
+  opn?: string;
   /** Vederile salvate (id) în care bara e ascunsă */
   hid?: string[];
 }
@@ -40,15 +43,60 @@ export interface BarEcc { y: number; z: number; calc: boolean }
 /** Translații [kN/mm], rotiri [kNm/rad] */
 export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
 export type DeflectionCategoryId = string;
-/** Grupa de secțiuni: `member` = o piesă; `pieces` piese alăturate pe fețele b (secțiune n·b × h) */
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number }
-/** Lățimea totală a secțiunii (piese alăturate) [mm] */
-export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
-/** Eticheta scurtă: „2×50×200 C24” */
-export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
+/** Prinderea fururilor (EC5 Tabel C.1): lipite, cuie / șuruburi, buloane cu conectori */
+export type PackJoint = "glued" | "nailed" | "bolted";
+/** Piese distanțate cu fururi (EC5 Anexa C.3): distanța liberă și lungimea fururii [mm], interaxul maxim [m] */
+export interface PieceSpacing { gap: number; pack: number; step: number; joint: PackJoint; fasteners: { fastener: Fastener; rows: number; per_row: number } | null }
+/** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b, alăturate (secțiune n·b × h) sau, cu `spacing`, distanțate */
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null }
+/** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
+export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
+/** Lățimea totală a secțiunii, cu distanțele dintre piese [mm] */
+export const groupB = (g: SectionGroup | undefined) => {
+  if (!g) return 100;
+  const n = Math.max(1, g.pieces ?? 1);
+  return g.member.section.b * n + (n - 1) * (spacedOf(g)?.gap ?? 0);
+};
+/** Eticheta scurtă: „2×50×200 C24”, „2×60×160 dist. 60 C24” */
+export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : ""} ${g.member.material}`;
+/** Câmpurile dintre fururi pe o piesă de lungime L [m] (aceeași regulă ca în woodcalc-core: cel puțin trei, EC5 C.3.1(2)) */
+export function packBays(s: PieceSpacing, L: number): number {
+  const run = Math.max(L * 1000 - s.pack, 0);
+  const want = Math.max(Math.ceil(run / Math.max(s.step * 1000, 1) - 1e-6), 3);
+  return Math.min(want, Math.max(Math.floor(run / Math.max(s.pack, 1)), 1));
+}
+export function defaultPackFasteners(joint: PackJoint, g: SectionGroup): PieceSpacing["fasteners"] {
+  const { b, h } = g.member.section, gap = g.spacing?.gap ?? b;
+  if (joint === "glued") return null;
+  if (joint === "bolted") return { fastener: defaultFastener("bolt"), rows: h >= 160 ? 2 : 1, per_row: 2 };
+  // cui cât să nu se întâlnească în furură cu cel bătut din cealaltă parte (4d, EC5 8.3.1.1(7))
+  return { fastener: { ...defaultFastener("nail_ring"), length: Math.max(50, Math.floor((b + Math.min(gap - 17, 40)) / 10) * 10) }, rows: Math.min(4, Math.max(1, Math.round(h / 50))), per_row: 4 };
+}
+export function defaultSpacing(g: SectionGroup): PieceSpacing {
+  const gap = g.member.section.b;
+  const s: PieceSpacing = { gap, pack: Math.max(300, Math.ceil((1.5 * gap) / 10) * 10), step: 0.8, joint: "nailed", fasteners: null };
+  return { ...s, fasteners: defaultPackFasteners("nailed", { ...g, spacing: s }) };
+}
 /** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface SurfaceOpening extends Rect { name: string; glazed: boolean }
+export interface SurfaceOpening extends Rect { name: string; glazed: boolean;
+  /** Golul taie barele: bordajul lui și ce trebuie pus la loc când se mută sau se șterge */
+  frame?: OpeningFrame }
+/** O bară tăiată de gol, pe dreapta de la `e` (în axele suprafeței): bucățile scoase, între `lo` și `hi` pe
+ *  lungimea ei (`flip` = nodul i e la `hi`), și dacă bucățile rămase erau articulate acolo */
+export interface CutBar { e: number; removed: { lo: number; hi: number; flip: boolean; bar: SBar }[]; hinge_lo: boolean; hinge_hi: boolean }
+export interface OpeningFrame {
+  id: string;
+  /** Secțiunea jugurilor */
+  section: number;
+  /** Barele întregi de pe margini se dublează */
+  double: boolean;
+  /** Bare scurte între juguri, pe marginile golului */
+  sides: boolean;
+  cuts: CutBar[];
+  /** Barele dublate: poziția și numele secțiunii de dinainte */
+  doubled: { e: number; from: string }[];
+}
 /** `zone` = doar pe o parte a suprafeței */
 export type SurfaceLoad = (
   | { type: "area"; action: number; value: number; projected: boolean }
@@ -167,19 +215,28 @@ export interface StructureSource {
   kind: "roof" | "truss"; id: string; building: boolean;
   inputKey: string; modelKey: string;
   counts: { nodes: number; bars: number; loads: number; supports: number };
+  /** Ce nu s-a putut pune în model la ultima generare */
+  notes?: string[];
   /** Sursa s-a schimbat, dar 3D-ul e editat: se așteaptă alegerea (regenerare sau dezlegare) */
   pending?: boolean;
 }
 
 /** Camera desenului 3D: poziția, centrul rotirii și, în vederile 2D, jumătatea înălțimii și mărirea */
-export interface CameraView { kind: "iso" | "top" | "front" | "side"; pos: V3; target: V3; h: number; zoom: number }
+export interface CameraView { kind: "iso" | "top" | "front" | "side"; pos: V3; target: V3; h: number; zoom: number; cut?: SectionCut | null }
+/** Planul de secțiune: la planul de lucru (felie de ± grosime), perpendicular pe X / Y / Z sau vertical, prin
+ *  două puncte (normala `n`). Se vede partea cu keep·(n·p − pos) ≥ 0, pe grosimea dată (null = tot) */
+export interface SectionCut { at: "work" | "x" | "y" | "z" | "free"; pos: number; n?: V3; keep: 1 | -1; thick: number | null }
 export interface SavedView { id: string; name: string; cam: CameraView; surfaces: boolean }
 /** Pentru `JSON.stringify`: modelul fără vederile salvate, care nu schimbă calculul */
 export const withoutViews = (k: string, v: unknown) => (k === "views" || k === "hid" ? undefined : v);
 
 export interface WallLink { node: number; wall: string; x: number; studs: number }
 export interface Grid { xs: number[]; ys: number[]; levels: number[] }
-export interface StructureState { id: string; spec: StructureSpec; lastUtil: number | null }
+export interface StructureState {
+  id: string; spec: StructureSpec; lastUtil: number | null;
+  /** Planurile / modelele arhitectului puse sub structură, doar pentru desenare (geometria e în backdrop/store.ts) */
+  backdrops?: Backdrop[];
+}
 
 // ---------- rezultate ----------
 export interface Station { x: number; n: number; vy: number; vz: number; t: number; my: number; mz: number; u: V3; w: [number, number] }
@@ -245,7 +302,7 @@ export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow
 export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
   invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind, seismic), node, normal, kind });
 
-interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[] }
+interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[]; warnings?: string[] }
 
 /** Acțiunile proiectului folosite de șablon: prima permanentă, prima zăpadă, vânturile (cp alternativ). */
 export function templateActions(actions: Action[], cpPressure: number, cpSuction: number) {
@@ -270,7 +327,7 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const old = spec.sections;
   m.sections = m.sections.map((g) => {
     const had = old.find((o) => o.name === g.name);
-    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces } : g;
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null } : g;
   });
   spec.nodes = m.nodes;
   spec.bars = m.bars;
@@ -284,8 +341,9 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
 /**
  * Structura spațială a unei șarpante pe scaune (două ape), pusă ca model liber: căpriori, pane,
  * popi, contrafișe și clești pe axe, cu încărcările pe cele două ape (c_p de vânt din `spec.template`).
+ * Întoarce ce nu s-a putut pune în model.
  */
-export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) {
+export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null): Promise<string[]> {
   const acts = templateActions(actions, spec.template.cp_pressure, spec.template.cp_suction);
   const m = await invoke<TemplateModel>("structure3d_from_roof", { roof: { ...roof, actions, snow, wind, seismic: null }, actions: acts });
   spec.nodes = m.nodes;
@@ -298,6 +356,7 @@ export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, act
   spec.grid = undefined;
   spec.template.kind = "free";
   Object.assign(spec, climateDefaults("enclosed"));
+  return m.warnings ?? [];
 }
 
 export const defaultGarage = (): GarageParams => ({
@@ -451,13 +510,30 @@ export function splitBar(s: StructureSpec, k: number, t: number): number {
   const p = add(pi, scale(sub(pj, pi), t));
   s.nodes.push({ x: round(p[0]), y: round(p[1]), z: round(p[2]) });
   const n = s.nodes.length - 1;
-  const second: SBar = { ...b, name: b.name ? `${b.name}b` : "", i: n, hinge_i: false };
+  const L = norm(sub(pj, pi)), at = t * L;
+  // îmbinările semi-rigide și lunecarea rămân la capetele lor; în nodul nou bara e continuă
+  const second: SBar = { ...b, name: b.name ? `${b.name}b` : "", i: n, hinge_i: false, end_i: {} };
+  if (b.slip === "i") delete second.slip;
+  else if (b.slip === "j") delete b.slip;
   b.j = n;
   b.hinge_j = false;
+  b.end_j = {};
   if (b.name && !b.name.endsWith("a")) b.name = `${b.name}a`;
   s.bars.splice(k + 1, 0, second);
   // renumerotarea încărcărilor de după k
-  s.bar_loads = s.bar_loads.map((l) => ({ ...l, bar: l.bar > k ? l.bar + 1 : l.bar }));
+  s.bar_loads = s.bar_loads.flatMap((l) => {
+    if (l.bar !== k) return [{ ...l, bar: l.bar > k ? l.bar + 1 : l.bar }];
+    // încărcarea barei împărțite trece pe bucățile peste care stă
+    const x0 = l.a, x1 = l.b ?? L, q2 = l.q2 ?? l.q1;
+    const q = (x: number) => (x1 - x0 > 1e-9 ? round(l.q1 + ((q2 - l.q1) * (x - x0)) / (x1 - x0), 4) : l.q1);
+    const part = (bar: number, a: number, b2: number, from: number, len: number): SBarLoad => ({
+      ...l, bar, q1: q(a), q2: l.q2 === null ? null : q(b2), a: round(a - from), b: b2 > from + len - 1e-6 ? null : round(b2 - from),
+    });
+    return [
+      ...(x0 < at - 1e-6 ? [part(k, x0, Math.min(x1, at), 0, at)] : []),
+      ...(x1 > at + 1e-6 ? [part(k + 1, Math.max(x0, at), x1, at, L - at)] : []),
+    ];
+  });
   for (const f of s.surfaces) if (f.carriers) f.carriers = f.carriers.flatMap((c) => (c === k ? [k, k + 1] : [c > k ? c + 1 : c]));
   return n;
 }
@@ -474,6 +550,15 @@ export function removeActionFromStructure(s: StructureSpec, i: number) {
 }
 
 // ---------- modelare liberă ----------
+/** Renumerotarea secțiunilor (după adăugare sau ștergere): barele și bordajele golurilor */
+export function remapSections(s: StructureSpec, f: (k: number) => number) {
+  for (const b of s.bars) b.section = f(b.section);
+  for (const o of s.surfaces.flatMap((x) => x.openings ?? [])) if (o.frame) {
+    o.frame.section = f(o.frame.section);
+    for (const c of o.frame.cuts) for (const r of c.removed) r.bar.section = f(r.bar.section);
+  }
+}
+
 export const newMember = (b: number, h: number, material = "C24") => ({ ...member(b, h), material }) as MemberDesign;
 const member = (b: number, h: number) => ({
   material: "C24", section: { b, h }, service_class: "SC2" as const, k_sys: 1,
@@ -709,7 +794,8 @@ export function fillBetween(s: StructureSpec, ka: number, kb: number, spacing: n
 
 /** Proprietățile unei bare (fără capete și nume) pentru „desenează la fel”. */
 export function barLike(b: SBar): SBar {
-  return { ...structuredClone(b), name: "", i: 0, j: 0 };
+  const { opn: _o, ...c } = structuredClone(b);
+  return { ...c, name: "", i: 0, j: 0 };
 }
 
 /** Nodul din p: unul existent, unul nou pe o bară care trece prin p (bara se împarte) sau unul liber. */

@@ -1,5 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
+import { packGeos, sweepGeos, unpackGeos } from "./backdrop/store";
 import { etaScrew, screwFromEta } from "./screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type SheathingPanel, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks, type PostLine } from "./types";
@@ -850,6 +851,8 @@ function keep(key: string, p: Project) {
   }
 }
 
+void sweepGeos([KEY, KEY_LAST].map((k) => parseProject(localStorage.getItem(k))?.structures));
+
 /** Proiectul deschis are ceva în el? */
 export const hasContentNow = () => hasContent(store.project);
 
@@ -910,18 +913,23 @@ export function persist() {
   keep(KEY, $state.snapshot(store.project) as Project);
 }
 
-export function exportProject() {
-  const blob = new Blob([JSON.stringify($state.snapshot(store.project), null, 2)], { type: "application/json" });
+export async function exportProject() {
+  const p = $state.snapshot(store.project) as Project;
+  // geometria fundalurilor merge în fișier, ca să se vadă și pe alt calculator
+  const backdrop_data = await packGeos(p.structures);
+  const blob = new Blob([JSON.stringify(backdrop_data ? { ...p, backdrop_data } : p, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${store.project.name || "proiect"}.woodcalc.json`;
+  a.download = `${p.name || "proiect"}.woodcalc.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
 
 export async function importProject(file: File) {
-  const p = JSON.parse(await file.text()) as Project;
+  const { backdrop_data, ...rest } = JSON.parse(await file.text()) as Project & { backdrop_data?: Record<string, string> };
+  const p = rest as Project;
   if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
+  await unpackGeos(backdrop_data);
   store.project = upgrade(p);
   select("element", 0);
   persist();

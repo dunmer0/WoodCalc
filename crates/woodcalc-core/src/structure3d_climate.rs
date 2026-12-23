@@ -1320,7 +1320,7 @@ impl WindCtx<'_> {
             let n = scale3(perp, 1.0 / s);
             let sec = g.design().section;
             let (bw, bh) = (
-                wc_common::units::in_mm(sec.b) / 1000.0,
+                g.overall_b() / 1000.0,
                 wc_common::units::in_mm(sec.h) / 1000.0,
             );
             let width = bw * dot3(n, r[2]).abs() + bh * dot3(n, r[1]).abs();

@@ -16,6 +16,8 @@ export interface RoofToolOptions {
   purlinX: number;
   /** Pană de coamă cu popi */
   ridge: boolean;
+  /** Streașina în afara conturului, pe orizontală [m] */
+  overhang: number;
   /** Distanța maximă dintre popi [m] */
   frame: number;
   /** Fronton pe laturile scurte (doar la contur dreptunghiular) */
@@ -23,7 +25,7 @@ export interface RoofToolOptions {
   /** Secțiunea căpriorilor din model (null = cea a șarpantei implicite) */
   rafter: number | null;
 }
-export const defaultRoofTool = (): RoofToolOptions => ({ slope: 30, spacing: 0.8, purlin: true, purlinX: 1.6, ridge: true, frame: 3, gables: false, rafter: null });
+export const defaultRoofTool = (): RoofToolOptions => ({ slope: 30, spacing: 0.8, purlin: true, purlinX: 1.6, ridge: true, overhang: 0.5, frame: 3, gables: false, rafter: null });
 
 const area2 = (p: [number, number][]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
 
@@ -45,7 +47,7 @@ export async function roofOnOutline(spec: StructureSpec, pts: V3[], o: RoofToolO
   r.geometry.purlin_x = o.purlin ? Math.max(0.1, o.purlinX) : null;
   r.geometry.ridge_purlin = o.ridge;
   r.geometry.frame_spacing = Math.max(0.5, o.frame);
-  r.geometry.overhang = 0;
+  r.geometry.overhang = Math.max(0, o.overhang);
   if (o.rafter !== null && spec.sections[o.rafter]) r.members.rafter = JSON.parse(JSON.stringify(spec.sections[o.rafter].member));
   // frontoane pe laturile scurte ale unui dreptunghi
   const slopes: (number | null)[] = plan.map(() => null);
@@ -61,7 +63,7 @@ export async function roofOnOutline(spec: StructureSpec, pts: V3[], o: RoofToolO
   const tmp = newStructure("tmp", "free").spec;
   tmp.template.cp_pressure = spec.template.cp_pressure;
   tmp.template.cp_suction = spec.template.cp_suction;
-  await structureFromRoof(tmp, r, actions, snow, wind);
+  warnings.push(...await structureFromRoof(tmp, r, actions, snow, wind));
   const supBefore = new Set(spec.supports.map((x) => x.node));
   const bars = mergeModel(spec, tmp, [0, 0, z0], o.rafter);
   // popii fără nimic dedesubt stau pe reazeme la cota streașinii (ca pe un planșeu)
@@ -72,7 +74,7 @@ export async function roofOnOutline(spec: StructureSpec, pts: V3[], o: RoofToolO
     const low = spec.nodes[b.i].z < spec.nodes[b.j].z ? b.i : b.j;
     if (!supBefore.has(low) && spec.supports.some((x) => x.node === low)) lone.add(low);
   }
-  if (lone.size) warnings.push(`${lone.size} popi stau pe reazeme articulate la cota streașinii (ca pe un planșeu); dacă reazemă pe grinzi, desenează grinzile și șterge reazemele lor.`);
+  if (lone.size) warnings.push(`${lone.size} popi stau pe reazeme articulate la cota pereților (ca pe un planșeu); dacă reazemă pe grinzi, desenează grinzile și șterge reazemele lor.`);
   return { bars, warnings };
 }
 

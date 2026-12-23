@@ -308,6 +308,128 @@ fn hip_roof_converts_with_purlin_ring() {
     }
 }
 
+/// Aria în plan a suprafețelor modelului
+fn plan_area(r: &Structure3dAnalysis) -> f64 {
+    r.surfaces
+        .iter()
+        .map(|s| s.area * s.slope_deg.to_radians().cos())
+        .sum()
+}
+
+#[test]
+fn hip_roof_has_overhang_all_around() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.geometry.overhang = 0.6;
+    let w = roof.geometry.span;
+    let tan = roof.geometry.slope_deg.to_radians().tan();
+    for end in [None, Some(60.0)] {
+        roof.hip = Some(crate::hip_roof::HipRoof {
+            length: 12.0,
+            end_slope_deg: end,
+            hip: hip_member(&roof),
+        });
+        roof_equilibrium(&roof, "patru ape cu streașină");
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        assert!(t.warnings.is_empty());
+        // streașina e la aceeași cotă; pe apele de capăt mai abrupte iese mai puțin
+        let oe = end.map_or(0.6, |a: f64| 0.6 * tan / a.to_radians().tan());
+        let low = t.nodes.iter().map(|n| n.z).fold(f64::MAX, f64::min);
+        assert!((low + 0.6 * tan).abs() < 1e-6);
+        let r = analyze_structure3d(&input(t.clone())).unwrap();
+        let exp = (12.0 + 2.0 * oe) * (w + 1.2);
+        assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+        // reazemele rămân pe pereți, iar capetele streașinii sunt în aer
+        for s in &t.supports {
+            assert!(t.nodes[s.node].z > -1e-6);
+        }
+        let tails = |name: &str| {
+            t.bars
+                .iter()
+                .filter(|b| b.name.starts_with(name) && t.nodes[b.i].z.min(t.nodes[b.j].z) < -1e-6)
+                .count()
+        };
+        assert_eq!(tails("Căprior de colț"), 4);
+        assert!(tails("Căprior") > 20);
+        // consola căpriorului curent: nu e articulată la perete
+        assert!(t
+            .bars
+            .iter()
+            .filter(|b| t.nodes[b.i].z < -1e-6)
+            .all(|b| !b.hinge_i && !b.hinge_j));
+    }
+}
+
+#[test]
+fn gable_and_valley_roofs_have_overhang() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(1.8);
+    roof.geometry.overhang = 0.5;
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None, None, None, None, Some(90.0), None],
+        points: vec![
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 6.0],
+            [5.0, 6.0],
+            [5.0, 11.0],
+            [0.0, 11.0],
+        ],
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "L cu fronton și streașină");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    // conturul deplasat cu 0,5 m, fără latura frontonului
+    let exp = 11.0 * 7.0 + 6.0 * 4.5;
+    let r = analyze_structure3d(&input(t.clone())).unwrap();
+    assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+    // la fronton nu iese nimic și stă un căprior chiar pe margine
+    assert!(t.nodes.iter().all(|n| n.y < 11.0 + 1e-6));
+    assert!(t.bars.iter().any(|b| b.name.starts_with("Căprior")
+        && t.nodes[b.i].y > 10.99
+        && t.nodes[b.j].y > 10.99));
+
+    roof.outline = None;
+    roof.geometry.frame_bays = 3;
+    roof.geometry.frame_spacing = 4.0;
+    for valleys in [1usize, 2] {
+        roof.valley = Some(crate::valley_roof::ValleyRoof {
+            wing_span: roof.geometry.span * 0.8,
+            valleys,
+            valley: hip_member(&roof),
+        });
+        roof_equilibrium(&roof, "aripă cu streașină");
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        assert!(t.warnings.is_empty());
+        assert!(t.nodes.iter().any(|n| n.z < -1e-3));
+    }
+}
+
+#[test]
+fn overhang_that_does_not_fit_is_reported() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = None;
+    roof.geometry.overhang = 2.0;
+    // o retragere de 1 m: streașina de 2 m nu încape între laturi
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None; 8],
+        points: vec![
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 2.0],
+            [7.0, 2.0],
+            [7.0, 0.0],
+            [11.0, 0.0],
+            [11.0, 8.0],
+            [0.0, 8.0],
+        ],
+        hip: hip_member(&roof),
+    });
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+    assert!(t.nodes.iter().all(|n| n.z > -1e-6));
+}
+
 #[test]
 fn pyramid_roof_converts() {
     let mut roof = roof_fixture("braces");
@@ -419,6 +541,7 @@ fn tension_only_x_bracing_per_combination() {
                 tension_only: s == 2,
                 compression_only: false,
                 ecc: None,
+                opn: None,
             })
             .collect(),
         sections: garage(&GarageParams {
@@ -455,6 +578,7 @@ fn tension_only_x_bracing_per_combination() {
             },
         ],
         surfaces: vec![],
+        warnings: Vec::new(),
     };
     let mut inp = input(t);
     inp.node_loads = vec![
@@ -522,6 +646,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         tension_only: false,
         compression_only: false,
         ecc: None,
+        opn: None,
     };
     let t = TemplateModel {
         nodes: vec![
@@ -540,6 +665,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         sections,
         supports: vec![Support::fixed(0), Support::fixed(1)],
         surfaces: vec![],
+        warnings: Vec::new(),
     };
     let mut inp = input(t);
     inp.self_weight = false;
@@ -634,6 +760,168 @@ fn side_by_side_pieces_act_as_one_section() {
     );
 }
 
+/// Un stâlp de `l` m din două piese 60×160 la 60 mm, articulat la capete, cu `n` kN sus.
+fn spaced_post(l: f64, n: f64, parts: usize) -> Structure3dInput {
+    use wc_connections::fastener::{Fastener, FastenerKind};
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    inp.surfaces.clear();
+    inp.nodes = (0..=parts)
+        .map(|k| Node {
+            x: 0.0,
+            y: 0.0,
+            z: l * k as f64 / parts as f64,
+        })
+        .collect();
+    let bar = StructBar {
+        i: 0,
+        j: 1,
+        section: 0,
+        hinge_i: false,
+        hinge_j: false,
+        roll_deg: 0.0,
+        beta_y: 1.0,
+        beta_z: 1.0,
+        ..inp.bars[0].clone()
+    };
+    inp.bars = (0..parts)
+        .map(|k| StructBar {
+            i: k,
+            j: k + 1,
+            ..bar.clone()
+        })
+        .collect();
+    let mut g = crate::structure3d_templates::group("Stâlp", 60.0, 160.0, None);
+    g.pieces = 2;
+    g.spacing = Some(PieceSpacing {
+        gap: 60.0,
+        pack: 300.0,
+        step: 0.9,
+        joint: wc_ec5::spaced::PackJoint::Nailed,
+        fasteners: Some(crate::structure3d_spaced::PackFasteners {
+            fastener: Fastener::new(FastenerKind::NailRing, 4.0, 90.0, 600.0),
+            rows: 3,
+            per_row: 4,
+        }),
+    });
+    inp.sections = vec![g];
+    inp.supports = vec![
+        Support {
+            node: 0,
+            ux: true,
+            uy: true,
+            uz: true,
+            rz: true,
+            ..Default::default()
+        },
+        Support {
+            node: parts,
+            ux: true,
+            uy: true,
+            ..Default::default()
+        },
+    ];
+    inp.actions = vec![Action::new("G", ActionKind::Permanent)];
+    inp.node_loads = vec![StructNodeLoad {
+        action: 0,
+        node: parts,
+        f: [0.0, 0.0, -n, 0.0, 0.0, 0.0],
+    }];
+    inp.self_weight = false;
+    inp
+}
+
+#[test]
+fn spaced_post_follows_annex_c() {
+    let inp = spaced_post(3.0, 20.0, 1);
+    let r = analyze_structure3d(&inp).unwrap();
+    let c = &r.bars[0].report.checks;
+    let z = c.iter().find(|k| k.reference.contains("C.10")).unwrap();
+    let val = |s: &str| z.values.iter().find(|v| v.symbol == s).unwrap().value;
+    // (3000 − 300)/3 câmpuri = 900 mm; permanentă: η = 4; λ_ef = √(48,04² + 4·51,96²) = 114,5
+    assert!((val("ℓ1") - 900.0).abs() < 1e-9 && val("η") == 4.0);
+    assert!((val("λef") - 114.5).abs() < 0.1, "{}", val("λef"));
+    // N = 27 kN: V_d = N/(60·k_c), T = V_d·900/120
+    let t = c.iter().find(|k| k.title.starts_with("Prinderea")).unwrap();
+    let q = |s: &str| t.values.iter().find(|v| v.symbol == s).unwrap().value;
+    assert!((q("T") - 27.0 / 60.0 / val("kc,z") * 7.5).abs() < 1e-6);
+    assert!((q("F_v,Ed") * 12.0 - q("T")).abs() < 1e-9);
+    // alcătuirea e corectă: nicio condiție nerespectată
+    assert!(!c.iter().any(|k| k.reference.contains("C.3.1")), "{c:?}");
+    // același stâlp împărțit în bare de noduri intermediare dă același rezultat
+    let split = analyze_structure3d(&spaced_post(3.0, 20.0, 3)).unwrap();
+    assert!((split.max_utilization - r.max_utilization).abs() < 1e-6);
+    // piesele alăturate sunt cu totul altceva pe direcția slabă
+    let mut glued = inp.clone();
+    glued.sections[0].spacing = None;
+    let g = analyze_structure3d(&glued).unwrap();
+    assert!((g.max_utilization - r.max_utilization).abs() > 0.01);
+}
+
+#[test]
+fn spaced_post_critical_load_matches_lambda_ef() {
+    // α_cr din calculul de ordinul 2 = π²·E·A/λ_ef²/N, cu η de scurtă durată
+    let mut inp = spaced_post(3.0, 40.0, 1);
+    inp.second_order = true;
+    inp.segments = Some(12);
+    let r = analyze_structure3d(&inp).unwrap();
+    let c = crate::structure3d_spaced::column(&inp.sections[0], 3000.0).unwrap();
+    let e = 11000.0;
+    let annex = std::f64::consts::PI.powi(2) * e * c.area()
+        / c.lambda_ef(3000.0, wc_common::LoadDuration::MediumTerm)
+            .powi(2);
+    // în model intră și forfecarea lemnului, G·A·5/6
+    let ncr = 1.0 / (1.0 / annex + 1.2 / (690.0 * c.area()));
+    let a = r.stability.unwrap().alpha_cr.unwrap();
+    assert!(
+        (a * 54_000.0 / ncr - 1.0).abs() < 0.005,
+        "{a} · 54 kN vs {ncr}"
+    );
+}
+
+#[test]
+fn spaced_post_layout_and_weight() {
+    let mut inp = spaced_post(3.0, 20.0, 1);
+    inp.self_weight = true;
+    let r = analyze_structure3d(&inp).unwrap();
+    // 2·60·160·3000 + 4 fururi 60·160·300 (C24, 420 kg/m³)
+    let vol = 2.0 * 0.06 * 0.16 * 3.0 + 4.0 * 0.06 * 0.16 * 0.3;
+    assert!((r.self_weight - vol * 4.2 * wc_common::GRAVITY / 10.0).abs() < 1e-6);
+    // furură prea scurtă și prea puține cuie pe rând
+    let s = inp.sections[0].spacing.as_mut().unwrap();
+    s.pack = 80.0;
+    s.fasteners.as_mut().unwrap().per_row = 2;
+    let r = analyze_structure3d(&inp).unwrap();
+    let n = r.bars[0]
+        .report
+        .checks
+        .iter()
+        .filter(|k| k.reference == "EC5 C.3.1(2)")
+        .count();
+    assert_eq!(n, 2);
+    assert!(r.max_utilization > 1.0);
+    // fișierele vechi, fără distanțare
+    let mut j = serde_json::to_value(&inp.sections[0]).unwrap();
+    j.as_object_mut().unwrap().remove("spacing");
+    assert!(serde_json::from_value::<SectionGroup>(j)
+        .unwrap()
+        .spaced()
+        .is_none());
+}
+
 #[test]
 fn node_from_structure_gives_bar_end_forces_in_node_plane() {
     use crate::structure3d_nodes::{node_from_structure, structure_node_planes, Node3dKind};
@@ -670,6 +958,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         tension_only: false,
         compression_only: false,
         ecc: None,
+        opn: None,
     };
     inp.nodes = vec![
         Node {

@@ -86,6 +86,9 @@ pub struct TemplateModel {
     pub sections: Vec<SectionGroup>,
     pub supports: Vec<Support>,
     pub surfaces: Vec<Surface>,
+    /// Ce nu s-a putut pune în model
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Grupul de secțiuni al unei piese din șarpantă, fără datele de stabilitate din calculul 2D.
@@ -102,6 +105,7 @@ pub(crate) fn roof_section(
         },
         sls,
         pieces: 1,
+        spacing: None,
     }
 }
 
@@ -118,6 +122,7 @@ pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>)
         },
         sls,
         pieces: 1,
+        spacing: None,
     }
 }
 
@@ -162,6 +167,7 @@ impl Builder {
             tension_only: false,
             compression_only: false,
             ecc: None,
+            opn: None,
         });
         self.bars.len() - 1
     }
@@ -451,6 +457,7 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
         sections,
         supports,
         surfaces,
+        warnings: Vec::new(),
     })
 }
 
@@ -561,5 +568,6 @@ pub fn gazebo(p: &GazeboParams) -> Result<TemplateModel, String> {
         sections,
         supports,
         surfaces,
+        warnings: Vec::new(),
     })
 }

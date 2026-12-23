@@ -38,3 +38,18 @@ export const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/
 
 /** „1 perete”, „3 pereți”, „24 de pereți” */
 export const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${n % 100 === 0 || n % 100 > 19 ? "de " : ""}${many}`);
+/** Punctul p e în poligonul `poly` (în plan) */
+export function inside(poly: [number, number][], p: [number, number]): boolean {
+  let r = false;
+  poly.forEach((a, k) => {
+    const b = poly[(k + 1) % poly.length];
+    if (a[1] > p[1] !== b[1] > p[1] && p[0] < a[0] + ((p[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) r = !r;
+  });
+  return r;
+}
+/** Distanța de la p la segmentul a–b, în plan */
+export function segDist(p: [number, number], a: [number, number], b: [number, number]): number {
+  const d = [b[0] - a[0], b[1] - a[1]], L2 = d[0] ** 2 + d[1] ** 2;
+  const t = L2 < 1e-12 ? 0 : clamp(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / L2, 0, 1);
+  return Math.hypot(a[0] + t * d[0] - p[0], a[1] + t * d[1] - p[1]);
+}

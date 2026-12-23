@@ -260,7 +260,9 @@ impl<'a> SecondOrder<'a> {
                 let s = &self.mesh.segments[si];
                 let mut kl = self.kl[si];
                 if let Some(n) = n {
-                    element::add_geometric(&mut kl, s.x1 - s.x0, n[si]);
+                    let l = s.x1 - s.x0;
+                    let phi = element::shear_ratios(&props(bar), l);
+                    element::add_geometric(&mut kl, l, n[si], phi);
                 }
                 let sp = self.springs(si, inactive);
                 kcs.push(element::condense_springs(&kl, &[0.0; 12], &sp).0);

@@ -1,7 +1,7 @@
 // Structura 3D ca tabel: coloanele editabile (noduri, bare, încărcări), citirea textului copiat din
 // Excel, lipirea lui în tabel și construirea structurii dintr-o listă de noduri și bare.
 import {
-  addBarConnected, barLength, barSense, endMode, groupLabel, newBar, newMember, nodeOnStructure, nodeV, norm, removeBars, removeNode, round, setBarSense, setEndMode,
+  addBarConnected, barLength, barSense, endMode, groupLabel, newBar, newMember, nodeOnStructure, nodeV, norm, removeBars, removeNode, round, setBarSense, spacedOf, setEndMode,
   setSupportPreset, sub, supportPreset, type BarSense, type Dir, type EndMode, type SBar, type SectionGroup, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type V3,
 } from "./structure3d";
 import type { Action } from "./types";
@@ -138,7 +138,7 @@ export function sectionFromText(s: StructureSpec, text: string, materials: strin
   const want = (m[4] ?? "C24").replace(/\s/g, "");
   const material = materials.find((x) => x.toLowerCase() === want.toLowerCase() || x.toLowerCase() === `${want}h`.toLowerCase());
   if (!material) return `clasa de lemn „${want}” nu există`;
-  const same = s.sections.findIndex((g) => g.member.section.b === b && g.member.section.h === h && g.member.material === material && (g.pieces ?? 1) === pieces);
+  const same = s.sections.findIndex((g) => g.member.section.b === b && g.member.section.h === h && g.member.material === material && (g.pieces ?? 1) === pieces && !spacedOf(g));
   if (same >= 0) return same;
   const g: SectionGroup = { name: "", member: newMember(b, h, material), sls: sls(), pieces };
   g.name = groupLabel(g);

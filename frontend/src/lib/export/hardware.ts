@@ -4,6 +4,8 @@ import { analyzeNode, type FastenerGroup, type NodeSpec, type P2 } from "../node
 import type { JointState } from "../project.svelte";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { fmtNum, type Fastener, type JointSpec, type RoofAnalysis, type RoofJointResult, type RoofSpec, type TrussAnalysis, type TrussSpec } from "../types";
+import { packs } from "../cuts";
+import { groupB, spacedOf, type StructureSpec } from "../structure3d";
 import type { Hardware } from "./types";
 import { snap } from "../util";
 
@@ -35,6 +37,21 @@ function grip(s: JointSpec): number {
     case "steel_outer": return s.member1.t + 2 * plate;
     default: return s.member1.t + plate;
   }
+}
+
+/** Tijele fururilor dintre piesele distanțate: cuiele din ambele părți, buloanele prin toate piesele */
+export function packHardware(s: StructureSpec): Hardware[] {
+  const out: Hardware[] = [];
+  const all = packs(s);
+  s.sections.forEach((g, k) => {
+    const pf = spacedOf(g)?.fasteners, list = all.filter((f) => s.bars[f.bar].section === k);
+    if (!pf || !list.length) return;
+    const each = pf.rows * pf.per_row, long = pf.fastener.kind === "bolt" || pf.fastener.kind === "dowel";
+    // un bulon trece prin toate fururile de la aceeași înălțime
+    const count = long ? (each * list.length) / ((g.pieces ?? 2) - 1) : 2 * each * list.length;
+    out.push(fastenerHw(pf.fastener, count, `fururile: ${g.name}`, long ? groupB(g) : undefined));
+  });
+  return out;
 }
 
 const STEEL = 7.85e-6; // kg/mm³
