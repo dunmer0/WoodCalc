@@ -138,6 +138,7 @@ impl Builder {
             roll_deg: 0.0,
             beta_y: 1.0,
             beta_z: 1.0,
+            restraint_z: None,
             ltb_braced: false,
             end_i: Default::default(),
             end_j: Default::default(),

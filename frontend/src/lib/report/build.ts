@@ -488,12 +488,13 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     const { b, i } = list.reduce((w, x) => (x.b.max_utilization > w.b.max_utilization ? x : w), list[0]);
     const bar = spec.bars[i];
     const groups: CheckGroup[] = [{ title: `SLU · ${a.combos[b.combo]?.name ?? ""}`, checks: b.report.checks, report: b.report }];
-    if (b.sls.length) groups.push({ title: `SLS · săgeata${b.cantilever ? " (consolă)" : ""}, la x = ${f2(b.sls_x)} m`, checks: stripLead(b.sls) });
+    if (b.sls.length) groups.push({ title: `SLS · săgeata${b.cantilever ? " (consolă)" : ""}, deschidere ${f2(b.sls_span)} m, la x = ${f2(b.sls_x)} m`, checks: stripLead(b.sls) });
     s.blocks.push({
       title: `${sec.name} – bara cea mai solicitată: ${barName(spec, i)}`, info: `${groupLabel(sec)} · clasa de serviciu ${sec.member.service_class.slice(2)}`,
       util: Math.max(b.max_utilization, b.sls.length ? b.sls_utilization : 0),
       lines: [
-        `L = ${f2(b.length)} m · capete: ${bar.hinge_i ? "articulat" : bar.end_i ? "semi-rigid" : "continuu"} / ${bar.hinge_j ? "articulat" : bar.end_j ? "semi-rigid" : "continuu"} · β_y = ${f2(bar.beta_y)}, β_z = ${f2(bar.beta_z)}${bar.ltb_braced ? " · fără deversare (bară legată)" : ""}`,
+        `L = ${f2(b.length)} m · capete: ${bar.hinge_i ? "articulat" : bar.end_i ? "semi-rigid" : "continuu"} / ${bar.hinge_j ? "articulat" : bar.end_j ? "semi-rigid" : "continuu"} · β_y = ${f2(bar.beta_y)}, β_z = ${f2(bar.beta_z)}`,
+        `${(a.elements[b.element]?.bars.length ?? 1) > 1 ? `Piesă continuă din ${a.elements[b.element].bars.length} bare, L = ${f2(a.elements[b.element].at.at(-1) ?? b.length)} m · ` : ""}L_{f,y} = ${f2(b.l_y)} m · L_{f,z} = ${f2(b.l_z)} m · ${b.l_ltb === null ? "fără deversare (bară legată)" : `deversare pe ${f2(b.l_ltb)} m`}`,
         `${a.combos[b.combo]?.name ?? ""}, la x = ${f2(b.x)} m: ${forcesText(b.forces)}${b.forces.m_x ? ` · T = ${f2(b.forces.m_x)} kNm` : ""}`,
       ],
       groups, figs: [],

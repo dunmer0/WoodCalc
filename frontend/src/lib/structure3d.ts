@@ -14,6 +14,8 @@ export interface SBar {
   name: string; i: number; j: number; section: number;
   hinge_i: boolean; hinge_j: boolean; roll_deg: number;
   beta_y: number; beta_z: number; ltb_braced: boolean;
+  /** Interaxul legăturilor laterale dese (șipci) [m]; 0 = continuu, null = doar reazemele din model */
+  restraint_z?: number | null;
   /** Îmbinări semi-rigide: arcurile capetelor (axe locale; null = rigid, 0 = eliberat) */
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
@@ -103,7 +105,10 @@ export interface StructureState { id: string; spec: StructureSpec; lastUtil: num
 export interface Station { x: number; n: number; vy: number; vz: number; t: number; my: number; mz: number; u: V3; w: [number, number] }
 export interface CaseResult { bars: { length: number; stations: Station[] }[]; reactions: { node: number; f: number[] }[]; displacements: number[][] }
 export interface BarCheck {
-  length: number; max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
+  length: number;
+  /** Elementul continuu, lungimile de calcul (flambaj y, z, deversare) și deschiderea săgeții [m] */
+  element: number; l_y: number; l_z: number; l_ltb: number | null; sls_span: number;
+  max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
   sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
 }
 export interface SurfaceInfo { area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
@@ -112,6 +117,8 @@ export interface Structure3dAnalysis {
   combos: Combination[];
   cases: CaseResult[];
   bars: BarCheck[];
+  /** Bare coliniare legate rigid, verificate ca o singură piesă */
+  elements: { bars: number[]; nodes: number[]; at: number[] }[];
   max_utilization: number;
   governing_bar: number | null;
   reactions: { node: number; max: number[]; min: number[]; per_action: number[][] }[];
