@@ -332,11 +332,10 @@
         {#each kinds as k}<button class:active={kind === k} aria-pressed={kind === k} onclick={() => setKind(k)}>{NAMES[k]} ({k === "bars" ? spec.bars.length : k === "nodes" ? spec.nodes.length : spec[k].length})</button>{/each}
       </div>
     {/if}
-    {#if selRows.length}<span class="muted">{selRows.length === 1 ? "un rând selectat" : `${selRows.length} rânduri selectate`}</span>{/if}
     <span class="grow"></span>
     {#if only}<button class="dark small" onclick={() => (only = null)}>Arată toate rândurile</button>
     {:else}<button class="outline small" disabled={!canOnly} onclick={showOnly} title="Tabelul arată doar ce e selectat acum în model">Doar selecția</button>{/if}
-    <button class="outline small" disabled={!selRows.length} onclick={removeRows}>Șterge rândurile</button>
+    <button class="outline small" disabled={!selRows.length} onclick={removeRows}>Șterge rândurile <span class="n">{selRows.length ? `(${selRows.length})` : ""}</span></button>
     <button class="outline small" onclick={copyAll} disabled={!view.length} title="Tot tabelul, cu cap de tabel, gata de lipit în Excel">Copiază pentru Excel</button>
   </div>
   {#if msg}
@@ -396,6 +395,8 @@
   .bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
   .bar > button { min-height: 0; }
   .bar .segmented button { min-height: 0; padding: 4px 10px; }
+  /* loc fix: tabelul nu se mută când apare numărul */
+  .bar .n { display: inline-block; min-width: 4ch; }
   .grow { flex: 1; }
   .msg { margin: 0; padding: 4px 8px; background: #eef4fb; border: 1px solid #c9d7ea; border-radius: 6px; font-weight: 400; }
   .msg button { min-height: 0; }
