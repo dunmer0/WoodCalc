@@ -1,5 +1,6 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
+import type { Backdrop } from "./backdrop/types";
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "./invoke";
 import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "./types";
@@ -174,14 +175,21 @@ export interface StructureSource {
 }
 
 /** Camera desenului 3D: poziția, centrul rotirii și, în vederile 2D, jumătatea înălțimii și mărirea */
-export interface CameraView { kind: "iso" | "top" | "front" | "side"; pos: V3; target: V3; h: number; zoom: number }
+export interface CameraView { kind: "iso" | "top" | "front" | "side"; pos: V3; target: V3; h: number; zoom: number; cut?: SectionCut | null }
+/** Planul de secțiune: la planul de lucru (felie de ± grosime), perpendicular pe X / Y / Z sau vertical, prin
+ *  două puncte (normala `n`). Se vede partea cu keep·(n·p − pos) ≥ 0, pe grosimea dată (null = tot) */
+export interface SectionCut { at: "work" | "x" | "y" | "z" | "free"; pos: number; n?: V3; keep: 1 | -1; thick: number | null }
 export interface SavedView { id: string; name: string; cam: CameraView; surfaces: boolean }
 /** Pentru `JSON.stringify`: modelul fără vederile salvate, care nu schimbă calculul */
 export const withoutViews = (k: string, v: unknown) => (k === "views" || k === "hid" ? undefined : v);
 
 export interface WallLink { node: number; wall: string; x: number; studs: number }
 export interface Grid { xs: number[]; ys: number[]; levels: number[] }
-export interface StructureState { id: string; spec: StructureSpec; lastUtil: number | null }
+export interface StructureState {
+  id: string; spec: StructureSpec; lastUtil: number | null;
+  /** Planurile / modelele arhitectului puse sub structură, doar pentru desenare (geometria e în backdrop/store.ts) */
+  backdrops?: Backdrop[];
+}
 
 // ---------- rezultate ----------
 export interface Station { x: number; n: number; vy: number; vz: number; t: number; my: number; mz: number; u: V3; w: [number, number] }
