@@ -35,6 +35,7 @@ pub mod roof_pair;
 pub mod sill;
 pub mod structure3d;
 pub mod structure3d_climate;
+pub mod structure3d_elements;
 pub mod structure3d_faces;
 pub mod structure3d_nodes;
 pub mod structure3d_roof;

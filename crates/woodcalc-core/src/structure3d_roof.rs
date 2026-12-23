@@ -181,12 +181,8 @@ pub fn from_purlin_roof(
                     hj,
                 );
                 // din plan: ținut de șipci (la distanța lor) sau de astereala continuă, ca în
-                // calculul șarpantei; deversarea rămâne pe lungimea barei (talpa de jos e liberă)
-                let lb = (vb - va) / g.slope_deg.to_radians().cos();
-                b.bars[k].beta_z = g
-                    .batten_spacing
-                    .filter(|x| *x > 0.0)
-                    .map_or(0.0, |x| (x / lb).min(1.0));
+                // calculul șarpantei; deversarea rămâne între reazemele laterale (talpa de jos e liberă)
+                b.bars[k].restraint_z = Some(g.batten_spacing.filter(|x| *x > 0.0).unwrap_or(0.0));
                 rafter_bars[side].push(k);
             }
             if ri == 0 {
