@@ -175,6 +175,15 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
         "structure3d_garage" => to(serde_json::to_value(
             woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
         )),
+        "structure3d_terrace" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
+        )),
+        "structure3d_carport" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::carport(&arg(args, "params")?)?,
+        )),
+        "structure3d_mansard" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::mansard(&arg(args, "params")?)?,
+        )),
         "structure3d_gazebo" => to(serde_json::to_value(
             woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
         )),

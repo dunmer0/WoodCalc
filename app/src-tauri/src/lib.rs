@@ -44,6 +44,27 @@ fn structure3d_garage(
 }
 
 #[tauri::command]
+fn structure3d_terrace(
+    params: woodcalc_core::structure3d_library::TerraceParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_library::terrace(&params)
+}
+
+#[tauri::command]
+fn structure3d_carport(
+    params: woodcalc_core::structure3d_library::CarportParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_library::carport(&params)
+}
+
+#[tauri::command]
+fn structure3d_mansard(
+    params: woodcalc_core::structure3d_library::MansardParams,
+) -> Result<woodcalc_core::structure3d_templates::TemplateModel, String> {
+    woodcalc_core::structure3d_library::mansard(&params)
+}
+
+#[tauri::command]
 fn structure3d_from_roof(
     roof: PurlinRoofInput,
     actions: woodcalc_core::structure3d_templates::TemplateActions,
@@ -342,6 +363,9 @@ pub fn run() {
             size_design,
             design_summary,
             structure3d_gazebo,
+            structure3d_terrace,
+            structure3d_carport,
+            structure3d_mansard,
             structure3d_from_roof,
             structure3d_node_planes,
             structure3d_node,
