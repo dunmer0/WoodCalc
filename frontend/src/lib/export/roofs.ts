@@ -84,7 +84,8 @@ export function roofParts(r: RoofSpec, s: StructureSpec): RoofParts {
   const g = r.geometry, notes: string[] = [];
   const parts = structureParts(s).filter((p) => p.group !== "Clești");
   const generated = !!(r.hip || r.outline || r.valley);
-  if (generated && g.overhang > 0.01) addOverhang(parts, s, g.overhang);
+  // modelul 3D are streașină, afară de contururile pe care nu se poate închide
+  const added = generated && g.overhang > 0.01 && !s.nodes.some((n) => n.z < s.nodes[s.supports[0]?.node]?.z - 1e-3) && addOverhang(parts, s, g.overhang) > 0;
   const slope = rad(g.slope_deg), rh = r.members.rafter.section.h / 1000, rb = r.members.rafter.section.b / 1000;
   const wp = r.members.wall_plate, wh = (wp?.section.h ?? 0) / 1000;
   const half = rh / 2 / Math.cos(slope);
@@ -124,7 +125,7 @@ export function roofParts(r: RoofSpec, s: StructureSpec): RoofParts {
     if (q.missed) notes.push("cosoroabele de pe pereții care nu sunt paraleli cu axele nu sunt în extras");
   }
   if (sills) notes.push("tălpile de sub popi sunt luate de 60 cm fiecare (lungimea lor nu e în calcul)");
-  if (generated) notes.push(`căpriorii au streașina de ${g.overhang.toLocaleString("ro-RO")} m adăugată la lungimea din modelul 3D`);
+  if (added) notes.push(`căpriorii au streașina de ${g.overhang.toLocaleString("ro-RO")} m adăugată la lungimea din modelul 3D`);
   const rafters = out.filter((p) => p.group === "Căpriori").length;
   return { parts: out, notes, rafters, pairs: Math.floor(rafters / 2), collars };
 }

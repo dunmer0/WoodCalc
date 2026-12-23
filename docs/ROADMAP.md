@@ -258,6 +258,8 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Fundal de la arhitect sub structura 3D (`frontend/src/lib/backdrop`): plan DXF (blocuri, arce, cote, texte; zona și reperul alese la import) sau model IFC (web-ifc), cu prindere pe linii, așezare prin puncte, straturi și niveluri
 - [x] Plan de secțiune în vederea 3D (`section3d.ts`): pe X / Y / Z, prin două puncte sau felie la planul de lucru, cu fețele tăiate; se salvează în vederi
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
+- [x] Goluri care taie barele, cu juguri de bordaj, bare scurte laterale și margini dublate (`openingFrame.ts`)
+- [x] Streașină la acoperișurile în patru ape, cu dolii și pe contur trecute în 3D (`structure3d_faces::eave_tips`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
 - [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4), piese alăturate prinse mecanic (C.2; acum se calculează ca una lipită)

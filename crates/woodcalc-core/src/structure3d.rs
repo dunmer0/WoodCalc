@@ -128,6 +128,10 @@ pub struct StructBar {
     /// Excentricitatea axei barei față de noduri (aceeași la ambele capete)
     #[serde(default)]
     pub ecc: Option<BarEcc>,
+    /// Bordajul unui gol (jug, bară scurtă): golul din care face parte. Barele stau între căpriori,
+    /// în planul lor, deci căpriorii tăiați se prind de ele, nu se așază pe ele
+    #[serde(default)]
+    pub opn: Option<String>,
 }
 
 /// Bara deplasată paralel cu axa nodurilor, în axele locale [mm] (de ex. căpriorul așezat pe pană:

@@ -283,5 +283,6 @@ pub fn from_purlin_roof(
         sections,
         supports,
         surfaces,
+        warnings: Vec::new(),
     })
 }

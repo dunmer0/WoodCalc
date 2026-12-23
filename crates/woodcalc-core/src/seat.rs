@@ -193,6 +193,7 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
             .iter()
             .filter(|p| {
                 !carriers.contains(&p.bar)
+                    && inp.bars[p.bar].opn.is_none()
                     && p.d[2].abs() < 0.02
                     && dot(horizontal(p.d), h).abs() < PERP
             })

@@ -4,7 +4,10 @@
 //!
 //! Alegerile de modelare (se pot schimba pe fiecare bară după conversie):
 //! - axele barelor se intersectează; cota 0 = axa căpriorului în dreptul axei peretelui;
-//!   streașina nu e modelată (căpriorii pornesc din axa peretelui);
+//! - streașina e la aceeași cotă pe tot conturul: cea dată e a pantei principale, iar o apă mai
+//!   abruptă are streașina mai scurtă în plan, ca marginile să se întâlnească la colțuri; la
+//!   frontoane nu iese nimic în afara peretelui. Căpriorii, căpriorii de colț și doliile continuă în
+//!   consolă până la ea; colțul streașinii, unde căpriorii nu mai au perete, stă pe căpriorul de colț;
 //! - căpriorii stau articulat pe pereți (ținuți pe X, Y, Z), sunt continui peste pană și
 //!   articulați sus, pe căpriorul de colț / dolie / coamă;
 //! - căpriorii de colț, doliile, coamele și pana sunt continui; la capetele de jos ale
@@ -243,6 +246,56 @@ pub fn valley_roof(inp: &PurlinRoofInput) -> Result<(GeneratedRoof, Vec<Polyline
     Ok((roof, purlins))
 }
 
+/// Colțurile streașinii, câte unul pentru fiecare colț al conturului, la cota −`drop`: laturile
+/// deplasate spre afară până la cota aceea (frontoanele rămân pe loc). `Err` = nu se poate închide.
+fn eave_tips(roof: &GeneratedRoof, drop: f64) -> Result<Vec<P3>, String> {
+    let o = &roof.outline;
+    let n = o.len();
+    // latura e: direcția, normala spre afară, cât iese
+    let edges: Vec<([f64; 2], [f64; 2], f64)> = (0..n)
+        .map(|e| {
+            let (a, b) = (o[e], o[(e + 1) % n]);
+            let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+            let t = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+            let slope = roof.slopes.get(e).copied().unwrap_or(roof.slope_deg);
+            let out = if (slope - GABLE).abs() < 1e-9 {
+                0.0
+            } else {
+                drop / slope.to_radians().tan()
+            };
+            (t, [t[1], -t[0]], out)
+        })
+        .collect();
+    let mut tips = Vec::with_capacity(n);
+    for i in 0..n {
+        let (t1, n1, o1) = edges[(i + n - 1) % n];
+        let (t2, n2, o2) = edges[i];
+        let det = t1[0] * t2[1] - t1[1] * t2[0];
+        let d = if det.abs() > 1e-6 {
+            // punctul la distanțele o1 și o2 de cele două laturi
+            [
+                (o1 * n2[1] - o2 * n1[1]) / (n1[0] * n2[1] - n1[1] * n2[0]),
+                (n1[0] * o2 - n2[0] * o1) / (n1[0] * n2[1] - n1[1] * n2[0]),
+            ]
+        } else if (o1 - o2).abs() < 1e-6 {
+            [n1[0] * o1, n1[1] * o1]
+        } else {
+            return Err(format!(
+                "laturile din colțul {} sunt în prelungire și au pante diferite",
+                i + 1
+            ));
+        };
+        tips.push([o[i][0] + d[0], o[i][1] + d[1], -drop]);
+    }
+    for (e, (t, _, _)) in edges.iter().enumerate() {
+        let (a, b) = (tips[e], tips[(e + 1) % n]);
+        if (b[0] - a[0]) * t[0] + (b[1] - a[1]) * t[1] < 0.1 {
+            return Err(format!("e prea lungă pentru latura {}", e + 1));
+        }
+    }
+    Ok(tips)
+}
+
 /// Structura spațială a unui acoperiș generat pe ape (patru ape / contur / aripă cu dolie).
 /// `open_purlins` = pana ca linii deschise (altfel inelele închise ale acoperișului generat).
 pub fn from_generated(
@@ -265,6 +318,42 @@ pub fn from_generated(
     let outline = &roof.outline;
     let nw = outline.len();
     let gable = |w: usize| (roof.slopes.get(w).copied().unwrap_or(0.0) - GABLE).abs() < 1e-9;
+    let mut warnings = Vec::new();
+    let mut drop = g.overhang.max(0.0) * g.tan();
+    let tips = if drop > 1e-3 {
+        eave_tips(roof, drop).unwrap_or_else(|why| {
+            warnings.push(format!("Streașina nu s-a pus în modelul 3D: {why}."));
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    if tips.is_empty() {
+        drop = 0.0;
+    }
+    // colțul conturului de sub punctul p (la cota 0)
+    let corner = |p: P3| {
+        (p[2].abs() < 1e-6 && !tips.is_empty())
+            .then(|| {
+                outline
+                    .iter()
+                    .position(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-3)
+            })
+            .flatten()
+    };
+    let to_tip = |p: P3| corner(p).map_or(p, |i| tips[i]);
+    // un punct din plan pe un perete de streașină
+    let on_eave_wall = |p: P3| {
+        (0..nw).any(|w| {
+            let (a, b) = (outline[w], outline[(w + 1) % nw]);
+            !gable(w) && wc_common::geom::seg_dist([p[0], p[1]], a, b).0 < 1e-3
+        })
+    };
+    let polygons: Vec<Vec<P3>> = roof
+        .faces
+        .iter()
+        .map(|f| f.polygon.iter().map(|&p| to_tip(p)).collect())
+        .collect();
     let mut segs: Vec<Seg> = Vec::new();
     let mut supports_at: Vec<P3> = Vec::new();
 
@@ -294,8 +383,8 @@ pub fn from_generated(
             s_hip
         };
         segs.push(Seg {
-            a: l.a,
-            b: l.b,
+            a: to_tip(l.a),
+            b: to_tip(l.b),
             section,
             name,
             hinge_a: false,
@@ -322,7 +411,8 @@ pub fn from_generated(
     }
 
     // căpriorii pe fiecare apă, perpendiculari pe perete, pe toată întinderea apei: de la perete
-    // (sau de la dolie, ciungii) până la muchia de sus (coamă, căprior de colț)
+    // (sau de la dolie, ciungii) până la muchia de sus; cu streașină, încep de la marginea ei.
+    // La un fronton, un căprior stă chiar pe marginea apei.
     let mut nraf = 0;
     for (fi, f) in roof.faces.iter().enumerate() {
         if (f.slope_deg - GABLE).abs() < 1e-9 || f.polygon.len() < 3 {
@@ -338,7 +428,8 @@ pub fn from_generated(
         let t = [e[0] / lw, e[1] / lw];
         let n = [-t[1], t[0]]; // spre interior (contur în sens trigonometric)
         let tan = f.slope_deg.to_radians().tan();
-        let poly: Vec<[f64; 2]> = f.polygon.iter().map(|p| [p[0], p[1]]).collect();
+        let poly: Vec<[f64; 2]> = polygons[fi].iter().map(|p| [p[0], p[1]]).collect();
+        let eave = -drop / tan;
         let along = |q: [f64; 2]| (q[0] - a[0]) * t[0] + (q[1] - a[1]) * t[1];
         let inward = |q: [f64; 2]| (q[0] - a[0]) * n[0] + (q[1] - a[1]) * n[1];
         let (smin, smax) = poly.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| {
@@ -346,13 +437,31 @@ pub fn from_generated(
         });
         let lb_b = g.batten_spacing.filter(|x| *x > 0.0);
         let sp = g.rafter_spacing.max(0.1);
+        // marginile ⟂ pe perete: frontoanele
+        let verge = |s: f64| {
+            (0..poly.len()).any(|i| {
+                let (q0, q1) = (poly[i], poly[(i + 1) % poly.len()]);
+                (along(q0) - s).abs() < 1e-6
+                    && (along(q1) - s).abs() < 1e-6
+                    && (inward(q1) - inward(q0)).abs() > 0.1
+            })
+        };
+        let (v0, v1) = (verge(smin), verge(smax));
         let k0 = (smin / sp).floor() as i64;
         let k1 = (smax / sp).ceil() as i64;
-        for k in k0..=k1 {
-            let mut s0 = k as f64 * sp;
-            if s0 <= smin + 1e-3 || s0 >= smax - 1e-3 {
-                continue;
-            }
+        let mut stations: Vec<f64> = (k0..=k1)
+            .map(|k| k as f64 * sp)
+            .filter(|s| {
+                *s > smin + if v0 { 0.15 } else { 1e-3 } && *s < smax - if v1 { 0.15 } else { 1e-3 }
+            })
+            .collect();
+        if v0 {
+            stations.insert(0, smin + 2e-4);
+        }
+        if v1 {
+            stations.push(smax - 2e-4);
+        }
+        for mut s0 in stations {
             // nu exact printr-un colț al apei
             if poly.iter().any(|q| (along(*q) - s0).abs() < 1e-4) {
                 s0 += 2e-4;
@@ -370,7 +479,7 @@ pub fn from_generated(
             }
             ds.sort_by(f64::total_cmp);
             for pair in ds.chunks(2) {
-                let [d0, d1] = pair else { continue };
+                let &[mut d0, d1] = pair else { continue };
                 if d1 - d0 < 0.05 {
                     continue;
                 }
@@ -381,14 +490,26 @@ pub fn from_generated(
                         d * tan,
                     ]
                 };
-                let on_wall = d0.abs() < 1e-6;
+                if d0 < -1e-6 {
+                    // în afara pereților (colțul streașinii) sau abia intrat peste perete: nu are
+                    // al doilea reazem, streașina de acolo stă pe căpriorul de colț
+                    if d1 < 0.3 || !on_eave_wall(p(0.0)) {
+                        continue;
+                    }
+                    // ciungul care ar începe pe dolie chiar lângă perete începe de pe perete
+                    if d0 > eave + 1e-6 && d0 > -0.1 {
+                        d0 = 0.0;
+                    }
+                }
+                let on_wall = d0 < 1e-6;
+                let on_valley = d0.abs() > 1e-6 && (d0 - eave).abs() > 1e-6;
                 nraf += 1;
                 segs.push(Seg {
-                    a: p(*d0),
-                    b: p(*d1),
+                    a: p(d0),
+                    b: p(d1),
                     section: s_raf,
                     name: format!("{} {nraf}", if on_wall { "Căprior" } else { "Ciung" }),
-                    hinge_a: !on_wall,
+                    hinge_a: on_valley,
                     hinge_b: true,
                     face: Some(fi),
                     restraint_z: Some(lb_b.unwrap_or(0.0)),
@@ -539,6 +660,16 @@ pub fn from_generated(
             }
         }
     }
+    // reazemele de sub căpriorii cu streașină
+    for (s, c) in segs.iter().zip(cuts.iter_mut()) {
+        let d = sub3(s.b, s.a);
+        for &p in &supports_at {
+            let t = dot3(sub3(p, s.a), d) / dot3(d, d);
+            if t > 1e-6 && t < 1.0 - 1e-6 && dist3(lerp3(s.a, s.b, t), p) < 1e-3 {
+                c.push(t);
+            }
+        }
+    }
     let node_at = |b: &mut Builder, p: P3| -> usize {
         if let Some(k) = b
             .nodes
@@ -586,6 +717,16 @@ pub fn from_generated(
             }
             if let Some(f) = s.face {
                 face_bars[f].push(k);
+            } else if let Some(tip) = [(s.a, 0), (s.b, parts - 1)]
+                .into_iter()
+                .find_map(|(q, part)| (q[2] < -1e-6 && part == w).then_some(q))
+            {
+                // capătul de streașină al căpriorului de colț / doliei poartă colțul apelor lui
+                for (f, poly) in polygons.iter().enumerate() {
+                    if poly.iter().any(|q| dist3(*q, tip) < 1e-6) {
+                        face_bars[f].push(k);
+                    }
+                }
             }
         }
     }
@@ -604,7 +745,7 @@ pub fn from_generated(
         if (f.slope_deg - GABLE).abs() < 1e-9 || f.polygon.len() < 3 {
             continue;
         }
-        let nodes: Vec<usize> = f.polygon.iter().map(|&p| node_at(&mut b, p)).collect();
+        let nodes: Vec<usize> = polygons[fi].iter().map(|&p| node_at(&mut b, p)).collect();
         surfaces.push(Surface {
             name: format!("Apa {}", fi + 1),
             nodes,
@@ -641,5 +782,6 @@ pub fn from_generated(
         sections,
         supports,
         surfaces,
+        warnings,
     })
 }

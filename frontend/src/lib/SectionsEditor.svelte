@@ -2,7 +2,7 @@
   // Grupele de secțiuni ale unei structuri 3D: adaugă, editează, duplică, șterge (cu mutarea barelor).
   import Hint from "./Hint.svelte";
   import FastenerForm from "./FastenerForm.svelte";
-  import { defaultPackFasteners, defaultSpacing, newMember, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
+  import { defaultPackFasteners, defaultSpacing, newMember, remapSections, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
   import { DEFLECTION_CATEGORIES, pct, utilClass, type MaterialEntry } from "./types";
 
   let { spec, materials, util = () => null }: {
@@ -35,16 +35,13 @@
   function duplicate(k: number) {
     const g = $state.snapshot(spec.sections[k]) as SectionGroup;
     spec.sections.splice(k + 1, 0, { ...structuredClone(g), name: `${g.name} (copie)` });
-    for (const b of spec.bars) if (b.section > k) b.section++;
+    remapSections(spec, (q) => (q > k ? q + 1 : q));
   }
   function remove(k: number) {
     if (spec.sections.length <= 1) return;
     const to = used(k) ? (moveTo[k] ?? (k === 0 ? 1 : 0)) : -1;
-    for (const b of spec.bars) {
-      if (b.section === k) b.section = to;
-    }
     spec.sections.splice(k, 1);
-    for (const b of spec.bars) if (b.section > k) b.section--;
+    remapSections(spec, (q) => { const n = q === k ? Math.max(to, k === 0 ? 1 : 0) : q; return n > k ? n - 1 : n; });
     moveTo = {};
   }
 </script>

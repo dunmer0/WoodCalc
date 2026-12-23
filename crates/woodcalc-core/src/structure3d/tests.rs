@@ -307,6 +307,128 @@ fn hip_roof_converts_with_purlin_ring() {
     }
 }
 
+/// Aria în plan a suprafețelor modelului
+fn plan_area(r: &Structure3dAnalysis) -> f64 {
+    r.surfaces
+        .iter()
+        .map(|s| s.area * s.slope_deg.to_radians().cos())
+        .sum()
+}
+
+#[test]
+fn hip_roof_has_overhang_all_around() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(2.0);
+    roof.geometry.overhang = 0.6;
+    let w = roof.geometry.span;
+    let tan = roof.geometry.slope_deg.to_radians().tan();
+    for end in [None, Some(60.0)] {
+        roof.hip = Some(crate::hip_roof::HipRoof {
+            length: 12.0,
+            end_slope_deg: end,
+            hip: hip_member(&roof),
+        });
+        roof_equilibrium(&roof, "patru ape cu streașină");
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        assert!(t.warnings.is_empty());
+        // streașina e la aceeași cotă; pe apele de capăt mai abrupte iese mai puțin
+        let oe = end.map_or(0.6, |a: f64| 0.6 * tan / a.to_radians().tan());
+        let low = t.nodes.iter().map(|n| n.z).fold(f64::MAX, f64::min);
+        assert!((low + 0.6 * tan).abs() < 1e-6);
+        let r = analyze_structure3d(&input(t.clone())).unwrap();
+        let exp = (12.0 + 2.0 * oe) * (w + 1.2);
+        assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+        // reazemele rămân pe pereți, iar capetele streașinii sunt în aer
+        for s in &t.supports {
+            assert!(t.nodes[s.node].z > -1e-6);
+        }
+        let tails = |name: &str| {
+            t.bars
+                .iter()
+                .filter(|b| b.name.starts_with(name) && t.nodes[b.i].z.min(t.nodes[b.j].z) < -1e-6)
+                .count()
+        };
+        assert_eq!(tails("Căprior de colț"), 4);
+        assert!(tails("Căprior") > 20);
+        // consola căpriorului curent: nu e articulată la perete
+        assert!(t
+            .bars
+            .iter()
+            .filter(|b| t.nodes[b.i].z < -1e-6)
+            .all(|b| !b.hinge_i && !b.hinge_j));
+    }
+}
+
+#[test]
+fn gable_and_valley_roofs_have_overhang() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = Some(1.8);
+    roof.geometry.overhang = 0.5;
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None, None, None, None, Some(90.0), None],
+        points: vec![
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 6.0],
+            [5.0, 6.0],
+            [5.0, 11.0],
+            [0.0, 11.0],
+        ],
+        hip: hip_member(&roof),
+    });
+    roof_equilibrium(&roof, "L cu fronton și streașină");
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    // conturul deplasat cu 0,5 m, fără latura frontonului
+    let exp = 11.0 * 7.0 + 6.0 * 4.5;
+    let r = analyze_structure3d(&input(t.clone())).unwrap();
+    assert!((plan_area(&r) - exp).abs() < 1e-3 * exp);
+    // la fronton nu iese nimic și stă un căprior chiar pe margine
+    assert!(t.nodes.iter().all(|n| n.y < 11.0 + 1e-6));
+    assert!(t.bars.iter().any(|b| b.name.starts_with("Căprior")
+        && t.nodes[b.i].y > 10.99
+        && t.nodes[b.j].y > 10.99));
+
+    roof.outline = None;
+    roof.geometry.frame_bays = 3;
+    roof.geometry.frame_spacing = 4.0;
+    for valleys in [1usize, 2] {
+        roof.valley = Some(crate::valley_roof::ValleyRoof {
+            wing_span: roof.geometry.span * 0.8,
+            valleys,
+            valley: hip_member(&roof),
+        });
+        roof_equilibrium(&roof, "aripă cu streașină");
+        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        assert!(t.warnings.is_empty());
+        assert!(t.nodes.iter().any(|n| n.z < -1e-3));
+    }
+}
+
+#[test]
+fn overhang_that_does_not_fit_is_reported() {
+    let mut roof = roof_fixture("braces");
+    roof.geometry.purlin_x = None;
+    roof.geometry.overhang = 2.0;
+    // o retragere de 1 m: streașina de 2 m nu încape între laturi
+    roof.outline = Some(crate::generated_roof::RoofOutline {
+        slopes: vec![None; 8],
+        points: vec![
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 2.0],
+            [7.0, 2.0],
+            [7.0, 0.0],
+            [11.0, 0.0],
+            [11.0, 8.0],
+            [0.0, 8.0],
+        ],
+        hip: hip_member(&roof),
+    });
+    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+    assert!(t.nodes.iter().all(|n| n.z > -1e-6));
+}
+
 #[test]
 fn pyramid_roof_converts() {
     let mut roof = roof_fixture("braces");
@@ -418,6 +540,7 @@ fn tension_only_x_bracing_per_combination() {
                 tension_only: s == 2,
                 compression_only: false,
                 ecc: None,
+                opn: None,
             })
             .collect(),
         sections: garage(&GarageParams {
@@ -454,6 +577,7 @@ fn tension_only_x_bracing_per_combination() {
             },
         ],
         surfaces: vec![],
+        warnings: Vec::new(),
     };
     let mut inp = input(t);
     inp.node_loads = vec![
@@ -521,6 +645,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         tension_only: false,
         compression_only: false,
         ecc: None,
+        opn: None,
     };
     let t = TemplateModel {
         nodes: vec![
@@ -539,6 +664,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         sections,
         supports: vec![Support::fixed(0), Support::fixed(1)],
         surfaces: vec![],
+        warnings: Vec::new(),
     };
     let mut inp = input(t);
     inp.self_weight = false;
@@ -831,6 +957,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         tension_only: false,
         compression_only: false,
         ecc: None,
+        opn: None,
     };
     inp.nodes = vec![
         Node {

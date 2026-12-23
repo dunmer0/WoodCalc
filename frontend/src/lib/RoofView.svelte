@@ -344,8 +344,9 @@
     try {
       const p = store.project;
       const st = newStructure(`${rs.roof.name} · 3D`, "free");
-      await structureFromRoof(st.spec, $state.snapshot(rs.roof), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind));
+      const notes = await structureFromRoof(st.spec, $state.snapshot(rs.roof), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind));
       setSource(p, st, "roof", rs.id, false);
+      if (notes.length) st.spec.source!.notes = notes;
       (p.structures ??= []).push(st);
       openView("structure", p.structures.length - 1);
     } catch (e) {

@@ -30,6 +30,7 @@
   import { getGeo } from "./backdrop/store";
   import type { BackdropItem } from "./backdrop/scene";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
+  import { addOpening, carryOpenings, nextOpeningName, openingOf, rafterSection } from "./openingFrame";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
@@ -312,7 +313,7 @@
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
-      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure";
+      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure"; else if (k === "x") tool = "opening";
       else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
@@ -505,6 +506,27 @@
     }
   }
 
+  // ---- goluri desenate pe suprafețe ----
+  let holeFrame = $state(true);
+  let holeGlazed = $state(true);
+  let holeSides = $state(true);
+  let holeDouble = $state(false);
+  /** Secțiunea jugului; null = ca a căpriorilor tăiați */
+  let holeSection = $state<number | null>(null);
+  function onOpening(k: number, r: { x: number; y: number; w: number; h: number }) {
+    if (!spec) return;
+    const f = spec.surfaces[k];
+    try {
+      const section = holeSection !== null && spec.sections[holeSection] ? holeSection : rafterSection(spec, k);
+      const n = addOpening(spec, k, { name: nextOpeningName(f), ...r, glazed: holeGlazed }, holeFrame ? { section, sides: holeSides, double: holeDouble } : null);
+      error = "";
+      toolMsg = n.join(" ");
+      selection = [{ kind: "surface", index: k }];
+    } catch (e) {
+      toolMsg = `Golul ${(e as Error).message}.`;
+    }
+  }
+
   // ---- ascunde / izolează ----
   /** Barele ascunse, ținute după obiect (indicii se schimbă la împărțiri și ștergeri) */
   let hiddenBars = $state.raw<SBar[]>([]);
@@ -643,7 +665,10 @@
     tplBusy = true;
     try {
       if (spec.template.kind === "terrace") imposedAction(p);
+      const old = $state.snapshot(spec) as typeof spec;
       await applyTemplate(spec, $state.snapshot(p.actions));
+      const lost = carryOpenings(old, spec);
+      if (lost.length) toolMsg = `Golurile care nu mai încap în modelul nou: ${lost.join(", ")}.`;
       selection = [];
       error = "";
     } catch (e) {
@@ -653,7 +678,7 @@
     }
   }
   function regenerate() {
-    if (spec && spec.bars.length && !confirm("Modelul se generează din nou din șablon. Modificările făcute de mână în noduri, bare și suprafețe se pierd. Continui?")) return;
+    if (spec && spec.bars.length && !confirm("Modelul se generează din nou din șablon. Modificările făcute de mână în noduri, bare și suprafețe se pierd (golurile se pun din nou). Continui?")) return;
     generate();
   }
 
@@ -922,13 +947,14 @@
       {@const edited = modelKey(spec) !== src.modelKey}
       <div class="link-bar small" class:pending={src.pending}>
         {#if src.pending}
-          <p><strong>{src.kind === "roof" ? "Șarpanta" : "Ferma"} „{sourceName(p, src)}” s-a schimbat</strong>, dar 3D-ul a fost editat după generare ({editsText(st!)}). La regenerare se pierd toate modificările făcute aici.</p>
+          <p><strong>{src.kind === "roof" ? "Șarpanta" : "Ferma"} „{sourceName(p, src)}” s-a schimbat</strong>, dar 3D-ul a fost editat după generare ({editsText(st!)}). La regenerare se pierd modificările făcute aici; golurile din suprafețe se pun din nou.</p>
           <button class="small" disabled={linkBusy} onclick={relink}>Regenerează din {src.kind === "roof" ? "șarpantă" : "fermă"}</button>
           <button class="small outline" onclick={() => (spec.source = undefined)}>Dezleagă (păstrez 3D-ul)</button>
         {:else}
           <span>Legat de {src.kind === "roof" ? "șarpanta" : "ferma"} <button class="link" onclick={openSource}>{sourceName(p, src)}</button>{src.building ? " (pe clădire)" : ""}: {edited ? "editat în 3D; la o schimbare a sursei te întreb ce faci" : "se reface singur când o modifici"}.</span>
           <button class="small ghost" onclick={() => (spec.source = undefined)}>Dezleagă</button>
         {/if}
+        {#each src.notes ?? [] as n}<span class="bad">{n}</span>{/each}
         {#if linkError}<span class="bad">{linkError}</span>{/if}
       </div>
     {/if}
@@ -1071,6 +1097,7 @@
           <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare oarecare (B)" onclick={() => (tool = "bar")}>Bară</button>
           <button class:active={tool === "node"} aria-pressed={tool === "node"} title="Nod nou (N)" onclick={() => (tool = "node")}>Nod</button>
           <button class:active={tool === "surface"} aria-pressed={tool === "surface"} title="Suprafață de încărcare (F)" onclick={() => (tool = "surface")}>Suprafață</button>
+          <button class:active={tool === "opening"} aria-pressed={tool === "opening"} title="Gol într-o suprafață (fereastră de mansardă, coș): taie barele și pune juguri (X)" onclick={() => (tool = "opening")}>Gol</button>
           <button class:active={tool === "load"} aria-pressed={tool === "load"} title="Încărcare pe nod / bară (L)" onclick={() => (tool = "load")}>Încărcare</button>
           <button class:active={tool === "fill"} aria-pressed={tool === "fill"} title="Bare la interax între două bare (U)" onclick={() => (tool = "fill")}>Umple</button>
           <button class:active={tool === "roof"} aria-pressed={tool === "roof"} title="Șarpantă pe un contur: căpriori, coame, pane (A)" onclick={() => (tool = "roof")}>Acoperiș</button>
@@ -1131,9 +1158,18 @@
           <label class="inline small"><input type="checkbox" bind:checked={roofOpt.purlin} /> pană intermediară la</label>
           {#if roofOpt.purlin}<input class="num" type="number" step="0.1" min="0.2" bind:value={roofOpt.purlinX} aria-label="Distanța în plan de la streașină la pană" /><span class="small">m de streașină</span>{/if}
           <label class="inline small"><input type="checkbox" bind:checked={roofOpt.ridge} /> pană de coamă</label>
+          <label class="inline small" title="Pe orizontală, în afara conturului; la frontoane nu iese">Streașină <input class="num" type="number" step="0.1" min="0" bind:value={roofOpt.overhang} /> m</label>
           <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
           <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
           {#if roofBusy}<span class="muted small">se generează…</span>{/if}
+        {:else if tool === "opening"}
+          <label class="inline small"><input type="checkbox" bind:checked={holeGlazed} /> cu fereastră (zăpada și vântul rămân)</label>
+          <label class="inline small"><input type="checkbox" bind:checked={holeFrame} /> taie barele și pune bordaj</label>
+          {#if holeFrame}
+            <label class="inline small">Juguri <select value={holeSection ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); holeSection = v < 0 ? null : v; }}><option value={-1}>ca barele tăiate</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <label class="inline small"><input type="checkbox" bind:checked={holeSides} /> bare scurte pe laterale</label>
+            <label class="inline small"><input type="checkbox" bind:checked={holeDouble} /> dublează barele de pe margini</label>
+          {/if}
         {:else if tool === "measure"}
           <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
         {:else if tool === "fill"}
@@ -1215,7 +1251,7 @@
       {#if filterOpen}<BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (filterOpen = false)} />{/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model" class:with-table={ui.table3d} style:--table-h="{ui.tableH}px">
-        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -1319,6 +1355,8 @@
               <label title="Factorul lungimii de flambaj în planul lui b, față de distanța dintre reazemele laterale ale piesei"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
               <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
             </div>
+            {@const hole = openingOf(spec, b)}
+            {#if hole}<p class="muted">Face parte din bordajul golului „{hole.o.name}”. <button class="link" onclick={() => (selection = [{ kind: "surface", index: hole.si }])}>Deschide golul</button></p>{/if}
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
             <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare care lucrează într-un singur sens, fiecare combinație SLU se calculează separat (iterativ), iar barele solicitate invers ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
@@ -1349,7 +1387,7 @@
             <h3>Suprafața „{f.name}”</h3>
             <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
             <label><span>Nume</span><input bind:value={f.name} /></label>
-            <SurfaceEditor surface={f} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
+            <SurfaceEditor {spec} index={selSurface} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
             <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
           {:else}
@@ -1527,7 +1565,7 @@
                 <span class="muted small">noduri {f.nodes.map((n) => n + 1).join(", ")}{analysis?.surfaces[si] ? ` · A = ${fmtNum(analysis.surfaces[si].area)} m², ${fmtNum(analysis.surfaces[si].slope_deg, 1)}°` : ""}</span>
                 <button class="ghost small" onclick={() => spec.surfaces.splice(si, 1)} aria-label="Șterge suprafața">✕</button>
               </div>
-              <SurfaceEditor surface={f} info={analysis?.surfaces[si] ?? null} plate={analysis?.panels?.find((x) => x.surface === si) ?? null} actions={p.actions} />
+              <SurfaceEditor {spec} index={si} onchange={() => (selection = [])} info={analysis?.surfaces[si] ?? null} plate={analysis?.panels?.find((x) => x.surface === si) ?? null} actions={p.actions} />
             </div>
           {:else}
             <p class="muted small">Nicio suprafață. În „Model 3D”, selectează cu Shift nodurile conturului și apasă „Suprafață de încărcare din noduri”.</p>
