@@ -14,8 +14,9 @@
   import PlateSetup from "./PlateSetup.svelte";
   import { applySetup, fixProblem, PLATE_FIXES, plateText, setupOf } from "./plateSetup";
   import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
-  import { select, store } from "./project.svelte";
-  import { structureNode, type Node3dKind } from "./structure3d";
+  import { select, store, type JointState, type Project } from "./project.svelte";
+  import { structureNode, type Node3dKind, type StructureState } from "./structure3d";
+  import { JointPlanner, nodeList } from "./structureJoints";
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type FastenerKind, type MaterialEntry } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -38,6 +39,7 @@
     const nm = ns.spec.members.length;
     while (ns.forces.length < actionList.length) ns.forces.push([]);
     for (const row of ns.forces) { while (row.length < nm) row.push(zeroForces()); if (row.length > nm) row.splice(nm); }
+    for (const o of ns.others ?? []) for (const row of o.forces) while (row.length < nm) row.push(zeroForces());
     for (const c of ns.direct) { while (c.forces.length < nm) c.forces.push(zeroForces()); if (c.forces.length > nm) c.forces.splice(nm); }
   });
 
@@ -45,7 +47,7 @@
   let lastKey = "";
   $effect(() => {
     if (!ns) return;
-    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.direct, actionList, ns.engine3d, ns.spacing]);
+    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.others, ns.direct, actionList, ns.engine3d, ns.spacing]);
     if (key === lastKey) return;
     clearTimeout(timer);
     timer = setTimeout(() => recalc(key), 200);
@@ -63,7 +65,7 @@
   function utils() {
     const n = $state.snapshot(ns!) as NonNullable<typeof ns>;
     const actions = $state.snapshot(ns!.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-    return nodeUtils({ actions: js.mode === "actions" ? actions : null, forces: n.forces, direct: n.direct, engine3d: n.engine3d, spacing: n.spacing });
+    return nodeUtils({ actions: js.mode === "actions" ? actions : null, forces: n.forces, direct: n.direct, others: n.others, engine3d: n.engine3d, spacing: n.spacing });
   }
 
   let seq = 0;
@@ -79,7 +81,8 @@
       const try3d = cur.node.engine3d !== false && !!s.plate && !s.members.some((m) => m.group?.link.kind === "timber");
       const forces = $state.snapshot(cur.node.forces).slice(0, actions.length);
       const direct = $state.snapshot(cur.node.direct);
-      const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, []) : analyzeNode(s, [], [], direct);
+      const others = $state.snapshot(cur.node.others);
+      const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, [], others) : analyzeNode(s, [], [], direct);
       let r = try3d ? await analyzeNode(s, [], [], []) : await full();
       report = r;
       error = "";
@@ -91,7 +94,7 @@
       if (try3d) {
         try {
           const conv = cur.mode === "actions"
-            ? await nodeToAssembly(s, $state.snapshot(cur.node.forces).slice(0, actions.length), [])
+            ? await nodeToAssembly(s, forces, [], others)
             : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
           if (my !== seq) return;
           conv.spec.spacing = cur.node.spacing ?? "all";
@@ -159,6 +162,7 @@
     if (s.bearing >= s.members.length) s.bearing = 0;
     else if (s.bearing > i) s.bearing -= 1;
     for (const row of ns!.forces) row.splice(i, 1);
+    for (const o of ns!.others ?? []) for (const row of o.forces) row.splice(i, 1);
     for (const c of ns!.direct) c.forces.splice(i, 1);
   }
   function linkValue(l: Link): string {
@@ -216,11 +220,31 @@
   // nodul vine dintr-o structură 3D: întoarcere și actualizarea eforturilor
   const src3d = $derived(js?.from3d ? (store.project.structures ?? []).findIndex((x) => x.id === js.from3d!.structure) : -1);
   let syncMsg = $state("");
+  /** Îmbinarea unui grup de noduri: eforturile tuturor nodurilor, cu tijele păstrate */
+  async function refreshCover() {
+    const st = (store.project.structures ?? [])[src3d];
+    const pl = new JointPlanner($state.snapshot(st) as StructureState, $state.snapshot(store.project) as Project);
+    const key = js!.from3d!.cover!.key;
+    const k = (await pl.groups()).findIndex((g) => g.key === key);
+    const loads = k < 0 ? [] : pl.open((await pl.groups())[k]);
+    if (!loads.length) {
+      syncMsg = "Nodurile îmbinării s-au schimbat în structură. Deschide structura și apasă „Actualizează îmbinările”.";
+      return;
+    }
+    const c = $state.snapshot(js!) as JointState;
+    await pl.write(k, loads, c, { utilization: c.lastUtil ?? 0, option: c.from3d!.cover!.option, auto: c.from3d!.cover!.auto });
+    Object.assign(js!, { node: c.node, from3d: c.from3d });
+    syncMsg = "Eforturile tuturor nodurilor au fost luate din nou din structura 3D; tijele au rămas cum le-ai pus.";
+  }
   async function refreshFrom3d() {
     const f = js?.from3d, st = (store.project.structures ?? [])[src3d];
     if (!f || !st || !ns) return;
     const p = store.project;
     try {
+      if (f.cover) {
+        await refreshCover();
+        return;
+      }
       const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), f.node, f.normal, f.kind as Node3dKind);
       if (r.input.spec.members.length !== ns.spec.members.length) {
         syncMsg = `Nodul din structură are acum ${r.input.spec.members.length} piese (aici ${ns.spec.members.length}): creează-l din nou din structura 3D.`;
@@ -246,7 +270,7 @@
     {#if js.from3d}
       <div class="from3d small">
         {#if src3d >= 0}
-          Din structura 3D „{store.project.structures?.[src3d]?.spec.name ?? ""}”, nodul {js.from3d.node + 1}.
+          Din structura 3D „{store.project.structures?.[src3d]?.spec.name ?? ""}”, {#if js.from3d.cover}{js.from3d.cover.places.length === 1 ? "nodul" : `${new Set(js.from3d.cover.places.map((x) => x.node)).size} noduri identice:`} {nodeList(js.from3d.cover.places)}.{:else}nodul {js.from3d.node + 1}.{/if}
           <button class="small outline" onclick={() => select("structure", src3d)}>↩ Deschide structura</button>
           <button class="small outline" onclick={refreshFrom3d}>Actualizează eforturile din 3D</button>
         {:else}<span class="muted">Structura 3D din care vine nodul a fost ștearsă.</span>{/if}

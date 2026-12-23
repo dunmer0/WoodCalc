@@ -16,6 +16,34 @@ pub struct NodeAnalysisInput {
     /// Ipoteze de calcul date direct (se adaugă la cele din combinații)
     #[serde(default)]
     pub direct: Vec<NodeCase>,
+    /// Eforturile altor noduri cu aceeași alcătuire, pe aceleași acțiuni: se combină separat
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ForceSet<MemberForces>>,
+}
+
+/// Eforturile unui nod identic: `forces[acțiune][piesă]`, cu numele lui în fața ipotezelor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForceSet<F> {
+    pub name: String,
+    pub forces: Vec<Vec<F>>,
+}
+
+/// Ipotezele nodurilor identice: combinațiile fiecăruia, cu numele nodului în față.
+fn other_cases<F, C>(
+    others: &[ForceSet<F>],
+    combine: impl Fn(&[Vec<F>]) -> Vec<C>,
+    name: impl Fn(&mut C) -> &mut String,
+) -> Vec<C> {
+    others
+        .iter()
+        .flat_map(|o| {
+            combine(&o.forces).into_iter().map(|mut c| {
+                let n = name(&mut c);
+                *n = format!("{} · {n}", o.name);
+                c
+            })
+        })
+        .collect()
 }
 
 /// Ipotezele de calcul din combinațiile SLU CR 0.
@@ -52,6 +80,11 @@ pub fn analyze_node(inp: &NodeAnalysisInput) -> NodeReport {
         vec![]
     };
     cases.extend(inp.direct.iter().cloned());
+    cases.extend(other_cases(
+        &inp.others,
+        |f| node_cases_from_actions(&inp.actions, f, inp.spec.members.len()),
+        |c| &mut c.name,
+    ));
     check_node(&inp.spec, &cases)
 }
 
@@ -384,6 +417,7 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
             actions: an.actions.clone(),
             forces,
             direct: vec![],
+            others: vec![],
         },
         notes,
     })
@@ -566,6 +600,7 @@ pub fn node_from_roof(inp: &PurlinRoofInput, id: &str) -> Result<NodeFromModel, 
             actions,
             forces,
             direct: vec![],
+            others: vec![],
         },
         notes,
     })
@@ -826,36 +861,48 @@ pub struct AssemblyAnalysisInput {
     pub forces: Vec<Vec<AsmForces>>,
     #[serde(default)]
     pub direct: Vec<AsmCase>,
+    /// Nodurile identice (vezi [`NodeAnalysisInput::others`])
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ForceSet<AsmForces>>,
+}
+
+/// Ipotezele piesei libere din combinațiile SLU CR 0.
+fn assembly_cases(actions: &[Action], forces: &[Vec<AsmForces>], members: usize) -> Vec<AsmCase> {
+    let n = actions.len().min(forces.len());
+    if n == 0 {
+        return vec![];
+    }
+    combinations::uls(&actions[..n])
+        .into_iter()
+        .map(|c| {
+            let mut f = vec![AsmForces::default(); members];
+            for (k, row) in c.factors.iter().zip(forces) {
+                for (fm, e) in f.iter_mut().zip(row) {
+                    fm.n += k * e.n;
+                    fm.v += k * e.v;
+                    fm.vb += k * e.vb;
+                    fm.m += k * e.m;
+                    fm.mb += k * e.mb;
+                }
+            }
+            AsmCase {
+                name: c.name,
+                duration: c.duration,
+                forces: f,
+            }
+        })
+        .collect()
 }
 
 pub fn analyze_assembly(inp: &AssemblyAnalysisInput) -> AssemblyReport {
-    let n = inp.actions.len().min(inp.forces.len());
     let nm = inp.spec.members.len();
-    let mut cases: Vec<AsmCase> = if n > 0 {
-        combinations::uls(&inp.actions[..n])
-            .into_iter()
-            .map(|c| {
-                let mut f = vec![AsmForces::default(); nm];
-                for (k, row) in c.factors.iter().zip(&inp.forces[..n]) {
-                    for (fm, e) in f.iter_mut().zip(row) {
-                        fm.n += k * e.n;
-                        fm.v += k * e.v;
-                        fm.vb += k * e.vb;
-                        fm.m += k * e.m;
-                        fm.mb += k * e.mb;
-                    }
-                }
-                AsmCase {
-                    name: c.name,
-                    duration: c.duration,
-                    forces: f,
-                }
-            })
-            .collect()
-    } else {
-        vec![]
-    };
+    let mut cases = assembly_cases(&inp.actions, &inp.forces, nm);
     cases.extend(inp.direct.iter().cloned());
+    cases.extend(other_cases(
+        &inp.others,
+        |f| assembly_cases(&inp.actions, f, nm),
+        |c| &mut c.name,
+    ));
     check_assembly(&inp.spec, &cases)
 }
 
@@ -865,6 +912,8 @@ pub struct ShoeAsAssembly {
     pub spec: AssemblySpec,
     pub forces: Vec<Vec<AsmForces>>,
     pub direct: Vec<AsmCase>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ForceSet<AsmForces>>,
 }
 
 pub fn shoe_to_assembly(inp: &ShoeAnalysisInput) -> ShoeAsAssembly {
@@ -881,18 +930,26 @@ pub fn shoe_to_assembly(inp: &ShoeAnalysisInput) -> ShoeAsAssembly {
                 forces: vec![shoe_forces(&c.forces)],
             })
             .collect(),
+        others: vec![],
     }
 }
 
 /// Nodul plan (fermă / șarpantă) ca piesă liberă, cu eforturile lui pe acțiuni.
 pub fn node_to_assembly(inp: &NodeAnalysisInput) -> Result<ShoeAsAssembly, String> {
     use wc_nodes::assembly::{node_forces, node_to_assembly as conv};
+    let all = |rows: &[Vec<MemberForces>]| -> Vec<Vec<AsmForces>> {
+        rows.iter().map(|f| node_forces(&inp.spec, f)).collect()
+    };
     Ok(ShoeAsAssembly {
         spec: conv(&inp.spec)?,
-        forces: inp
-            .forces
+        forces: all(&inp.forces),
+        others: inp
+            .others
             .iter()
-            .map(|f| node_forces(&inp.spec, f))
+            .map(|o| ForceSet {
+                name: o.name.clone(),
+                forces: all(&o.forces),
+            })
             .collect(),
         direct: inp
             .direct

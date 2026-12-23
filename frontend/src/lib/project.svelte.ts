@@ -132,7 +132,9 @@ export interface JointState {
   /** Chertare (prag), EC5 6.2.2 */
   notch?: import("./notch").NotchState;
   /** Nodul vine dintr-o structură 3D (pentru actualizarea eforturilor și întoarcere) */
-  from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string };
+  from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string;
+    /** Îmbinarea acoperă toate nodurile identice ale structurii */
+    cover?: import("./structureJoints").JointCover };
 }
 
 export interface ConnectorState {

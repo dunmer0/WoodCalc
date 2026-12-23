@@ -69,6 +69,9 @@ export interface NodeReport {
   plate_mesh?: PlateMesh;
 }
 
+/** Eforturile altui nod cu aceeași alcătuire, pe aceleași acțiuni (`name` apare în fața ipotezelor) */
+export interface ForceSet { name: string; forces: MemberForces[][] }
+
 export interface NodeState {
   spec: NodeSpec;
   /** pe acțiuni × piese, valori caracteristice */
@@ -77,6 +80,8 @@ export interface NodeState {
   /** Acțiunile proprii (nod preluat dintr-o fermă / șarpantă, cu zăpada și vântul generate);
    *  lipsă = acțiunile proiectului */
   actions?: Action[];
+  /** Nodurile identice din structura 3D, verificate cu aceeași îmbinare */
+  others?: ForceSet[];
   notes?: string[];
   /** Calculul cu motorul 3D (plăci shell, lemn FE); lipsă = da */
   engine3d?: boolean;
@@ -144,5 +149,5 @@ export function newPlateNode(name: string): JointState {
   return j;
 }
 
-export const analyzeNode = (spec: NodeSpec, actions: Action[], forces: MemberForces[][], direct: NodeCase[]) =>
-  invoke<NodeReport>("analyze_node", { input: { spec, actions, forces, direct } });
+export const analyzeNode = (spec: NodeSpec, actions: Action[], forces: MemberForces[][], direct: NodeCase[], others: ForceSet[] = []) =>
+  invoke<NodeReport>("analyze_node", { input: { spec, actions, forces, direct, others } });

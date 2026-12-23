@@ -571,7 +571,7 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   const spec = snap(ns.spec);
   const actions = ns.actions ? snap(ns.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
   const r = js.mode === "actions"
-    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [])
+    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [], snap(ns.others))
     : await analyzeNode(spec, [], [], snap(ns.direct));
   s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · ${plateText(spec.plate)}` : ""}`;
   for (const m of spec.members) {

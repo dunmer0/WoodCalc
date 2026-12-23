@@ -1,0 +1,156 @@
+<script lang="ts">
+  // Îmbinările unei structuri 3D: le creează pe toate dintr-un click, câte una pentru fiecare fel
+  // de nod, și ține tabelul lor (nodurile acoperite, alcătuirea, utilizarea).
+  import { select, store, type JointState } from "./project.svelte";
+  import type { StructureState } from "./structure3d";
+  import { JointPlanner, jointsOf, nodeList, PLATE_OPTIONS, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
+  import { pct, utilClass } from "./types";
+
+  let { st }: { st: StructureState } = $props();
+  const p = $derived(store.project);
+  const mine = $derived(jointsOf(p, st.id));
+  const covers = $derived(mine.filter((j) => j.from3d!.cover && j.node));
+  const stale = $derived.by(() => {
+    if (!covers.length) return false;
+    const now = structureStamp($state.snapshot(st) as StructureState, $state.snapshot(p) as typeof p);
+    return covers.some((j) => j.from3d!.cover!.stamp !== now);
+  });
+  let progress = $state("");
+  let message = $state("");
+  let stop = $state(false);
+
+  const plain = <T,>(x: T) => $state.snapshot(x) as T;
+  const planner = () => new JointPlanner(plain(st), plain(p));
+  const live = (id: string) => store.project.joints.find((j) => j.id === id);
+
+  /** Creează îmbinările lipsă și le recalculează pe cele existente la eforturile de acum */
+  async function all() {
+    const id = st.id;
+    message = "";
+    stop = false;
+    progress = "Caut nodurile identice…";
+    try {
+      const pl = planner();
+      const groups = await pl.groups();
+      const kept = new Set<string>();
+      let made = 0, redone = 0;
+      for (let k = 0; k < groups.length && !stop; k++) {
+        const g = groups[k];
+        const loads = pl.open(g);
+        if (!loads.length) continue;
+        progress = `Îmbinarea ${k + 1} din ${groups.length}: ${g.joint.input.spec.members.map((m) => m.name).join(" + ")}`;
+        const old = covers.find((j) => j.from3d!.cover!.key === g.key && !kept.has(j.id));
+        if (old) {
+          kept.add(old.id);
+          const c = plain(old);
+          const utilization = await pl.recheck(k, loads, c);
+          await pl.write(k, loads, c, { utilization, option: c.from3d!.cover!.option, auto: c.from3d!.cover!.auto });
+          const j = live(old.id);
+          if (j) Object.assign(j, { node: c.node, from3d: c.from3d, lastUtil: c.lastUtil });
+          redone++;
+          continue;
+        }
+        const r = await pl.auto(k, loads);
+        // structura a fost ștearsă sau s-a deschis alt proiect în timpul calculului
+        if (!(store.project.structures ?? []).some((x) => x.id === id)) return;
+        const used = store.project.joints.map((j) => Number(/^J(\d+) ·/.exec(j.name)?.[1] ?? 0));
+        const j = await pl.create(k, Math.max(0, ...used) + 1);
+        await pl.write(k, loads, j, { ...r, auto: true });
+        store.project.joints.push(j);
+        kept.add(j.id);
+        made++;
+      }
+      const gone = stop ? [] : covers.filter((j) => !kept.has(j.id));
+      message = [
+        made ? `${made === 1 ? "O îmbinare nouă" : `${made} îmbinări noi`}.` : "",
+        redone ? `${redone === 1 ? "O îmbinare recalculată" : `${redone} îmbinări recalculate`} la eforturile de acum, cu tijele păstrate.` : "",
+        gone.length ? `Nu mai au noduri în structură: ${gone.map((j) => j.name).join("; ")}.` : "",
+        stop ? "Oprit înainte de final." : "",
+        !made && !redone && !stop ? "Structura nu are noduri de îmbinat." : "",
+      ].filter(Boolean).join(" ");
+    } catch (e) {
+      message = String(e);
+    } finally {
+      progress = "";
+    }
+  }
+
+  /** Altă alcătuire pentru o îmbinare din tabel */
+  async function change(j: JointState, option: string) {
+    message = "";
+    progress = `Dimensionez ${j.name}…`;
+    try {
+      const pl = planner();
+      const k = (await pl.groups()).findIndex((g) => g.key === j.from3d!.cover!.key);
+      if (k < 0) throw new Error("Nodurile îmbinării s-au schimbat în structură. Apasă „Actualizează îmbinările”.");
+      const loads = pl.open((await pl.groups())[k]);
+      const r = option === "auto" ? await pl.auto(k, loads) : await pl.size(k, loads, option);
+      const c = plain(j);
+      await pl.write(k, loads, c, { ...r, auto: option === "auto" });
+      const t = live(j.id);
+      if (t) Object.assign(t, { node: c.node, from3d: c.from3d, lastUtil: c.lastUtil });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    } finally {
+      progress = "";
+    }
+  }
+
+  function removeAll() {
+    const ids = new Set(covers.map((j) => j.id));
+    store.project.joints = store.project.joints.filter((j) => !ids.has(j.id));
+    message = "";
+  }
+  const open = (j: JointState) => select("joint", store.project.joints.findIndex((x) => x.id === j.id));
+  const failing = $derived(covers.filter((j) => (j.lastUtil ?? 0) > 1).length);
+</script>
+
+<section class="panel sj" id="structure-joints">
+  <h3>Îmbinările structurii</h3>
+  {#if !covers.length && !progress}
+    <p class="muted small">Programul găsește nodurile identice și face câte o îmbinare pentru fiecare fel de nod, dimensionată la eforturile tuturor nodurilor ei.</p>
+  {/if}
+  <div class="acts">
+    <button class="small primary" disabled={!!progress} onclick={all}>{covers.length ? "Actualizează îmbinările" : "Creează toate îmbinările"}</button>
+    {#if progress}<span class="small" role="status">{progress}</span><button class="small outline" disabled={stop} onclick={() => (stop = true)}>Oprește</button>
+    {:else if stale}<span class="small warn-text">Structura sau încărcările s-au schimbat de la ultimul calcul al îmbinărilor.</span>{/if}
+  </div>
+  {#if message}<p class="small" role="status">{message}</p>{/if}
+  {#if covers.length}
+    <table class="small">
+      <thead><tr><th>Îmbinarea</th><th>Noduri</th><th>Alcătuirea</th><th>Utilizare</th></tr></thead>
+      <tbody>
+        {#each covers as j (j.id)}
+          {@const c = j.from3d!.cover!}
+          {@const n = new Set(c.places.map((x) => x.node)).size}
+          <tr>
+            <td><button class="link" onclick={() => open(j)}>{j.name}</button></td>
+            <td><strong>{n}</strong> <span class="muted">({nodeList(c.places, 4)})</span></td>
+            <td>
+              <select aria-label={`Alcătuirea pentru ${j.name}`} disabled={!!progress} value={c.option} onchange={(e) => change(j, e.currentTarget.value)}>
+                <option value="auto">Alege programul</option>
+                <optgroup label="Plăcuțe metalice">{#each PLATE_OPTIONS as o}<option value={o.id}>{o.label}</option>{/each}</optgroup>
+                <optgroup label="Fără plăcuțe">{#each TIMBER_OPTIONS as o}<option value={o.id}>{o.label}</option>{/each}</optgroup>
+              </select>
+            </td>
+            <td class="mono {utilClass(j.lastUtil ?? 0)}">{j.lastUtil === null ? "—" : pct(j.lastUtil)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="small">
+      {#if failing}<span class="bad">{failing === 1 ? "O îmbinare nu trece" : `${failing} îmbinări nu trec`}: alege altă alcătuire sau deschide-o.</span>{:else}<span class="ok">Toate îmbinările trec.</span>{/if}
+      <button class="link" disabled={!!progress} onclick={removeAll}>Șterge îmbinările create aici</button>
+    </p>
+  {/if}
+  {#if mine.length > covers.length}<p class="muted small">Îmbinările făcute de tine separat rămân ale tale: {mine.filter((j) => !j.from3d!.cover).map((j) => j.name).join("; ")}.</p>{/if}
+</section>
+
+<style>
+  .sj { display: flex; flex-direction: column; gap: 8px; }
+  .sj h3, .sj p { margin: 0; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .acts button { margin: 0; }
+  .warn-text { color: var(--warn, #9a6700); }
+  select { max-width: 260px; }
+</style>

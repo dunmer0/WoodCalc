@@ -5,7 +5,8 @@
   import { newJoint, select, store } from "./project.svelte";
   import { newNotch } from "./notch";
   import { nodeUtils } from "./assembly";
-  import { applySetup, fitPlate, type PlateSetup } from "./plateSetup";
+  import { applySetup, fitPlate } from "./plateSetup";
+  import { PLATE_OPTIONS as PLATES } from "./structureJoints";
   import { structureNode, structureNodePlanes, type Node3dKind, type NodePlane, type StructureSpec } from "./structure3d";
 
   let { spec, node, structureId = "" }: { spec: StructureSpec; node: number; structureId?: string } = $props();
@@ -16,14 +17,6 @@
   let busy = $state(false);
 
   // plăcuțele: poziția, tipul și prinderea alese înainte de a crea nodul
-  const PLATES: { id: string; label: string; setup: PlateSetup }[] = [
-    { id: "perf-nail", label: "Perforate pe ambele fețe, cuie", setup: { place: "both", perforated: true, fix: "nail" } },
-    { id: "perf-screw", label: "Perforate pe ambele fețe, șuruburi", setup: { place: "both", perforated: true, fix: "screw" } },
-    { id: "perf-one", label: "Perforată pe o față, cuie", setup: { place: "one", perforated: true, fix: "nail" } },
-    { id: "own-screw", label: "Custom pe ambele fețe, șuruburi", setup: { place: "both", perforated: false, fix: "screw" } },
-    { id: "own-bolt", label: "Custom pe ambele fețe, buloane", setup: { place: "both", perforated: false, fix: "bolt" } },
-    { id: "slot", label: "Custom în mijloc (fantă), dornuri", setup: { place: "slot", perforated: false, fix: "dowel" } },
-  ];
   let plateId = $state("perf-nail");
 
   const KINDS: { id: Node3dKind | "notch"; label: string; title: string }[] = [

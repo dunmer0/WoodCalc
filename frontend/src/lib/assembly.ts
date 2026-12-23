@@ -4,7 +4,7 @@ import { invoke } from "./invoke";
 import { newJoint, type JointState } from "./project.svelte";
 import { catalogAnchor, type Anchors, type Hole3, type Plate3, type PlateItem, type ShoeCase, type ShoeForces, type ShoeSpec, type V3 } from "./shoe";
 import { defaultFastener, type Action, type CheckResult, type Fastener, type LoadDuration, type ServiceClass } from "./types";
-import { analyzeNode, type MemberForces, type NodeCase, type NodeSpec, type P2, type PlateMesh } from "./nodes";
+import { analyzeNode, type ForceSet, type MemberForces, type NodeCase, type NodeSpec, type P2, type PlateMesh } from "./nodes";
 
 export interface AsmPlate { name: string; t: number; origin: V3; u: V3; v: V3; outline: P2[]; parent: number | null; weld_a: number }
 export interface AsmMember { name: string; material: string; b: number; h: number; origin: V3; axis: V3; up: V3; length: number; continuous: boolean }
@@ -147,14 +147,16 @@ export function mirrorY(p: AsmPlate): AsmPlate {
   };
 }
 
-export const analyzeAssembly = (spec: AssemblySpec, actions: Action[], forces: AsmForces[][], direct: AsmCase[]) =>
-  invoke<AssemblyReport>("analyze_assembly", { input: { spec, actions, forces, direct } });
+export const analyzeAssembly = (spec: AssemblySpec, actions: Action[], forces: AsmForces[][], direct: AsmCase[], others: Converted["others"] = []) =>
+  invoke<AssemblyReport>("analyze_assembly", { input: { spec, actions, forces, direct, others } });
 
 export const shoeToAssembly = (spec: ShoeSpec, forces: ShoeForces[], direct: ShoeCase[]) =>
   invoke<{ spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }>("shoe_to_assembly", { input: { spec, actions: [], forces, direct } });
 
-export const nodeToAssembly = (spec: NodeSpec, forces: MemberForces[][], direct: NodeCase[]) =>
-  invoke<{ spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }>("node_to_assembly", { input: { spec, actions: [], forces, direct } });
+/** Un nod sau un papuc trecut în piesă liberă, cu eforturile lui */
+export interface Converted { spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[]; others?: { name: string; forces: AsmForces[][] }[] }
+export const nodeToAssembly = (spec: NodeSpec, forces: MemberForces[][], direct: NodeCase[], others: ForceSet[] = []) =>
+  invoke<Converted>("node_to_assembly", { input: { spec, actions: [], forces, direct, others } });
 
 /** Grupurile de verificări pentru panoul din dreapta (alcătuire + ipoteza afișată). */
 export function asmCheckGroups(report: AssemblyReport | null, result: AsmCaseResult | null): { title: string; checks: CheckResult[] }[] {
@@ -165,19 +167,20 @@ export function asmCheckGroups(report: AssemblyReport | null, result: AsmCaseRes
 }
 
 /** Calculul 3D al unei piese convertite (nod din model sau papuc): pe acțiuni sau pe ipoteze directe. */
-export async function analyzeConverted(conv: { spec: AssemblySpec; forces: AsmForces[][]; direct: AsmCase[] }, actions: Action[] | null) {
-  return actions ? analyzeAssembly(conv.spec, actions, conv.forces, []) : analyzeAssembly(conv.spec, [], [], conv.direct);
+export async function analyzeConverted(conv: Converted, actions: Action[] | null) {
+  return actions ? analyzeAssembly(conv.spec, actions, conv.forces, [], conv.others) : analyzeAssembly(conv.spec, [], [], conv.direct);
 }
 
 /** Utilizarea maximă a unui nod cu altă placă: `quick` în plan, `full` cu motorul 3D al nodului
  *  (sau în plan, dacă nodul se calculează așa). `actions` null = ipoteze directe. */
-export function nodeUtils(o: { actions: Action[] | null; forces: MemberForces[][]; direct: NodeCase[]; engine3d?: boolean; spacing?: SpacingCheck }) {
+export function nodeUtils(o: { actions: Action[] | null; forces: MemberForces[][]; direct: NodeCase[]; others?: ForceSet[]; engine3d?: boolean; spacing?: SpacingCheck }) {
   const forces = o.actions ? o.forces.slice(0, o.actions.length) : [];
   const direct = o.actions ? [] : o.direct;
-  const quick = async (s: NodeSpec) => (await analyzeNode(s, o.actions ?? [], forces, direct)).max_utilization;
+  const others = o.actions ? o.others : [];
+  const quick = async (s: NodeSpec) => (await analyzeNode(s, o.actions ?? [], forces, direct, others)).max_utilization;
   const full = async (s: NodeSpec) => {
     if (o.engine3d === false || s.members.some((m) => m.group?.link.kind === "timber")) return quick(s);
-    const conv = await nodeToAssembly(s, forces, direct);
+    const conv = await nodeToAssembly(s, forces, direct, others);
     conv.spec.spacing = o.spacing ?? "all";
     const a = await analyzeConverted(conv, o.actions);
     return singular3d(a) ? quick(s) : a.max_utilization;

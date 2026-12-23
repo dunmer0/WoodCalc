@@ -7,7 +7,7 @@ use wc_connections::{Fastener, FastenerKind};
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
 
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
-use crate::structure3d::{analyze_structure3d, Structure3dInput};
+use crate::structure3d::{analyze_structure3d, Structure3dAnalysis, Structure3dInput};
 
 /// Alcătuirea propusă pentru nod.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,16 @@ pub struct NodePlane {
     pub label: String,
     /// Barele din plan
     pub bars: Vec<usize>,
+}
+
+impl NodePlane {
+    /// Același plan, văzut din spate
+    fn flipped(&self) -> Self {
+        NodePlane {
+            normal: scale3(self.normal, -1.0),
+            ..self.clone()
+        }
+    }
 }
 
 /// O bară care se întâlnește în nod.
@@ -152,11 +162,18 @@ pub fn node_from_structure(
     let planes = structure_node_planes(inp, n);
     let plane = match normal {
         Some(v) => {
-            let v = orient(unit3(v, [0.0, 0.0, 1.0]));
+            // semnul cerut se păstrează: nodul văzut din spate e oglinditul lui
+            let v = unit3(v, [0.0, 0.0, 1.0]);
             planes
                 .iter()
                 .find(|p| norm3(cross3(p.normal, v)) < IN_PLANE)
-                .cloned()
+                .map(|p| {
+                    if dot3(p.normal, v) < 0.0 {
+                        p.flipped()
+                    } else {
+                        p.clone()
+                    }
+                })
                 .ok_or("în planul ales nu stau cel puțin două bare ale nodului")?
         }
         None => planes
@@ -165,6 +182,17 @@ pub fn node_from_structure(
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
     let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    node_in_plane(inp, &an, n, &plane, kind)
+}
+
+/// Nodul `n` în planul dat, cu structura deja calculată.
+fn node_in_plane(
+    inp: &Structure3dInput,
+    an: &Structure3dAnalysis,
+    n: usize,
+    plane: &NodePlane,
+    kind: Node3dKind,
+) -> Result<NodeFromModel, String> {
     let (u, w) = basis(plane.normal);
     let inc: Vec<Incident> = incident(inp, n)
         .into_iter()
@@ -410,7 +438,234 @@ pub fn node_from_structure(
             actions: inp.actions.clone(),
             forces,
             direct: vec![],
+            others: vec![],
         },
         notes,
     })
+}
+
+// ---- toate îmbinările structurii, pe grupuri de noduri identice ----
+
+/// Un nod al structurii, în planul în care se face îmbinarea.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct JointPlace {
+    pub node: usize,
+    pub normal: V3,
+    /// Cu cât se rotesc piesele din `joint` în planul acestui nod [°]
+    pub turn: f64,
+}
+
+/// Noduri cu aceleași eforturi.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointLoads {
+    pub places: Vec<JointPlace>,
+    /// `forces[acțiune][piesă]`, în ordinea pieselor din `joint`
+    pub forces: Vec<Vec<MemberForces>>,
+}
+
+/// O îmbinare care se repetă în structură: aceleași secțiuni, la aceleași unghiuri (rotite sau
+/// oglindite), cu eforturile fiecărui nod.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointGroup {
+    /// Amprenta geometriei: aceeași = îmbinarea se poate păstra
+    pub key: String,
+    /// Planul nodului e vertical (stâlp, grindă, contrafișă), nu înclinat sau orizontal
+    pub vertical: bool,
+    /// Primul nod al grupului, cu eforturile lui
+    pub joint: NodeFromModel,
+    pub loads: Vec<JointLoads>,
+}
+
+/// Planele în care se detaliază nodul: întâi cele verticale, apoi cele cu mai multe bare, până
+/// când fiecare bară e prinsă într-unul.
+fn detail_planes(inp: &Structure3dInput, n: usize) -> Vec<NodePlane> {
+    let mut planes = structure_node_planes(inp, n);
+    let vertical = |p: &NodePlane| p.normal[2].abs() < 1e-3;
+    planes.sort_by_key(|p| (!vertical(p), std::cmp::Reverse(p.bars.len())));
+    let mut held: Vec<usize> = Vec::new();
+    planes.retain(|p| {
+        let new = p.bars.iter().any(|b| !held.contains(b));
+        if new {
+            held.extend(&p.bars);
+        }
+        new
+    });
+    planes
+}
+
+/// Unghiul adus în [0, p), cu zero și p considerate egale.
+fn fold(a: f64, p: f64) -> f64 {
+    let r = a.rem_euclid(p);
+    if p - r < 0.02 {
+        0.0
+    } else {
+        r
+    }
+}
+
+/// Pune piesele în ordinea canonică (reazemul, apoi trigonometric de la el) și întoarce amprenta
+/// geometriei, cu unghiul de la care se măsoară. Nodurile identice, și rotite, ajung cu aceeași
+/// amprentă și aceeași ordine.
+fn canonical(j: &mut NodeFromModel) -> (String, f64) {
+    let NodeAnalysisInput { spec, forces, .. } = &mut j.input;
+    let bearing = spec.bearing;
+    let base0 = spec.members[bearing].angle_deg;
+    // reazemul continuu n-are capăt: ambele sensuri sunt la fel de bune
+    let bases = if spec.members[bearing].continuous {
+        vec![base0, base0 + 180.0]
+    } else {
+        vec![base0]
+    };
+    let view = |base: f64| {
+        let mut order: Vec<(bool, i64, usize, f64)> = spec
+            .members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let period = if m.continuous { 180.0 } else { 360.0 };
+                let rel = fold(m.angle_deg - base, period);
+                (i != bearing, (rel * 10.0 + 0.137).round() as i64, i, rel)
+            })
+            .collect();
+        order.sort_by_key(|o| (o.0, o.1));
+        let key: Vec<String> = order
+            .iter()
+            .map(|&(_, a, i, _)| {
+                let m = &spec.members[i];
+                format!(
+                    "{:?} {:.0}x{:.0} {a} {}{:.0}",
+                    m.material,
+                    m.b,
+                    m.h,
+                    if m.continuous { "c" } else { "" },
+                    m.end
+                )
+            })
+            .collect();
+        (key.join("; "), base, order)
+    };
+    let mut best = view(bases[0]);
+    for &b in &bases[1..] {
+        let v = view(b);
+        if v.0 < best.0 {
+            best = v;
+        }
+    }
+    let (key, base, order) = best;
+    // piesele continue își iau sensul din ordinea canonică; N și V se întorc cu ele
+    let turned: Vec<bool> = order
+        .iter()
+        .map(|&(_, _, i, rel)| (spec.members[i].angle_deg - base - rel).to_radians().cos() < 0.0)
+        .collect();
+    spec.members = order
+        .iter()
+        .zip(&turned)
+        .map(|(&(_, _, i, _), &t)| {
+            let mut m = spec.members[i].clone();
+            if t {
+                m.angle_deg += if m.angle_deg > 0.0 { -180.0 } else { 180.0 };
+            }
+            m
+        })
+        .collect();
+    for row in forces.iter_mut() {
+        *row = order
+            .iter()
+            .zip(&turned)
+            .map(|(&(_, _, i, _), &t)| {
+                let f = row[i];
+                let s = if t { -1.0 } else { 1.0 };
+                MemberForces {
+                    n: s * f.n,
+                    v: s * f.v,
+                    m: f.m,
+                }
+            })
+            .collect();
+    }
+    // reazemul e acum primul
+    spec.bearing = 0;
+    for m in &mut spec.members {
+        if let Some(g) = &mut m.group {
+            if let Link::Timber { target, .. } = &mut g.link {
+                *target = 0;
+            }
+        }
+    }
+    (format!("{:?} {key}", spec.service_class), base)
+}
+
+/// Toate îmbinările structurii, cu alcătuirea `kind`, grupate pe noduri identice. Nodurile unde
+/// se întâlnesc mai multe plane au câte o îmbinare în fiecare plan necesar.
+pub fn structure_joints(
+    inp: &Structure3dInput,
+    kind: Node3dKind,
+) -> Result<Vec<JointGroup>, String> {
+    /// Eforturi mai apropiate de atât [kN, kNm] sunt aceleași
+    const SAME: f64 = 0.005;
+    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    let mut out: Vec<JointGroup> = Vec::new();
+    // unghiul de bază al primului nod din fiecare grup
+    let mut bases: Vec<f64> = Vec::new();
+    for n in 0..inp.nodes.len() {
+        for plane in detail_planes(inp, n) {
+            let vertical = plane.normal[2].abs() < 1e-3;
+            // și din spate: nodurile simetrice sunt aceeași îmbinare
+            let mut best: Option<(String, f64, NodePlane, NodeFromModel)> = None;
+            for side in [plane.clone(), plane.flipped()] {
+                let Ok(mut j) = node_in_plane(inp, &an, n, &side, kind) else {
+                    continue;
+                };
+                let (key, base) = canonical(&mut j);
+                if best.as_ref().is_none_or(|b| key < b.0) {
+                    best = Some((key, base, side, j));
+                }
+            }
+            let Some((key, base, side, joint)) = best else {
+                continue;
+            };
+            let place = |first: f64| JointPlace {
+                node: n,
+                normal: side.normal,
+                turn: (base - first + 180.0).rem_euclid(360.0) - 180.0,
+            };
+            let forces = joint.input.forces.clone();
+            let Some(k) = out
+                .iter()
+                .position(|g| g.key == key && g.vertical == vertical)
+            else {
+                bases.push(base);
+                out.push(JointGroup {
+                    key,
+                    vertical,
+                    joint,
+                    loads: vec![JointLoads {
+                        places: vec![place(base)],
+                        forces,
+                    }],
+                });
+                continue;
+            };
+            let (g, place) = (&mut out[k], place(bases[k]));
+            let same = |l: &JointLoads| {
+                l.forces
+                    .iter()
+                    .flatten()
+                    .zip(forces.iter().flatten())
+                    .all(|(a, b)| {
+                        (a.n - b.n).abs() < SAME
+                            && (a.v - b.v).abs() < SAME
+                            && (a.m - b.m).abs() < SAME
+                    })
+            };
+            match g.loads.iter_mut().find(|l| same(l)) {
+                Some(l) => l.places.push(place),
+                None => g.loads.push(JointLoads {
+                    places: vec![place],
+                    forces,
+                }),
+            }
+        }
+    }
+    Ok(out)
 }

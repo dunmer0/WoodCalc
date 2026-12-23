@@ -10,6 +10,7 @@
   import DxfImport from "./DxfImport.svelte";
   import EndJoint from "./EndJoint.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
+  import StructureJoints from "./StructureJoints.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
   import Diagram from "./Diagram.svelte";
@@ -730,6 +731,7 @@
           <p class="muted small">Pe combinația {combo === null ? "determinantă a barei" : "aleasă sus"}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
         </section>
       {/if}
+      {#if st}<StructureJoints {st} />{/if}
       <p class="muted small">
         {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
         {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).

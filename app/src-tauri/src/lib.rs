@@ -54,6 +54,14 @@ fn structure3d_node(
 }
 
 #[tauri::command]
+fn structure3d_joints(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    kind: woodcalc_core::structure3d_nodes::Node3dKind,
+) -> Result<Vec<woodcalc_core::structure3d_nodes::JointGroup>, String> {
+    woodcalc_core::structure3d_nodes::structure_joints(&input, kind)
+}
+
+#[tauri::command]
 fn analyze_notch(
     input: woodcalc_core::notch::NotchAnalysisInput,
 ) -> woodcalc_core::connections::step_joint::StepReport {
@@ -327,6 +335,7 @@ pub fn run() {
             structure3d_from_roof,
             structure3d_node_planes,
             structure3d_node,
+            structure3d_joints,
             analyze_notch
         ])
         .run(tauri::generate_context!())

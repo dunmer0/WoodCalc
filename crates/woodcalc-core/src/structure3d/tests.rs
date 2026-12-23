@@ -699,3 +699,75 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
     let rep = crate::nodes::analyze_node(&r.input);
     assert!(!rep.cases.is_empty());
 }
+
+#[test]
+fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
+    use crate::nodes::{analyze_node, ForceSet};
+    use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
+    let inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 1.5,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let groups = structure_joints(&inp, Node3dKind::Plates).unwrap();
+    let places: usize = groups
+        .iter()
+        .flat_map(|g| &g.loads)
+        .map(|l| l.places.len())
+        .sum();
+    assert!(groups.len() * 3 < places, "{} / {places}", groups.len());
+    // fiecare bară e prinsă la fiecare capăt unde se întâlnește cu altele
+    for n in 0..inp.nodes.len() {
+        let bars = inp.bars.iter().filter(|b| b.i == n || b.j == n).count();
+        let has = groups
+            .iter()
+            .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+            .any(|p| p.node == n);
+        assert!(has || bars < 3, "nodul {} cu {bars} bare", n + 1);
+    }
+    for g in &groups {
+        let mut all = g.joint.input.clone();
+        // placa rigidă: aici contează doar tijele, iar rețeaua FE e lentă în modul de test
+        all.spec.plate.as_mut().unwrap().fe = false;
+        let rest = g.loads[1..].iter().map(|l| ForceSet {
+            name: format!("N{}", l.places[0].node + 1),
+            forces: l.forces.clone(),
+        });
+        all.others = rest.collect();
+        let r = analyze_node(&all);
+        let per = r.cases.len() / g.loads.len();
+        for (k, l) in g.loads.iter().enumerate() {
+            let u = r.cases[k * per..(k + 1) * per]
+                .iter()
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max);
+            // aceeași utilizare ca nodul calculat singur, în planul lui
+            for p in l.places.iter().take(2) {
+                let mut own =
+                    node_from_structure(&inp, p.node, Some(p.normal), Node3dKind::Plates).unwrap();
+                own.input.spec.plate.as_mut().unwrap().fe = false;
+                let v = analyze_node(&own.input)
+                    .cases
+                    .iter()
+                    .map(|c| c.utilization)
+                    .fold(0.0, f64::max);
+                assert!(
+                    (u.is_infinite() && v.is_infinite()) || (u - v).abs() < 0.02 * v.max(0.1),
+                    "{} nodul {}: {u} / {v}",
+                    g.key,
+                    p.node + 1
+                );
+            }
+        }
+    }
+}
