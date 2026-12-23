@@ -22,7 +22,7 @@
   import { store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
-    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot,
+    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
     type V3, type XForm, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
@@ -751,6 +751,45 @@
   }
   const DOFS = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
   const barsAt = (n: number) => spec!.bars.map((b, k) => (b.i === n || b.j === n ? k : -1)).filter((k) => k >= 0);
+  // ---- aliniere / excentricități ----
+  /** Jumătatea dimensiunii secțiunii barei k pe direcția d (plus excentricitatea ei pe d) [m] */
+  function halfExtent(k: number, d: V3): number {
+    const b = spec!.bars[k], g = spec!.sections[b.section];
+    const pi = nodeV(spec!.nodes[b.i]), pj = nodeV(spec!.nodes[b.j]);
+    const [, ey, ez] = barAxes(pi, pj, b.roll_deg);
+    const bw = groupB(g) / 1000, h = (g?.member.section.h ?? 100) / 1000;
+    return (bw / 2) * Math.abs(dot(d, ey)) + (h / 2) * Math.abs(dot(d, ez)) + dot(eccOffset(b, pi, pj), d);
+  }
+  /** Așază barele selectate deasupra / dedesubt / lângă barele pe care se reazemă la capete */
+  function align(mode: "axis" | "top" | "bottom" | "left" | "right") {
+    if (!spec) return;
+    let n = 0;
+    for (const k of selBars) {
+      const b = spec.bars[k];
+      if (mode === "axis") { delete b.ecc; continue; }
+      const pi = nodeV(spec.nodes[b.i]), pj = nodeV(spec.nodes[b.j]);
+      const [ex, ey, ez] = barAxes(pi, pj, b.roll_deg);
+      const g = spec.sections[b.section];
+      const own = mode === "top" || mode === "bottom" ? (g?.member.section.h ?? 100) / 2000 : groupB(g) / 2000;
+      // direcția: z local spre în sus (sau în jos), y local spre stânga / dreapta
+      const up = ez[2] >= 0 ? 1 : -1;
+      const sign = mode === "top" ? up : mode === "bottom" ? -up : mode === "left" ? 1 : -1;
+      const d = scale(mode === "top" || mode === "bottom" ? ez : ey, sign);
+      let best = 0;
+      spec.bars.forEach((o, q) => {
+        if (q === k || (o.i !== b.i && o.j !== b.i && o.i !== b.j && o.j !== b.j)) return;
+        const eo = unit(sub(nodeV(spec!.nodes[o.j]), nodeV(spec!.nodes[o.i])));
+        if (Math.abs(dot(eo, ex)) > 0.95) return; // în prelungire
+        best = Math.max(best, halfExtent(q, d));
+      });
+      if (!best) continue;
+      const v = round((best + own) * 1000 * sign, 1);
+      b.ecc = mode === "top" || mode === "bottom" ? { y: b.ecc?.y ?? 0, z: v, calc: b.ecc?.calc ?? false } : { y: v, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false };
+      n++;
+    }
+    toolMsg = mode === "axis" ? "Barele stau pe axa nodurilor." : n ? `Am aliniat ${n} ${n === 1 ? "bară" : "bare"}.` : "Nu am găsit bare pe care să se reazeme la capete.";
+  }
+  const setEcc = (b: SBar, key: "y" | "z", v: number) => { b.ecc = { y: b.ecc?.y ?? 0, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false, [key]: v || 0 }; };
   const len = (b: SBar) => Math.hypot(...sub(nodeV(spec!.nodes[b.j]), nodeV(spec!.nodes[b.i])));
 
   // ---- încărcări ----
@@ -1137,7 +1176,7 @@
               <label title="Lungimea de flambaj / L pentru flambajul în planul lui b"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
               {#if l.bar === k}
                 <div class="loadrow">
@@ -1191,6 +1230,30 @@
               <button class="outline small" onclick={() => (spec.surfaces[selSurface].carriers = [...selBars])}>Barele selectate preiau suprafața</button>
             {/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
+          {/if}
+          {#if selBars.length && selBars.length === selection.length}
+            {@const one = selBars.length === 1 ? spec.bars[selBars[0]] : null}
+            <div class="grp">
+              <strong>Aliniere</strong>
+              <div class="row">
+                <button class="outline small" onclick={() => align("top")} title="Pe bara de dedesubt (căprior pe pană)">Așază deasupra</button>
+                <button class="outline small" onclick={() => align("bottom")} title="Sub bara de deasupra">Sub</button>
+                <button class="outline small" onclick={() => align("left")} title="Lângă fața barei, pe +y local">Lateral +y</button>
+                <button class="outline small" onclick={() => align("right")} title="Lângă fața barei, pe −y local">Lateral −y</button>
+                <button class="outline small" onclick={() => align("axis")}>Pe axă</button>
+              </div>
+              {#if one}
+                <div class="xyz">
+                  <label><span>excentricitate y [mm]</span><input type="number" step="10" value={one.ecc?.y ?? 0} onchange={(e) => setEcc(one, "y", Number(e.currentTarget.value))} /></label>
+                  <label><span>excentricitate z [mm]</span><input type="number" step="10" value={one.ecc?.z ?? 0} onchange={(e) => setEcc(one, "z", Number(e.currentTarget.value))} /></label>
+                </div>
+              {/if}
+              {#if selBars.some((k) => spec.bars[k].ecc?.y || spec.bars[k].ecc?.z)}
+                {@const withEcc = selBars.map((k) => spec.bars[k]).filter((b) => b.ecc && (b.ecc.y || b.ecc.z))}
+                <label class="inline"><input type="checkbox" checked={withEcc.every((b) => b.ecc!.calc)} onchange={(e) => { for (const b of withEcc) b.ecc!.calc = e.currentTarget.checked; }} /> excentricitatea intră în calcul (brațe rigide la capete)</label>
+              {/if}
+              <Hint>Bara se desenează deplasată paralel față de axa nodurilor (y, z în axele ei locale), cu brațele punctate până la noduri. Implicit e doar desen. Bifat, calculul pune brațe rigide de la noduri la capetele barei, deci apar momentele din excentricitate (de ex. N·e în stâlp). „Așază deasupra” ia jumătatea înălțimii barei de reazem plus jumătate din a ei.</Hint>
+            </div>
           {/if}
           {#each selGroups as sg (sg.id)}
             <div class="grp">

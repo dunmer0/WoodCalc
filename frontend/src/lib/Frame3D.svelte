@@ -5,7 +5,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-  import { add, barAxes, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
+  import { add, barAxes, eccOffset, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
@@ -289,8 +289,19 @@
 
     // barele
     spec.bars.forEach((b, k) => {
-      const pi = nodes[b.i], pj = nodes[b.j];
-      if (!pi || !pj || barHidden(k)) return;
+      const ni = nodes[b.i], nj = nodes[b.j];
+      if (!ni || !nj || barHidden(k)) return;
+      // excentricitatea: axa barei deplasată față de noduri, cu brațele desenate
+      const off = eccOffset(b, ni, nj);
+      const pi = add(ni, off), pj = add(nj, off);
+      if (off[0] || off[1] || off[2]) {
+        const arm = new THREE.LineSegments(
+          new THREE.BufferGeometry().setFromPoints([v3(ni), v3(pi), v3(nj), v3(pj)]),
+          b.ecc?.calc ? new THREE.LineBasicMaterial({ color: 0xd9822b }) : new THREE.LineDashedMaterial({ color: 0x8a6d4a, dashSize: 0.03, gapSize: 0.02 }),
+        );
+        arm.computeLineDistances();
+        root.add(arm);
+      }
       const g = spec.sections[b.section];
       const [ex, ey, ez] = barAxes(pi, pj, b.roll_deg);
       const L = Math.hypot(...sub(pj, pi));
@@ -337,7 +348,8 @@
       all.forEach((st, k) => {
         if (barHidden(k)) return;
         const b = spec.bars[k];
-        const pi = nodes[b.i], pj = nodes[b.j];
+        const off = eccOffset(b, nodes[b.i], nodes[b.j]);
+        const pi = add(nodes[b.i], off), pj = add(nodes[b.j], off);
         const axes = barAxes(pi, pj, b.roll_deg);
         const dir = axes[ax];
         const ex = axes[0];
