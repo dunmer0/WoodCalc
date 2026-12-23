@@ -36,6 +36,7 @@ pub mod seat;
 pub mod sill;
 pub mod sizing;
 pub mod structure3d;
+pub mod structure3d_climate;
 pub mod structure3d_elements;
 pub mod structure3d_faces;
 pub mod structure3d_library;

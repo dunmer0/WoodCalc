@@ -68,7 +68,7 @@ export async function regenerate(p: Project, st: StructureState) {
   if (src.building) {
     // pereții primesc forțele noi chiar dacă structura nu e deschisă
     try {
-      const r = await analyzeStructure3d(snap(s), actionsOf(p), snap(p.snow), snap(p.wind));
+      const r = await analyzeStructure3d(snap(s), actionsOf(p), snap(p.snow), snap(p.wind), p.seismic?.enabled ? snap(p.seismic.site) : null);
       st.lastUtil = r.max_utilization;
       applyWallLinks(p.walls, st.id, s, r);
     } catch { /* eroarea se vede la deschiderea structurii */ }

@@ -53,6 +53,10 @@ fn input(t: TemplateModel) -> Structure3dInput {
             building: None,
         }),
         segments: None,
+        wind_zones: None,
+        snow_drift: None,
+        seismic: None,
+        second_order: false,
     }
 }
 
@@ -1454,13 +1458,19 @@ fn osb_wall_braces_frame() {
         inp.node_loads[0].f[0] = 5.0;
         inp
     };
-    let f = combinations::uls(&make(None).actions)
+    let f = wc_actions::combinations::uls(&make(None).actions)
         .iter()
         .map(|c| c.factors[1].abs())
         .fold(0.0, f64::max);
     let r = analyze_structure3d(&make(Some(osb(1)))).unwrap();
     let p = &r.panels[0];
     assert!((p.v_ed - f * 5.0 / 3.0).abs() < 1e-3, "{p:?}");
+    // la ordinul 2 fluxul crește puțin și structura rămâne stabilă
+    let mut so = make(Some(osb(1)));
+    so.second_order = true;
+    let so = analyze_structure3d(&so).unwrap();
+    assert!(so.stability.unwrap().unstable.is_empty());
+    assert!(so.panels[0].v_ed >= p.v_ed && so.panels[0].v_ed < 1.1 * p.v_ed);
     let two = analyze_structure3d(&make(Some(osb(2)))).unwrap();
     assert!((two.panels[0].v_rd / p.v_rd - 2.0).abs() < 1e-9);
     assert!((two.panels[0].gt / p.gt - 2.0).abs() < 1e-9);
@@ -1527,3 +1537,5 @@ fn garage_default() -> TemplateModel {
     })
     .unwrap()
 }
+
+mod climate;

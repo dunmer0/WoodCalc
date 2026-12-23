@@ -1,6 +1,7 @@
 //! Încărcări climatice: zăpada (CR 1-1-3/2012) și vântul (CR 1-1-4/2012) pe acoperiș și pereți;
 //! acțiunea seismică simplificată (P100-1/2013).
 
+pub mod canopy;
 pub mod seismic;
 pub mod snow;
 pub mod wall_wind;

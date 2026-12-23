@@ -4,7 +4,7 @@
 import { invoke } from "./invoke";
 import { topLevel, type PlanWall } from "./building";
 import type { Project, TrussState } from "./project.svelte";
-import { newBar, newMember, newStructure, round, structureFromRoof, templateActions, type StructureState, type SurfaceLoad, type WallLink } from "./structure3d";
+import { climateDefaults, newBar, newMember, newStructure, round, structureFromRoof, templateActions, type StructureState, type SurfaceLoad, type WallLink } from "./structure3d";
 import { TRUSS_ROLES, type Action, type TrussLayout } from "./types";
 
 /** Dreptunghiul pereților ultimului nivel: u de-a lungul coamei, v peste deschidere. */
@@ -133,6 +133,7 @@ export function trussStructure(ts: TrussState, lay: TrussLayout, actions: Action
   const f: TrussFrame = frame ?? { u0: 0, u1: 4 * t.spacing, v0: 0, zt: 0, ridgeX: true };
   const st = newStructure(name ?? `${t.name} · 3D`, "free");
   const s = st.spec;
+  Object.assign(s, climateDefaults("enclosed"));
   s.grid = undefined;
   const roles = ["top_chord", "bottom_chord", "diagonal", "vertical", "collar"] as const;
   const used = roles.filter((r) => lay.bars.some((b) => b.role === r));
@@ -205,6 +206,5 @@ export function trussStructure(ts: TrussState, lay: TrussLayout, actions: Action
     });
   }
   if (t.top_loads.length || t.bottom_loads.length) warnings.push("Încărcările suplimentare ale fermei (pe tălpi) nu s-au preluat: pune-le pe bare în structură.");
-  if (t.auto_wind) warnings.push(`Vântul pe suprafețe e cu c_p = ${s.template.cp_pressure} / ${s.template.cp_suction} pe fiecare apă (nu pe zonele CR 1-1-4); se schimbă pe suprafață.`);
   return { st, warnings };
 }

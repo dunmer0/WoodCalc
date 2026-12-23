@@ -3,7 +3,7 @@ import { invoke } from "./invoke";
 import { newJoint, type JointState } from "./project.svelte";
 import { ETA_SCREWS, screwFromEta } from "./screwsEta";
 import { barAxes, nodeV, structureInput, type StructureSpec, type V3 } from "./structure3d";
-import type { Action, CheckResult, Fastener, LoadDuration, ServiceClass, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Fastener, LoadDuration, SeismicSite, ServiceClass, SnowSite, WindSite } from "./types";
 
 export type SeatPosition = "eave" | "over" | "top" | "ridge";
 export const SEAT_POSITIONS: { id: SeatPosition; label: string }[] = [
@@ -58,8 +58,8 @@ const seatInput = (s: SeatState, actions: Action[]) => ({
 });
 export const analyzeSeat = (s: SeatState, actions: Action[]) => invoke<SeatReport>("analyze_seat", { input: seatInput(s, actions) });
 
-export const structureSeats = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
-  invoke<SeatGroup[]>("structure3d_seats", { input: structureInput(spec, actions, snow, wind) });
+export const structureSeats = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) =>
+  invoke<SeatGroup[]>("structure3d_seats", { input: structureInput(spec, actions, snow, wind, seismic) });
 
 /** Șuruburile încercate: de la cel mai subțire și scurt, fără găurire și apoi cu găuri pregătite */
 function screwList(): Fastener[] {

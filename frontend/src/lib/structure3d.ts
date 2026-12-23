@@ -2,7 +2,7 @@
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "./invoke";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SheathingPanel, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SeismicSite, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
 export type V3 = [number, number, number];
@@ -95,7 +95,32 @@ export interface StructureSpec {
   dims?: { a: V3; b: V3 }[];
   /** Grupuri repetate: cadre identice care se modifică împreună */
   groups?: RepGroup[];
+  /** Vântul pe zone; null = c_p-ul de pe suprafețe (ales), lipsă = model mai vechi, la fel */
+  wind_zones?: WindZones | null;
+  /** Zăpada aglomerată, pe lângă cea neaglomerată */
+  snow_drift?: { obstacles: SnowObstacle[] } | null;
+  /** Ordinul 2 cu înclinarea inițială, la SLU */
+  second_order?: boolean;
+  /** Fără seism, chiar dacă proiectul are */
+  seismic_off?: boolean;
 }
+export type Side = "x_min" | "x_max" | "y_min" | "y_max";
+export const SIDES: { id: Side; label: string }[] = [
+  { id: "x_min", label: "−X" }, { id: "x_max", label: "+X" }, { id: "y_min", label: "−Y" }, { id: "y_max", label: "+Y" },
+];
+export interface WindZones {
+  kind: { type: "enclosed"; dominant: Side | null } | { type: "canopy"; obstruction: number | null };
+  z_e: number | null; area: number | null;
+}
+export interface SnowObstacle { side: Side; h: number; obstacle: { type: "building"; b1: number; slope_deg: number } | { type: "parapet" } }
+/** Setările recomandate: structurile deschise au și ordinul 2, acoperișurile de pe clădiri nu */
+export const climateDefaults = (kind: "canopy" | "enclosed"): Pick<StructureSpec, "wind_zones" | "snow_drift" | "second_order"> => ({
+  wind_zones: { kind: kind === "canopy" ? { type: "canopy", obstruction: null } : { type: "enclosed", dominant: null }, z_e: null, area: null },
+  snow_drift: { obstacles: [] },
+  second_order: kind === "canopy",
+});
+/** Mansarda e o construcție închisă; celelalte șabloane sunt deschise dedesubt. */
+export const climateKind = (kind: TemplateKind) => (kind === "mansard" ? "enclosed" : "canopy");
 /** Transformare afină 3×4 (rânduri [a b c t]) */
 export type Affine = [number, number, number, number][];
 /** Un grup repetat: transformarea fiecărei copii față de original (null = copie scoasă) și
@@ -128,6 +153,10 @@ export interface BarCheck {
   element: number; l_y: number; l_z: number; l_ltb: number | null; sls_span: number;
   max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
   sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
+  /** Ordinul 2: sensul înclinării inițiale în starea determinantă */
+  sway: string | null;
+  /** Eforturile din starea determinantă, când nu ies prin suprapunerea acțiunilor */
+  stations: Station[] | null;
 }
 export interface SurfaceInfo {
   /** Goluri [m²]; colțul de jos, orizontala și panta (axele x, y ale golurilor), dimensiunile */
@@ -135,6 +164,11 @@ export interface SurfaceInfo {
   area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
 export interface DrawnLoad { bar: number; a: number; b: number; q: V3 }
 export interface Structure3dAnalysis {
+  /** Acțiunile proiectului, apoi cele generate; `cases`, `loads` și factorii combinațiilor le urmează */
+  actions: Action[];
+  seismic: { weight: number; coefficient: number; base_shear: number } | null;
+  stability: { phi: number; alpha_cr: number | null; combo: number | null; unstable: number[] } | null;
+  snow_drifts: { mu_s: number; mu_w: number; mu2: number; l_s: number }[];
   combos: Combination[];
   cases: CaseResult[];
   bars: BarCheck[];
@@ -157,19 +191,20 @@ export interface Structure3dAnalysis {
   panels?: PanelResult[];
 }
 
-export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
+export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) => ({
   ...spec, point_loads: [], segments: spec.segments ?? null, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow, wind,
+  seismic: spec.seismic_off ? null : seismic,
 });
-export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) =>
-  invoke<Structure3dAnalysis>("analyze_structure3d", { input: structureInput(spec, actions, snow, wind) });
+export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) =>
+  invoke<Structure3dAnalysis>("analyze_structure3d", { input: structureInput(spec, actions, snow, wind, seismic) });
 
 /** Un plan prin nod în care stau cel puțin două bare */
 export interface NodePlane { normal: V3; label: string; bars: number[] }
 export type Node3dKind = "plates" | "nails" | "screws" | "bolts";
-export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number) =>
-  invoke<NodePlane[]>("structure3d_node_planes", { input: structureInput(spec, actions, snow, wind), node });
-export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
-  invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind), node, normal, kind });
+export const structureNodePlanes = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, node: number) =>
+  invoke<NodePlane[]>("structure3d_node_planes", { input: structureInput(spec, actions, snow, wind, seismic), node });
+export const structureNode = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, node: number, normal: V3 | null, kind: Node3dKind) =>
+  invoke<NodeFromModel>("structure3d_node", { input: structureInput(spec, actions, snow, wind, seismic), node, normal, kind });
 
 interface TemplateModel { nodes: SNode[]; bars: SBar[]; sections: SectionGroup[]; supports: SSupport[]; surfaces: Surface[] }
 
@@ -223,6 +258,7 @@ export async function structureFromRoof(spec: StructureSpec, roof: RoofSpec, act
   spec.node_loads = [];
   spec.grid = undefined;
   spec.template.kind = "free";
+  Object.assign(spec, climateDefaults("enclosed"));
 }
 
 export const defaultGarage = (): GarageParams => ({
@@ -241,8 +277,9 @@ export function newStructure(name: string, kind: TemplateKind): StructureState {
       name, nodes: [], bars: [], sections: free ? defaultSections() : [], supports: [], surfaces: [], bar_loads: [], node_loads: [],
       grid: free ? { xs: [0, 3, 6], ys: [0, 4], levels: [0, 2.5, 3.5] } : undefined,
       self_weight: true, segments: null,
-      // c_p net pentru copertine (SR EN 1991-1-4, 7.3), valori orientative alese de Claude; se schimbă pe suprafață
+      // c_p pe suprafețe contează doar fără vântul pe zone (valori orientative, se schimbă pe suprafață)
       template,
+      ...climateDefaults(climateKind(kind)),
     },
   };
 }
@@ -280,6 +317,15 @@ export function eccOffset(b: SBar, pi: V3, pj: V3): V3 {
   return add(scale(ey, b.ecc.y / 1000), scale(ez, b.ecc.z / 1000));
 }
 export const barName = (s: StructureSpec, k: number) => s.bars[k]?.name || `Bara ${k + 1}`;
+
+/** Eforturile barei în combinația `c`: cele calculate direct, dacă e combinația ei determinantă și
+ *  suprapunerea nu e valabilă (ordinul 2, bare doar întinse), altfel suprapuse. */
+export function barStations(a: Structure3dAnalysis, c: number, bar: number): Station[] {
+  const sup = combined(a, a.combos[c]?.factors ?? [], bar);
+  const b = a.bars[bar];
+  if (!b?.stations || b.combo !== c || b.stations.length !== sup.length) return sup;
+  return b.stations.map((s, k) => ({ ...s, u: sup[k].u, w: sup[k].w }));
+}
 
 /** Stația combinată pe acțiuni (factori), pentru diagrame / deformată. */
 export function combined(a: Structure3dAnalysis, factors: number[], bar: number): Station[] {

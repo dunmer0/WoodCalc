@@ -2,6 +2,7 @@
 //! (modulul de noduri e plan), cu secțiunile, unghiurile și eforturile pe acțiuni.
 
 use serde::{Deserialize, Serialize};
+use wc_actions::{Action, ActionKind};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
 use wc_frame3d::CaseResult;
@@ -176,6 +177,62 @@ pub fn structure_node_planes(inp: &Structure3dInput, n: usize) -> Vec<NodePlane>
     out
 }
 
+/// Structura cu eforturi de ordinul 1: la îmbinări trebuie doar eforturile pe acțiuni.
+pub(crate) fn first_order(inp: &Structure3dInput) -> Structure3dInput {
+    Structure3dInput {
+        second_order: false,
+        ..inp.clone()
+    }
+}
+
+/// Acțiunile proiectului și cazurile generate care dau maximul sau minimul unui efort (pe fel de
+/// acțiune), în oricare din seturile din `loads` (`loads[set][acțiune]` = eforturile). Acțiunile de
+/// vânt înlocuite de vântul pe zone nu au eforturi, deci ies. `na` = acțiunile proiectului.
+pub(crate) fn extreme_cases(na: usize, actions: &[Action], loads: &[Vec<Vec<f64>>]) -> Vec<usize> {
+    if actions.len() == na {
+        return (0..na).collect();
+    }
+    let zero = |k: usize| loads.iter().all(|f| f[k].iter().all(|x| *x == 0.0));
+    let mut keep: Vec<usize> = (0..na)
+        .filter(|&k| actions[k].kind != ActionKind::Wind || !zero(k))
+        .collect();
+    for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
+        let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
+        for f in loads {
+            for m in 0..f.first().map_or(0, |x| x.len()) {
+                let v = |k: &usize| f[*k][m];
+                keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
+                keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
+            }
+        }
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    keep
+}
+
+/// Lasă în `v` doar cazurile alese.
+pub(crate) fn pick<T: Clone>(v: &mut Vec<T>, keep: &[usize]) {
+    *v = keep.iter().map(|&k| v[k].clone()).collect();
+}
+
+/// Eforturile pieselor, desfăcute pentru `extreme_cases`.
+fn efforts(forces: &[Vec<MemberForces>]) -> Vec<Vec<f64>> {
+    forces
+        .iter()
+        .map(|r| r.iter().flat_map(|f| [f.n, f.v, f.m, f.p]).collect())
+        .collect()
+}
+
+/// Din cazurile generate rămân doar cele extreme pentru un efort al unei piese.
+fn keep_extremes(inp: &Structure3dInput, mut j: NodeFromModel) -> NodeFromModel {
+    let i = &mut j.input;
+    let keep = extreme_cases(inp.actions.len(), &i.actions, &[efforts(&i.forces)]);
+    pick(&mut i.actions, &keep);
+    pick(&mut i.forces, &keep);
+    j
+}
+
 /// Nodul `n` al structurii, în planul cu normala `normal` (implicit planul cu cele mai multe
 /// bare), cu alcătuirea `kind`. Eforturile sunt cele de la capetele barelor, pe acțiuni.
 pub fn node_from_structure(
@@ -209,14 +266,17 @@ pub fn node_from_structure(
             .cloned()
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
-    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    let an = analyze_structure3d(&first_order(inp)).map_err(|e| e.to_string())?;
     let seats = on_purlin(inp, &surface_carriers(inp), n);
     // căpriorii așezați pe pană au îmbinarea lor, ca la „Creează toate îmbinările"
     let joint = detail_planes(inp, n, &seats)
         .into_iter()
         .find(|p| norm3(cross3(p.normal, plane.normal)) < IN_PLANE);
     let Some(mut joint) = joint.filter(|p| p.bars.len() < plane.bars.len()) else {
-        return node_in_plane(inp, &an, n, &plane, kind, &seats);
+        return Ok(keep_extremes(
+            inp,
+            node_in_plane(inp, &an, n, &plane, kind, &seats)?,
+        ));
     };
     if dot3(joint.normal, plane.normal) < 0.0 {
         joint = joint.flipped();
@@ -228,7 +288,7 @@ pub fn node_from_structure(
         "Fără {}: căpriorul stă pe pană, iar pana pe stâlp, fiecare cu îmbinarea lui.",
         names.join(", ")
     ));
-    Ok(out)
+    Ok(keep_extremes(inp, out))
 }
 
 /// Stâlpul pe care stă grinda din plan (sau care stă pe ea) și barele care apasă pe suprafața lor
@@ -267,7 +327,7 @@ fn post_rest(
     Some((post, loads))
 }
 
-/// Nodul `n` în planul dat, cu structura deja calculată.
+/// Nodul `n` în planul dat, cu structura deja calculată și cu toate cazurile ei.
 fn node_in_plane(
     inp: &Structure3dInput,
     an: &Structure3dAnalysis,
@@ -465,6 +525,10 @@ fn node_in_plane(
         })
         .collect();
 
+    if inp.second_order {
+        notes.push("Eforturile din nod sunt de ordinul 1; la structuri cu α_cr mic pot fi ceva mai mari (ordinul 2 e luat în verificarea barelor).".into());
+    }
+
     notes.push(format!(
         "Nodul {} al structurii, proiectat pe {}. Eforturile sunt cele de la capetele barelor, pe acțiuni (N, V și M în planul nodului); piesa-reazem ({}) preia restul, inclusiv reazemul și forțele din nod.",
         n + 1,
@@ -514,7 +578,7 @@ fn node_in_plane(
                 slip_limit: 10.0,
                 rest: rest.map(|(post, _)| PostRest { post, k_c90: 1.0 }),
             },
-            actions: inp.actions.clone(),
+            actions: an.actions.clone(),
             forces,
             direct: vec![],
             others: vec![],
@@ -720,7 +784,7 @@ pub fn structure_joints(
 ) -> Result<Vec<JointGroup>, String> {
     /// Eforturi mai apropiate de atât [kN, kNm] sunt aceleași
     const SAME: f64 = 0.005;
-    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    let an = analyze_structure3d(&first_order(inp)).map_err(|e| e.to_string())?;
     let mut out: Vec<JointGroup> = Vec::new();
     // unghiul de bază al primului nod din fiecare grup
     let mut bases: Vec<f64> = Vec::new();
@@ -785,6 +849,16 @@ pub fn structure_joints(
                     forces,
                 }),
             }
+        }
+    }
+    // grupul are o singură listă de acțiuni: extremele oricăruia dintre nodurile lui
+    for g in &mut out {
+        let all: Vec<_> = g.loads.iter().map(|l| efforts(&l.forces)).collect();
+        let keep = extreme_cases(inp.actions.len(), &g.joint.input.actions, &all);
+        pick(&mut g.joint.input.actions, &keep);
+        pick(&mut g.joint.input.forces, &keep);
+        for l in &mut g.loads {
+            pick(&mut l.forces, &keep);
         }
     }
     Ok(out)

@@ -13,7 +13,9 @@ use wc_connections::{Fastener, FastenerKind};
 use crate::structure3d::{
     analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
 };
-use crate::structure3d_nodes::{bar_name, end_force, incident, Incident};
+use crate::structure3d_nodes::{
+    bar_name, end_force, extreme_cases, first_order, incident, pick, Incident,
+};
 
 /// Forțele altui reazem cu aceeași îmbinare, pe aceleași acțiuni.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -355,7 +357,7 @@ fn forces_of(
 pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String> {
     /// Forțe mai apropiate de atât [kN] sunt aceleași
     const SAME: f64 = 0.005;
-    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    let an = analyze_structure3d(&first_order(inp)).map_err(|e| e.to_string())?;
     let carriers = surface_carriers(inp);
     let mut out: Vec<SeatGroup> = Vec::new();
     for n in 0..inp.nodes.len() {
@@ -432,7 +434,7 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                             k_c90: 1.0,
                             service_class: pd.service_class,
                         },
-                        actions: inp.actions.clone(),
+                        actions: an.actions.clone(),
                         forces: forces.clone(),
                         others: vec![],
                         direct: vec![],
@@ -477,6 +479,23 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                     forces,
                 }),
             }
+        }
+    }
+    // o singură listă de acțiuni pe grup: din cazurile generate, extremele reazemelor lui
+    for g in &mut out {
+        let all: Vec<_> = g
+            .loads
+            .iter()
+            .map(|l| {
+                let row = |f: &SeatForces| vec![f.fv, f.fh, f.fl, f.fh_mate, f.n, f.v1, f.v2, f.m];
+                l.forces.iter().map(row).collect()
+            })
+            .collect();
+        let keep = extreme_cases(inp.actions.len(), &g.input.actions, &all);
+        pick(&mut g.input.actions, &keep);
+        pick(&mut g.input.forces, &keep);
+        for l in &mut g.loads {
+            pick(&mut l.forces, &keep);
         }
     }
     Ok(out)

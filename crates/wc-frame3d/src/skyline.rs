@@ -147,6 +147,54 @@ impl Skyline {
         Ok(())
     }
 
+    /// Factorizarea unei matrice care poate fi nedefinită (rigiditatea de ordinul 2), cu gradele de
+    /// libertate `fixed` blocate. Întoarce numărul pivoților negativi: 0 = echilibru stabil.
+    pub fn factor_indefinite(&mut self, fixed: &[bool]) -> usize {
+        let n = self.n;
+        let mut t = vec![0.0; n];
+        let mut negative = 0;
+        for i in 0..n {
+            let fi = self.first[i];
+            let si = self.start[i];
+            if fixed[i] {
+                self.restrained[i] = true;
+                self.data[si..si + (i - fi)].fill(0.0);
+                self.data[si + (i - fi)] = 1.0;
+                continue;
+            }
+            let d0 = self.data[si + (i - fi)];
+            for j in fi..i {
+                if fixed[j] {
+                    self.data[si + (j - fi)] = 0.0;
+                    t[j] = 0.0;
+                    continue;
+                }
+                let fj = self.first[j];
+                let k0 = fi.max(fj);
+                let sj = self.start[j];
+                let s: f64 = t[k0..j]
+                    .iter()
+                    .zip(&self.data[sj + (k0 - fj)..sj + (j - fj)])
+                    .map(|(a, b)| a * b)
+                    .sum();
+                t[j] = self.data[si + (j - fi)] - s;
+            }
+            let mut d = d0;
+            for j in fi..i {
+                let l = t[j] / self.data[self.start[j] + (j - self.first[j])];
+                self.data[si + (j - fi)] = l;
+                d -= t[j] * l;
+            }
+            if d <= 1e-12 * d0.abs() {
+                negative += 1;
+                d = d.min(-1e-12 * d0.abs().max(1e-12));
+            }
+            self.data[si + (i - fi)] = d;
+        }
+        self.factored = true;
+        negative
+    }
+
     /// Rezolvă K·x = b după `factor`.
     pub fn solve(&self, b: &[f64]) -> Vec<f64> {
         assert!(self.factored);

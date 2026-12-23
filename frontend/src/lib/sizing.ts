@@ -93,7 +93,7 @@ export function designModel(p: Project, d: Design): Model {
     case "truss": return { kind: d.kind, input: { ...plain(d.state.truss), ...site, seismic } };
     case "wall": return { kind: d.kind, input: wallAnalysisInput(p, d.state) };
     case "floor": return { kind: d.kind, input: floorAnalysisInput(p, d.state) };
-    case "structure": return { kind: d.kind, input: structureInput(plain(d.state.spec), actions, site.snow, site.wind) };
+    case "structure": return { kind: d.kind, input: structureInput(plain(d.state.spec), actions, site.snow, site.wind, seismic) };
   }
 }
 

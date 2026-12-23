@@ -496,7 +496,7 @@ impl DesignModel {
                             Some(l * in_mm2(i.sections[k].design().section.area()) / 1e6)
                         })
                         .collect(),
-                    max: max_of((0..i.bars.len()).map(util_of)),
+                    max: r.max_utilization,
                     other: None,
                     scope: VolumeScope::Total,
                     area: (area > 0.0).then_some(area),

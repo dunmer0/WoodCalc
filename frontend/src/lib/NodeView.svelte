@@ -14,7 +14,7 @@
   import PlateSetup from "./PlateSetup.svelte";
   import { applySetup, fixProblem, PLATE_FIXES, plateText, setupOf } from "./plateSetup";
   import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
-  import { select, store, type JointState, type Project } from "./project.svelte";
+  import { seismicSite, select, store, type JointState, type Project } from "./project.svelte";
   import { structureNode, type Node3dKind, type StructureState } from "./structure3d";
   import { JointPlanner, nodeList } from "./structureJoints";
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type FastenerKind, type MaterialEntry } from "./types";
@@ -252,7 +252,7 @@
         await refreshCover();
         return;
       }
-      const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), f.node, f.normal, f.kind as Node3dKind);
+      const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), f.node, f.normal, f.kind as Node3dKind);
       if (r.input.spec.members.length !== ns.spec.members.length) {
         syncMsg = `Nodul din structură are acum ${r.input.spec.members.length} piese (aici ${ns.spec.members.length}): creează-l din nou din structura 3D.`;
         return;

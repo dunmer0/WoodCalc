@@ -75,6 +75,31 @@ pub fn local_stiffness(p: &Props, l: f64) -> M12 {
     k
 }
 
+/// Adună rigiditatea geometrică (efectul P-Δ) a unui segment cu efortul axial `n` [kN, + întindere].
+pub fn add_geometric(k: &mut M12, l: f64, n: f64) {
+    let c = n / (30.0 * l);
+    let (a, b, d, e) = (36.0 * c, 3.0 * l * c, 4.0 * l * l * c, -l * l * c);
+    // (translația, rotirea, semnul rotirii) în planurile xy și xz
+    for (t, r, s) in [(1, 5, 1.0), (2, 4, -1.0)] {
+        let mut add = |i: usize, j: usize, v: f64| {
+            k[i][j] += v;
+            if i != j {
+                k[j][i] += v;
+            }
+        };
+        add(t, t, a);
+        add(t + 6, t + 6, a);
+        add(t, t + 6, -a);
+        add(t, r, s * b);
+        add(t, r + 6, s * b);
+        add(t + 6, r, -s * b);
+        add(t + 6, r + 6, -s * b);
+        add(r, r, d);
+        add(r + 6, r + 6, d);
+        add(r, r + 6, e);
+    }
+}
+
 /// Funcțiile de formă Hermite (Euler–Bernoulli) la ξ = x/l.
 fn hermite(xi: f64, l: f64) -> [f64; 4] {
     let x2 = xi * xi;
