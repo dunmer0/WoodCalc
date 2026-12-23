@@ -1275,6 +1275,12 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         p.fe = false;
     }
     let ns = &ns;
+    if let Some(m) = ns.members.iter().find(|m| m.split()) {
+        return Err(format!(
+            "{}: piesele distanțate se calculează în plan",
+            m.name
+        ));
+    }
     let Some(pl) = ns.plate.as_ref() else {
         return Err("nodul nu are placă metalică".into());
     };

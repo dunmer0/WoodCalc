@@ -47,18 +47,23 @@ export type DeflectionCategoryId = string;
 export type PackJoint = "glued" | "nailed" | "bolted";
 /** Piese distanțate cu fururi (EC5 Anexa C.3): distanța liberă și lungimea fururii [mm], interaxul maxim [m] */
 export interface PieceSpacing { gap: number; pack: number; step: number; joint: PackJoint; fasteners: { fastener: Fastener; rows: number; per_row: number } | null }
-/** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b, alăturate (secțiune n·b × h) sau, cu `spacing`, distanțate */
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null }
+/** Prinderea pieselor alăturate (EC5 Anexa C.2): `rows` rânduri de tije pe fiecare plan, la pasul `step` [mm] */
+export interface PieceJoining { fastener: Fastener; rows: number; step: number }
+/** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b: distanțate (`spacing`), alăturate și prinse cu tije
+ *  (`joined`) sau, fără niciuna din ele, lipite (secțiune n·b × h) */
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null }
 /** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
 export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
+/** Prinderea cu tije, dacă piesele sunt cel puțin două și stau alăturate */
+export const joinedOf = (g: SectionGroup | undefined): PieceJoining | null => (g?.joined && (g.pieces ?? 1) > 1 && !spacedOf(g) ? g.joined : null);
 /** Lățimea totală a secțiunii, cu distanțele dintre piese [mm] */
 export const groupB = (g: SectionGroup | undefined) => {
   if (!g) return 100;
   const n = Math.max(1, g.pieces ?? 1);
   return g.member.section.b * n + (n - 1) * (spacedOf(g)?.gap ?? 0);
 };
-/** Eticheta scurtă: „2×50×200 C24”, „2×60×160 dist. 60 C24” */
-export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : ""} ${g.member.material}`;
+/** Eticheta scurtă: „50×200 C24”, „2×50×200 prinse C24”, „2×50×200 lipite C24”, „2×60×160 dist. 60 C24” */
+export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${(g.pieces ?? 1) < 2 ? "" : spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : joinedOf(g) ? " prinse" : " lipite"} ${g.member.material}`;
 /** Câmpurile dintre fururi pe o piesă de lungime L [m] (aceeași regulă ca în woodcalc-core: cel puțin trei, EC5 C.3.1(2)) */
 export function packBays(s: PieceSpacing, L: number): number {
   const run = Math.max(L * 1000 - s.pack, 0);
@@ -76,6 +81,13 @@ export function defaultSpacing(g: SectionGroup): PieceSpacing {
   const gap = g.member.section.b;
   const s: PieceSpacing = { gap, pack: Math.max(300, Math.ceil((1.5 * gap) / 10) * 10), step: 0.8, joint: "nailed", fasteners: null };
   return { ...s, fasteners: defaultPackFasteners("nailed", { ...g, spacing: s }) };
+}
+/** Piese alăturate: cuie bătute din ambele părți, iar la piese groase sau mai multe de trei, buloane prin tot */
+export function defaultJoining(g: SectionGroup): PieceJoining {
+  const { b, h } = g.member.section;
+  if (b > 60 || (g.pieces ?? 1) > 3) return { fastener: defaultFastener("bolt"), rows: h >= 160 ? 2 : 1, step: 500 };
+  const nails = defaultPackFasteners("nailed", { ...g, spacing: { ...defaultSpacing(g), gap: b } })!;
+  return { fastener: nails.fastener, rows: Math.max(2, nails.rows), step: 150 };
 }
 /** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -340,7 +352,7 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const old = spec.sections;
   m.sections = m.sections.map((g) => {
     const had = old.find((o) => o.name === g.name);
-    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null } : g;
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null, joined: had.joined ?? null } : g;
   });
   spec.nodes = m.nodes;
   spec.bars = m.bars;

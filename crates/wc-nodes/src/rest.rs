@@ -71,10 +71,14 @@ pub(crate) fn contact(s: &NodeSpec) -> Option<Contact> {
                 sign: dot(perp(e), axis).signum(),
                 arm: if m.continuous { 0.0 } else { m.end },
             });
-            width = width.max(m.b.min(post.b));
+            width = width.max(crate::plies::overlap(m, post));
             sides += if m.continuous { 2.0 } else { 1.0 };
             material.get_or_insert(m.material);
         }
+    }
+    // grinda trecută printre piesele stâlpului nu stă pe el
+    if width <= 0.0 {
+        return None;
     }
     Some(Contact {
         post: r.post,

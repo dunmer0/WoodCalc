@@ -1,7 +1,7 @@
 // Detaliile de îmbinare desenate la scară, din datele de calcul: vedere în planul îmbinării și
 // secțiune prin tije, pentru îmbinările simple, noduri, chertări, papuci și piese metalice.
 import { analyzeAssembly } from "../assembly";
-import { analyzeNode, type NodeSpec, type P2 } from "../nodes";
+import { analyzeNode, memberSize, type NodeSpec, type P2 } from "../nodes";
 import type { JointState, Project } from "../project.svelte";
 import { analyzeShoe, type Plate3, type V3 } from "../shoe";
 import type { StepJointSpec } from "../notch";
@@ -193,7 +193,7 @@ async function nodeDetail(title: string, spec: NodeSpec): Promise<Detail | null>
     let k = 1;
     for (const m of spec.members) {
       const g = m.group;
-      p.text([-reach, y - 4.5 * k++ * p.s], `${m.name} ${n0(m.b)}×${n0(m.h)}${!g ? "" : `: ${Math.max(1, g.rows)}×${Math.max(1, g.per_row)} ${pinName(g.fastener)}${g.per_row > 1 ? `, a1 = ${n0(g.a1)}` : ""}${g.rows > 1 ? `, a2 = ${n0(g.a2)}` : ""}${g.a3 > 0 ? `, a3 = ${n0(g.a3)}` : ""} mm`}`);
+      p.text([-reach, y - 4.5 * k++ * p.s], `${m.name} ${memberSize(m)}${!g ? "" : `: ${Math.max(1, g.rows)}×${Math.max(1, g.per_row)} ${pinName(g.fastener)}${g.per_row > 1 ? `, a1 = ${n0(g.a1)}` : ""}${g.rows > 1 ? `, a2 = ${n0(g.a2)}` : ""}${g.a3 > 0 ? `, a3 = ${n0(g.a3)}` : ""} mm`}`);
     }
     if (spec.plate) p.text([-reach, y - 4.5 * k * p.s], `Placă ${n0(spec.plate.t)} mm, fy = ${n0(spec.plate.f_y)} N/mm²: ${{ slot: "în fanta pieselor", outer_both: "pe ambele fețe", outer_one: "pe o față", both_faces_single: "pe ambele fețe, tije din fiecare parte" }[spec.plate.position]}`);
   });

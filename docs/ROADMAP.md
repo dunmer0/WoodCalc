@@ -267,7 +267,10 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Piesele peretelui în Model 3D (`wallPieces.ts`): dublu click deschide peretele pe piese și arată verificarea celei alese (montanți, tălpi, buiandrugi, șipci, diagonale), „Pereți: ca piese” le arată la toți; „Creează toate îmbinările” și din fila „Model 3D”
 - [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
-- [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4), piese alăturate prinse mecanic (C.2; acum se calculează ca una lipită)
+- [x] Piese alăturate prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2 și Anexa B; `wc-ec5::joined`), cu rigiditatea lor reală în structura 3D și verificarea tijelor
+- [x] Piese distanțate în îmbinări, cu golul real (`wc-nodes::plies`): grinda trece printre piesele stâlpului sau le cuprinde, cu buloane prin tot
+- [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4)
+- [ ] Piese distanțate în calculul 3D al nodului (acum: calculul plan)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 
 ## Etapa 11 – dimensionare, variante și șabloane

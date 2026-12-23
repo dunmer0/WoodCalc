@@ -294,6 +294,8 @@ pub(crate) fn node_spec(sp: &ShoeSpec) -> NodeSpec {
             end_cut_deg: -sp.member.angle_deg,
             group: it.next(),
             extra_groups: it.collect(),
+            pieces: 1,
+            gap: 0.0,
         }],
         plate: Some(NodePlate {
             position: PlatePosition::OuterBoth,

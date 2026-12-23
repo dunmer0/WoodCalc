@@ -2,7 +2,7 @@
 // față, pe ambele fețe), tijele (cuie, șuruburi, buloane) și culoarea după utilizare.
 import type { JointState } from "./project.svelte";
 import { analyzeSeat, type SeatGeometry, type SeatSpec } from "./seat";
-import { analyzeNode, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "./nodes";
+import { analyzeNode, overallB, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "./nodes";
 import type { StructureSpec, V3 } from "./structure3d";
 import { add, barAxes, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
 
@@ -86,7 +86,7 @@ function glyphsOfNode(sp: NodeSpec, drawn: NodeDrawing | null, o: V3, u: V3, w: 
   const plates: { outline: V3[]; t: number }[] = [];
   const pins: { p: V3; axis: V3; d: number; len: number }[] = [];
   const at = (x: number, y: number): V3 => add(o, add(scale(u, x / 1000), scale(w, y / 1000)));
-  const thick = Math.max(...sp.members.map((m) => m.b), 40);
+  const thick = Math.max(...sp.members.map(overallB), 40);
   if (sp.plate) {
     let ol: [number, number][] = (drawn?.outline.length ? drawn.outline : sp.plate.outline).map((q) => [q[0], q[1]]);
     if (ol.length < 3) {

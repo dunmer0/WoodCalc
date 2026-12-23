@@ -417,6 +417,8 @@ mod tests {
             end_cut_deg: 0.0,
             group: Some(g.clone()),
             extra_groups: vec![],
+            pieces: 1,
+            gap: 0.0,
         };
         NodeSpec {
             members: vec![m("stânga", 180.0), m("dreapta", 0.0)],

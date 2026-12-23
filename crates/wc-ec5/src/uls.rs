@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::builtup::BuiltUp;
 use crate::spaced::SpacedColumn;
 use wc_common::units::{
     in_m, in_mm, in_mm2, in_n_mm2, kn, knm, mm, n_mm2, ratio, serde_kn, serde_knm, serde_mm,
@@ -416,6 +417,11 @@ pub struct LtbCoefs {
 }
 
 pub fn lateral_torsional(m: &MemberDesign, l_ef: Length) -> LtbCoefs {
+    lateral_torsional_scaled(m, l_ef, 1.0)
+}
+
+/// `factor` = de câte ori crește σ_m,crit față de secțiunea `m` (piese prinse între ele)
+fn lateral_torsional_scaled(m: &MemberDesign, l_ef: Length, factor: f64) -> LtbCoefs {
     let p = m.material.props();
     let s = m.section;
     let sigma_m_crit: Pressure = match m.material.kind() {
@@ -426,7 +432,7 @@ pub fn lateral_torsional(m: &MemberDesign, l_ef: Length) -> LtbCoefs {
             (p.e0_05 * s.i_z() * p.g_05 * s.i_tor()).sqrt() / (l_ef * s.w_y())
                 * std::f64::consts::PI
         }
-    };
+    } * factor;
     let lambda_rel_m = ratio(p.f_m_k / sigma_m_crit).sqrt();
     let k_crit = if lambda_rel_m <= 0.75 {
         1.0
@@ -461,12 +467,23 @@ pub fn check_spaced(
     f: &DesignForces,
     duration: LoadDuration,
 ) -> MemberReport {
-    check_section(m, Some(sp), f, duration)
+    check_section(m, Some(&BuiltUp::Spaced(*sp)), f, duration)
+}
+
+/// Verifică o secțiune din mai multe piese, distanțate (Anexa C.3) sau alăturate și prinse mecanic
+/// (Anexa C.2). `m.section` = o piesă, cu lățimea b pe direcția în care se înșiră piesele.
+pub fn check_built_up(
+    m: &MemberDesign,
+    c: &BuiltUp,
+    f: &DesignForces,
+    duration: LoadDuration,
+) -> MemberReport {
+    check_section(m, Some(c), f, duration)
 }
 
 fn check_section(
     m: &MemberDesign,
-    sp: Option<&SpacedColumn>,
+    sp: Option<&BuiltUp>,
     f: &DesignForces,
     duration: LoadDuration,
 ) -> MemberReport {
@@ -478,9 +495,9 @@ fn check_section(
     let m = &resolved;
     let kind = m.material.kind();
     let p = m.material.props();
-    // la piesele distanțate: aria, forfecarea și direcția h, ca la n piese alăturate
+    // la mai multe piese: aria, forfecarea și direcția h, ca la n piese alăturate
     let s = match sp {
-        Some(c) => m.section.widened(c.n as f64),
+        Some(c) => m.section.widened(c.n() as f64),
         None => m.section,
     };
     let d = design_strengths(m, duration);
@@ -492,6 +509,8 @@ fn check_section(
         Some(c) => n_mm2(c.bending_stress(
             wc_common::units::in_knm(f.m_z) * 1e6,
             wc_common::units::in_kn(f.v_y) * 1e3,
+            m.stability.l_ef_z.map_or(0.0, in_mm),
+            duration,
         )),
         None => f.m_z.abs() / s.w_z(),
     };
@@ -601,14 +620,14 @@ fn check_section(
                 values: vals.clone(),
             });
             checks.push(CheckResult {
-                reference: match sp {
-                    Some(_) => "EC5 C.3.2 (C.10), 6.3.2 (6.24)".into(),
-                    None => "EC5 6.3.2 (6.24)".into(),
-                },
-                title: match sp {
-                    Some(_) => "Flambaj pe direcția distanței dintre piese (cu încovoiere)".into(),
-                    None => "Flambaj față de axa z-z (cu încovoiere)".into(),
-                },
+                reference: sp
+                    .map_or("EC5 6.3.2 (6.24)", |c| c.buckling_label().0)
+                    .into(),
+                title: sp
+                    .map_or("Flambaj față de axa z-z (cu încovoiere)", |c| {
+                        c.buckling_label().1
+                    })
+                    .into(),
                 utilization: r(sigma_n, d.f_c0_d) / kcz + b,
                 values: vals_z.unwrap_or(vals),
             });
@@ -632,7 +651,8 @@ fn check_section(
 
     // Deversare
     if let (Some(l), true) = (m.stability.l_ef_ltb, in_n_mm2(sigma_my) > EPS) {
-        let lt = lateral_torsional(m, l);
+        let k = sp.map_or(1.0, |c| c.ltb_factor(in_mm(l), duration));
+        let lt = lateral_torsional_scaled(m, l, k);
         let mut vals = vec![
             v("Lef", in_m(l), "m"),
             stress("σm,crit", lt.sigma_m_crit),
@@ -725,8 +745,8 @@ fn check_section(
     // Torsiune (6.1.8) și interacțiunea cu forfecarea
     let tq = wc_common::units::in_knm(f.m_x).abs() * 1e6;
     if tq > EPS {
-        // piesele distanțate se răsucesc fiecare în parte
-        let (one, share) = sp.map_or((s, 1.0), |c| (m.section, 1.0 / c.n as f64));
+        // piesele se răsucesc fiecare în parte
+        let (one, share) = sp.map_or((s, 1.0), |c| (m.section, 1.0 / c.n() as f64));
         let tau_t = torsion_stress_rect(&one, tq * share);
         let ks = k_shape_rect(&one);
         let fv = in_n_mm2(d.f_v_d);
