@@ -257,6 +257,8 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
+- [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
+- [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4), piese alăturate prinse mecanic (C.2; acum se calculează ca una lipită)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 
 ## Etapa 11 – dimensionare, variante și șabloane

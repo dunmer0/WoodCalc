@@ -5,10 +5,10 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-  import { barShape } from "./cuts";
+  import { barShape, packs, plyCorners } from "./cuts";
   import type { JointGlyph } from "./joints3d";
   import { saveUi, ui } from "./ui.svelte";
-  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
+  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, spacedOf, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
@@ -316,7 +316,7 @@
       const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
       // forma cu capetele tăiate (coamă, la fața barei, vertical la streașină)
       const shape = barShape(spec, k);
-      const geo = shape ? prismGeometry(shape.corners) : new THREE.BoxGeometry(L, bw, hh);
+      const geo = shape ? prismGeometry(...(spacedOf(g) ? plyCorners(shape.corners, g) : [shape.corners])) : new THREE.BoxGeometry(L, bw, hh);
       const mat = new THREE.MeshLambertMaterial({ color, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin });
       const mesh = new THREE.Mesh(geo, mat);
       if (!shape) {
@@ -346,6 +346,18 @@
         root.add(s);
       }
     });
+
+    // fururile dintre piesele distanțate
+    for (const f of packs(spec)) {
+      if (barHidden(f.bar)) continue;
+      const geo = new THREE.BoxGeometry(...f.size);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xdcc39a, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin }));
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(f.x), v3(cross(f.z, f.x)), v3(f.z)));
+      mesh.position.copy(v3(f.c));
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x4a3420, transparent: true, opacity: 0.3 }));
+      mesh.add(e);
+      root.add(mesh);
+    }
 
     if (ui.joints3d && !thin) drawJoints(nodeR);
     anchors = [];
@@ -565,10 +577,10 @@
     root.add(cyl);
   }
   /** Prisma barei din cele 8 colțuri (0–3 la capătul i, 4–7 la j), fețe plane */
-  function prismGeometry(c: V3[]) {
+  function prismGeometry(...prisms: V3[][]) {
     const quads = [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
     const pos: number[] = [];
-    for (const [a, b, d, e] of quads) pos.push(...c[a], ...c[d], ...c[b], ...c[a], ...c[e], ...c[d]);
+    for (const c of prisms) for (const [a, b, d, e] of quads) pos.push(...c[a], ...c[d], ...c[b], ...c[a], ...c[e], ...c[d]);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.computeVertexNormals();

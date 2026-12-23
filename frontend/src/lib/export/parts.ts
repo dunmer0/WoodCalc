@@ -1,7 +1,7 @@
 // Piesele de lemn pentru export: prisme drepte din fiecare element al proiectului. Structurile 3D
 // folosesc piesele și capetele tăiate din cuts.ts (aceeași listă de debitare ca în Model 3D).
-import { barShape, pieces } from "../cuts";
-import { add, barAxes, cross, dot, nodeV, norm, scale, sub, unit, type StructureSpec, type V3 } from "../structure3d";
+import { barShape, packs, pieces } from "../cuts";
+import { add, barAxes, cross, dot, nodeV, norm, scale, spacedOf, sub, unit, type StructureSpec, type V3 } from "../structure3d";
 import type { MemberDesign } from "../types";
 import type { Part } from "./types";
 
@@ -14,10 +14,10 @@ export function prism(name: string, group: string, m: { material: string; sectio
   return { name, group, material: m.material, b: m.section.b, h: m.section.h, length: norm(sub(b, a)), angles: "", o: a, x, y: cross(z, x), z, cuts: [] };
 }
 
-/** Împarte o piesă în `n` scânduri alăturate pe fețele b (b = lățimea unei scânduri) */
-export function plies(p: Part, n: number): Part[] {
+/** Împarte o piesă în `n` scânduri pe direcția b (b = lățimea unei scânduri), alăturate sau la distanța `gap` [mm] */
+export function plies(p: Part, n: number, gap = 0): Part[] {
   if (n <= 1) return [p];
-  return Array.from({ length: n }, (_, k) => ({ ...p, name: `${p.name} (${k + 1}/${n})`, o: add(p.o, scale(p.y, ((k - (n - 1) / 2) * p.b) / 1000)) }));
+  return Array.from({ length: n }, (_, k) => ({ ...p, name: `${p.name} (${k + 1}/${n})`, o: add(p.o, scale(p.y, ((k - (n - 1) / 2) * (p.b + gap)) / 1000)) }));
 }
 
 export function structureParts(s: StructureSpec): Part[] {
@@ -51,7 +51,14 @@ export function structureParts(s: StructureSpec): Part[] {
       name: pc.bars.length > 1 ? nm.replace(/ · 1$|a+$/, "") : nm, group: g.name, material: g.member.material, b: g.member.section.b, h: g.member.section.h,
       length: pc.length, angles: angles.every((a) => a === "drept") ? "" : angles.sort().join(" / "), o: add(mid, scale(x, t0)), x, y, z: ez, cuts,
     };
-    out.push(...plies(part, Math.max(1, g.pieces ?? 1)));
+    out.push(...plies(part, Math.max(1, g.pieces ?? 1), spacedOf(g)?.gap ?? 0));
+  }
+  for (const f of packs(s)) {
+    const g = s.sections[s.bars[f.bar].section];
+    out.push({
+      name: `Furură ${s.bars[f.bar].name || `bara ${f.bar + 1}`}`, group: `${g.name} · fururi`, material: g.member.material,
+      b: Math.round(f.size[1] * 1000), h: g.member.section.h, length: f.size[0], angles: "", o: sub(f.c, scale(f.x, f.size[0] / 2)), x: f.x, y: f.y, z: f.z, cuts: [],
+    });
   }
   return out;
 }

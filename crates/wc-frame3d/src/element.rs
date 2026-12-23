@@ -22,6 +22,24 @@ pub struct Props {
     pub it: f64,
     /// Factorul de forfecare (5/6 la dreptunghi; 0 = fără deformație din forfecare)
     pub kappa: f64,
+    /// Rigiditatea la forfecare S în planul xy [kN], în serie cu G·κ·A (0 = infinită)
+    pub shear_y: f64,
+}
+
+/// Φ = 12·E·I·(1/(G·κ·A) + 1/S)/l², în planul xy și în planul xz.
+pub fn shear_ratios(p: &Props, l: f64) -> (f64, f64) {
+    let own = if p.kappa > 0.0 && p.g > 0.0 {
+        1.0 / (p.g * p.kappa * p.a)
+    } else {
+        0.0
+    };
+    let packs = if p.shear_y > 0.0 {
+        1.0 / p.shear_y
+    } else {
+        0.0
+    };
+    let phi = |i: f64, flex: f64| 12.0 * p.e * i * flex / (l * l);
+    (phi(p.iz, own + packs), phi(p.iy, own))
 }
 
 /// Matricea de rigiditate locală a unui segment de lungime `l`.
@@ -39,15 +57,9 @@ pub fn local_stiffness(p: &Props, l: f64) -> M12 {
     set(3, 3, gj);
     set(9, 9, gj);
     set(3, 9, -gj);
-    let shear = |ei: f64| {
-        if p.kappa > 0.0 && p.g > 0.0 {
-            12.0 * ei / (p.g * p.kappa * p.a * l * l)
-        } else {
-            0.0
-        }
-    };
+    let (phi_y, phi_z) = shear_ratios(p, l);
     // planul xy: uy, rz (Iz)
-    let phi = shear(p.e * p.iz);
+    let phi = phi_y;
     let c = p.e * p.iz / ((1.0 + phi) * l * l * l);
     set(1, 1, 12.0 * c);
     set(1, 5, 6.0 * l * c);
@@ -60,7 +72,7 @@ pub fn local_stiffness(p: &Props, l: f64) -> M12 {
     set(7, 11, -6.0 * l * c);
     set(11, 11, (4.0 + phi) * l * l * c);
     // planul xz: uz, ry (Iy)
-    let phi = shear(p.e * p.iy);
+    let phi = phi_z;
     let c = p.e * p.iy / ((1.0 + phi) * l * l * l);
     set(2, 2, 12.0 * c);
     set(2, 4, -6.0 * l * c);
@@ -76,11 +88,18 @@ pub fn local_stiffness(p: &Props, l: f64) -> M12 {
 }
 
 /// Adună rigiditatea geometrică (efectul P-Δ) a unui segment cu efortul axial `n` [kN, + întindere].
-pub fn add_geometric(k: &mut M12, l: f64, n: f64) {
-    let c = n / (30.0 * l);
-    let (a, b, d, e) = (36.0 * c, 3.0 * l * c, 4.0 * l * l * c, -l * l * c);
-    // (translația, rotirea, semnul rotirii) în planurile xy și xz
-    for (t, r, s) in [(1, 5, 1.0), (2, 4, -1.0)] {
+/// `phi` = [`shear_ratios`]: cu deformația din forfecare, rotirea nodului nu mai e panta barei
+/// (forma de la Euler–Bernoulli ar micșora forța critică la stâlpii din piese distanțate).
+pub fn add_geometric(k: &mut M12, l: f64, n: f64, phi: (f64, f64)) {
+    // (translația, rotirea, semnul rotirii, Φ) în planurile xy și xz
+    for (t, r, s, f) in [(1, 5, 1.0, phi.0), (2, 4, -1.0, phi.1)] {
+        let c = n / (1.0 + f).powi(2);
+        let (a, b, d, e) = (
+            (1.2 + 2.0 * f + f * f) * c / l,
+            0.1 * c,
+            (2.0 / 15.0 + f / 6.0 + f * f / 12.0) * l * c,
+            -(1.0 / 30.0 + f / 6.0 + f * f / 12.0) * l * c,
+        );
         let mut add = |i: usize, j: usize, v: f64| {
             k[i][j] += v;
             if i != j {

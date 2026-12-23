@@ -8,7 +8,7 @@ import { seismicSite, wallAnalysisInput, type ElementState, type FloorState, typ
 import { settings } from "../report/settings.svelte";
 import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure3d";
 import type { RoofSpec, TrussLayout } from "../types";
-import { fastenerHw, jointHardware, roofHardware, trussHardware } from "./hardware";
+import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";
@@ -35,6 +35,7 @@ function structureSources(p: Project): Collected[] {
     const out = source(st.id, "structure", s.name, { placed });
     if (placed && tl) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
     out.parts = structureParts(s);
+    out.hardware = packHardware(s);
     const roof = s.source?.kind === "roof" ? p.roofs.find((r) => r.id === s.source!.id)?.roof : null;
     if (roof) {
       const plates = structurePlates(snap(roof), s);
