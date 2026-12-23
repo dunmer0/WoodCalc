@@ -28,7 +28,7 @@
   import {
     fmtNum, pct, utilClass, ROOF_ZONES,
     type Action, type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofOutline, type RoofZone, type WallPlateResult, type WallMemberResult,
-    defaultFastener,
+    defaultFastener, eaveText,
   } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -540,13 +540,14 @@
                 {@const gov = [c.action_pressure, c.action_suction, ...(c.actions_mixed ?? [])].some((a) => a !== null && (f[a] ?? 0) !== 0)}
                 <tr class:active={gov}>
                   <td>{c.label}{gov ? " · determinantă" : ""}</td>
-                  <td>{#each c.strips as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{#if c.strips_right?.length}<br />dreapta: {#each c.strips_right as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{/if}</td>
-                  <td>{c.strips.map((s) => fmtNum(s.q_suction)).join(" / ")}</td>
-                  <td>{c.action_pressure === null ? "–" : c.strips.map((s) => fmtNum(s.q_pressure)).join(" / ")}</td>
+                  <td>{#each c.strips as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{#if c.eave}{" · "}{eaveText(c.eave)}{/if}{#if c.strips_right?.length}<br />dreapta: {#each c.strips_right as s, i}{i ? " · " : ""}{s.zone} {fmtNum(s.x1)}–{fmtNum(s.x2)} m{/each}{#if c.eave_right}{" · "}{eaveText(c.eave_right)}{/if}{/if}</td>
+                  <td>{c.strips.map((s) => fmtNum(s.q_suction)).join(" / ")}{c.eave ? ` / streașină ${fmtNum(c.eave.q_suction)}` : ""}</td>
+                  <td>{c.action_pressure === null ? "–" : c.strips.map((s) => fmtNum(s.q_pressure)).join(" / ") + (c.eave ? ` / streașină ${fmtNum(c.eave.q_pressure)}` : "")}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
+          {#if analysis.rafter_wind.some((c) => c.eave)}<Hint>Pe fața de jos a streașinii vântul apasă ca pe peretele de lângă ea (CR 1-1-4, 4.2.1(4)), în locul presiunii interioare. Valoarea „streașină” se adună la zona de deasupra; negativ înseamnă că ridică. La suctiune, efectul favorabil (peretele cu sucțiune trage streașina în jos) nu se ia în calcul.</Hint>{/if}
           {#if !analysis.wind_e}<Hint>Fără dimensiunile clădirii („Date proiect”), fiecare zonă se pune pe tot căpriorul, ceea ce e acoperitor.</Hint>{/if}
         {/if}
         {:else if current?.plate}

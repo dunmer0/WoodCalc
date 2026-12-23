@@ -4,6 +4,7 @@ use crate::structure3d_climate::*;
 use wc_loads::canopy::{canopy_cp, CanopyRoof, CanopyZone};
 use wc_loads::seismic::{DuctilityClass, SeismicSite};
 use wc_loads::snow::{mu2, SnowObstacle};
+use wc_loads::wall_wind::{wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone};
 
 /// Fețe date prin contur, cu 5 căpriori paraleli pe fiecare (de la prima la a doua muchie opusă)
@@ -101,6 +102,7 @@ fn zones(kind: WindKind) -> Option<WindZones> {
         kind,
         z_e: Some(4.0),
         area: Some(10.0),
+        overhang: Default::default(),
     })
 }
 
@@ -385,6 +387,7 @@ fn garage_with_everything() {
         kind: WindKind::Canopy { obstruction: None },
         z_e: None,
         area: None,
+        overhang: Default::default(),
     });
     inp.snow_drift = Some(SnowDrifts::default());
     inp.seismic = Some(seismic());
@@ -427,4 +430,132 @@ fn wind_zones_skip_openings() {
     assert!(!full.is_empty());
     let moved = |a: &[f64; 3], b: &[f64; 3]| (0..3).any(|q| (a[q] - b[q]).abs() > 0.1);
     assert!(full.iter().zip(&hole).any(|(a, b)| moved(a, b)));
+}
+
+/// Vântul pe fața de jos a streșinilor: presiunea zonei de perete de lângă ele (4.2.1(4))
+#[test]
+fn wall_pressure_under_overhangs() {
+    use crate::structure3d_overhang::Overhang;
+    let mut inp = duo(30.0);
+    inp.wind_zones = zones(WindKind::Enclosed { dominant: None });
+    let run = |inp: &mut Structure3dInput, o: Overhang| {
+        inp.wind_zones.as_mut().unwrap().overhang = o;
+        analyze_structure3d(inp).unwrap()
+    };
+    let off = run(&mut inp, Overhang::Off);
+    let on = run(
+        &mut inp,
+        Overhang::Given {
+            eave: 0.5,
+            gable: 0.3,
+        },
+    );
+    assert!(off.overhangs.is_empty());
+    assert_eq!(on.overhangs.len(), 4, "{:?}", on.overhangs);
+    let q = qp(&inp);
+    // vânt pe +X: b = 12, d = 10, h = 4, e = 8; proiecțiile în plan
+    let w = |z, d: f64| wall_cpe(z, 4.0 / d, 10.0);
+    let (a, b, c) = (
+        w(WallZone::A, 10.0),
+        w(WallZone::B, 10.0),
+        w(WallZone::C, 10.0),
+    );
+    let up = 0.5 * 12.0 * (w(WallZone::D, 10.0) + w(WallZone::E, 10.0))
+        + 2.0 * 0.3 * (1.1 * a + 6.4 * b + 1.5 * c);
+    // la apăsare, cu sucțiunea de sub streașini; la ridicare, doar presiunea de la D
+    let diff = total(&on, "W+X (+/−)")[2] - total(&off, "W+X (+/−)")[2];
+    assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
+    let up = 0.5 * 12.0 * w(WallZone::D, 10.0);
+    let diff = total(&on, "W+X (−/−)")[2] - total(&off, "W+X (−/−)")[2];
+    assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
+    // vânt pe +Y: b = 10, d = 12, e = 8; D și E sub frontoane, A, B, C sub streșini
+    let w = |z| w(z, 12.0);
+    let up = 0.3 * 10.0 * w(WallZone::D);
+    let suction = 0.3 * 10.0 * w(WallZone::E)
+        + 2.0 * 0.5 * (1.3 * w(WallZone::A) + 6.4 * w(WallZone::B) + (4.0 - 0.3) * w(WallZone::C));
+    let diff = total(&on, "W+Y")[2] - total(&off, "W+Y")[2];
+    assert!((diff - q * up).abs() < 0.02 * q * 12.0, "{diff} {}", q * up);
+
+    // presiunea interioară nu ajunge pe streșini
+    inp.wind.as_mut().unwrap().internal_pressure = true;
+    let r = run(
+        &mut inp,
+        Overhang::Given {
+            eave: 0.5,
+            gable: 0.3,
+        },
+    );
+    let (x, y) = (total(&r, "W+Y cpi +0,2"), total(&r, "W+Y cpi −0,3"));
+    let inner = (10.0 - 1.0) * (12.0 - 0.6);
+    // (cu cpi = −0,3 rămâne și sucțiunea de sub streașini, în jos)
+    let hand = q * (0.5 * inner - suction);
+    assert!((x[2] - y[2] - hand).abs() < 0.02 * q * 12.0);
+
+    // reazeme chiar pe margine: automat nu e streașină
+    assert!(run(&mut inp, Overhang::Auto).overhangs.is_empty());
+    // copertina are deja ambele fețe în cp,net
+    inp.wind_zones.as_mut().unwrap().kind = WindKind::Canopy { obstruction: None };
+    let r = run(
+        &mut inp,
+        Overhang::Given {
+            eave: 0.5,
+            gable: 0.3,
+        },
+    );
+    assert!(r.overhangs.is_empty());
+}
+
+/// Un perete desenat lasă streașina până la fața lui; un perete interior sau un stâlp nu o schimbă
+#[test]
+fn overhang_reaches_the_nearest_wall() {
+    let c = |x: f64, y: f64, z: f64| [x, y, z];
+    // o pantă, 6 m lățime, stâlpi la 0,8 m de marginea de jos și 0,4 m de cea de sus
+    let z = |x: f64| 3.0 + 0.2 * x;
+    let mut nodes = Vec::new();
+    let mut bars = Vec::new();
+    for y in [0.0, 2.0, 4.0] {
+        let n = nodes.len();
+        for x in [0.0, 0.8, 5.6, 6.0] {
+            nodes.push(c(x, y, z(x)));
+        }
+        nodes.push(c(0.8, y, 0.0));
+        nodes.push(c(5.6, y, 0.0));
+        bars.extend([(n, n + 1), (n + 1, n + 2), (n + 2, n + 3)]);
+        bars.extend([(n + 4, n + 1), (n + 5, n + 2)]);
+    }
+    let mut inp = plain(100.0, 160.0, nodes, &bars);
+    inp.supports = [4, 5, 10, 11, 16, 17].map(Support::fixed).to_vec();
+    inp.surfaces = vec![Surface {
+        name: "Apa".into(),
+        nodes: vec![0, 12, 15, 3],
+        carriers: Some(vec![0, 1, 2, 5, 6, 7, 10, 11, 12]),
+        openings: vec![],
+        bracing: None,
+        loads: vec![SurfaceLoad::Wind { action: 2, cp: 0.3 }.into()],
+    }];
+    inp.wind_zones = zones(WindKind::Enclosed { dominant: None });
+    let max = |inp: &Structure3dInput| {
+        let o = analyze_structure3d(inp).unwrap().overhangs;
+        assert!(o.iter().all(|x| !x.gable), "{o:?}");
+        o.first().map_or(0.0, |x| x.width)
+    };
+    assert!((max(&inp) - 0.8).abs() < 1e-6);
+    // pereți de 0,2 m grosime, mai înăuntru decât stâlpii: streașina e până la ei
+    let wall = |x: f64| crate::structure3d_walls::StructWall {
+        name: String::new(),
+        a: [x, 0.0],
+        b: [x, 4.0],
+        z: 0.0,
+        height: 2.5,
+        thickness: 0.2,
+        racking: false,
+        hold_out: true,
+    };
+    inp.walls = vec![wall(1.5), wall(3.0), wall(5.0)];
+    assert!((max(&inp) - 1.4).abs() < 1e-6);
+    // primul perete la 3 m de margine: nu se deduce, se avertizează
+    inp.walls = vec![wall(3.3)];
+    let r = analyze_structure3d(&inp).unwrap();
+    assert!(r.overhangs.is_empty());
+    assert!(r.warnings.iter().any(|w| w.contains("streașină")));
 }

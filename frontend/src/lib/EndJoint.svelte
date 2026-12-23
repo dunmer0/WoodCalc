@@ -59,7 +59,8 @@
 
 <style>
   .end { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .row span { min-width: 80px; }
+  .row { display: flex; flex-direction: row; gap: 8px; align-items: center; }
+  .row span { flex: 0 0 96px; }
+  .row select { flex: 1; min-width: 0; }
   .est summary { cursor: pointer; }
 </style>

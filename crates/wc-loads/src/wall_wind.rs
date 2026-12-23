@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::wind::{ExternalPressure, WindProfile, WindSite};
+use crate::wind::{ExternalPressure, RoofZone, WindProfile, WindSite};
 
 /// Zona de pe pereții verticali (Fig. 4.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +159,46 @@ pub fn wall_h_over_d(site: &WindSite) -> Vec<f64> {
             vec![site.z_e / b.width, site.z_e / b.length]
         }
         _ => vec![5.0],
+    }
+}
+
+/// Vântul pe fața de jos a unei streșini, lângă zona `roof` a acoperișului (4.2.1(4), Fig. 4.3):
+/// zona peretelui alăturat și cpe al ei. θ = 0° = vântul perpendicular pe streașină, 90° = în
+/// lungul ei. Unde poziția sau raportul h/d nu se știu, se ia valoarea care ridică mai mult.
+pub fn soffit_cpe(site: &WindSite, theta: u16, roof: RoofZone, area: f64) -> (WallZone, f64) {
+    use RoofZone::*;
+    let b = site.building.filter(|b| b.length > 0.0 && b.width > 0.0);
+    if theta != 90 {
+        let zone = match roof {
+            I | J | K => WallZone::E,
+            _ => WallZone::D,
+        };
+        let hd = b.map_or(if zone == WallZone::D { HD[0] } else { HD[2] }, |b| {
+            site.z_e / b.width
+        });
+        return (zone, wall_cpe(zone, hd, area));
+    }
+    let zone = match roof {
+        // fâșia de e/10 de la marginea din vânt e în A (e/5)
+        F | G | L => WallZone::A,
+        // până la e/2: A și B
+        H | M => WallZone::B,
+        // C există doar dacă d > e
+        _ => match b {
+            Some(b) if b.length <= b.width.min(2.0 * site.z_e) => WallZone::B,
+            _ => WallZone::C,
+        },
+    };
+    (zone, wall_cpe(zone, HD[0], area))
+}
+
+/// Presiunea luată sub streașină: sucțiunea, care o trage în jos, se ia doar în ipotezele de apăsare;
+/// în cele de ridicare ar fi un efect favorabil și se ignoră (acoperitor față de normă).
+pub fn soffit_used(cpe: f64, uplift: bool) -> f64 {
+    if uplift {
+        cpe.max(0.0)
+    } else {
+        cpe
     }
 }
 

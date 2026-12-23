@@ -252,6 +252,7 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Goluri și încărcări parțiale pe suprafețe, forțe concentrate pe suprafețe
 - [x] Panouri OSB / placaj în 3D: rigiditate la forfecare cu lunecarea tijelor, verificările EC5 9.2 (`structure3d_panels`)
 - [x] Vânt pe zonele CR 1-1-4 în structura 3D (`structure3d_climate`): tipul acoperișului recunoscut din suprafețe, patru direcții, construcții închise (Tabel 4.1–4.5, presiune interioară, latură cu goluri dominante) și copertine (Tabel 4.6 / 4.7, o parte încărcată, frecare, vânt pe barele descoperite)
+- [x] Vântul pe fața de jos a streșinilor în structura 3D (`structure3d_overhang`): presiunea zonei de perete alăturate (CR 1-1-4 4.2.1(4)), lățimea dedusă din pereți și reazeme sau dată; la fel în calculul 2D al șarpantei și al fermei (`roof::EaveWind`)
 - [x] Zăpadă aglomerată în structura 3D: 0,5·μ1 pe o apă, dolii (μ2), lângă construcții mai înalte și parapete (CR 1-1-3 5.3, 5.5, 6.1)
 - [x] Ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) pe fiecare combinație SLU și factorul critic α_cr (`wc-frame3d::second_order`)
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
@@ -264,6 +265,7 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d_walls`):
       elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
 - [x] Piesele peretelui în Model 3D (`wallPieces.ts`): dublu click deschide peretele pe piese și arată verificarea celei alese (montanți, tălpi, buiandrugi, șipci, diagonale), „Pereți: ca piese” le arată la toți; „Creează toate îmbinările” și din fila „Model 3D”
+- [x] Interfața Model 3D pe toată fereastra (`frontend/src/lib/model/`): bară de pictograme cu grupe și explicații, opțiunile uneltei peste model, acțiuni lângă selecție, căutare de comenzi (Spațiu sau Ctrl+K), un singur panou în dreapta (proprietăți și verificări EC5), bară de stare jos. O comandă nouă se adaugă în `commands.ts`
 - [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
 - [x] Piese alăturate prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2 și Anexa B; `wc-ec5::joined`), cu rigiditatea lor reală în structura 3D și verificarea tijelor
