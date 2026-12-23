@@ -542,6 +542,21 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
       groups, figs: [],
     });
   }
+  for (const x of a.panels ?? []) {
+    const f = spec.surfaces[x.surface], b = f?.bracing;
+    if (!f || !b || x.idle) continue;
+    const n = b.panel.fastener;
+    s.blocks.push({
+      title: `Placa de pe suprafața „${f.name}”`, info: `${b.panel.kind === "osb3" ? "OSB/3" : "placaj"} ${b.panel.t} mm, ${b.sides === 2 ? "ambele fețe" : "o față"}, foi ${f2(b.sheet_b)} × ${f2(b.sheet_h)} m`,
+      util: x.utilization,
+      lines: [
+        `${n.kind === "screw" ? "Șuruburi" : "Cuie"} Ø${f2(n.d, 1)} × ${n.length} mm la ${b.spacing} mm pe marginile foilor`,
+        `Rigiditatea la forfecare, cu lunecarea tijelor: (G·t)_{ef} = ${f2(x.gt, 0)} kN/m`,
+        `${a.combos[x.combo]?.name ?? ""}: v_{Ed} = ${f2(x.v_ed)} kN/m, v_{Rd} = ${f2(x.v_rd)} kN/m`,
+      ],
+      groups: [{ title: "SLU · contravântuire", checks: x.checks }], figs: [],
+    });
+  }
   s.notes.push(...a.warnings);
   s.notes.push("Nodurile și îmbinările structurii se verifică separat (Îmbinări), cu eforturile luate din model.");
   s.util = a.max_utilization;

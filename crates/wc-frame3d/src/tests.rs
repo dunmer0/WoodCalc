@@ -60,6 +60,7 @@ fn simply_supported_beam_udl() {
             },
         ],
         segments: 8,
+        panels: vec![],
     };
     let lc = LoadCase {
         bar_loads: vec![BarLoad {
@@ -108,6 +109,7 @@ fn projected_load_on_inclined_bar() {
             },
         ],
         segments: 4,
+        panels: vec![],
     };
     let lc = LoadCase {
         bar_loads: vec![BarLoad {
@@ -137,6 +139,7 @@ fn cantilever_in_plan_and_torsion() {
         bars: vec![bar(0, 1)],
         supports: vec![Support::fixed(0)],
         segments: 4,
+        panels: vec![],
     };
     let lc1 = LoadCase {
         node_loads: vec![NodeLoad {
@@ -188,6 +191,7 @@ fn hinged_pyramid_is_stable() {
         bars,
         supports: (0..4).map(Support::pinned).collect(),
         segments: 4,
+        panels: vec![],
     };
     let lc = LoadCase {
         node_loads: vec![NodeLoad {
@@ -231,6 +235,7 @@ fn hinged_portal_is_mechanism() {
         ],
         supports: vec![Support::pinned(0), Support::pinned(3)],
         segments: 2,
+        panels: vec![],
     };
     let lc = LoadCase {
         node_loads: vec![NodeLoad {
@@ -297,6 +302,7 @@ fn knee_braced_portal_takes_sway() {
             },
         ],
         segments: 4,
+        panels: vec![],
     };
     let lc = LoadCase {
         node_loads: vec![NodeLoad {
@@ -335,6 +341,7 @@ fn point_load_splits_bar() {
             },
         ],
         segments: 2,
+        panels: vec![],
     };
     let lc = LoadCase {
         bar_points: vec![BarPoint {
@@ -366,6 +373,7 @@ fn rotational_end_springs_reduce_fixed_end_moment() {
         bars: vec![b],
         supports: vec![Support::fixed(0), Support::fixed(1)],
         segments: 8,
+        panels: vec![],
     };
     let q = 3.0;
     let case = LoadCase {
@@ -401,6 +409,7 @@ fn axial_slip_spring_adds_flexibility() {
         bars: vec![b],
         supports: vec![Support::fixed(0)],
         segments: 4,
+        panels: vec![],
     };
     let p = 10.0;
     let case = LoadCase {
@@ -449,6 +458,7 @@ fn tension_only_braces_take_one_direction() {
         bars,
         supports,
         segments: 2,
+        panels: vec![],
     };
     let hx = 10.0;
     let case = LoadCase {
@@ -523,6 +533,7 @@ fn eccentric_bar_matches_explicit_rigid_links() {
         bars: vec![b],
         supports: vec![fixed],
         segments: 8,
+        panels: vec![],
     };
     let r1 = &solve(&m1, std::slice::from_ref(&load)).unwrap()[0];
     let linked = |k: f64| {
@@ -541,6 +552,7 @@ fn eccentric_bar_matches_explicit_rigid_links() {
             bars: vec![bar(2, 3), stiff(0, 2), stiff(3, 1)],
             supports: vec![fixed],
             segments: 8,
+            panels: vec![],
         };
         solve(&m2, std::slice::from_ref(&load)).unwrap().remove(0)
     };
@@ -604,6 +616,7 @@ fn second_order_leaning_cantilever() {
         bars: vec![bar(0, 1)],
         supports: vec![Support::fixed(0)],
         segments: 8,
+        panels: vec![],
     };
     let so = SecondOrder::new(&m, &[]).unwrap();
     let (p, phi) = (20.0, 0.005);
@@ -657,6 +670,7 @@ fn second_order_tends_to_first_order() {
         bars: b.to_vec(),
         supports: vec![Support::fixed(0), Support::fixed(3)],
         segments: 4,
+        panels: vec![],
     };
     let c = LoadCase {
         bar_loads: vec![BarLoad {
@@ -743,6 +757,7 @@ fn second_order_tension_only_braces_hold_sway() {
         bars: b.to_vec(),
         supports: vec![pin(0), pin(3)],
         segments: 4,
+        panels: vec![],
     };
     let mut c = node_load(1, [0.0, 0.0, -30.0, 0.0, 0.0, 0.0]);
     c.node_loads.push(NodeLoad {
@@ -779,6 +794,7 @@ fn elastic_support() {
             bars: vec![bar(0, 1), bar(1, 2)],
             supports: vec![s0, mid, Support::pinned(2)],
             segments: 4,
+            panels: vec![],
         }
     };
     let case = LoadCase {
@@ -818,6 +834,7 @@ fn support_lifts_off() {
         bars: vec![bar(0, 1), bar(1, 2)],
         supports: vec![back, mid],
         segments: 4,
+        panels: vec![],
     };
     let case = |p0: f64| LoadCase {
         node_loads: vec![
@@ -865,6 +882,7 @@ fn second_order_elastic_and_lifting_supports() {
         bars: vec![bar(0, 1), bar(1, 2)],
         supports: vec![back, mid],
         segments: 4,
+        panels: vec![],
     };
     let so = SecondOrder::new(&m, &[]).unwrap();
     for (p0, up) in [(0.0, true), (0.02, false)] {
@@ -896,10 +914,101 @@ fn second_order_elastic_and_lifting_supports() {
         bars: vec![b],
         supports: vec![foot],
         segments: 4,
+        panels: vec![],
     };
     let so = SecondOrder::new(&m, &[]).unwrap();
     let c = node_load(1, [0.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
     let s = so.combination(&c, [0.005, 0.0], &mut Cache::default());
     let a = so.critical_factor(&s, 100.0).unwrap();
     assert!((a / 5.0 - 1.0).abs() < 2e-3, "{a}");
+}
+
+/// Cadru articulat 2,5 × 3 m închis cu o placă: δ = F·h/(b·Gt), reacțiunile ±F·h/b, iar la baza
+/// stâlpului ajunge toată forța F·h/b (la vârf zero), deși placa e legată doar în colțuri.
+#[test]
+fn shear_panel_braces_hinged_frame() {
+    let (b, h, f, gt) = (2.5, 3.0, 5.0, 800.0);
+    let mut bars = vec![bar(0, 1), bar(2, 3), bar(1, 3)];
+    for x in &mut bars {
+        x.hinge_i = true;
+        x.hinge_j = true;
+        x.area *= 1e4;
+    }
+    let base = |k: usize| {
+        let mut s = Support::pinned(k);
+        s.rz = true;
+        s
+    };
+    let top = |k: usize| Support {
+        node: k,
+        uy: true,
+        ..Default::default()
+    };
+    let mut m = Model {
+        nodes: vec![
+            n(0.0, 0.0, 0.0),
+            n(0.0, 0.0, h),
+            n(b, 0.0, 0.0),
+            n(b, 0.0, h),
+        ],
+        bars,
+        supports: vec![base(0), base(2), top(1), top(3)],
+        segments: 4,
+        panels: vec![ShearPanel {
+            nodes: vec![0, 2, 3, 1],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            area: b * h,
+            gt,
+        }],
+    };
+    let c = LoadCase {
+        node_loads: vec![NodeLoad {
+            node: 1,
+            f: [f, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }],
+        ..Default::default()
+    };
+    let r = solve(&m, std::slice::from_ref(&c)).unwrap().remove(0);
+    let want = f * h / (b * gt) * 1000.0;
+    assert!((r.displacements[1][0] - want).abs() < 0.01 * want);
+    assert!((r.panels[0] - f / b).abs() < 1e-6);
+    let up = f * h / b;
+    assert!((r.reactions[0].f[2] + up).abs() < 1e-6 && (r.reactions[1].f[2] - up).abs() < 1e-6);
+    let sum: f64 = r.reactions.iter().map(|q| q.f[0]).sum();
+    assert!((sum + f).abs() < 1e-6);
+    let st = &r.bars[0].stations;
+    assert!((st[0].n - up).abs() < 1e-6 && st[st.len() - 1].n.abs() < 1e-6);
+    let st = &r.bars[1].stations;
+    assert!((st[0].n + up).abs() < 1e-6 && st[st.len() - 1].n.abs() < 1e-6);
+    // ordinul 2: la forțe mici ca ordinul 1; cu P pe fiecare stâlp, P_cr total = Gt·b
+    use crate::second_order::{Cache, SecondOrder};
+    let so = SecondOrder::new(&m, &[]).unwrap();
+    let mut small = c.clone();
+    small.node_loads[0].f[0] = f * 1e-4;
+    let s = so.combination(&small, [0.0, 0.0], &mut Cache::default());
+    assert!(s.stable && (s.result.panels[0] * 1e4 - f / b).abs() < 1e-3);
+    for (x, y) in r.reactions.iter().zip(&s.result.reactions) {
+        for q in 0..6 {
+            assert!((x.f[q] - y.f[q] * 1e4).abs() < 1e-2, "{x:?} {y:?}");
+        }
+    }
+    // stâlpi rigizi la încovoiere, ca să cedeze placa, nu stâlpul
+    let mut stiff = m.clone();
+    for x in &mut stiff.bars {
+        x.iy *= 100.0;
+        x.iz *= 100.0;
+    }
+    let so = SecondOrder::new(&stiff, &[]).unwrap();
+    let mut down = node_load(1, [0.0, 0.0, -20.0, 0.0, 0.0, 0.0]);
+    down.node_loads.push(NodeLoad {
+        node: 3,
+        f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+    });
+    let s = so.combination(&down, [0.0, 0.0], &mut Cache::default());
+    let a = so.critical_factor(&s, 200.0).unwrap();
+    assert!((a / (gt * b / 40.0) - 1.0).abs() < 1e-2, "{a}");
+    // fără placă e mecanism
+    m.panels.clear();
+    assert!(solve(&m, &[c]).is_err());
 }

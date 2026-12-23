@@ -8,8 +8,9 @@
 //! Înclinarea inițială φ pe o direcție orizontală d (u₀ = φ·z·d) intră prin forțele echivalente
 //! −Kg·u₀: fiecare segment comprimat împinge cu N·φ la capătul de sus și trage la cel de jos.
 //!
-//! Barele și reazemele care lucrează într-un singur sens ies din lucru ca în `solve_unilateral`, cu setul activ găsit separat pentru
-//! fiecare sens al înclinării.
+//! Barele și reazemele care lucrează într-un singur sens ies din lucru ca în `solve_unilateral`, cu
+//! setul activ găsit separat pentru fiecare sens al înclinării. Plăcile (`ShearPanel`) intră doar cu
+//! rigiditatea la forfecare.
 
 use std::collections::HashMap;
 
@@ -53,6 +54,7 @@ pub struct SecondOrder<'a> {
     springs: Vec<(usize, f64)>,
     /// Reazemele rigide care doar apasă: (reazemul, ecuația lui Z)
     lift: Vec<(usize, usize)>,
+    panels: Vec<PanelB>,
 }
 
 /// Starea unei combinații, pentru un sens al înclinării.
@@ -114,6 +116,17 @@ impl<'a> SecondOrder<'a> {
             adj[b.i].push(b.j);
             adj[b.j].push(b.i);
         }
+        let has_bar: Vec<bool> = adj.iter().map(|a| !a.is_empty()).collect();
+        let panels: Vec<PanelB> = model
+            .panels
+            .iter()
+            .map(|p| panel_b(model, p, &|n| n < nn && has_bar[n]))
+            .collect();
+        for p in &panels {
+            for (a, _) in &p.nodes {
+                adj[*a].extend(p.nodes.iter().map(|x| x.0).filter(|b| b != a));
+            }
+        }
         for a in adj.iter_mut() {
             a.sort_unstable();
             a.dedup();
@@ -161,6 +174,14 @@ impl<'a> SecondOrder<'a> {
                 }
             }
         }
+        for p in &panels {
+            let es = p.eqs(&eq);
+            if let Some(mn) = es.iter().map(|x| x.0).min() {
+                for (e, _) in es {
+                    first[e] = first[e].min(mn);
+                }
+            }
+        }
         let kl = mesh
             .segments
             .iter()
@@ -181,6 +202,7 @@ impl<'a> SecondOrder<'a> {
             first,
             springs,
             lift,
+            panels,
         };
         // rotirile nodurilor articulate pe toate barele se blochează (ca la ordinul 1)
         let (_, mut k, _) = out.assemble(None, &[]);
@@ -292,6 +314,9 @@ impl<'a> SecondOrder<'a> {
                 kl: kls,
                 elim,
             });
+        }
+        for (p, b) in self.model.panels.iter().zip(&self.panels) {
+            b.assemble(p, &self.eq, &mut k);
         }
         for &(e, c) in &self.springs {
             k.add(e, e, c);
@@ -453,8 +478,16 @@ impl<'a> SecondOrder<'a> {
                 stations: st,
             });
         }
+        let panels = self
+            .model
+            .panels
+            .iter()
+            .zip(&self.panels)
+            .map(|(p, b)| b.recover(self.model, p, &disp, &mut reac, &mut bars))
+            .collect();
         CaseResult {
             bars,
+            panels,
             reactions: self
                 .model
                 .supports

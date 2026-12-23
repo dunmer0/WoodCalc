@@ -397,12 +397,14 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
             carriers: None,
             loads: loads.clone(),
             openings: Vec::new(),
+            bracing: None,
         });
         surfaces.push(Surface {
             name: "Apa B".into(),
             nodes: vec![b1, b0, r0, r1],
             carriers: None,
             openings: Vec::new(),
+            bracing: None,
             loads,
         });
     } else {
@@ -417,6 +419,7 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
             nodes: vec![a0, a1, b1, b0],
             carriers: None,
             openings: Vec::new(),
+            bracing: None,
             loads,
         });
     }
@@ -528,6 +531,7 @@ pub fn gazebo(p: &GazeboParams) -> Result<TemplateModel, String> {
             carriers: None,
             loads: loads.clone(),
             openings: Vec::new(),
+            bracing: None,
         })
         .collect();
     Ok(TemplateModel {

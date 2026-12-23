@@ -978,6 +978,19 @@
           <p class="muted">Un reazem pus pe un perete trimite reacțiunea verticală (pe acțiuni) ca forță concentrată pe talpa de sus a peretelui, la x de la capătul lui din stânga; se actualizează la fiecare calcul. Forțele orizontale nu se transmit (doar le vezi aici și în CSV).</p>
           <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${spec.name}.csv`, reactionsCsv(spec, analysis!, p.actions.map((a) => a.name)))}>Export CSV pentru fundații</button>
         </details>
+        {#if analysis.panels?.length}
+          <details open>
+            <summary>Plăcile care contravântuiesc</summary>
+            <table class="small">
+              <thead><tr><th>Suprafața</th><th>v [kN/m]</th><th>v<sub>Rd</sub> [kN/m]</th><th>Combinația</th><th>Util.</th></tr></thead>
+              <tbody>
+                {#each analysis.panels as x}
+                  <tr><td>{spec.surfaces[x.surface]?.name}</td>{#if x.idle}<td colspan="4" class="warn">{x.idle}</td>{:else}<td>{fmtNum(x.v_ed)}</td><td>{fmtNum(x.v_rd)}</td><td>{analysis.combos[x.combo]?.name ?? ""}</td><td class={utilClass(x.utilization)}>{pct(x.utilization)}</td>{/if}</tr>
+                {/each}
+              </tbody>
+            </table>
+          </details>
+        {/if}
         <details>
           <summary>Suprafețele de încărcare</summary>
           <ul class="small">
@@ -1264,7 +1277,7 @@
             <h3>Suprafața „{f.name}”</h3>
             <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
             <label><span>Nume</span><input bind:value={f.name} /></label>
-            <SurfaceEditor surface={f} info={analysis?.surfaces[selSurface] ?? null} actions={p.actions} />
+            <SurfaceEditor surface={f} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
             <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
           {:else}
@@ -1506,7 +1519,7 @@
                 <span class="muted small">noduri {f.nodes.map((n) => n + 1).join(", ")}{analysis?.surfaces[si] ? ` · A = ${fmtNum(analysis.surfaces[si].area)} m², ${fmtNum(analysis.surfaces[si].slope_deg, 1)}°` : ""}</span>
                 <button class="ghost small" onclick={() => spec.surfaces.splice(si, 1)} aria-label="Șterge suprafața">✕</button>
               </div>
-              <SurfaceEditor surface={f} info={analysis?.surfaces[si] ?? null} actions={p.actions} />
+              <SurfaceEditor surface={f} info={analysis?.surfaces[si] ?? null} plate={analysis?.panels?.find((x) => x.surface === si) ?? null} actions={p.actions} />
             </div>
           {:else}
             <p class="muted small">Nicio suprafață. În „Model 3D”, selectează cu Shift nodurile conturului și apasă „Suprafață de încărcare din noduri”.</p>
