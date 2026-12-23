@@ -257,6 +257,9 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
+- [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d_walls`):
+      elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
+- [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 
 ## Etapa 11 – dimensionare, variante și șabloane

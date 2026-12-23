@@ -9,6 +9,7 @@ import { settings } from "../report/settings.svelte";
 import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure3d";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, roofHardware, trussHardware } from "./hardware";
+import { hasShell, wallLen } from "../structureShell";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";
@@ -17,8 +18,15 @@ import { projectActions, snap } from "../util";
 
 const actionsOf = projectActions;
 
-/** O sursă cu numărul propus de bucăți; `placed` = are locul ei în clădire */
-export interface Collected extends Source { proposed: number; placed: boolean; error?: string }
+/** O sursă cu numărul propus de bucăți; `placed` = are locul ei în clădire, `group` = structura 3D din care face parte (se mută împreună) */
+export interface Collected extends Source { proposed: number; placed: boolean; group?: string; error?: string }
+
+const inShell = (z: number) => `Structuri 3D +${z.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Peretele sau panoul desenat într-o structură 3D */
+function shellOf<K extends "walls" | "decks">(p: Project, list: K, structure: string | undefined, id: string) {
+  const s = structure ? p.structures?.find((x) => x.id === structure)?.spec : null;
+  return (s?.[list] as { wall?: string; ref?: string }[] | undefined)?.find((x) => (x.wall ?? x.ref) === id) as NonNullable<StructureSpec[K]>[number] | undefined;
+}
 
 const LOCAL: Frame = { o: [0, 0, 0], ux: [1, 0, 0], uy: [0, 1, 0] };
 const UP: V3 = [0, 0, 1];
@@ -32,7 +40,7 @@ function structureSources(p: Project): Collected[] {
   return (p.structures ?? []).map((st) => {
     const s = snap(st.spec);
     const placed = !!s.source?.building || p.building?.roof?.id === st.id || !!s.wall_links?.length;
-    const out = source(st.id, "structure", s.name, { placed });
+    const out = source(st.id, "structure", s.name, { placed, ...(hasShell(s) ? { group: st.id } : {}) });
     if (placed && tl) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
     out.parts = structureParts(s);
     const roof = s.source?.kind === "roof" ? p.roofs.find((r) => r.id === s.source!.id)?.roof : null;
@@ -52,6 +60,8 @@ async function roofSource(p: Project, rs: RoofState): Promise<Collected> {
   const onBuilding = !!tl && rf?.kind === "roof" && rf.id === rs.id;
   const linked = (p.structures ?? []).some((s) => s.spec.source?.kind === "roof" && s.spec.source.id === rs.id) || (rf?.kind === "structure" && rf.from === rs.id);
   const out = source(rs.id, "roof", roof.name, { placed: onBuilding, count: linked ? 0 : 1, proposed: linked ? 0 : 1 });
+  const sd = shellOf(p, "decks", rs.structure, rs.id);
+  if (sd) Object.assign(out, { storey: inShell(sd.z), elevation: sd.z, group: rs.structure });
   if (onBuilding) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
   if (linked) out.notes.push("are structură 3D, care intră în locul ei; pune 1 aici și 0 acolo dacă vrei piesele din datele șarpantei");
   const spec = snap(roof);
@@ -62,7 +72,10 @@ async function roofSource(p: Project, rs: RoofState): Promise<Collected> {
   if (roof.panel) {
     if (!a) throw new Error("Panourile de acoperiș nu s-au putut calcula; verifică datele șarpantei.");
     let f = LOCAL;
-    if (onBuilding) {
+    if (sd) {
+      const u = sd.span_x ? sd.a[1] : sd.a[0], v = sd.span_x ? sd.a[0] : sd.a[1];
+      f = sd.span_x ? { o: [v, u, sd.z], ux: [0, 1, 0], uy: [1, 0, 0] } : { o: [u, v, sd.z], ux: [1, 0, 0], uy: [0, 1, 0] };
+    } else if (onBuilding) {
       const q = roofFrame(p, { ridge_x: rf!.ridge_x });
       const u = (q.u0 + q.u1 - a.layout.purlin_length) / 2, v = (q.v0 + q.v1 - roof.geometry.span) / 2;
       f = rf!.ridge_x ? { o: [u, v, q.zt], ux: [1, 0, 0], uy: [0, 1, 0] } : { o: [v, u, q.zt], ux: [0, 1, 0], uy: [1, 0, 0] };
@@ -129,6 +142,12 @@ async function wallSource(p: Project, ws: WallState): Promise<Collected> {
     const L = wallLength(pw) || 1, ux: V3 = [(pw.b.x - pw.a.x) / L, (pw.b.y - pw.a.y) / L, 0];
     f = { o: [pw.a.x, pw.a.y, l.elevation], ux, uy: [-ux[1], ux[0], 0] };
   }
+  const sw = shellOf(p, "walls", ws.structure, ws.id);
+  if (sw) {
+    const L = wallLen(sw) || 1, ux: V3 = [(sw.b[0] - sw.a[0]) / L, (sw.b[1] - sw.a[1]) / L, 0];
+    f = { o: [...sw.a, sw.z], ux, uy: [-ux[1], ux[0], 0] };
+    Object.assign(out, { storey: inShell(sw.z), elevation: sw.z, group: ws.structure });
+  }
   const w = snap(ws);
   const an = w.wall.racking.enabled && !w.wall.racking.bracing ? await analyzeWall(wallAnalysisInput(p, ws)).catch(() => null) : null;
   return Object.assign(out, wallParts(w, f, an));
@@ -138,15 +157,18 @@ function floorSource(p: Project, fs: FloorState): Collected {
   const pf = p.building?.floors?.find((f) => f.floor === fs.id);
   const l = pf && p.building!.levels.find((x) => x.id === pf.level);
   const out = source(fs.id, "floor", fs.floor.name, { placed: !!l, storey: l?.name ?? "", elevation: l?.elevation ?? 0 });
-  if (pf && l) {
-    const x0 = Math.min(pf.a.x, pf.b.x), y0 = Math.min(pf.a.y, pf.b.y), dx = Math.abs(pf.b.x - pf.a.x), dy = Math.abs(pf.b.y - pf.a.y);
-    const f: Frame = { o: [x0, y0, l.elevation + l.height], ux: pf.span_x ? [1, 0, 0] : [0, 1, 0], uy: pf.span_x ? [0, 1, 0] : [1, 0, 0] };
+  const sd = shellOf(p, "decks", fs.structure, fs.id);
+  const at = sd ? { a: { x: sd.a[0], y: sd.a[1] }, b: { x: sd.b[0], y: sd.b[1] }, span_x: sd.span_x, z: sd.z } : pf && l ? { ...pf, z: l.elevation + l.height } : null;
+  if (sd) Object.assign(out, { storey: inShell(sd.z), elevation: sd.z, group: fs.structure });
+  if (at) {
+    const x0 = Math.min(at.a.x, at.b.x), y0 = Math.min(at.a.y, at.b.y), dx = Math.abs(at.b.x - at.a.x), dy = Math.abs(at.b.y - at.a.y);
+    const f: Frame = { o: [x0, y0, at.z], ux: at.span_x ? [1, 0, 0] : [0, 1, 0], uy: at.span_x ? [0, 1, 0] : [1, 0, 0] };
     // planșeul prins pe fața peretelui are fața de sus la cota peretelui
     if (p.walls.some((w) => w.floor?.id === fs.id && w.floor.on_face)) {
       const fl = fs.floor;
       f.o[2] -= fl.kind === "panel" && fl.girder ? fl.girder.thickness / 1000 : fl.joist.section.h / 1000;
     }
-    return Object.assign(out, floorParts(snap(fs), f, pf.span_x ? dx : dy, pf.span_x ? dy : dx));
+    return Object.assign(out, floorParts(snap(fs), f, at.span_x ? dx : dy, at.span_x ? dy : dx));
   }
   const given = fs.seismic_width ?? fs.floor.vibration?.width ?? null;
   const r = floorParts(snap(fs), LOCAL, fs.floor.spans.reduce((a, b) => a + b, 0), given ?? 4);
@@ -192,10 +214,16 @@ function layAside(all: Collected[]) {
   const fixed = bbox(all.filter((s) => s.placed).flatMap((s) => s.parts));
   let x = Number.isFinite(fixed.hi[0]) ? fixed.hi[0] + 3 : 0;
   const y0 = Number.isFinite(fixed.lo[1]) ? fixed.lo[1] : 0;
+  const done = new Set<Collected>();
   for (const s of all) {
-    if (s.placed || !s.parts.length) continue;
-    const b = bbox(s.parts), move: V3 = [x - b.lo[0], y0 - b.lo[1], 0];
-    for (const q of s.parts) { q.o = add(q.o, move); q.cuts = q.cuts.map((c) => ({ n: c.n, q: add(c.q, move) })); }
+    if (s.placed || done.has(s)) continue;
+    // pereții și panourile unei structuri 3D rămân la locul lor față de barele ei
+    const group = s.group ? all.filter((x) => x.group === s.group && !x.placed) : [s];
+    group.forEach((x) => done.add(x));
+    const parts = group.flatMap((x) => x.parts);
+    if (!parts.length) continue;
+    const b = bbox(parts), move: V3 = [x - b.lo[0], y0 - b.lo[1], 0];
+    for (const q of parts) { q.o = add(q.o, move); q.cuts = q.cuts.map((c) => ({ n: c.n, q: add(c.q, move) })); }
     x += b.hi[0] - b.lo[0] + 2;
   }
 }

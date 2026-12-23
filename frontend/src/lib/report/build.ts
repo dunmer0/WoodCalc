@@ -14,6 +14,7 @@ import {
   type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
+import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
 import { analyzeStructure3d, barName, groupLabel, SIDES, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
@@ -30,7 +31,7 @@ export type Fig =
   | { kind: "gen_plan"; a: GeneratedResult; view: "plan" | "3d" }
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
-  | { kind: "structure"; spec: StructureSpec; a: Structure3dAnalysis }
+  | { kind: "structure"; spec: StructureSpec; a: Structure3dAnalysis | null }
   | { kind: "seat"; spec: SeatSpec; geometry: SeatGeometry }
   | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
@@ -472,10 +473,35 @@ function climateData(spec: StructureSpec, a: Structure3dAnalysis): [string, stri
   return out;
 }
 
+/** Pereții și panourile PAECO desenate în structură; calculul lor e în secțiunile proprii */
+function shellTables(p: Project, st: StructureState, a: Structure3dAnalysis | null): Section["tables"] {
+  const { walls = [], decks = [] } = st.spec, out: Section["tables"] = [];
+  const pct = (u: number | null | undefined) => (u == null ? "—" : `${Math.round(u * 100)}%`);
+  if (walls.length) out.push({
+    title: "Pereții din model (calculul lor e la „Pereți timberframe”)", wide: true,
+    head: ["Peretele", "Tipul", "L × h [m]", "Cota [m]", "Ce reazemă pe el", "Forța din bare în planul lui [kN]", "Utilizare"],
+    rows: walls.map((w, k) => {
+      const h = a?.walls?.[k]?.h.reduce((x, v) => Math.max(x, Math.abs(v)), 0) ?? 0;
+      return [w.name, WALL_KINDS.find((x) => x.id === w.kind)?.label ?? w.kind, `${f2(wallLen(w))} × ${f2(w.height)}`, f2(w.z), loadsOn(p, st, w).join("; ") || "—", h > 0.005 ? f2(h) : "—", pct(wallState(p, w)?.lastUtil)];
+    }),
+  });
+  if (decks.length) out.push({
+    title: "Panourile din model", head: ["Panoul", "Tipul", "X × Y [m]", "Cota de reazem [m]", "Utilizare"],
+    rows: decks.map((d) => [d.name, DECK_KINDS.find((x) => x.id === d.kind)?.label ?? d.kind, `${f2(Math.abs(d.b[0] - d.a[0]))} × ${f2(Math.abs(d.b[1] - d.a[1]))}`, f2(d.z), pct(deckState(p, d)?.lastUtil)]),
+  });
+  return out;
+}
+
 async function structureSection(p: Project, st: StructureState): Promise<Section> {
   const spec = snap(st.spec);
   const s = empty(st.id, "structure", "Structură 3D", spec.name);
   const actions = actionsOf(p);
+  if (!spec.bars.length && hasShell(spec)) {
+    s.subtitle = "model din pereți și panouri, fără bare";
+    s.figs.push({ kind: "structure", spec, a: null });
+    s.tables.push(...shellTables(p, st, null));
+    return s;
+  }
   const a = await analyzeStructure3d(spec, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const xs = spec.nodes.map((n) => n.x), ys = spec.nodes.map((n) => n.y), zs = spec.nodes.map((n) => n.z);
   const ext = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
@@ -512,6 +538,8 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     ];
   });
   if (parts.length) s.tables.push({ title: "Goluri și încărcări locale pe suprafețe", head: ["Suprafața", "Ce este", "Poziția, din colțul de jos [m]", "Valoarea"], rows: parts });
+  if (spec.walls?.length) s.data.push(["Pereți", "barele care ating talpa superioară a unui perete reazemă pe el: vertical și în planul lui (peretele e considerat rigid în plan); perpendicular doar unde capătul de sus e ținut de planșeu, acoperiș sau pereți transversali"]);
+  s.tables.push(...shellTables(p, st, a));
   s.figs.push({ kind: "structure", spec, a });
   const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));
   s.tables.push({

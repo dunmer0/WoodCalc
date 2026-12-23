@@ -4,6 +4,7 @@
   // fiecare bară, diagrame și deformată în 3D.
   import { tick, untrack } from "svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import { wallGroups, wallRows, worstRow } from "./wallResults";
   import Crumb from "./Crumb.svelte";
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
@@ -33,7 +34,7 @@
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import StructureShell from "./StructureShell.svelte";
   import { shellItems, type ShellMode } from "./shellMesh";
-  import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
+  import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
   import { counted } from "./util";
   import Hint from "./Hint.svelte";
   import { imposedAction, seismicSite, store, select as openView } from "./project.svelte";
@@ -711,7 +712,20 @@
     return u;
   };
 
+  // peretele ales; fără selecție, cel mai solicitat, dacă depășește barele
+  const shownWall = $derived.by(() => {
+    const walls = spec?.walls ?? [];
+    if (selection.length) return selection.length === 1 && selection[0].kind === "wall" ? walls[selection[0].index] : null;
+    const util = (w: SWall) => wallState(p, w)?.lastUtil ?? 0;
+    const w = walls.reduce<SWall | null>((a, b) => (!a || util(b) > util(a) ? b : a), null);
+    return w && util(w) > (analysis?.max_utilization ?? 0) ? w : null;
+  });
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (shownWall) {
+      void wallState(p, shownWall)?.lastUtil;
+      const a = wallAnalysisOf(shownWall.id), k = a && worstRow(wallRows(a))?.key;
+      return a && k ? wallGroups(a, k).filter((g) => g.checks.length).map((g, i) => (i ? g : { ...g, title: `${shownWall.name} · ${g.title}` })) : [];
+    }
     if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return [];
     const b = analysis.bars[shownBar];
     const f = b.forces;

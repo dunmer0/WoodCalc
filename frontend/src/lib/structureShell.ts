@@ -230,8 +230,11 @@ export function syncShell(p: Project, st: StructureState) {
     if (d.name !== name) d.name = name;
     if (rs) {
       const span = round(d.span_x ? d.b[0] - d.a[0] : d.b[1] - d.a[1], 3), len = d.span_x ? d.b[1] - d.a[1] : d.b[0] - d.a[0];
-      if (rs.roof.geometry.span !== span) rs.roof.geometry.span = span;
-      const n = Math.round(len / Math.max(rs.roof.geometry.rafter_spacing, 0.1)) + 1;
+      const g = rs.roof.geometry, along = round(len, 3);
+      if (g.span !== span) g.span = span;
+      // fără pane nu există scaune: lungimea acoperișului vine din dreptunghiul desenat
+      if (g.purlin_x === null && !g.ridge_purlin && !g.posts && (g.frame_spacing !== along || g.frame_bays !== 1 || g.purlin_length !== along)) Object.assign(g, { frame_spacing: along, frame_bays: 1, purlin_length: along });
+      const n = Math.round(len / Math.max(g.rafter_spacing, 0.1)) + 1;
       if (rs.seismic_count !== n) rs.seismic_count = n;
     }
   }

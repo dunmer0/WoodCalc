@@ -13,14 +13,17 @@ export interface ShellItem {
   boxes: Box3[]; lines: V3[]; bars: Bar3[]; faces: V3[][];
 }
 
-/** Capătul peretelui prelungit până la fața peretelui cu care se întâlnește */
+/** Cât se prelungește (+) sau se scurtează (−) capătul la întâlnirea cu alt perete: la colț trece primul desenat, la T se oprește la față */
 function reach(s: StructureSpec, k: number, q: P2): number {
   const w = s.walls![k];
   for (const [i, o] of s.walls!.entries()) {
     if (i === k || Math.abs(o.z - w.z) > 0.05) continue;
     const L = wallLen(o) || 1, ux = (o.b[0] - o.a[0]) / L, uy = (o.b[1] - o.a[1]) / L, vx = q[0] - o.a[0], vy = q[1] - o.a[1];
     const x = vx * ux + vy * uy, d = Math.abs(vx * uy - vy * ux);
-    if (d < 0.01 && x > -0.01 && x < L + 0.01) return o.thickness / 2;
+    if (d >= 0.01 || x < -0.01 || x > L + 0.01) continue;
+    if (Math.abs(ux * (w.b[1] - w.a[1]) - uy * (w.b[0] - w.a[0])) < 0.01 * wallLen(w)) continue; // în continuare
+    const corner = x < 0.01 || x > L - 0.01;
+    return ((corner && k < i ? 1 : -1) * o.thickness) / 2;
   }
   return 0;
 }
