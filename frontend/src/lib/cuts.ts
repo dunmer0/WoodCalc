@@ -52,17 +52,15 @@ function faceCut(s: StructureSpec, t: Arm, d: V3): Cut | null {
   return { n, q: add(t.a, scale(n, half(s, t.k, n))), kind: "la fața barei", other: t.k };
 }
 
-/** Una dintre barele k și o e din două piese distanțate, iar cealaltă îi încape în gol (ca în îmbinare) */
-function interleaved(s: StructureSpec, k: number, o: number): boolean {
-  const into = (inner: number, outer: number) => {
-    const b = s.bars[outer], g = s.sections[b.section], sp = spacedOf(g);
-    if (!sp || g.pieces !== 2) return false;
-    const [x, y] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
-    const q = s.bars[inner], [d] = barAxes(nodeV(s.nodes[q.i]), nodeV(s.nodes[q.j]), 0);
-    return Math.abs(dot(d, y)) < 0.05 && Math.abs(dot(d, x)) < 0.98 && 2 * half(s, inner, y) <= (sp.gap + 0.5) / 1000;
-  };
-  return into(k, o) || into(o, k);
+/** Bara `inner` încape în golul barei `outer`, din două piese distanțate (ca în îmbinare) */
+function inGap(s: StructureSpec, inner: number, outer: number): boolean {
+  const b = s.bars[outer], g = s.sections[b.section], sp = spacedOf(g);
+  if (!sp || g.pieces !== 2) return false;
+  const [x, y] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
+  const q = s.bars[inner], [d] = barAxes(nodeV(s.nodes[q.i]), nodeV(s.nodes[q.j]), 0);
+  return Math.abs(dot(d, y)) < 0.05 && Math.abs(dot(d, x)) < 0.98 && 2 * half(s, inner, y) <= (sp.gap + 0.5) / 1000;
 }
+const interleaved = (s: StructureSpec, k: number, o: number) => inGap(s, k, o) || inGap(s, o, k);
 /** Cât trece piesa dincolo de nod ca să încapă buloanele M12 din îmbinarea propusă (woodcalc-core, `slide_between`) [m] */
 function throughLength(s: StructureSpec, o: number): number {
   const room = s.sections[s.bars[o].section].member.section.h - 96;
@@ -193,8 +191,25 @@ export function packs(s: StructureSpec): Pack[] {
     const L = ax.reduce((a, q) => a + norm(sub(q.b, q.a)), 0);
     const l2 = Math.min(sp.pack / 1000, pc.length), bays = packBays(sp, L);
     const n = g.pieces ?? 1, t = g.member.section.b, h = g.member.section.h / 1000;
+    // unde o bară trece prin gol, furura se mută lângă ea; dacă nu mai are loc, bara îi ține locul
+    const taken = pc.bars.flatMap((k) => [s.bars[k].i, s.bars[k].j].flatMap((n) => s.bars.flatMap((b, m) => {
+      if (pc.bars.includes(m) || (b.i !== n && b.j !== n) || !inGap(s, m, k)) return [];
+      const m0 = dot(sub(add(nodeV(s.nodes[n]), eccOffset(b, nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]))), o), x), w = half(s, m, x);
+      return [[m0 - w - l2 / 2, m0 + w + l2 / 2]];
+    })));
+    const [lo, hi] = [-pc.ext[0] + l2 / 2, -pc.ext[0] + pc.length - l2 / 2];
+    const placed: number[] = [];
+    const free = (want: number): number | null => {
+      const ok = (c: number) => c >= lo - 1e-6 && c <= hi + 1e-6 && taken.every(([a, b]) => c <= a + 1e-6 || c >= b - 1e-6) && placed.every((p) => Math.abs(p - c) >= l2 - 1e-6);
+      const c = [want, ...taken.flat()].filter(ok).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+      if (c === undefined) return null;
+      placed.push(c);
+      return c;
+    };
     for (let q = 0; q <= bays; q++) {
-      const at = add(o, scale(x, -pc.ext[0] + l2 / 2 + ((pc.length - l2) * q) / bays));
+      const c = free(-pc.ext[0] + l2 / 2 + ((pc.length - l2) * q) / bays);
+      if (c === null) continue;
+      const at = add(o, scale(x, c));
       const near = (a: (typeof ax)[number]) => norm(sub(at, scale(add(a.a, a.b), 0.5))) - norm(sub(a.b, a.a)) / 2;
       const bar = ax.reduce((m, a) => (near(a) < near(m) ? a : m)).k;
       for (let k = 0; k + 1 < n; k++) out.push({ bar, piece, c: add(at, scale(y, ((k - (n - 2) / 2) * (t + sp.gap)) / 1000)), x, y, z, size: [l2, sp.gap / 1000, h] });

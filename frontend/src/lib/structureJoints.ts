@@ -325,7 +325,7 @@ export class JointPlanner {
       ...(j.node ?? { direct: [] }), spec, forces: first.forces, actions: input.actions, others,
       notes: [
         `Îmbinarea se repetă în ${places.length === 1 ? "un singur nod" : `${places.length} noduri`} (${nodeList(places)}). E verificată la eforturile fiecăruia; ipotezele fără nume de nod sunt ale nodului ${places[0].node + 1}.`,
-        ...notes.slice(1).filter((n) => !n.startsWith("Tijele sunt propuse")),
+        ...notes.filter((n) => !/^(Nodul \d|Tijele sunt propuse)/.test(n)),
         "Tijele sunt propuse după secțiunile pieselor. Capetele pieselor sunt estimate: verifică-le pe detaliu.",
       ],
     };
