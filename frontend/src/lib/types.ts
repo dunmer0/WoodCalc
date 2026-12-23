@@ -419,10 +419,10 @@ export const fmtNum = (x: number, d = 2) => x.toLocaleString("ro-RO", { minimumF
 export const pct = (u: number) => (Number.isFinite(u) ? `${Math.round(u * 100)}%` : "∞");
 
 // ---------------- Ferme (etapa 4) ----------------
-export type RoofWeb = "king_post" | "fink" | "howe" | "pratt" | "attic";
+export type RoofWeb = "king_post" | "fink" | "howe" | "pratt" | "attic" | "scissor";
 export type ParallelWeb = "pratt" | "howe" | "warren" | "warren_verticals";
 export type TrussType =
-  | { kind: "roof"; web: RoofWeb; span: number; slope_deg: number; overhang: number; panels: number; room_width?: number | null; room_height?: number | null }
+  | { kind: "roof"; web: RoofWeb; span: number; slope_deg: number; overhang: number; panels: number; room_width?: number | null; room_height?: number | null; bottom_slope_deg?: number | null }
   | { kind: "parallel"; web: ParallelWeb; span: number; height: number; panels: number }
   | ({ kind: "custom" } & CustomTruss);
 export type TrussRole = "top_chord" | "bottom_chord" | "diagonal" | "vertical" | "collar";
@@ -474,6 +474,7 @@ export const ROOF_WEBS: { id: RoofWeb; label: string }[] = [
   { id: "howe", label: "Howe (montanți întinși, diagonale comprimate)" },
   { id: "pratt", label: "Pratt (montanți comprimați, diagonale întinse)" },
   { id: "attic", label: "Mansardă (cameră între montanți, clește sus)" },
+  { id: "scissor", label: "Foarfecă (tălpi inferioare încrucișate, tavan înclinat)" },
 ];
 export const PARALLEL_WEBS: { id: ParallelWeb; label: string }[] = [
   { id: "pratt", label: "Pratt (diagonale întinse)" },

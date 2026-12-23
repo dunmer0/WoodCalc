@@ -9,6 +9,9 @@
   import { fmtNum, pct, utilClass } from "./types";
   import Resizer from "./Resizer.svelte";
   import { newStructure } from "./structure3d";
+  import type { DesignKind } from "./sizing";
+  import TemplatesDialog from "./TemplatesDialog.svelte";
+  import { insertTemplate, templates, templatesUi } from "./userTemplates.svelte";
 
   const p = $derived(store.project);
 
@@ -31,6 +34,21 @@
   const wallCount = (kind: "tf" | "paeco" | "partition") =>
     p.walls.filter((w) => (kind === "partition" ? w.group === "paeco" && w.wall.frame?.kind !== "double" : kind === "paeco" ? w.wall.frame?.kind === "double" : !isPaeco(w))).length + 1;
 
+  const newScissor = (name: string) => {
+    const t = newTruss("roof", name);
+    t.truss.truss = { kind: "roof", web: "scissor", span: 9, slope_deg: 35, overhang: 0.5, panels: 4, bottom_slope_deg: null };
+    return t;
+  };
+  const addStructure = (kind: Parameters<typeof newStructure>[1], label: string) => push("structure", (p.structures ??= []), newStructure(`${label} S${(p.structures?.length ?? 0) + 1}`, kind));
+  const TEMPLATE_KINDS: Record<Group, DesignKind[]> = { simple: ["element"], roof: ["roof", "truss"], walls: ["wall", "floor"], space: ["structure"], joints: [] };
+  const saved = (g: Group) => templates.list.filter((t) => TEMPLATE_KINDS[g].includes(t.kind));
+
+  /** Meniul care ar ieși din fereastră se urcă atât cât să încapă. */
+  function fit(node: HTMLElement) {
+    const over = node.getBoundingClientRect().bottom - window.innerHeight + 8;
+    if (over > 0) node.style.transform = `translateY(-${over}px)`;
+  }
+
   const ADD: Record<Group, AddItem[]> = {
     simple: [
       { label: "Căprior", hint: "grindă înclinată, încărcări pe proiecție", add: () => push("element", p.elements, newRafter(`Căprior C${p.elements.length + 1}`)) },
@@ -42,6 +60,7 @@
       { label: "Șarpantă pe contur", hint: "plan oarecare, pante pe fiecare latură", add: () => push("roof", p.roofs, newOutlineRoof(`Șarpantă pe contur Ș${p.roofs.length + 1}`)) },
       { label: "Șarpantă din panouri PAECO", hint: "panouri de acoperiș pe grinzi", add: () => push("roof", p.roofs, newPaecoRoof(`Șarpantă PAECO ȘP${p.roofs.filter((r) => r.roof.panel).length + 1}`)) },
       { label: "Fermă de acoperiș", hint: "Fink, W, mansardă, cu noduri", add: () => push("truss", p.trusses, newTruss("roof", `Fermă F${p.trusses.length + 1}`)) },
+      { label: "Fermă foarfecă", hint: "tălpi inferioare încrucișate, tavan înclinat", add: () => push("truss", p.trusses, newScissor(`Fermă F${p.trusses.length + 1}`)) },
       { label: "Grindă cu zăbrele", hint: "tălpi paralele: Pratt, Howe, Warren", add: () => push("truss", p.trusses, newTruss("parallel", `Grindă cu zăbrele Z${p.trusses.length + 1}`)) },
     ],
     walls: [
@@ -54,6 +73,9 @@
     space: [
       { label: "Structură liberă", hint: "model gol, desenezi barele în 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Structură S${(p.structures?.length ?? 0) + 1}`, "free")) },
       { label: "Garaj / copertină pe stâlpi", hint: "o apă sau două, contrafișe, calcul FE 3D", add: () => push("structure", (p.structures ??= []), newStructure(`Garaj S${(p.structures?.length ?? 0) + 1}`, "garage")) },
+      { label: "Carport cu o apă", hint: "grinzi continue, streșini, liber sau lipit de casă", add: () => addStructure("carport", "Carport") },
+      { label: "Terasă", hint: "grinzi principale și secundare, liberă sau la casă", add: () => addStructure("terrace", "Terasă") },
+      { label: "Mansardă", hint: "pante frânte, pane, clești, stâlpi", add: () => addStructure("mansard", "Mansardă") },
       { label: "Foișor", hint: "4, 6, 8 laturi, căpriori de colț", add: () => push("structure", (p.structures ??= []), newStructure(`Foișor S${(p.structures?.length ?? 0) + 1}`, "gazebo")) },
     ],
     joints: [
@@ -150,13 +172,22 @@
       </button>
       <button class="outline add" aria-label="Adaugă în {g.title}" aria-expanded={menu === g.id} aria-haspopup="menu" onclick={() => (menu = menu === g.id ? null : g.id)}>+</button>
       {#if menu === g.id}
-        <div class="add-menu" role="menu" aria-label="Adaugă în {g.title}">
+        <div class="add-menu" use:fit role="menu" aria-label="Adaugă în {g.title}">
           {#each ADD[g.id] as a}
             <button class="tree-item" role="menuitem" onclick={a.add}>
               <span>{a.label}</span>
               <span class="muted small">{a.hint}</span>
             </button>
           {/each}
+          {#if saved(g.id).length}
+            <div class="menu-title muted small">Șabloanele tale</div>
+            {#each saved(g.id) as t (t.id)}
+              <button class="tree-item" role="menuitem" onclick={() => { insertTemplate(t); menu = null; }}><span>{t.name}</span></button>
+            {/each}
+          {/if}
+          {#if g.id !== "joints"}
+            <button class="link small manage" role="menuitem" onclick={() => { templatesUi.manage = true; menu = null; }}>{templates.list.length ? "Gestionează șabloanele…" : "Importă șabloane…"}</button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -178,6 +209,7 @@
     {/if}
   {/each}
 </nav>
+{#if templatesUi.manage}<TemplatesDialog design={null} />{/if}
 
 <style>
   .search { margin-bottom: 8px; }
@@ -190,6 +222,8 @@
   .add[aria-expanded="true"] { background: var(--ink, #1d1f23); color: #fff; border-color: var(--ink, #1d1f23); }
   .add-menu { position: absolute; z-index: 20; top: 100%; left: 8px; right: -150px; background: #fff; border: 1px solid var(--line, #d6d3ce); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); padding: 6px; display: flex; flex-direction: column; text-transform: none; letter-spacing: normal; font-weight: 400; }
   .add-menu .tree-item { flex: none; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 8px; font-size: 13px; }
+  .menu-title { padding: 8px 8px 2px; border-top: 1px solid var(--line); margin-top: 4px; font-weight: 600; }
+  .manage { text-align: left; padding: 6px 8px; }
   .tag { font-size: 10px; font-weight: 700; color: #6b4a1f; background: #f3e6d3; border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
   .empty { padding: 4px 8px; }
 </style>

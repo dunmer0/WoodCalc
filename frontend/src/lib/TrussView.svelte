@@ -315,6 +315,9 @@
             {#if t.kind === "roof"}
               <label><span>Pantă [°]</span><input type="number" step="1" min="5" max="75" bind:value={t.slope_deg} /></label>
               <label><span>Streașină (pe orizontală) [m]</span><input type="number" step="0.1" min="0" bind:value={t.overhang} /></label>
+              {#if t.web === "scissor"}
+                <label><span>Panta tălpilor inferioare [°] (gol = tavan la jumătatea coamei)</span><input type="number" step="1" min="2" bind:value={t.bottom_slope_deg} /></label>
+              {/if}
               {#if t.web === "attic"}
                 <label><span>Lățimea camerei între montanți [m] (gol = 0,45·L)</span><input type="number" step="0.1" min="0.5" bind:value={t.room_width} /></label>
                 <label><span>Cota grinzii de tavan [m] (gol = 2,4 m)</span><input type="number" step="0.05" min="0.5" bind:value={t.room_height} /></label>
@@ -327,6 +330,9 @@
             {/if}
             <label><span>Distanța dintre ferme [m]</span><input type="number" step="0.1" min="0.3" bind:value={ts.truss.spacing} /></label>
           </div>
+          {#if t.kind === "roof" && t.web === "scissor"}
+            <Hint>La ferma foarfecă reazemul din dreapta se deplasează și pe orizontală când ferma se încarcă. Lasă-l liber în detaliu (aripioare cu găuri ovale) sau verifică peretele la împingere. Tavanul stă pe jumătățile de jos ale tălpilor inferioare.</Hint>
+          {/if}
           {#if t.kind !== "custom"}
             <button class="secondary" onclick={toCustom} disabled={!analysis}>Desenează / modifică pornind de la acest tip</button>
           {/if}

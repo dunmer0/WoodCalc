@@ -1,14 +1,19 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
+import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "./invoke";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
 
 export interface SNode { x: number; y: number; z: number }
-export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean }
+export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean;
+  /** Reazem elastic: rigiditatea pe grade [kN/mm], [kNm/rad]; null = rigid */
+  k?: (number | null)[];
+  /** Doar apasă: nu ține la smulgere */
+  compression_only?: boolean }
 export interface SBar {
   name: string; i: number; j: number; section: number;
   hinge_i: boolean; hinge_j: boolean; roll_deg: number;
@@ -19,6 +24,8 @@ export interface SBar {
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
+  /** Bară doar comprimată (iese din lucru când ar fi întinsă) */
+  compression_only?: boolean;
   /** Excentricitatea axei față de noduri, în axele locale [mm]; calc = brațe rigide în calcul */
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
@@ -34,16 +41,26 @@ export interface SectionGroup { name: string; member: MemberDesign; sls: Deflect
 export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
 /** Eticheta scurtă: „2×50×200 C24” */
 export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
-export type SurfaceLoad =
+/** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface SurfaceOpening extends Rect { name: string; glazed: boolean }
+/** `zone` = doar pe o parte a suprafeței */
+export type SurfaceLoad = (
   | { type: "area"; action: number; value: number; projected: boolean }
   | { type: "snow"; action: number; factor: number }
   | { type: "wind"; action: number; cp: number }
-  | { type: "normal"; action: number; value: number };
-export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[] }
+  | { type: "normal"; action: number; value: number }
+  | { type: "point"; action: number; value: number; x: number; y: number }
+) & { zone?: Rect | null };
+export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[]; openings?: SurfaceOpening[]; bracing?: PanelBracing | null }
+/** Placă OSB / placaj care contravântuiește suprafața; foile b × h și distanța dintre barele de sub ele în m, tijele la `spacing` mm */
+export interface PanelBracing { panel: SheathingPanel; sides: number; spacing: number; sheet_b: number; sheet_h: number; rib_spacing: number }
+/** Rezultatul plăcii: rigiditatea (Gt)ef și fluxul de forfecare în kN/m; `idle` = de ce nu lucrează */
+export interface PanelResult { surface: number; idle: string | null; gt: number; v_ed: number; v_rd: number; combo: number; per_action: number[]; checks: CheckResult[]; utilization: number }
 export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean }
 export interface SNodeLoad { action: number; node: number; f: [number, number, number, number, number, number] }
 
-export type TemplateKind = "garage" | "gazebo" | "free";
+export type TemplateKind = "garage" | "gazebo" | "terrace" | "carport" | "mansard" | "free";
 export interface GarageParams {
   length: number; width: number; height: number; roof: "monopitch" | "duopitch"; slope_deg: number;
   post_spacing: number; rafter_spacing: number; brace: number; roof_dead: number;
@@ -64,7 +81,10 @@ export interface StructureSpec {
   /** Axele (X, Y) și nivelurile (Z) pentru desenare [m]; lipsă = din coordonatele nodurilor */
   grid?: Grid;
   /** Șablonul din care a pornit (parametrii rămân pentru regenerare); „free” = model desenat */
-  template: { kind: TemplateKind; garage: GarageParams; gazebo: GazeboParams; cp_pressure: number; cp_suction: number };
+  template: {
+    kind: TemplateKind; garage: GarageParams; gazebo: GazeboParams; cp_pressure: number; cp_suction: number;
+    terrace?: TerraceParams; carport?: CarportParams; mansard?: MansardParams;
+  };
   /** Reazemele care stau pe pereți din proiect: reacțiunea verticală devine forță concentrată pe perete */
   wall_links?: WallLink[];
   /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
@@ -107,7 +127,10 @@ export interface BarCheck {
   max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
   sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
 }
-export interface SurfaceInfo { area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
+export interface SurfaceInfo {
+  /** Goluri [m²]; colțul de jos, orizontala și panta (axele x, y ale golurilor), dimensiunile */
+  openings: number; origin: V3; u: V3; v: V3; size: [number, number];
+  area: number; slope_deg: number; normal: V3; carriers: number[]; snow: number | null; qp: number | null; lost: boolean }
 export interface DrawnLoad { bar: number; a: number; b: number; q: V3 }
 export interface Structure3dAnalysis {
   combos: Combination[];
@@ -125,6 +148,11 @@ export interface Structure3dAnalysis {
   /** Cu bare doar întinse: barele ieșite din lucru pe combinații SLU și pe acțiuni */
   combo_slack?: number[][];
   case_slack?: number[][];
+  /** Reazemele care se ridică, pe combinații SLU */
+  combo_lifted?: number[][];
+  /** Stâlpii cu un capăt care se poate deplasa lateral (dir 0 = X, 1 = Y) și β-ul necesar */
+  sway_posts?: { element: number; dir: number; strong: boolean; alpha: number; beta: number }[];
+  panels?: PanelResult[];
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({
@@ -149,16 +177,25 @@ export function templateActions(actions: Action[], cpPressure: number, cpSuction
   const snow = actions.findIndex((a) => a.kind === "snow");
   const winds = actions.map((a, i) => ({ a, i })).filter(({ a }) => a.kind === "wind");
   const wind: [number, number][] = winds.map(({ a, i }, k) => [i, /−|-/.test(a.name) ? cpSuction : /\+/.test(a.name) ? cpPressure : k % 2 ? cpSuction : cpPressure]);
-  return { dead: dead >= 0 ? dead : null, snow: snow >= 0 ? snow : null, wind };
+  const imposed = actions.findIndex((a) => a.kind.startsWith("imposed"));
+  return { dead: dead >= 0 ? dead : null, snow: snow >= 0 ? snow : null, imposed: imposed >= 0 ? imposed : null, wind };
 }
 
-/** Generează modelul din șablon (în Rust) și îl pune în `spec` (încărcările directe se șterg). */
+/**
+ * Generează modelul din șablon (în Rust) și îl pune în `spec` (încărcările directe se șterg).
+ * Piesele care aveau deja secțiune, după nume, și-o păstrează.
+ */
 export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const t = spec.template;
   const acts = templateActions(actions, t.cp_pressure, t.cp_suction);
-  const m = t.kind === "garage"
-    ? await invoke<TemplateModel>("structure3d_garage", { params: { ...t.garage, actions: acts } })
-    : await invoke<TemplateModel>("structure3d_gazebo", { params: { ...t.gazebo, actions: acts } });
+  const params = templateParams(t);
+  if (!params) return;
+  const m = await invoke<TemplateModel>(`structure3d_${t.kind}`, { params: { ...params, actions: acts } });
+  const old = spec.sections;
+  m.sections = m.sections.map((g) => {
+    const had = old.find((o) => o.name === g.name);
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces } : g;
+  });
   spec.nodes = m.nodes;
   spec.bars = m.bars;
   spec.sections = m.sections;
@@ -193,6 +230,8 @@ export const defaultGazebo = (): GazeboParams => ({ sides: 6, radius: 2, height:
 
 export function newStructure(name: string, kind: TemplateKind): StructureState {
   const free = kind === "free";
+  const template: StructureSpec["template"] = { kind: "garage", garage: defaultGarage(), gazebo: defaultGazebo(), cp_pressure: 0.3, cp_suction: -0.6 };
+  setTemplateKind(template, kind);
   return {
     id: crypto.randomUUID(),
     lastUtil: null,
@@ -201,7 +240,7 @@ export function newStructure(name: string, kind: TemplateKind): StructureState {
       grid: free ? { xs: [0, 3, 6], ys: [0, 4], levels: [0, 2.5, 3.5] } : undefined,
       self_weight: true, segments: null,
       // c_p net pentru copertine (SR EN 1991-1-4, 7.3), valori orientative alese de Claude; se schimbă pe suprafață
-      template: { kind, garage: defaultGarage(), gazebo: defaultGazebo(), cp_pressure: 0.3, cp_suction: -0.6 },
+      template,
     },
   };
 }

@@ -3991,6 +3991,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-sizing"
+version = "0.1.0"
+
+[[package]]
 name = "wc-statics"
 version = "0.1.0"
 dependencies = [
@@ -4554,6 +4558,7 @@ dependencies = [
  "wc-materials",
  "wc-nodes",
  "wc-roofgen",
+ "wc-sizing",
  "wc-statics",
  "wc-steel",
  "wc-truss",
