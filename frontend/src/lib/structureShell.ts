@@ -38,6 +38,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const fmt = (v: number) => v.toFixed(2).replace(".", ",");
 
 export const wallLen = (w: { a: P2; b: P2 }) => Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+/** Reperul peretelui: x în lungul lui, y pe grosime, originea în capătul a, la bază */
+export function wallFrame(w: SWall): { o: V3; ux: V3; uy: V3 } {
+  const L = wallLen(w) || 1, ux: V3 = [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L, 0];
+  return { o: [...w.a, w.z], ux, uy: [-ux[1], ux[0], 0] };
+}
 export const wallTop = (w: SWall) => round(w.z + w.height, 3);
 export const wallState = (p: Project, w: SWall | undefined) => (w ? p.walls.find((x) => x.id === w.wall) : undefined);
 export const floorState = (p: Project, d: SDeck | undefined) => (d?.kind === "floor" ? p.floors.find((x) => x.id === d.ref) : undefined);

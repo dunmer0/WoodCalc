@@ -14,6 +14,8 @@ export const at = (f: Frame, x: number, y: number, z: number): V3 => add(add(add
 const UP: V3 = [0, 0, 1];
 
 interface Built { parts: Part[]; panels: PanelArea[]; hardware: Hardware[]; notes: string[] }
+/** `straps` = benzile metalice, doar pentru desen (în extras sunt la feronerie) */
+interface BuiltWall extends Built { straps: Part[] }
 
 /** Cotele intermediare la pasul dat (ca în desenul peretelui) */
 function levels(h: number, a: number | null | undefined, equal: boolean): number[] {
@@ -23,8 +25,9 @@ function levels(h: number, a: number | null | undefined, equal: boolean): number
   return Array.from({ length: n }, (_, k) => (k + 1) * step).filter((y) => y > 1e-6 && y < h - 1e-6);
 }
 
-export function wallParts(ws: WallState, f: Frame, an: WallAnalysis | null): Built {
+export function wallParts(ws: WallState, f: Frame, an: WallAnalysis | null): BuiltWall {
   const w: WallSpec = ws.wall;
+  const straps: Part[] = [];
   const parts: Part[] = [], panels: PanelArea[] = [], hardware: Hardware[] = [], notes: string[] = [];
   const m = w.members, L = w.length, H = w.height;
   const sb = m.stud.section.b / 1000;
@@ -186,7 +189,9 @@ export function wallParts(ws: WallState, f: Frame, an: WallAnalysis | null): Bui
           parts.push(prism(`Diagonală${face(y)}`, "Diagonale", br.member.member, pa, pb, f.uy));
           hardware.push(fastenerHw(br.fastener, 2 * br.fastener_count, "diagonalele peretelui"));
         } else {
-          const s = br.member.strap;
+          const s = br.member.strap, off = y + (y < 0 ? -1 : 1) * (m.stud.section.h / 2000 + s.t / 2000);
+          for (const [x1, x2] of [[x0, x0 + bw], [x0 + bw, x0]])
+            straps.push(prism(`Bandă metalică${face(y)}`, "Benzi metalice", { material: "", section: { b: s.t, h: s.width } }, at(f, x1, off, z0), at(f, x2, off, z0 + hb), UP));
           hardware.push({ kind: "plate", name: `Bandă metalică ${s.width}×${s.t} mm, L = ${Math.ceil(Math.hypot(bw, hb) * 100) / 100} m`, count: 2, place: "contravântuiri" });
           hardware.push(fastenerHw(br.fastener, 4 * br.fastener_count, "benzile contravântuirii"));
         }
@@ -209,7 +214,7 @@ export function wallParts(ws: WallState, f: Frame, an: WallAnalysis | null): Bui
     parts.push(prism("Riglă de bordaj", "Rigle de bordaj", fl.ledger.member, at(f, 0, y, H - h / 2), at(f, L, y, H - h / 2), UP));
     hardware.push(fastenerHw(fl.ledger.fastener, fl.ledger.count * xs.length, "rigla de bordaj (pe fiecare montant)"));
   }
-  return { parts, panels, hardware, notes };
+  return { parts, panels, hardware, notes, straps };
 }
 
 /** Planșeul în dreptunghiul dat: `ux` pe direcția deschiderii, `uy` pe lățime, originea într-un colț, la cota de jos */
