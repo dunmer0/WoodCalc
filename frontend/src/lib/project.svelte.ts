@@ -46,6 +46,8 @@ export interface Project {
   structures?: StructureState[];
   /** Clădirea desenată în plan, pe niveluri (pereții din plan sunt legați de `walls`) */
   building?: Building;
+  /** Variantele comparate, după id-ul elementului */
+  variants?: Record<string, { key: string; rows: import("./sizing").Variant[] }>;
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */

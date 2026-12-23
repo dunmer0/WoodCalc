@@ -161,6 +161,44 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 woodcalc_core::floor::analyze_floor(&i).map_err(|e| e.to_string())?,
             ))
         }
+        "design_summary" => {
+            let m: woodcalc_core::sizing::DesignModel = arg(args, "model")?;
+            to(serde_json::to_value(woodcalc_core::sizing::summarize(&m)?))
+        }
+        "size_design" => {
+            let m: woodcalc_core::sizing::DesignModel = arg(args, "model")?;
+            let o: woodcalc_core::sizing::SizingOptions = arg(args, "options")?;
+            to(serde_json::to_value(woodcalc_core::sizing::size_design(
+                &m, &o,
+            )?))
+        }
+        "truss_layout" => {
+            let t: woodcalc_core::truss_geometry::TrussType = arg(args, "truss")?;
+            to(serde_json::to_value(woodcalc_core::truss::truss_layout(
+                &t,
+            )?))
+        }
+        "analyze_structure3d" => {
+            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_garage" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
+        )),
+        "structure3d_terrace" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
+        )),
+        "structure3d_carport" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::carport(&arg(args, "params")?)?,
+        )),
+        "structure3d_mansard" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::mansard(&arg(args, "params")?)?,
+        )),
+        "structure3d_gazebo" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
+        )),
         _ => Err(format!("comandă necunoscută: {cmd}")),
     }
 }
