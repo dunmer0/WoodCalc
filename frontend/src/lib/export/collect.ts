@@ -9,7 +9,7 @@ import { settings } from "../report/settings.svelte";
 import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure3d";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
-import { hasShell, wallLen } from "../structureShell";
+import { hasShell, wallFrame } from "../structureShell";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";
@@ -145,13 +145,13 @@ async function wallSource(p: Project, ws: WallState): Promise<Collected> {
   }
   const sw = shellOf(p, "walls", ws.structure, ws.id);
   if (sw) {
-    const L = wallLen(sw) || 1, ux: V3 = [(sw.b[0] - sw.a[0]) / L, (sw.b[1] - sw.a[1]) / L, 0];
-    f = { o: [...sw.a, sw.z], ux, uy: [-ux[1], ux[0], 0] };
+    f = wallFrame(sw);
     Object.assign(out, { storey: inShell(sw.z), elevation: sw.z, group: ws.structure });
   }
   const w = snap(ws);
   const an = w.wall.racking.enabled && !w.wall.racking.bracing ? await analyzeWall(wallAnalysisInput(p, ws)).catch(() => null) : null;
-  return Object.assign(out, wallParts(w, f, an));
+  const { straps: _, ...built } = wallParts(w, f, an);
+  return Object.assign(out, built);
 }
 
 function floorSource(p: Project, fs: FloorState): Collected {
