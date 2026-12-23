@@ -186,15 +186,6 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 &t,
             )?))
         }
-        "analyze_structure3d" => {
-            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_garage" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
-        )),
         "structure3d_terrace" => to(serde_json::to_value(
             woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
         )),
@@ -204,9 +195,106 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
         "structure3d_mansard" => to(serde_json::to_value(
             woodcalc_core::structure3d_library::mansard(&arg(args, "params")?)?,
         )),
-        "structure3d_gazebo" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
-        )),
+        "structure3d_from_roof" => {
+            let r: PurlinRoofInput = arg(args, "roof")?;
+            let a: woodcalc_core::structure3d_templates::TemplateActions = arg(args, "actions")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d_roof::from_purlin_roof(&r, &a)
+                    .map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_node" => {
+            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
+            let n: usize = arg(args, "node")?;
+            let d: Option<[f64; 3]> = arg(args, "normal")?;
+            let k: woodcalc_core::structure3d_nodes::Node3dKind = arg(args, "kind")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d_nodes::node_from_structure(&i, n, d, k)
+                    .map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_node_planes" => {
+            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
+            let n: usize = arg(args, "node")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d_nodes::structure_node_planes(&i, n),
+            ))
+        }
+        "analyze_notch" => {
+            let i: woodcalc_core::notch::NotchAnalysisInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::notch::analyze_notch(
+                &i,
+            )))
+        }
+        "analyze_building_plan" => {
+            let i: woodcalc_core::building::PlanInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::building::analyze(&i)))
+        }
+        "building_floor_layouts" => {
+            let i: woodcalc_core::building::FloorsInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::building::floor_layouts(&i),
+            ))
+        }
+        "building_stacking" => {
+            let i: woodcalc_core::building::PlanInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::building::stacking(&i)))
+        }
+        "building_load_paths" => {
+            let i: woodcalc_core::building::BuildingInput = arg(args, "input")?;
+            to(serde_json::to_value(woodcalc_core::building::load_paths(
+                &i,
+            )))
+        }
+        "export_takeoff" => {
+            let i: woodcalc_core::takeoff::ExportModel = arg(args, "model")?;
+            to(serde_json::to_value(woodcalc_core::takeoff::takeoff(&i)))
+        }
+        "export_xlsx" => {
+            let i: woodcalc_core::takeoff::ExportModel = arg(args, "model")?;
+            to(serde_json::to_value(
+                woodcalc_core::takeoff::xlsx::workbook(
+                    &i.info,
+                    &woodcalc_core::takeoff::takeoff(&i),
+                    i.waste,
+                )
+                .map_err(|e| e.to_string())?,
+            ))
+        }
+        "export_ifc" => {
+            let i: woodcalc_core::takeoff::ExportModel = arg(args, "model")?;
+            let s: woodcalc_core::ifc::Schema = arg(args, "schema")?;
+            let t: String = arg(args, "stamp")?;
+            let e: i64 = arg(args, "epoch")?;
+            to(serde_json::to_value(woodcalc_core::ifc::ifc(&i, s, &t, e)))
+        }
+        "export_sheets" => {
+            let i: woodcalc_core::drawing::sheet::SheetsRequest = arg(args, "request")?;
+            to(serde_json::to_value(woodcalc_core::drawing::sheet::sheets(
+                &i,
+            )))
+        }
+        "title_block_preview" => {
+            let b: Option<woodcalc_core::drawing::title::TitleBlock> = arg(args, "block")?;
+            let i: woodcalc_core::takeoff::Info = arg(args, "info")?;
+            let p: woodcalc_core::drawing::sheet::Paper = arg(args, "paper")?;
+            to(serde_json::to_value(
+                woodcalc_core::drawing::title::preview(
+                    b.as_ref(),
+                    &i,
+                    p.size(),
+                    arg(args, "logo")?,
+                ),
+            ))
+        }
+        "export_dxf" => {
+            let i: woodcalc_core::drawing::sheet::SheetsRequest = arg(args, "request")?;
+            to(serde_json::to_value(woodcalc_core::drawing::dxf::dxf(
+                &woodcalc_core::drawing::sheet::sheets(&i),
+                &i.details,
+                i.logo.as_ref(),
+            )))
+        }
         _ => Err(format!("comandă necunoscută: {cmd}")),
     }
 }

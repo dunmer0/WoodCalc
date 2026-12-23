@@ -214,8 +214,13 @@ ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
 
 ## Etapa 8 – cantități și vizualizare (la timpul lor)
 
-- [ ] Extras de materiale: piese pe secțiuni și lungimi, volum de lemn (m³), plăci, tije și conectori; util la SF-uri și
-      pentru o estimare rapidă a consumului (detaliile de execuție rămân în Allplan)
+- [x] Extras de materiale („Extras și planșe”): piese pe secțiuni și lungimi de debitare, m³, plăci, tije și conectori,
+      în Excel cu formule (crate `wc-takeoff`); bucățile fiecărui element se aleg în fereastră
+- [x] Planșe în PDF și DXF (crate `wc-drawing`): plan, elevații, vederi, axonometrii, liste de piese, detalii de îmbinare;
+      cartușul și marginile se fac de utilizator (rânduri, celule, câmpuri), cu sigla din Setări
+- [x] Export IFC4 / IFC2x3 (crate `wc-ifc`): piesele de lemn, cu marcă, secțiune și clasă, pe niveluri
+- [x] Breviar „Scurt” (un tabel pe element) și imagini 3D alese din vederile aplicației
+- [ ] Feronerie și plăci în IFC
 - [ ] Axonometrie a șarpantei și a elementelor (în aplicație și în breviar)
 
 ## Etapa 9 – idei din cărți (pe rând)

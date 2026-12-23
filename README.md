@@ -17,6 +17,9 @@ crates/
   wc-statics     calcul static 2D pe bare (metoda deplasărilor), modele de grinzi
   wc-loads       încărcări din norme: zăpadă CR 1-1-3/2012, vânt CR 1-1-4/2012
   wc-truss       geometria parametrică a fermelor (de acoperiș și cu tălpi paralele)
+  wc-takeoff     modelul de export (piese, plăci, feronerie), extrasul de materiale și fișierul Excel
+  wc-drawing     planșe: vederi cu linii ascunse, cote, mărci, cartuș; PDF (prin interfață) și DXF
+  wc-ifc         export IFC4 / IFC2x3 al pieselor
   woodcalc-core  fațadă: re-exportă crate-urile și adaugă fluxurile compuse
 app/src-tauri    aplicația Tauri: doar comenzi subțiri peste woodcalc-core
 frontend/        interfața Svelte 5 + Vite + TypeScript (separată de Rust)

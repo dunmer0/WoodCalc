@@ -347,6 +347,51 @@ fn steel_profiles() -> Vec<String> {
         .collect()
 }
 
+#[tauri::command]
+fn export_takeoff(model: woodcalc_core::takeoff::ExportModel) -> woodcalc_core::takeoff::Takeoff {
+    woodcalc_core::takeoff::takeoff(&model)
+}
+
+#[tauri::command]
+fn export_xlsx(model: woodcalc_core::takeoff::ExportModel) -> Result<Vec<u8>, String> {
+    let t = woodcalc_core::takeoff::takeoff(&model);
+    woodcalc_core::takeoff::xlsx::workbook(&model.info, &t, model.waste)
+}
+
+#[tauri::command]
+fn export_ifc(
+    model: woodcalc_core::takeoff::ExportModel,
+    schema: woodcalc_core::ifc::Schema,
+    stamp: String,
+    epoch: i64,
+) -> String {
+    woodcalc_core::ifc::ifc(&model, schema, &stamp, epoch)
+}
+
+#[tauri::command]
+fn export_sheets(
+    request: woodcalc_core::drawing::sheet::SheetsRequest,
+) -> Vec<woodcalc_core::drawing::sheet::Sheet> {
+    woodcalc_core::drawing::sheet::sheets(&request)
+}
+
+/// Cartușul planșelor, desenat pentru editor
+#[tauri::command]
+fn title_block_preview(
+    block: Option<woodcalc_core::drawing::title::TitleBlock>,
+    info: woodcalc_core::takeoff::Info,
+    paper: woodcalc_core::drawing::sheet::Paper,
+    logo: bool,
+) -> woodcalc_core::drawing::title::Preview {
+    woodcalc_core::drawing::title::preview(block.as_ref(), &info, paper.size(), logo)
+}
+
+#[tauri::command]
+fn export_dxf(request: woodcalc_core::drawing::sheet::SheetsRequest) -> String {
+    let sheets = woodcalc_core::drawing::sheet::sheets(&request);
+    woodcalc_core::drawing::dxf::dxf(&sheets, &request.details, request.logo.as_ref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -406,7 +451,13 @@ pub fn run() {
             structure3d_seats,
             analyze_seat,
             size_seat,
-            analyze_notch
+            analyze_notch,
+            export_takeoff,
+            export_xlsx,
+            export_ifc,
+            export_sheets,
+            title_block_preview,
+            export_dxf
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

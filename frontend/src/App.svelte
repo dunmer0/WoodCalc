@@ -14,6 +14,8 @@
   import Crumb from "./lib/Crumb.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import ReportDialog from "./lib/report/ReportDialog.svelte";
+  import ExportDialog from "./lib/export/ExportDialog.svelte";
+  import { captureView } from "./lib/report/capture";
   import RoofView from "./lib/RoofView.svelte";
   import TrussView from "./lib/TrussView.svelte";
   import JointView from "./lib/JointView.svelte";
@@ -54,6 +56,15 @@
       backendError = "Backend-ul Rust nu este disponibil. Pornește aplicația cu `npm run tauri dev`.";
     }
   });
+
+  // Imaginea vederii 3D pentru breviar
+  let shot = $state<{ ok: boolean; text: string } | null>(null);
+  let shotTimer: ReturnType<typeof setTimeout> | undefined;
+  function takeShot() {
+    shot = captureView();
+    clearTimeout(shotTimer);
+    shotTimer = setTimeout(() => (shot = null), 6000);
+  }
 
   // Salvare automată
   $effect(() => {
@@ -154,12 +165,19 @@
     <button class="outline icon" aria-label="Setări" title="Setări" onclick={() => (store.settingsOpen = true)}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
     </button>
+    {#if store.view.kind === "structure" || store.view.kind === "building"}
+      <button class="outline" title="Pune vederea 3D de acum, așa cum o vezi, în breviarul de calcul" onclick={takeShot}>Imagine în breviar</button>
+    {/if}
+    <button class="outline" onclick={() => (store.exportOpen = true)}>Extras și planșe</button>
     <button class="dark" onclick={() => (store.reportOpen = true)}>Breviar PDF</button>
   </header>
+
+  {#if shot}<div class="shot" class:bad={!shot.ok} role="status">{shot.text}</div>{/if}
 
   <ProjectDialog />
   <SettingsDialog />
   <ReportDialog />
+  <ExportDialog />
 
   {#if updateState.available}
     <div class="banner update" role="status">
@@ -281,3 +299,8 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .shot { position: fixed; z-index: 40; top: 62px; right: 16px; max-width: 380px; background: #fff; border: 1px solid var(--line, #ddd); border-left: 4px solid var(--ok-bar, #2e7d4f); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.14); }
+  .shot.bad { border-left-color: var(--warn-bar, #c98a00); color: inherit; }
+</style>
