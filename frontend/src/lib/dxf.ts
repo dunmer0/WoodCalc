@@ -1,5 +1,6 @@
 // Import DXF (ASCII) pentru structurile 3D: LINE, LWPOLYLINE, POLYLINE (2D/3D) → bare,
 // 3DFACE → suprafețe de încărcare. Coordonatele se scalează din unitățile desenului în metri.
+import { dxfPairs, dxfSection, dxfUnit, num, str, type Pair } from "./dxfRead";
 import { addBar, connectAll, mergeNodes, newBar, nodeAt, nodeV, round, sub, type StructureSpec, type V3 } from "./structure3d";
 
 export interface DxfLine { a: V3; b: V3; layer: string }
@@ -14,45 +15,18 @@ export interface DxfData {
   skipped: Record<string, number>;
 }
 
-const UNITS: Record<number, number> = { 1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01, 6: 1, 14: 0.1 };
-
 /** Citește un DXF ASCII. Aruncă o eroare pentru DXF binar sau fișiere fără secțiunea ENTITIES. */
 export function parseDxf(text: string): DxfData {
-  if (text.startsWith("AutoCAD Binary DXF")) throw new Error("DXF binar: salvează desenul ca DXF ASCII.");
-  const raw = text.split(/\r?\n/);
-  const pairs: [number, string][] = [];
-  for (let i = 0; i + 1 < raw.length; i += 2) {
-    const c = Number(raw[i].trim());
-    if (!Number.isFinite(c)) continue;
-    pairs.push([c, raw[i + 1].trim()]);
-  }
-  let unit: number | null = null;
-  const hi = pairs.findIndex(([c, v]) => c === 9 && v === "$INSUNITS");
-  if (hi >= 0 && pairs[hi + 1]?.[0] === 70) unit = UNITS[Number(pairs[hi + 1][1])] ?? null;
-
-  // începutul secțiunii ENTITIES
-  let k = pairs.findIndex(([c, v], i) => c === 2 && v === "ENTITIES" && pairs[i - 1]?.[0] === 0 && pairs[i - 1]?.[1] === "SECTION");
-  if (k < 0) throw new Error("Fișierul nu are secțiunea ENTITIES (nu pare un DXF).");
-  k++;
-  // entitățile: de la un cod 0 la următorul
-  const ents: { type: string; g: [number, string][] }[] = [];
-  while (k < pairs.length) {
-    const [c, v] = pairs[k];
-    if (c === 0) {
-      if (v === "ENDSEC" || v === "EOF") break;
-      const g: [number, string][] = [];
-      k++;
-      while (k < pairs.length && pairs[k][0] !== 0) g.push(pairs[k++]);
-      ents.push({ type: v, g });
-    } else k++;
-  }
+  const pairs = dxfPairs(text);
+  const unit = dxfUnit(pairs);
+  const ents = dxfSection(pairs, "ENTITIES");
+  if (!ents) throw new Error("Fișierul nu are secțiunea ENTITIES (nu pare un DXF).");
 
   const lines: DxfLine[] = [];
   const faces: DxfFace[] = [];
   const skipped: Record<string, number> = {};
   const layers = new Set<string>();
-  const num = (g: [number, string][], code: number, d = 0) => { const p = g.find((x) => x[0] === code); return p ? Number(p[1]) : d; };
-  const layerOf = (g: [number, string][]) => g.find((x) => x[0] === 8)?.[1] ?? "0";
+  const layerOf = (g: Pair[]) => str(g, 8, "0");
   const seg = (a: V3, b: V3, layer: string) => { if (Math.hypot(...sub(a, b)) > 0) lines.push({ a, b, layer }); layers.add(layer); };
 
   for (let e = 0; e < ents.length; e++) {
