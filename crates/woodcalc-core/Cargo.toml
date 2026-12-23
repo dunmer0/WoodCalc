@@ -20,6 +20,9 @@ wc-roofgen = { path = "../wc-roofgen" }
 wc-building = { path = "../wc-building" }
 wc-steel = { path = "../wc-steel" }
 wc-frame3d = { path = "../wc-frame3d" }
+wc-takeoff = { path = "../wc-takeoff" }
+wc-drawing = { path = "../wc-drawing" }
+wc-ifc = { path = "../wc-ifc" }
 
 [dev-dependencies]
 serde_json.workspace = true

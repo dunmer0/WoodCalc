@@ -7,13 +7,16 @@ pub use wc_actions as actions;
 pub use wc_building as building;
 pub use wc_common as common;
 pub use wc_connections as connections;
+pub use wc_drawing as drawing;
 pub use wc_ec5 as ec5;
 pub use wc_frame3d as frame3d;
+pub use wc_ifc as ifc;
 pub use wc_loads as loads;
 pub use wc_materials as materials;
 pub use wc_nodes as nodes_model;
 pub use wc_statics as statics;
 pub use wc_steel as steel;
+pub use wc_takeoff as takeoff;
 pub use wc_truss as truss_geometry;
 
 pub mod beam_analysis;

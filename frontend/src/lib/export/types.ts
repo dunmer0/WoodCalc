@@ -1,0 +1,61 @@
+// Modelul de export (oglinda crate-urilor wc-takeoff, wc-drawing, wc-ifc) și apelurile spre Rust.
+import { invoke } from "@tauri-apps/api/core";
+import type { V3 } from "../structure3d";
+
+export interface CutPlane { n: V3; q: V3 }
+/** Piesă de lemn: `o` = centrul secțiunii la început, axele x (lung), y (b), z (h); m, secțiunea în mm */
+export interface Part {
+  name: string; group: string; material: string; b: number; h: number; length: number; angles: string;
+  o: V3; x: V3; y: V3; z: V3; cuts: CutPlane[];
+}
+export interface PanelArea { name: string; area: number }
+export type HardwareKind = "connector" | "plate" | "fastener" | "anchor";
+export interface Hardware { kind: HardwareKind; name: string; count: number; mass?: number | null; place?: string }
+export type SourceKind = "structure" | "roof" | "truss" | "wall" | "floor" | "beam" | "joint";
+export interface Source {
+  id: string; name: string; kind: SourceKind; count: number; storey: string; elevation: number;
+  parts: Part[]; panels: PanelArea[]; hardware: Hardware[]; notes: string[];
+}
+export interface Info { project: string; number: string; beneficiary: string; location: string; phase: string; company: string; engineer: string; checker: string; date: string }
+export interface ExportModel { info: Info; sources: Source[]; waste: number }
+
+export interface WoodRow { mark: string; group: string; material: string; b: number; h: number; count: number; length: number; angles: string; volume: number; places: string[] }
+export interface Takeoff {
+  wood: WoodRow[];
+  sections: { material: string; b: number; h: number; count: number; length: number; volume: number; mass: number }[];
+  panels: { name: string; area: number; places: string[] }[];
+  hardware: { kind: HardwareKind; name: string; count: number; mass: number | null; places: string[] }[];
+  volume: number; volume_order: number; mass: number; notes: string[];
+}
+
+export type P2 = [number, number];
+export type Layer = "lemn" | "metal" | "cote" | "marci" | "texte" | "cartus";
+export type Entity =
+  | { t: "line"; a: P2; b: P2; l: Layer }
+  | { t: "circle"; c: P2; r: number; l: Layer }
+  | { t: "text"; p: P2; h: number; s: string; anchor: number; angle: number; l: Layer };
+export interface ViewSpec { title: string; sources: string[]; u: V3; v: V3; cut?: number | null; dims?: boolean }
+export interface SheetGroup { title: string; views: ViewSpec[]; table: boolean }
+export type Paper = "A4" | "A3" | "A2" | "A1";
+export interface SheetsRequest { model: ExportModel; groups: SheetGroup[]; paper: Paper; scale: number | null }
+export interface Sheet { title: string; number: number; w: number; h: number; scale: number; entities: Entity[] }
+export interface Detail { title: string; w: number; h: number; real: number; entities: Entity[] }
+export type IfcSchema = "IFC4" | "IFC2X3";
+
+export const exportTakeoff = (model: ExportModel) => invoke<Takeoff>("export_takeoff", { model });
+export const exportXlsx = (model: ExportModel) => invoke<number[]>("export_xlsx", { model });
+export const exportSheets = (request: SheetsRequest) => invoke<Sheet[]>("export_sheets", { request });
+export const exportDxf = (request: SheetsRequest, details: Detail[]) => invoke<string>("export_dxf", { request, details });
+export const exportIfc = (model: ExportModel, schema: IfcSchema) => {
+  const now = new Date();
+  return invoke<string>("export_ifc", { model, schema, stamp: now.toISOString().slice(0, 19), epoch: Math.floor(now.getTime() / 1000) });
+};
+
+/** Opțiunile exportului, păstrate cu proiectul */
+export interface ExportOptions {
+  /** Bucăți identice pe sursă (0 = nu intră); lipsă = valoarea propusă */
+  counts: Record<string, number>;
+  waste: number; paper: Paper; scale: number | null; schema: IfcSchema;
+  table: boolean; details: boolean; axo: boolean;
+}
+export const defaultExportOptions = (): ExportOptions => ({ counts: {}, waste: 10, paper: "A3", scale: null, schema: "IFC4", table: true, details: true, axo: true });
