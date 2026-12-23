@@ -4,7 +4,7 @@
   import type { nodeUtils } from "./assembly";
   import { pct } from "./types";
   import type { NodeReport, NodeSpec } from "./nodes";
-  import { applySetup, cutPlate, fitPlate, fixProblem, holeCount, LBV_PLATES, LBV_STRIPS, PLATE_FIXES, PLATE_PLACES, setCatalogPlate, setupOf, type PlateSetup } from "./plateSetup";
+  import { applySetup, cutPlate, fitPlate, fixProblem, holeCount, passes, LBV_PLATES, LBV_STRIPS, PLATE_FIXES, PLATE_PLACES, setCatalogPlate, setupOf, type PlateSetup } from "./plateSetup";
 
   let { spec, report = null, utils }: { spec: NodeSpec; report?: NodeReport | null; utils: () => ReturnType<typeof nodeUtils> } = $props();
   const s = $derived(setupOf(spec)!);
@@ -27,9 +27,9 @@
       const copy = $state.snapshot(spec) as NodeSpec;
       const r = await fitPlate(copy, quick, full);
       if (Number.isFinite(r.utilization) && spec.plate) spec.plate = copy.plate;
-      fitText = r.utilization <= 1
+      fitText = passes(r.utilization)
         ? `${r.model}: cea mai mică plăcuță care ține eforturile (${pct(r.utilization)}).`
-        : "Nicio plăcuță nu ține eforturile cu tijele alese. Alege o placă custom, mai groasă, sau alte tije.";
+        : "Nicio plăcuță din catalog nu ține eforturile cu tijele alese. Alege o placă custom, mai groasă, sau alte tije.";
     } finally {
       fitting = false;
     }

@@ -1244,7 +1244,12 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
             ns.members[i].name
         ));
     }
-    let ns = &resolved;
+    let mut ns = resolved;
+    // de aici se ia doar conturul plăcii: rețeaua FE plană ar fi timp pierdut
+    if let Some(p) = &mut ns.plate {
+        p.fe = false;
+    }
+    let ns = &ns;
     let Some(pl) = ns.plate.as_ref() else {
         return Err("nodul nu are placă metalică".into());
     };

@@ -4,6 +4,7 @@
   import { select, store, type JointState } from "./project.svelte";
   import type { StructureState } from "./structure3d";
   import { JointPlanner, jointsOf, nodeList, PLATE_OPTIONS, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
+  import { passes } from "./plateSetup";
   import { pct, utilClass } from "./types";
 
   let { st }: { st: StructureState } = $props();
@@ -102,7 +103,7 @@
     message = "";
   }
   const open = (j: JointState) => select("joint", store.project.joints.findIndex((x) => x.id === j.id));
-  const failing = $derived(covers.filter((j) => (j.lastUtil ?? 0) > 1).length);
+  const failing = $derived(covers.filter((j) => !passes(j.lastUtil ?? 0)).length);
 </script>
 
 <section class="panel sj" id="structure-joints">

@@ -120,10 +120,13 @@ export function setCatalogPlate(pl: NodePlate, c: CatalogPlate) {
   };
 }
 
+/** Trece: ca la `utilClass`, 100% exact e bun (calculul plastic se oprește fix la 1) */
+export const passes = (u: number) => u <= 1 + 1e-9;
+
 /** Caută cea mai mică plăcuță (după arie) care ține eforturile. `quick` dă utilizarea din calculul
  *  plan, cu placa rigidă; cele care trec sunt verificate cu `full`, calculul afișat al nodului.
  *  Dacă niciuna nu trece, rămâne cea mai puțin depășită. */
-export async function fitPlate(spec: NodeSpec, quick: (s: NodeSpec) => Promise<number>, full: (s: NodeSpec) => Promise<number>): Promise<{ model: string; utilization: number }> {
+export async function fitPlate(spec: NodeSpec, quick: (s: NodeSpec) => Promise<number>, full: (s: NodeSpec) => Promise<number>, maxFull = 8): Promise<{ model: string; utilization: number }> {
   const h = Math.max(...spec.members.map((m) => m.h));
   const cuts = LBV_STRIPS.filter((w) => w >= 80).flatMap((w) => [300, 400, 500, 600, 800].map((l) => cutPlate(w, l)));
   const list = [...LBV_PLATES.filter((p) => p.t === 2), ...cuts]
@@ -137,13 +140,22 @@ export async function fitPlate(spec: NodeSpec, quick: (s: NodeSpec) => Promise<n
     return s;
   };
   let best = { p: undefined as CatalogPlate | undefined, u: Infinity };
+  const quickAll = (ps: CatalogPlate[]) => Promise.all(ps.map((p) => quick(withPlate(p, false)).catch(() => Infinity)));
+  // cele mai mari plăcuțe întâi: dacă nici ele nu țin, restul nu mai are rost
+  const big = list.slice(-8);
+  const bigU = await quickAll(big);
+  if (!bigU.some(passes)) {
+    const k = bigU.indexOf(Math.min(...bigU));
+    if (Number.isFinite(bigU[k])) setCatalogPlate(spec.plate!, big[k]);
+    return { model: spec.plate!.perforated!.model, utilization: bigU[k] ?? Infinity };
+  }
   let checked = 0;
-  // cel mult 8 calcule complete, ca să nu dureze la nodurile care nu se pot rezolva cu plăcuțe
-  for (let i = 0; i < list.length && best.u > 1 && checked < 8; i += 4) {
+  // cel mult `maxFull` calcule complete, ca să nu dureze la nodurile care nu se pot rezolva
+  for (let i = 0; i < list.length && !passes(best.u) && checked < maxFull; i += 4) {
     const batch = list.slice(i, i + 4);
-    const us = await Promise.all(batch.map((p) => quick(withPlate(p, false)).catch(() => Infinity)));
-    for (let k = 0; k < batch.length && best.u > 1 && checked < 8; k++) {
-      if (us[k] > 1) continue;
+    const us = await quickAll(batch);
+    for (let k = 0; k < batch.length && !passes(best.u) && checked < maxFull; k++) {
+      if (!passes(us[k])) continue;
       checked++;
       const u = await full(withPlate(batch[k], spec.plate!.fe ?? true)).catch(() => Infinity);
       if (u < best.u) best = { p: batch[k], u };

@@ -5,7 +5,7 @@
   import { newJoint, select, store } from "./project.svelte";
   import { newNotch } from "./notch";
   import { nodeUtils } from "./assembly";
-  import { applySetup, fitPlate } from "./plateSetup";
+  import { applySetup, fitPlate, passes } from "./plateSetup";
   import { PLATE_OPTIONS as PLATES } from "./structureJoints";
   import { structureNode, structureNodePlanes, type Node3dKind, type NodePlane, type StructureSpec } from "./structure3d";
 
@@ -96,7 +96,7 @@
         if (s.plate?.perforated) {
           const { quick, full } = nodeUtils({ actions, forces, direct: [] });
           const f = await fitPlate(s, quick, full);
-          r.notes.push(f.utilization <= 1
+          r.notes.push(passes(f.utilization)
             ? `Plăcuța ${f.model} e cea mai mică din catalog care ține eforturile din nod.`
             : "Nicio plăcuță din catalog nu ține eforturile din nod cu tijele propuse. Alege o placă custom, mai groasă, sau alte tije.");
         }

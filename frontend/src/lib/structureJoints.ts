@@ -3,7 +3,7 @@
 import { nodeUtils } from "./assembly";
 import { invoke } from "./invoke";
 import type { ForceSet, MemberForces, NodeFromModel, NodeSpec } from "./nodes";
-import { applySetup, fitPlate, plateGroups, type PlateSetup } from "./plateSetup";
+import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "./plateSetup";
 import { newJoint, type JointState, type Project } from "./project.svelte";
 import { structureInput, type Node3dKind, type StructureState, type V3 } from "./structure3d";
 
@@ -84,10 +84,13 @@ async function growFasteners(spec: NodeSpec, quick: (s: NodeSpec) => Promise<num
     const s = structuredClone(spec);
     const groups = s.plate ? plateGroups(s) : s.members.flatMap((m) => (m.group ? [m.group] : []));
     for (const g of groups) g.per_row += more;
+    // la căutare placa e rigidă, ca să fie rapidă; verificarea finală e completă
+    if (s.plate) s.plate.fe = false;
     const u = await quick(s).catch(() => Infinity);
     if (u < bestU || more === 0) [best, bestU] = [s, u];
-    if (u <= 1) break;
+    if (passes(u)) break;
   }
+  if (best.plate && spec.plate) best.plate.fe = spec.plate.fe;
   return best;
 }
 
@@ -117,7 +120,7 @@ export class JointPlanner {
     let spec = structuredClone(g.joint.input.spec);
     const { quick, full } = this.utils(g, loads);
     if (opt.setup) applySetup(spec, opt.setup);
-    if (spec.plate?.perforated) return { utilization: (await fitPlate(spec, quick, full)).utilization, spec, option: id };
+    if (spec.plate?.perforated) return { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec, option: id };
     spec = await growFasteners(spec, quick);
     return { spec, utilization: await full(spec).catch(() => Infinity), option: id };
   }
@@ -129,7 +132,7 @@ export class JointPlanner {
     for (const id of g.vertical ? AUTO.vertical : AUTO.sloped) {
       const r = await this.size(k, loads, id);
       if (!best || r.utilization < best.utilization) best = r;
-      if (r.utilization <= 1) break;
+      if (passes(r.utilization)) break;
     }
     return best!;
   }

@@ -53,7 +53,8 @@ fn structure3d_node(
     woodcalc_core::structure3d_nodes::node_from_structure(&input, node, normal, kind)
 }
 
-#[tauri::command]
+// (async) = pe alt fir decât fereastra: calculele lungi nu blochează aplicația
+#[tauri::command(async)]
 fn structure3d_joints(
     input: woodcalc_core::structure3d::Structure3dInput,
     kind: woodcalc_core::structure3d_nodes::Node3dKind,
@@ -139,7 +140,7 @@ fn analyze_connector(input: ConnectorAnalysisInput) -> ConnectorReport {
     joints::analyze_connector(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn analyze_node(
     input: woodcalc_core::nodes::NodeAnalysisInput,
 ) -> woodcalc_core::nodes_model::NodeReport {
@@ -153,7 +154,7 @@ fn analyze_shoe(
     woodcalc_core::nodes::analyze_shoe(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn analyze_assembly(
     input: woodcalc_core::nodes::AssemblyAnalysisInput,
 ) -> woodcalc_core::nodes_model::assembly::AssemblyReport {
@@ -167,7 +168,7 @@ fn shoe_to_assembly(
     woodcalc_core::nodes::shoe_to_assembly(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn node_to_assembly(
     input: woodcalc_core::nodes::NodeAnalysisInput,
 ) -> Result<woodcalc_core::nodes::ShoeAsAssembly, String> {
