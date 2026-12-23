@@ -152,16 +152,15 @@ fn extreme_cases(na: usize, actions: &[Action], forces: &[Vec<MemberForces>]) ->
     for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
         let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
         let members = forces.first().map_or(0, |f| f.len());
-        for m in 0..members {
-            for get in [
-                |f: &MemberForces| f.n,
-                |f: &MemberForces| f.v,
-                |f: &MemberForces| f.m,
-            ] {
-                let v = |k: &usize| get(&forces[*k][m]);
-                keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
-                keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
-            }
+        let gets = [
+            |f: &MemberForces| f.n,
+            |f: &MemberForces| f.v,
+            |f: &MemberForces| f.m,
+        ];
+        for (m, get) in (0..members).flat_map(|m| gets.iter().map(move |g| (m, g))) {
+            let v = |k: &usize| get(&forces[*k][m]);
+            keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
+            keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
         }
     }
     keep.sort_unstable();
