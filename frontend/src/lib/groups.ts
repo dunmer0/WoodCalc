@@ -43,11 +43,11 @@ export function signature(s: StructureSpec, g: RepGroup, inst: number): string {
     if (ki > kj) { [ki, kj] = [kj, ki]; [hi, hj] = [hj, hi]; }
     nodes.add(b.i); nodes.add(b.j);
     const loads = s.bar_loads.filter((l) => l.bar === k).map((l) => `${l.action}:${l.q1}:${l.q2}:${l.a}:${l.b}:${l.dir}:${l.projected}`).sort().join("|");
-    items.push(`${ki};${kj};${b.section};${hi};${hj};${b.roll_deg};${!!b.tension_only};${b.beta_y};${b.beta_z};${b.ltb_braced};${b.restraint_z != null ? `s${b.restraint_z};` : ""}${JSON.stringify(b.ecc ?? null)};${loads}`);
+    items.push(`${ki};${kj};${b.section};${hi};${hj};${b.roll_deg};${!!b.tension_only};${b.compression_only ? "c;" : ""}${b.beta_y};${b.beta_z};${b.ltb_braced};${b.restraint_z != null ? `s${b.restraint_z};` : ""}${JSON.stringify(b.ecc ?? null)};${loads}`);
   }
   for (const n of nodes) {
     const sp = s.supports.find((x) => x.node === n);
-    if (sp) items.push(`S${key(n)};${+sp.ux}${+sp.uy}${+sp.uz}${+sp.rx}${+sp.ry}${+sp.rz}`);
+    if (sp) items.push(`S${key(n)};${+sp.ux}${+sp.uy}${+sp.uz}${+sp.rx}${+sp.ry}${+sp.rz}${(sp.k ?? []).some((x) => x != null) ? `;${sp.k!.join(",")}` : ""}${sp.compression_only ? ";c" : ""}`);
   }
   return items.sort().join("\n");
 }

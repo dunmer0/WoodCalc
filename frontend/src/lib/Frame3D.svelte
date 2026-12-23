@@ -484,10 +484,11 @@
         g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
         g.computeVertexNormals();
         const sel = isSel("surface", k);
-        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: sel ? 0x2f7fe0 : 0x7fa7d0, transparent: true, opacity: sel ? 0.3 : 0.12, side: THREE.DoubleSide, depthWrite: false }));
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: sel ? 0x2f7fe0 : f.bracing ? 0xc99a4a : 0x7fa7d0, transparent: true, opacity: sel ? 0.3 : f.bracing ? 0.4 : 0.12, side: THREE.DoubleSide, depthWrite: false }));
         m.userData = { pick: { kind: "surface", index: k } as Pick, name: `Suprafața „${f.name}”` };
         root.add(m);
         pickables.push(m);
+        drawSurfaceParts(k, sel);
       });
     }
 
@@ -567,6 +568,32 @@
     return g;
   }
   /** Cotele permanente: linia și capetele */
+  /** Golurile (roșu; albastru cu fereastră), zonele încărcate (portocaliu) și forțele concentrate
+   *  ale suprafeței k; la suprafața selectată și colțul din care se măsoară x, y. */
+  function drawSurfaceParts(k: number, sel: boolean) {
+    const f = spec.surfaces[k], i = analysis?.surfaces[k];
+    if (!i) return;
+    const at = (x: number, y: number) => v3(add(i.origin, add(scale(i.u, x), scale(i.v, y))));
+    const rect = (r: { x: number; y: number; w: number; h: number }, color: number) => {
+      const q = [at(r.x, r.y), at(r.x + r.w, r.y), at(r.x + r.w, r.y + r.h), at(r.x, r.y + r.h)];
+      const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(q), new THREE.LineBasicMaterial({ color, depthTest: false }));
+      const m = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([q[0], q[1], q[2], q[0], q[2], q[3]]), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+      l.renderOrder = 12;
+      root.add(l, m);
+    };
+    const dot = (p: THREE.Vector3, color: number, r: number) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+      m.position.copy(p);
+      m.renderOrder = 13;
+      root.add(m);
+    };
+    for (const l of f.loads) {
+      if (l.type === "point") dot(at(l.x, l.y), 0xd0651e, 0.06);
+      else if (l.zone) rect(l.zone, 0xe0912f);
+    }
+    for (const o of f.openings ?? []) rect(o, o.glazed ? 0x2f8fd0 : 0xc0392b);
+    if (sel) dot(at(0, 0), 0x1d4f8c, 0.05);
+  }
   function drawDims() {
     if (!spec.dims?.length) return;
     const pts: V3[] = [];
@@ -616,6 +643,10 @@
     for (const l of spec.node_loads.filter((x) => x.action === a)) {
       if (nodes[l.node]) nodeArrows.push({ at: nodes[l.node], v: [l.f[0], l.f[1], l.f[2]] });
     }
+    spec.surfaces.forEach((f, k) => {
+      const i = analysis?.surfaces[k];
+      if (i) for (const l of f.loads) if (l.type === "point" && l.action === a && l.value) nodeArrows.push({ at: add(i.origin, add(scale(i.u, l.x), scale(i.v, l.y))), v: [0, 0, -l.value] });
+    });
     const qmax = Math.max(1e-9, ...arrows.map((x) => Math.hypot(...x.v)));
     const fmax = Math.max(1e-9, ...nodeArrows.map((x) => Math.hypot(...x.v)));
     const draw = (list: Arrow[], max: number, len: number, color: number) => {

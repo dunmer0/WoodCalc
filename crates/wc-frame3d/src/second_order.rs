@@ -8,8 +8,9 @@
 //! Înclinarea inițială φ pe o direcție orizontală d (u₀ = φ·z·d) intră prin forțele echivalente
 //! −Kg·u₀: fiecare segment comprimat împinge cu N·φ la capătul de sus și trage la cel de jos.
 //!
-//! Barele doar întinse ies din lucru ca în `solve_tension_only`, cu setul activ găsit separat pentru
-//! fiecare sens al înclinării.
+//! Barele și reazemele care lucrează într-un singur sens ies din lucru ca în `solve_unilateral`, cu
+//! setul activ găsit separat pentru fiecare sens al înclinării. Plăcile (`ShearPanel`) intră doar cu
+//! rigiditatea la forfecare.
 
 use std::collections::HashMap;
 
@@ -49,6 +50,11 @@ pub struct SecondOrder<'a> {
     eq: Vec<[Option<usize>; 6]>,
     first: Vec<usize>,
     fixed: Vec<bool>,
+    /// Arcurile reazemelor elastice: (ecuația, rigiditatea)
+    springs: Vec<(usize, f64)>,
+    /// Reazemele rigide care doar apasă: (reazemul, ecuația lui Z)
+    lift: Vec<(usize, usize)>,
+    panels: Vec<PanelB>,
 }
 
 /// Starea unei combinații, pentru un sens al înclinării.
@@ -57,6 +63,8 @@ pub struct State {
     pub result: CaseResult,
     /// Barele doar întinse ieșite din lucru
     pub slack: Vec<usize>,
+    /// Reazemele care doar apasă, desprinse
+    pub lifted: Vec<usize>,
     pub converged: bool,
     /// `false` = echilibrul e instabil: `result` e cel de ordinul 1
     pub stable: bool,
@@ -108,14 +116,26 @@ impl<'a> SecondOrder<'a> {
             adj[b.i].push(b.j);
             adj[b.j].push(b.i);
         }
+        let has_bar: Vec<bool> = adj.iter().map(|a| !a.is_empty()).collect();
+        let panels: Vec<PanelB> = model
+            .panels
+            .iter()
+            .map(|p| panel_b(model, p, &|n| n < nn && has_bar[n]))
+            .collect();
+        for p in &panels {
+            for (a, _) in &p.nodes {
+                adj[*a].extend(p.nodes.iter().map(|x| x.0).filter(|b| b != a));
+            }
+        }
         for a in adj.iter_mut() {
             a.sort_unstable();
             a.dedup();
         }
         let mut held = vec![[false; 6]; nn];
+        // reazemele elastice și cele care doar apasă rămân ecuații
         for s in &model.supports {
-            for (h, d) in held[s.node].iter_mut().zip(s.dofs()) {
-                *h |= d;
+            for (q, d) in s.dofs().into_iter().enumerate() {
+                held[s.node][q] |= d && s.spring(q).is_none() && !(q == 2 && s.compression_only);
             }
         }
         let mut eq = vec![[None; 6]; nn];
@@ -131,11 +151,33 @@ impl<'a> SecondOrder<'a> {
                 }
             }
         }
+        let mut springs = Vec::new();
+        let mut lift = Vec::new();
+        for (si, s) in model.supports.iter().enumerate() {
+            for (q, d) in s.dofs().into_iter().enumerate() {
+                let Some(e) = eq[s.node][q].filter(|_| d) else {
+                    continue;
+                };
+                if q == 2 && s.compression_only {
+                    lift.push((si, e));
+                } else if let Some(k) = s.spring(q) {
+                    springs.push((e, k));
+                }
+            }
+        }
         let mut first: Vec<usize> = (0..owner.len()).collect();
         for b in &model.bars {
             let es = || eq[b.i].iter().chain(eq[b.j].iter()).flatten().copied();
             if let Some(mn) = es().min() {
                 for e in es() {
+                    first[e] = first[e].min(mn);
+                }
+            }
+        }
+        for p in &panels {
+            let es = p.eqs(&eq);
+            if let Some(mn) = es.iter().map(|x| x.0).min() {
+                for (e, _) in es {
                     first[e] = first[e].min(mn);
                 }
             }
@@ -158,9 +200,15 @@ impl<'a> SecondOrder<'a> {
             eq,
             fixed: vec![false; first.len()],
             first,
+            springs,
+            lift,
+            panels,
         };
         // rotirile nodurilor articulate pe toate barele se blochează (ca la ordinul 1)
         let (_, mut k, _) = out.assemble(None, &[]);
+        for &(_, e) in &out.lift {
+            k.add(e, e, 1e9); // aici în lucru
+        }
         k.factor(&|_, z: &[f64]| {
             let (mut rot, mut tr) = (0.0_f64, 0.0_f64);
             for (e, v) in z.iter().enumerate() {
@@ -267,6 +315,12 @@ impl<'a> SecondOrder<'a> {
                 elim,
             });
         }
+        for (p, b) in self.model.panels.iter().zip(&self.panels) {
+            b.assemble(p, &self.eq, &mut k);
+        }
+        for &(e, c) in &self.springs {
+            k.add(e, e, c);
+        }
         (bars, k, neg)
     }
 
@@ -282,7 +336,17 @@ impl<'a> SecondOrder<'a> {
 
     fn factor(&self, n: Option<&[f64]>, inactive: &[bool]) -> Factor {
         let (bars, mut k, neg) = self.assemble(n, inactive);
-        let negative = neg + k.factor_indefinite(&self.fixed);
+        let mut fixed = self.fixed.clone();
+        for &(s, e) in &self.lift {
+            let lifted = inactive[self.model.bars.len() + s];
+            // reazemul în lucru: rigid sau cu arcul lui; desprins: un arc foarte moale
+            match (lifted, self.model.supports[s].spring(2)) {
+                (true, _) => k.add(e, e, LIFT_K),
+                (false, Some(c)) => k.add(e, e, c),
+                (false, None) => fixed[e] = true,
+            }
+        }
+        let negative = neg + k.factor_indefinite(&fixed);
         Factor { bars, k, negative }
     }
 
@@ -414,18 +478,28 @@ impl<'a> SecondOrder<'a> {
                 stations: st,
             });
         }
+        let panels = self
+            .model
+            .panels
+            .iter()
+            .zip(&self.panels)
+            .map(|(p, b)| b.recover(self.model, p, &disp, &mut reac, &mut bars))
+            .collect();
         CaseResult {
             bars,
+            panels,
             reactions: self
                 .model
                 .supports
                 .iter()
-                .map(|s| {
+                .enumerate()
+                .map(|(si, s)| {
                     let d = s.dofs();
+                    let up = inactive[self.model.bars.len() + si];
                     Reaction {
                         node: s.node,
                         f: std::array::from_fn(|q| {
-                            if d[q] {
+                            if d[q] && !(q == 2 && up) {
                                 reac[s.node][q] - node_p[s.node][q]
                             } else {
                                 0.0
@@ -450,38 +524,69 @@ impl<'a> SecondOrder<'a> {
             .collect()
     }
 
-    /// Schimbă setul de bare active după rezultat; `false` = setul e deja cel corect.
+    /// Semnul forței admise de o legătură care lucrează într-un singur sens: barele 0…nb, apoi
+    /// reazemele
+    fn sign(&self, e: usize) -> Option<f64> {
+        let nb = self.model.bars.len();
+        if e >= nb {
+            let s = &self.model.supports[e - nb];
+            return (s.compression_only && s.uz).then_some(1.0);
+        }
+        let b = &self.model.bars[e];
+        match (b.tension_only, b.compression_only) {
+            (true, false) => Some(1.0),
+            (false, true) => Some(-1.0),
+            _ => None,
+        }
+    }
+
+    /// Barele și reazemele modelului
+    fn links(&self) -> usize {
+        self.model.bars.len() + self.model.supports.len()
+    }
+
+    /// Schimbă setul de bare și reazeme active după rezultat; `false` = setul e deja cel corect.
     fn update_set(
         &self,
         r: &CaseResult,
         inactive: &mut [bool],
         tried: &mut Vec<(Vec<bool>, usize)>,
     ) -> bool {
-        let to = |b: &usize| self.model.bars[*b].tension_only;
-        let nb = inactive.len();
-        let compressed: Vec<usize> = (0..nb)
-            .filter(to)
-            .filter(|&b| {
-                let st = &r.bars[b].stations;
-                !inactive[b] && st.iter().map(|s| s.n).sum::<f64>() / (st.len() as f64) < -1e-6
+        let nb = self.model.bars.len();
+        let wrong: Vec<usize> = (0..inactive.len())
+            .filter(|&e| !inactive[e])
+            .filter(|&e| {
+                let Some(sg) = self.sign(e) else { return false };
+                let f = if e < nb {
+                    let st = &r.bars[e].stations;
+                    st.iter().map(|s| s.n).sum::<f64>() / (st.len() as f64)
+                } else {
+                    r.reactions[e - nb].f[2]
+                };
+                sg * f < -1e-6
             })
             .collect();
-        if !compressed.is_empty() {
-            for b in compressed {
-                inactive[b] = true;
+        if !wrong.is_empty() {
+            for e in wrong {
+                inactive[e] = true;
             }
             return true;
         }
-        let best = (0..nb)
-            .filter(to)
-            .filter(|&b| inactive[b])
-            .map(|b| {
-                let bar = &self.model.bars[b];
-                let (di, dj) = (r.displacements[bar.i], r.displacements[bar.j]);
-                let el: f64 = (0..3)
-                    .map(|q| (dj[q] - di[q]) * self.mesh.axes_v[b][0][q])
-                    .sum();
-                (b, el / (self.mesh.lengths[b] * 1e3))
+        let best = (0..inactive.len())
+            .filter(|&e| inactive[e])
+            .map(|e| {
+                let strain = if e < nb {
+                    let bar = &self.model.bars[e];
+                    let (di, dj) = (r.displacements[bar.i], r.displacements[bar.j]);
+                    let el: f64 = (0..3)
+                        .map(|q| (dj[q] - di[q]) * self.mesh.axes_v[e][0][q])
+                        .sum();
+                    self.sign(e).unwrap_or(1.0) * el / (self.mesh.lengths[e] * 1e3)
+                } else {
+                    // nodul coboară la loc pe reazem (față de 1 m)
+                    -r.displacements[self.model.supports[e - nb].node][2] * 1e-3
+                };
+                (e, strain)
             })
             .filter(|&(b, e)| e > 1e-6 && !tried.iter().any(|t| t.1 == b && t.0 == *inactive))
             .max_by(|a, b| a.1.total_cmp(&b.1));
@@ -526,14 +631,14 @@ impl<'a> SecondOrder<'a> {
     /// face o singură dată, cu eforturile axiale ale combinației neînclinate (înclinarea le schimbă
     /// foarte puțin).
     pub fn combinations(&self, c: &LoadCase, sways: &[[f64; 2]], cache: &mut Cache) -> Vec<State> {
-        if self.model.bars.iter().any(|b| b.tension_only) {
+        if (0..self.links()).any(|e| self.sign(e).is_some()) {
             return sways
                 .iter()
                 .map(|&s| self.combination(c, s, cache))
                 .collect();
         }
         let s0 = self.combination(c, [0.0, 0.0], cache);
-        let inactive = vec![false; self.model.bars.len()];
+        let inactive = vec![false; self.links()];
         let (base, node_p) = self.loads(c);
         let f = self.factor(s0.stable.then_some(&s0.n[..]), &inactive);
         sways
@@ -550,8 +655,8 @@ impl<'a> SecondOrder<'a> {
         let (base, node_p) = self.loads(c);
         let with_sway = |n: &[f64]| self.with_sway(&base, n, sway);
         let nb = self.model.bars.len();
-        let mut inactive = vec![false; nb];
-        let nonlinear = self.model.bars.iter().any(|b| b.tension_only);
+        let mut inactive = vec![false; self.links()];
+        let nonlinear = (0..self.links()).any(|e| self.sign(e).is_some());
         let mut first = |inactive: &Vec<bool>, p: &[V12]| {
             let f = cache
                 .0
@@ -602,6 +707,10 @@ impl<'a> SecondOrder<'a> {
         State {
             result: res,
             slack: (0..nb).filter(|&b| inactive[b]).collect(),
+            lifted: (nb..inactive.len())
+                .filter(|&e| inactive[e])
+                .map(|e| e - nb)
+                .collect(),
             converged: converged && (settled || !stable),
             stable,
             n,
@@ -611,9 +720,12 @@ impl<'a> SecondOrder<'a> {
     /// Factorul critic α_cr al stării: de câte ori pot crește toate eforturile axiale până la
     /// pierderea stabilității. `None` dacă e peste `cap`.
     pub fn critical_factor(&self, s: &State, cap: f64) -> Option<f64> {
-        let mut inactive = vec![false; self.model.bars.len()];
+        let mut inactive = vec![false; self.links()];
         for &b in &s.slack {
             inactive[b] = true;
+        }
+        for &k in &s.lifted {
+            inactive[self.model.bars.len() + k] = true;
         }
         let unstable = |a: f64| {
             let n: Vec<f64> = s.n.iter().map(|x| x * a).collect();

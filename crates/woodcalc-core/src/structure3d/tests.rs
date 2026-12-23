@@ -108,7 +108,9 @@ fn garage_duopitch_equilibrium() {
             sf.carriers
         );
     }
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // doar stâlpii ținuți numai de contrafișe
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].starts_with("Pe direcția Y"));
     eprintln!(
         "garaj: {} noduri, {} bare, {} combinații, {:?}, u max {:.2} la {}",
         inp.nodes.len(),
@@ -404,6 +406,7 @@ fn tension_only_x_bracing_per_combination() {
                 end_i: Default::default(),
                 end_j: Default::default(),
                 tension_only: s == 2,
+                compression_only: false,
                 ecc: None,
             })
             .collect(),
@@ -506,6 +509,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         end_i: springs,
         end_j: springs,
         tension_only: false,
+        compression_only: false,
         ecc: None,
     };
     let t = TemplateModel {
@@ -653,6 +657,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         end_i: Default::default(),
         end_j: Default::default(),
         tension_only: false,
+        compression_only: false,
         ecc: None,
     };
     inp.nodes = vec![
@@ -681,6 +686,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         rx: true,
         ry: true,
         rz: true,
+        ..Default::default()
     }];
     inp.surfaces = vec![];
     inp.self_weight = false;
@@ -946,6 +952,352 @@ fn garage_purlin_spans_between_posts() {
         .map(|(_, c)| c.sls_span)
         .fold(0.0, f64::max);
     assert!(mid >= 1.8 - 1e-9, "{mid}");
+}
+
+/// Suprafață suptă de vânt pe reazeme care doar apasă: apare avertizarea de smulgere și reacțiunea
+/// în jos dispare; la reazemele obișnuite rămâne tracțiunea.
+#[test]
+fn wind_uplift_needs_anchor() {
+    let run = |only: bool| {
+        let mut inp = plain(
+            100.0,
+            200.0,
+            vec![[0.0, 0.0, 3.0], [5.0, 0.0, 3.0]],
+            &[(0, 1)],
+        );
+        let mut s0 = Support::pinned(0);
+        s0.rx = true;
+        let mut s1 = Support::pinned(1);
+        s0.compression_only = only;
+        s1.compression_only = only;
+        inp.supports = vec![s0, s1];
+        inp.bar_loads = vec![StructBarLoad {
+            action: 3,
+            bar: 0,
+            q1: 2.0,
+            q2: None,
+            a: 0.0,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        }];
+        analyze_structure3d(&inp).unwrap()
+    };
+    let (held, free) = (run(false), run(true));
+    assert!(held.reactions[0].min[2] < -3.0);
+    assert!(held.combo_lifted.is_empty() && held.warnings.is_empty());
+    assert!(free.reactions[0].min[2] >= 0.0);
+    assert!(free.combo_lifted.iter().any(|l| l.contains(&0)));
+    assert!(
+        free.warnings.iter().any(|w| w.contains("ancoraj")),
+        "{:?}",
+        free.warnings
+    );
+}
+
+/// Acoperiș plan 4×4 m pe 5 grinzi la 1 m (pe X), cu încărcările și golurile date.
+fn deck(loads: Vec<ZonedLoad>, openings: Vec<Opening>) -> Structure3dAnalysis {
+    let mut nodes = Vec::new();
+    let mut bars = Vec::new();
+    for k in 0..5 {
+        nodes.push([0.0, k as f64, 3.0]);
+        nodes.push([4.0, k as f64, 3.0]);
+        bars.push((2 * k, 2 * k + 1));
+    }
+    let mut inp = plain(80.0, 200.0, nodes, &bars);
+    for k in 0..5 {
+        let mut s = Support::pinned(2 * k);
+        s.rx = true;
+        inp.supports.push(s);
+        inp.supports.push(Support::pinned(2 * k + 1));
+    }
+    inp.self_weight = false;
+    inp.surfaces = vec![Surface {
+        bracing: None,
+        name: "A".into(),
+        nodes: vec![0, 1, 9, 8],
+        carriers: None,
+        loads,
+        openings,
+    }];
+    analyze_structure3d(&inp).unwrap()
+}
+
+fn area(value: f64) -> SurfaceLoad {
+    SurfaceLoad::Area {
+        action: 0,
+        value,
+        projected: false,
+    }
+}
+
+#[test]
+fn surface_openings_zones_and_points() {
+    let hole = |glazed| Opening {
+        name: "coș".into(),
+        rect: Rect {
+            x: 1.03,
+            y: 1.51,
+            w: 0.77,
+            h: 1.13,
+        },
+        glazed,
+    };
+    let ah = 0.77 * 1.13;
+    let normal = SurfaceLoad::Normal {
+        action: 1,
+        value: 2.0,
+    };
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-3 * b.abs().max(1.0), "{a} vs {b}");
+    // gol: nimic nu mai apasă pe el; fereastră: doar învelitoarea lipsește
+    let r = deck(vec![area(1.0).into(), normal.into()], vec![hole(false)]);
+    close(r.surfaces[0].openings, ah);
+    close(sum_fz(&r, 0), 16.0 - ah);
+    close(sum_fz(&r, 1), 2.0 * (16.0 - ah));
+    let r = deck(vec![area(1.0).into(), normal.into()], vec![hole(true)]);
+    close(sum_fz(&r, 0), 16.0 - ah);
+    close(sum_fz(&r, 1), 32.0);
+    // zonă: 1,6 × 1,0 m pe jumătatea de la x = 0; momentul față de capete e cel al zonei
+    let zone = Rect {
+        x: 0.4,
+        y: 1.5,
+        w: 1.6,
+        h: 1.0,
+    };
+    let r = deck(
+        vec![ZonedLoad {
+            load: area(3.0),
+            zone: Some(zone),
+        }],
+        vec![hole(true)],
+    );
+    close(sum_fz(&r, 0), 3.0 * 1.6);
+    // toată zona e mai aproape de grinda din mijloc (y = 2)
+    let f = |n: usize| r.reactions.iter().find(|x| x.node == n).unwrap().per_action[0][2];
+    close(f(4) + f(5), 4.8);
+    // centrul zonei la x = 1,2 m din 4
+    assert!((f(5) - 4.8 * 1.2 / 4.0).abs() < 0.05, "{}", f(5));
+    // forță concentrată la y = 1,25: 75% pe grinda de la y = 1, 25% pe cea de la y = 2
+    let r = deck(
+        vec![SurfaceLoad::Point {
+            action: 0,
+            value: 2.0,
+            x: 1.0,
+            y: 1.25,
+        }
+        .into()],
+        vec![],
+    );
+    let f = |n: usize| r.reactions.iter().find(|x| x.node == n).unwrap().per_action[0][2];
+    close(f(2), 2.0 * 0.75 * 0.75);
+    close(f(3), 2.0 * 0.75 * 0.25);
+    close(f(4) + f(5), 0.5);
+}
+
+/// Doi stâlpi de 3 m, 120×120, cu 20 kN fiecare, legați sus de o grindă pe X.
+fn portal(fixed: bool, bars: &[(usize, usize)], extra: Vec<[f64; 3]>) -> Structure3dInput {
+    let mut nodes = vec![
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 3.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 0.0, 3.0],
+    ];
+    nodes.extend(extra);
+    let mut all = vec![(0, 1), (2, 3), (1, 3)];
+    all.extend(bars);
+    let mut inp = plain(120.0, 120.0, nodes, &all);
+    inp.self_weight = false;
+    for b in inp.bars[2..].iter_mut() {
+        b.hinge_i = true;
+        b.hinge_j = true;
+    }
+    let base = |n: usize| {
+        if fixed {
+            Support::fixed(n)
+        } else {
+            let mut s = Support::pinned(n);
+            s.rz = true;
+            s
+        }
+    };
+    inp.supports = vec![base(0), base(2)];
+    // pe Y vârfurile sunt ținute
+    for n in [1, 3] {
+        let mut s = Support::pinned(n);
+        (s.ux, s.uz) = (false, false);
+        inp.supports.push(s);
+    }
+    inp.node_loads = [1, 3]
+        .map(|node| StructNodeLoad {
+            action: 1,
+            node,
+            f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+        })
+        .to_vec();
+    inp
+}
+
+/// Stâlpi încastrați jos, liberi pe X: consolă, β = 2. Cu o diagonală capetele sunt ținute.
+#[test]
+fn sway_posts_need_larger_beta() {
+    let r = analyze_structure3d(&portal(true, &[], vec![])).unwrap();
+    assert_eq!(r.sway_posts.len(), 2, "{:?}", r.sway_posts);
+    for s in &r.sway_posts {
+        assert!(s.dir == 0 && s.strong);
+        assert!((s.beta - 2.0).abs() < 0.03, "β {}", s.beta);
+    }
+    let mut inp = portal(true, &[], vec![]);
+    for b in inp.bars[..2].iter_mut() {
+        b.beta_y = 2.0;
+    }
+    assert!(analyze_structure3d(&inp).unwrap().sway_posts.is_empty());
+    let r = analyze_structure3d(&portal(false, &[(0, 3)], vec![])).unwrap();
+    assert!(r.sway_posts.is_empty(), "{:?}", r.sway_posts);
+}
+
+/// Garajul din șablon e ținut lateral doar de contrafișe: stâlpii din mijloc sunt deplasabili.
+#[test]
+fn garage_on_knee_braces_sways() {
+    let r = analyze_structure3d(&input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    // pe Y cadrul din mijloc duce de două ori mai mult; în rest efectele de ordinul 2 sunt sub 10%
+    let posts: Vec<usize> = r.sway_posts.iter().map(|s| s.element).collect();
+    assert_eq!(posts, [1, 4]);
+    for s in &r.sway_posts {
+        assert!(s.dir == 1 && !s.strong && s.beta > 1.6 && s.beta < 2.1);
+    }
+}
+
+fn osb(sides: usize) -> PanelBracing {
+    PanelBracing {
+        panel: wc_connections::panel::Sheathing {
+            kind: wc_connections::panel::PanelKind::Osb3,
+            t: 12.0,
+            rho_k: 600.0,
+            fastener: wc_connections::fastener::Fastener::new(
+                wc_connections::fastener::FastenerKind::NailRing,
+                2.8,
+                60.0,
+                600.0,
+            ),
+        },
+        sides,
+        spacing: 150.0,
+        sheet_b: 1.25,
+        sheet_h: 2.5,
+        rib_spacing: 0.625,
+    }
+}
+
+/// Un cadru articulat cu 5 kN pe orizontală stă doar datorită plăcii; fluxul e F/b, capacitatea
+/// ca la metoda A din modulul de pereți, iar deplasarea ca din formula de energie.
+#[test]
+fn osb_wall_braces_frame() {
+    let make = |br: Option<PanelBracing>| {
+        let mut inp = portal(false, &[], vec![]);
+        inp.surfaces = vec![Surface {
+            name: "Perete".into(),
+            nodes: vec![0, 2, 3, 1],
+            carriers: None,
+            loads: vec![],
+            openings: vec![],
+            bracing: br,
+        }];
+        inp.node_loads[0].f[0] = 5.0;
+        inp
+    };
+    let f = wc_actions::combinations::uls(&make(None).actions)
+        .iter()
+        .map(|c| c.factors[1].abs())
+        .fold(0.0, f64::max);
+    let r = analyze_structure3d(&make(Some(osb(1)))).unwrap();
+    let p = &r.panels[0];
+    assert!((p.v_ed - f * 5.0 / 3.0).abs() < 1e-3, "{p:?}");
+    // la ordinul 2 fluxul crește puțin și structura rămâne stabilă
+    let mut so = make(Some(osb(1)));
+    so.second_order = true;
+    let so = analyze_structure3d(&so).unwrap();
+    assert!(so.stability.unwrap().unstable.is_empty());
+    assert!(so.panels[0].v_ed >= p.v_ed && so.panels[0].v_ed < 1.1 * p.v_ed);
+    let two = analyze_structure3d(&make(Some(osb(2)))).unwrap();
+    assert!((two.panels[0].v_rd / p.v_rd - 2.0).abs() < 1e-9);
+    assert!((two.panels[0].gt / p.gt - 2.0).abs() < 1e-9);
+    // (Gt)ef de mână: foi 1,25 × 2,5 m, OSB 12 mm, cuie Ø2,8 la 150 mm, C24 (ρm = 420)
+    let kser = 420f64.powf(1.5) * 2.8f64.powf(0.8) / 30.0;
+    let gt = 1.0 / (1.0 / (1080.0 * 12.0) + 2.0 * 3750.0 * 150.0 / (kser * 1250.0 * 2500.0));
+    assert!((p.gt - gt).abs() < 1e-6 * gt, "{} {gt}", p.gt);
+    // ci = 1,25/1,5 la peretele de 3 m
+    let ci = p.checks[0]
+        .values
+        .iter()
+        .find(|x| x.symbol == "ci")
+        .unwrap();
+    assert!((ci.value - 1.25 / 1.5).abs() < 1e-9);
+    assert!(r.sway_posts.is_empty(), "{:?}", r.sway_posts);
+    // cu un gol în perete placa nu mai lucrează: structura e mecanism
+    let mut inp = make(Some(osb(1)));
+    inp.surfaces[0].openings.push(Opening {
+        name: "ușă".into(),
+        rect: Rect {
+            x: 1.0,
+            y: 0.0,
+            w: 0.9,
+            h: 2.1,
+        },
+        glazed: false,
+    });
+    assert!(analyze_structure3d(&inp).is_err());
+    assert!(analyze_structure3d(&make(None)).is_err());
+}
+
+/// Astereala OSB de pe un garaj ține căpriorii lateral și micșorează deplasarea pe lungime.
+#[test]
+fn osb_roof_on_garage() {
+    let mut t = garage_default();
+    for s in t.surfaces.iter_mut() {
+        s.bracing = Some(osb(1));
+    }
+    let r = analyze_structure3d(&input(t)).unwrap();
+    assert!(!r.panels.is_empty() && r.panels.iter().all(|p| p.idle.is_none()));
+    assert!(r.panels.iter().all(|p| p.gt > 500.0 && p.utilization < 1.2));
+    let rafter = r
+        .bars
+        .iter()
+        .zip(&input(garage_default()).bars)
+        .find(|(_, b)| b.name.starts_with("Căprior"))
+        .unwrap()
+        .0;
+    assert!(rafter.l_z < 0.02, "{}", rafter.l_z);
+}
+
+fn garage_default() -> TemplateModel {
+    garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
 }
 
 mod climate;

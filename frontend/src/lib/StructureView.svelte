@@ -9,6 +9,7 @@
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
   import TemplateForm from "./TemplateForm.svelte";
+  import SurfaceEditor from "./SurfaceEditor.svelte";
   import EndJoint from "./EndJoint.svelte";
   import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
@@ -754,6 +755,17 @@
     const d = [s.ux, s.uy, s.uz, s.rx, s.ry, s.rz].map(Number).join("");
     return d === "111000" ? "pinned" : d === "111111" ? "fixed" : d === "001000" ? "roller" : d === "000000" ? "free" : "custom";
   }
+  /** Rigiditatea reazemului pe gradul q (gol = rigid) */
+  function setSupportK(s: SSupport, q: number, v: string) {
+    const k = s.k ? [...s.k] : [null, null, null, null, null, null];
+    k[q] = v === "" ? null : Math.max(0, Number(v));
+    s.k = k.some((x) => x !== null) ? k : undefined;
+  }
+  /** O bară lucrează în ambele sensuri, doar întinsă sau doar comprimată */
+  function setSense(b: SBar, v: string) {
+    b.tension_only = v === "tension";
+    b.compression_only = v === "compression";
+  }
   function setPreset(n: number, k: SupportPreset) {
     spec!.supports = spec!.supports.filter((s) => s.node !== n);
     const t = (ux: boolean, uy: boolean, uz: boolean, r: boolean): SSupport => ({ node: n, ux, uy, uz, rx: r, ry: r, rz: r });
@@ -807,20 +819,6 @@
 
   // ---- încărcări ----
   const actionName = (i: number) => p.actions[i]?.name ?? "?";
-  const LOAD_TYPES: { id: SurfaceLoad["type"]; label: string }[] = [
-    { id: "area", label: "Permanentă / utilă [kN/m²], verticală" },
-    { id: "snow", label: "Zăpadă din proiect (μ1 după pantă)" },
-    { id: "wind", label: "Vânt din proiect, c_p" },
-    { id: "normal", label: "Presiune normală [kN/m²]" },
-  ];
-  function addSurfaceLoad(si: number) {
-    spec!.surfaces[si].loads.push({ type: "area", action: 0, value: 0.5, projected: false });
-  }
-  function setLoadType(si: number, li: number, t: SurfaceLoad["type"]) {
-    const a = spec!.surfaces[si].loads[li].action;
-    const l: SurfaceLoad = t === "area" ? { type: t, action: a, value: 0.5, projected: false } : t === "snow" ? { type: t, action: a, factor: 1 } : t === "wind" ? { type: t, action: a, cp: -0.6 } : { type: t, action: a, value: 0.5 };
-    spec!.surfaces[si].loads[li] = l;
-  }
   const DIRS: { id: Dir; label: string }[] = [
     { id: "z", label: "Z global (− = în jos)" }, { id: "x", label: "X global" }, { id: "y", label: "Y global" },
     { id: "local_z", label: "z local (pe h)" }, { id: "local_y", label: "y local (pe b)" }, { id: "local_x", label: "x local (axial)" },
@@ -839,6 +837,18 @@
   const DISPLAYS: { id: Display; label: string }[] = [
     { id: "util", label: "Utilizare" }, { id: "n", label: "N" }, { id: "my", label: "My" }, { id: "mz", label: "Mz" }, { id: "vz", label: "Vz" }, { id: "deformed", label: "Deformata" },
   ];
+
+  /** β calculat pentru stâlpii cu capete deplasabile, rotunjit în sus la 0,05 */
+  function applySwayBeta() {
+    if (!spec) return;
+    for (const s of analysis?.sway_posts ?? []) {
+      const beta = Math.ceil(s.beta * 20 - 1e-6) / 20;
+      for (const b of analysis!.elements[s.element].bars) {
+        if (s.strong) spec.bars[b].beta_y = beta;
+        else spec.bars[b].beta_z = beta;
+      }
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -872,6 +882,7 @@
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
     {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
+    {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
 
     {#if spec.wind_zones === undefined && spec.surfaces.some((f) => f.loads.some((l) => l.type === "wind"))}
       <div class="link-bar small pending">
@@ -969,6 +980,19 @@
           <p class="muted">Un reazem pus pe un perete trimite reacțiunea verticală (pe acțiuni) ca forță concentrată pe talpa de sus a peretelui, la x de la capătul lui din stânga; se actualizează la fiecare calcul. Forțele orizontale nu se transmit (doar le vezi aici și în CSV).</p>
           <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${spec.name}.csv`, reactionsCsv(spec, analysis!, p.actions.map((a) => a.name)))}>Export CSV pentru fundații</button>
         </details>
+        {#if analysis.panels?.length}
+          <details open>
+            <summary>Plăcile care contravântuiesc</summary>
+            <table class="small">
+              <thead><tr><th>Suprafața</th><th>v [kN/m]</th><th>v<sub>Rd</sub> [kN/m]</th><th>Combinația</th><th>Util.</th></tr></thead>
+              <tbody>
+                {#each analysis.panels as x}
+                  <tr><td>{spec.surfaces[x.surface]?.name}</td>{#if x.idle}<td colspan="4" class="warn">{x.idle}</td>{:else}<td>{fmtNum(x.v_ed)}</td><td>{fmtNum(x.v_rd)}</td><td>{analysis.combos[x.combo]?.name ?? ""}</td><td class={utilClass(x.utilization)}>{pct(x.utilization)}</td>{/if}</tr>
+                {/each}
+              </tbody>
+            </table>
+          </details>
+        {/if}
         <details>
           <summary>Suprafețele de încărcare</summary>
           <ul class="small">
@@ -1160,6 +1184,17 @@
               {@const s = supportOf(n)!}
               <div class="dofs">{#each DOFS as d}<label class="inline"><input type="checkbox" bind:checked={s[d]} /> {d}</label>{/each}</div>
             {/if}
+            {#if supportOf(n)}
+              {@const s = supportOf(n)!}
+              {#if s.uz}<label class="inline"><input type="checkbox" checked={!!s.compression_only} onchange={(e) => (s.compression_only = e.currentTarget.checked)} /> doar apasă (nu ține la smulgere)</label>{/if}
+              <details>
+                <summary>Reazem elastic{s.k?.some((x) => x != null) ? " · setat" : ""}</summary>
+                <div class="xyz">
+                  {#each DOFS as d, q}{#if s[d]}<label title="Rigiditatea reazemului pe acest grad; gol = rigid"><span>k {d} [{q < 3 ? "kN/mm" : "kNm/rad"}]</span><input type="number" min="0" step="any" placeholder="rigid" value={s.k?.[q] ?? ""} onchange={(e) => setSupportK(s, q, e.currentTarget.value)} /></label>{/if}{/each}
+                </div>
+              </details>
+              <Hint>„Doar apasă”: în fiecare combinație SLU reazemul se desprinde dacă ar trage în jos, iar aplicația spune unde e nevoie de ancoraj. Reacțiunile și săgețile pe acțiuni se calculează cu reazemul prins.</Hint>
+            {/if}
             <p class="muted">Bare în nod: {barsAt(n).map((k) => barName(spec, k)).join(", ") || "niciuna"}</p>
             {#each spec.node_loads as l, li}
               {#if l.node === n}
@@ -1196,7 +1231,11 @@
             <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
             <EndJoint bar={b} end="i" node={b.i + 1} />
             <EndJoint bar={b} end="j" node={b.j + 1} />
-            <label class="inline"><input type="checkbox" bind:checked={b.tension_only} /> doar întinsă (tirant / contravântuire: iese din lucru la compresiune)</label>
+            <label><span>Lucrează</span>
+              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setSense(b, e.currentTarget.value)}>
+                <option value="both">la întindere și compresiune</option><option value="tension">doar la întindere (tirant)</option><option value="compression">doar la compresiune (șpraiț, contact)</option>
+              </select>
+            </label>
             <div class="xyz">
               <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
               <label title="Factorul lungimii de flambaj în planul lui h, față de distanța dintre reazemele laterale ale piesei"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
@@ -1204,7 +1243,7 @@
               <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare care lucrează într-un singur sens, fiecare combinație SLU se calculează separat (iterativ), iar barele solicitate invers ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
               {#if l.bar === k}
                 <div class="loadrow">
@@ -1240,15 +1279,7 @@
             <h3>Suprafața „{f.name}”</h3>
             <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
             <label><span>Nume</span><input bind:value={f.name} /></label>
-            {#each f.loads as l, li}
-              <div class="loadrow">
-                <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                <select value={l.type} onchange={(e) => setLoadType(selSurface, li, e.currentTarget.value as SurfaceLoad["type"])} aria-label="Tipul">{#each LOAD_TYPES as t}<option value={t.id}>{t.label}</option>{/each}</select>
-                {#if l.type === "area" || l.type === "normal"}<input class="num" type="number" step="0.05" bind:value={l.value} aria-label="kN/m²" />{:else if l.type === "snow"}<input class="num" type="number" step="0.1" bind:value={l.factor} aria-label="factor" />{:else}<input class="num" type="number" step="0.1" bind:value={l.cp} aria-label="c_p" />{/if}
-                <button class="ghost small" aria-label="Șterge" onclick={() => f.loads.splice(li, 1)}>✕</button>
-              </div>
-            {/each}
-            <button class="outline small" onclick={() => addSurfaceLoad(selSurface)}>+ Încărcare pe suprafață</button>
+            <SurfaceEditor surface={f} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
             <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
           {:else}
@@ -1455,23 +1486,7 @@
                 <span class="muted small">noduri {f.nodes.map((n) => n + 1).join(", ")}{analysis?.surfaces[si] ? ` · A = ${fmtNum(analysis.surfaces[si].area)} m², ${fmtNum(analysis.surfaces[si].slope_deg, 1)}°` : ""}</span>
                 <button class="ghost small" onclick={() => spec.surfaces.splice(si, 1)} aria-label="Șterge suprafața">✕</button>
               </div>
-              {#each f.loads as l, li}
-                <div class="row">
-                  <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                  <select value={l.type} onchange={(e) => setLoadType(si, li, e.currentTarget.value as SurfaceLoad["type"])} aria-label="Tipul încărcării">{#each LOAD_TYPES as t}<option value={t.id}>{t.label}</option>{/each}</select>
-                  {#if l.type === "area"}
-                    <input class="num" type="number" step="0.05" bind:value={l.value} aria-label="Valoarea" /> <label class="inline small"><input type="checkbox" bind:checked={l.projected} /> pe proiecție</label>
-                  {:else if l.type === "snow"}
-                    <label class="inline small">× <input class="num" type="number" step="0.1" bind:value={l.factor} aria-label="Factor zăpadă" /></label>
-                  {:else if l.type === "wind"}
-                    <label class="inline small">c_p <input class="num" type="number" step="0.1" bind:value={l.cp} /></label>
-                  {:else}
-                    <input class="num" type="number" step="0.05" bind:value={l.value} aria-label="Presiunea" />
-                  {/if}
-                  <button class="ghost small" onclick={() => f.loads.splice(li, 1)} aria-label="Șterge încărcarea">✕</button>
-                </div>
-              {/each}
-              <button class="outline small" onclick={() => addSurfaceLoad(si)}>+ Încărcare pe suprafață</button>
+              <SurfaceEditor surface={f} info={analysis?.surfaces[si] ?? null} plate={analysis?.panels?.find((x) => x.surface === si) ?? null} actions={p.actions} />
             </div>
           {:else}
             <p class="muted small">Nicio suprafață. În „Model 3D”, selectează cu Shift nodurile conturului și apasă „Suprafață de încărcare din noduri”.</p>
