@@ -7,6 +7,7 @@
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { barShape } from "./cuts";
   import type { JointGlyph } from "./joints3d";
+  import { saveUi, ui } from "./ui.svelte";
   import { add, barAxes, eccOffset, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
@@ -346,7 +347,7 @@
       }
     });
 
-    if (showJoints && !thin) drawJoints(nodeR);
+    if (ui.joints3d && !thin) drawJoints(nodeR);
     anchors = [];
     // diagrame
     if (diagram && analysis && factors) {
@@ -518,10 +519,9 @@
     render();
   }
 
-  let showJoints = $state(true);
   /** Îmbinările: plăcile pe fețele lor, tijele și un inel în planul nodului, colorate după utilizare */
   function drawJoints(nodeR: number) {
-    let pinBudget = 1500;
+    const pins: JointGlyph["pins"] = [];
     for (const g of joints) {
       if (nodeHidden[g.node]) continue;
       const color = UTIL_COLOR(g.util);
@@ -541,13 +541,7 @@
         pickables.push(m);
         root.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(c.map(v3)), new THREE.LineBasicMaterial({ color: 0x3b4450 })));
       }
-      for (const pin of g.pins) {
-        if (pinBudget-- <= 0) break;
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(pin.d * 0.7, 0.004), Math.max(pin.d * 0.7, 0.004), pin.len, 8), new THREE.MeshLambertMaterial({ color: 0x4b5563 }));
-        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v3(pin.axis));
-        cyl.position.copy(v3(pin.p));
-        root.add(cyl);
-      }
+      pins.push(...g.pins);
       // inelul: îmbinarea e în nod, chiar dacă n-are plăci (chertare, cuie)
       const ring = new THREE.Mesh(new THREE.TorusGeometry(nodeR * 2.6, nodeR * 0.45, 8, 24), new THREE.MeshBasicMaterial({ color }));
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v3(g.normal));
@@ -556,6 +550,19 @@
       root.add(ring);
       pickables.push(ring);
     }
+    if (!pins.length) return;
+    // tijele pot fi mii (plăcuțe perforate în toate nodurile): un singur obiect instanțiat
+    const cyl = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), new THREE.MeshLambertMaterial({ color: 0x4b5563 }), pins.length);
+    const at = new THREE.Object3D();
+    pins.forEach((pin, i) => {
+      const r = Math.max(pin.d * 0.7, 0.004);
+      at.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v3(pin.axis));
+      at.position.copy(v3(pin.p));
+      at.scale.set(r, pin.len, r);
+      at.updateMatrix();
+      cyl.setMatrixAt(i, at.matrix);
+    });
+    root.add(cyl);
   }
   /** Prisma barei din cele 8 colțuri (0–3 la capătul i, 4–7 la j), fețe plane */
   function prismGeometry(c: V3[]) {
@@ -1521,7 +1528,7 @@
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; showJoints;
+    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; ui.joints3d;
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru
@@ -1579,7 +1586,7 @@
     <span class="vsep"></span>
     <label class="small sec" title="Arată doar ce e aproape de planul de lucru (cadrul sau nivelul ales)"><input type="checkbox" bind:checked={section} /> secțiune</label>
     {#if section}<label class="small sec">± <input class="num" type="number" step="0.1" min="0.05" bind:value={secDepth} aria-label="Adâncimea secțiunii [m]" /> m</label>{/if}
-    {#if joints.length}<label class="small sec" title="Plăcile, tijele și utilizarea îmbinărilor din noduri"><input type="checkbox" bind:checked={showJoints} /> îmbinări</label>{/if}
+    {#if joints.length}<label class="small sec" title="Plăcile, tijele și utilizarea îmbinărilor din noduri"><input type="checkbox" bind:checked={ui.joints3d} onchange={saveUi} /> îmbinări</label>{/if}
     {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
   </div>
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}

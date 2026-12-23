@@ -259,7 +259,8 @@ function hull(pts: P2[]): P2[] {
 
 /** Detaliul unei îmbinări din proiect; null când nu are ce arăta (conector din catalog) */
 async function jointOf(j: JointState): Promise<Detail | null> {
-  if (j.connector) return null;
+  // reazemul căpriorului are schița lui în breviar
+  if (j.connector || j.seat) return null;
   if (j.notch) return notchDetail(j.name, snap(j.notch.spec));
   if (j.node) return nodeDetail(j.name, snap(j.node.spec));
   if (j.shoe) {

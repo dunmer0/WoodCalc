@@ -93,8 +93,20 @@ async function nodeHw(spec: NodeSpec, place: string): Promise<Hardware[]> {
 
 /** Feroneria unei îmbinări din proiect */
 export async function jointHardware(js: JointState): Promise<{ hardware: Hardware[]; notes: string[] }> {
+  const r = await oneJoint(js);
+  // îmbinarea unui grup de noduri dintr-o structură 3D: o dată la fiecare nod
+  const places = js.from3d?.cover?.places.length ?? 1;
+  return { ...r, hardware: r.hardware.map((h) => ({ ...h, count: h.count * places })) };
+}
+
+/** Feroneria unui singur nod */
+async function oneJoint(js: JointState): Promise<{ hardware: Hardware[]; notes: string[] }> {
   const place = "";
   if (js.notch) return { hardware: [], notes: ["chertare: fără tije în calcul"] };
+  if (js.seat) {
+    const s = snap(js.seat.spec);
+    return { hardware: [fastenerHw(s.fastener, s.count, place)], notes: [`căprior chertat ${num(s.depth)} mm pe pană`] };
+  }
   if (js.connector) {
     const c = js.connector.spec;
     return {

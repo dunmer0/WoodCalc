@@ -1,6 +1,6 @@
 // Dimensionare automată și variante: orice element din proiect văzut ca piese cu secțiune, utilizare
 // și volum (calculul e în woodcalc-core::sizing).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import { floorAnalysisInput, imposedAction, seismicSite, wallAnalysisInput, type ElementState, type FloorState, type Project, type RoofState, type TrussState, type ViewKind, type WallState } from "./project.svelte";
 import { applyTemplate, structureInput, type StructureSpec, type StructureState } from "./structure3d";
 import { setTemplateSpacing, templateSpacing } from "./templates3d";

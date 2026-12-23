@@ -5,10 +5,14 @@ use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
-use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
+use wc_frame3d::CaseResult;
+use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition, PostRest};
 
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
-use crate::structure3d::{analyze_structure3d, Structure3dInput};
+use crate::seat::{on_purlin, OnPurlin};
+use crate::structure3d::{
+    analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
+};
 
 /// Alcătuirea propusă pentru nod.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,17 +38,28 @@ pub struct NodePlane {
     pub bars: Vec<usize>,
 }
 
-/// O bară care se întâlnește în nod.
-struct Incident {
-    bar: usize,
-    /// Nodul e capătul i al barei
-    at_i: bool,
-    /// Direcția de la nod spre celălalt capăt
-    d: V3,
-    hinged: bool,
+impl NodePlane {
+    /// Același plan, văzut din spate
+    fn flipped(&self) -> Self {
+        NodePlane {
+            normal: scale3(self.normal, -1.0),
+            ..self.clone()
+        }
+    }
 }
 
-fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
+/// O bară care se întâlnește în nod.
+#[derive(Debug, Clone)]
+pub(crate) struct Incident {
+    pub bar: usize,
+    /// Nodul e capătul i al barei
+    pub at_i: bool,
+    /// Direcția de la nod spre celălalt capăt
+    pub d: V3,
+    pub hinged: bool,
+}
+
+pub(crate) fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
     let p = |k: usize| inp.nodes[k].v();
     inp.bars
         .iter()
@@ -63,7 +78,7 @@ fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
         .collect()
 }
 
-fn bar_name(inp: &Structure3dInput, k: usize) -> String {
+pub(crate) fn bar_name(inp: &Structure3dInput, k: usize) -> String {
     let n = &inp.bars[k].name;
     if n.is_empty() {
         format!("Bara {}", k + 1)
@@ -93,6 +108,29 @@ fn basis(nrm: V3) -> (V3, V3) {
         unit3(cross3([0.0, 0.0, 1.0], nrm), [1.0, 0.0, 0.0])
     };
     (u, cross3(nrm, u))
+}
+
+/// Forța și momentul cu care bara acționează asupra nodului, în axele globale.
+pub(crate) fn end_force(inp: &Structure3dInput, case: &CaseResult, x: &Incident) -> (V3, V3) {
+    let b = &inp.bars[x.bar];
+    let r = wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
+    let st = &case.bars[x.bar].stations;
+    let Some(s) = (if x.at_i { st.first() } else { st.last() }) else {
+        return ([0.0; 3], [0.0; 3]);
+    };
+    // la capătul i (N, Vy, Vz), la j cu semn schimbat
+    let (f, m) = if x.at_i {
+        ([s.n, s.vy, s.vz], [s.t, -s.my, s.mz])
+    } else {
+        ([-s.n, -s.vy, -s.vz], [-s.t, s.my, -s.mz])
+    };
+    let g = |v: [f64; 3]| {
+        add3(
+            add3(scale3(r[0], v[0]), scale3(r[1], v[1])),
+            scale3(r[2], v[2]),
+        )
+    };
+    (g(f), g(m))
 }
 
 const IN_PLANE: f64 = 0.035; // ≈ 2°
@@ -139,33 +177,60 @@ pub fn structure_node_planes(inp: &Structure3dInput, n: usize) -> Vec<NodePlane>
     out
 }
 
+/// Structura cu eforturi de ordinul 1: la îmbinări trebuie doar eforturile pe acțiuni.
+pub(crate) fn first_order(inp: &Structure3dInput) -> Structure3dInput {
+    Structure3dInput {
+        second_order: false,
+        ..inp.clone()
+    }
+}
+
 /// Acțiunile proiectului și cazurile generate care dau maximul sau minimul unui efort (pe fel de
-/// acțiune). Acțiunile de vânt înlocuite de vântul pe zone nu au eforturi, deci ies.
-fn extreme_cases(na: usize, actions: &[Action], forces: &[Vec<MemberForces>]) -> Vec<usize> {
+/// acțiune), în oricare din seturile din `loads` (`loads[set][acțiune]` = eforturile). Acțiunile de
+/// vânt înlocuite de vântul pe zone nu au eforturi, deci ies. `na` = acțiunile proiectului.
+pub(crate) fn extreme_cases(na: usize, actions: &[Action], loads: &[Vec<Vec<f64>>]) -> Vec<usize> {
     if actions.len() == na {
         return (0..na).collect();
     }
-    let zero = |k: usize| forces[k].iter().all(|f| *f == MemberForces::default());
+    let zero = |k: usize| loads.iter().all(|f| f[k].iter().all(|x| *x == 0.0));
     let mut keep: Vec<usize> = (0..na)
         .filter(|&k| actions[k].kind != ActionKind::Wind || !zero(k))
         .collect();
     for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
         let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
-        let members = forces.first().map_or(0, |f| f.len());
-        let gets = [
-            |f: &MemberForces| f.n,
-            |f: &MemberForces| f.v,
-            |f: &MemberForces| f.m,
-        ];
-        for (m, get) in (0..members).flat_map(|m| gets.iter().map(move |g| (m, g))) {
-            let v = |k: &usize| get(&forces[*k][m]);
-            keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
-            keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
+        for f in loads {
+            let columns = f.first().map_or(0, |x| x.len());
+            for v in (0..columns).map(|m| move |k: &usize| f[*k][m]) {
+                keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
+                keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
+            }
         }
     }
     keep.sort_unstable();
     keep.dedup();
     keep
+}
+
+/// Lasă în `v` doar cazurile alese.
+pub(crate) fn pick<T: Clone>(v: &mut Vec<T>, keep: &[usize]) {
+    *v = keep.iter().map(|&k| v[k].clone()).collect();
+}
+
+/// Eforturile pieselor, desfăcute pentru `extreme_cases`.
+fn efforts(forces: &[Vec<MemberForces>]) -> Vec<Vec<f64>> {
+    forces
+        .iter()
+        .map(|r| r.iter().flat_map(|f| [f.n, f.v, f.m, f.p]).collect())
+        .collect()
+}
+
+/// Din cazurile generate rămân doar cele extreme pentru un efort al unei piese.
+fn keep_extremes(inp: &Structure3dInput, mut j: NodeFromModel) -> NodeFromModel {
+    let i = &mut j.input;
+    let keep = extreme_cases(inp.actions.len(), &i.actions, &[efforts(&i.forces)]);
+    pick(&mut i.actions, &keep);
+    pick(&mut i.forces, &keep);
+    j
 }
 
 /// Nodul `n` al structurii, în planul cu normala `normal` (implicit planul cu cele mai multe
@@ -182,11 +247,18 @@ pub fn node_from_structure(
     let planes = structure_node_planes(inp, n);
     let plane = match normal {
         Some(v) => {
-            let v = orient(unit3(v, [0.0, 0.0, 1.0]));
+            // semnul cerut se păstrează: nodul văzut din spate e oglinditul lui
+            let v = unit3(v, [0.0, 0.0, 1.0]);
             planes
                 .iter()
                 .find(|p| norm3(cross3(p.normal, v)) < IN_PLANE)
-                .cloned()
+                .map(|p| {
+                    if dot3(p.normal, v) < 0.0 {
+                        p.flipped()
+                    } else {
+                        p.clone()
+                    }
+                })
                 .ok_or("în planul ales nu stau cel puțin două bare ale nodului")?
         }
         None => planes
@@ -194,12 +266,76 @@ pub fn node_from_structure(
             .cloned()
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
-    // aici trebuie doar eforturile pe acțiuni, care sunt de ordinul 1
-    let first_order = Structure3dInput {
-        second_order: false,
-        ..inp.clone()
+    let an = analyze_structure3d(&first_order(inp)).map_err(|e| e.to_string())?;
+    let seats = on_purlin(inp, &surface_carriers(inp), n);
+    // căpriorii așezați pe pană au îmbinarea lor, ca la „Creează toate îmbinările"
+    let joint = detail_planes(inp, n, &seats)
+        .into_iter()
+        .find(|p| norm3(cross3(p.normal, plane.normal)) < IN_PLANE);
+    let Some(mut joint) = joint.filter(|p| p.bars.len() < plane.bars.len()) else {
+        return Ok(keep_extremes(
+            inp,
+            node_in_plane(inp, &an, n, &plane, kind, &seats)?,
+        ));
     };
-    let an = analyze_structure3d(&first_order).map_err(|e| e.to_string())?;
+    if dot3(joint.normal, plane.normal) < 0.0 {
+        joint = joint.flipped();
+    }
+    let mut out = node_in_plane(inp, &an, n, &joint, kind, &seats)?;
+    let off = plane.bars.iter().filter(|b| !joint.bars.contains(b));
+    let names: Vec<String> = off.map(|&b| bar_name(inp, b)).collect();
+    out.notes.push(format!(
+        "Fără {}: căpriorul stă pe pană, iar pana pe stâlp, fiecare cu îmbinarea lui.",
+        names.join(", ")
+    ));
+    Ok(keep_extremes(inp, out))
+}
+
+/// Stâlpul pe care stă grinda din plan (sau care stă pe ea) și barele care apasă pe suprafața lor
+/// de contact, cu tot cu căpriorii așezați pe grindă. Dacă în nod mai e o grindă, în alt plan, pe
+/// stâlp stă doar cea care poartă căpriorii; cealaltă rămâne prinsă lateral.
+fn post_rest(
+    all: &[Incident],
+    plane: &NodePlane,
+    parts: &[Vec<usize>],
+    inc: &[Incident],
+    seats: &OnPurlin,
+) -> Option<(usize, Vec<Incident>)> {
+    if plane.normal[2].abs() > 1e-3 || all.iter().filter(|x| x.d[2].abs() > 0.99).count() != 1 {
+        return None;
+    }
+    let flat = |x: &Incident| x.d[2].abs() < 0.02;
+    let post = (0..parts.len()).find(|&i| inc[parts[i][0]].d[2].abs() > 0.99)?;
+    let beams: Vec<&Incident> = inc.iter().filter(|x| flat(x)).collect();
+    let on = |x: &Incident| seats.all().any(|(_, bars)| bars.contains(&x.bar));
+    let carries = |x: &&Incident| seats.all().any(|(purlin, _)| *purlin == x.bar);
+    let other = all
+        .iter()
+        .any(|x| flat(x) && !plane.bars.contains(&x.bar) && !on(x));
+    if beams.is_empty() || (other && !beams.iter().any(carries)) {
+        return None;
+    }
+    let post_bar = &inc[parts[post][0]];
+    if post_bar.d[2] > 0.0 {
+        return Some((post, vec![post_bar.clone()]));
+    }
+    let loads = all
+        .iter()
+        .filter(|x| beams.iter().any(|b| b.bar == x.bar) || on(x))
+        .cloned()
+        .collect();
+    Some((post, loads))
+}
+
+/// Nodul `n` în planul dat, cu structura deja calculată și cu toate cazurile ei.
+fn node_in_plane(
+    inp: &Structure3dInput,
+    an: &Structure3dAnalysis,
+    n: usize,
+    plane: &NodePlane,
+    kind: Node3dKind,
+    seats: &OnPurlin,
+) -> Result<NodeFromModel, String> {
     let (u, w) = basis(plane.normal);
     let inc: Vec<Incident> = incident(inp, n)
         .into_iter()
@@ -286,6 +422,7 @@ pub fn node_from_structure(
                 margin: 0.0,
                 fe: true,
                 mesh: 0.0,
+                perforated: None,
             }),
         ),
         Node3dKind::Nails => (
@@ -340,6 +477,8 @@ pub fn node_from_structure(
     }
     clear_ends(&mut members, bearing);
 
+    let rest = post_rest(&incident(inp, n), plane, &parts, &inc, seats);
+
     // eforturile: forța și momentul cu care fiecare bară acționează asupra nodului, în planul lui
     let nrm = plane.normal;
     let mut oop_max: f64 = 0.0;
@@ -351,33 +490,25 @@ pub fn node_from_structure(
                 .iter()
                 .enumerate()
                 .map(|(mi, m)| {
+                    let p = match &rest {
+                        Some((post, down)) if *post == mi => {
+                            down.iter().map(|x| -end_force(inp, case, x).0[2]).sum()
+                        }
+                        _ => 0.0,
+                    };
                     if mi == bearing {
-                        return MemberForces::default();
+                        return MemberForces {
+                            p,
+                            ..Default::default()
+                        };
                     }
                     let mut fsum = [0.0; 3];
                     let mut msum = [0.0; 3];
                     for &ix in &parts[mi] {
                         let x = &inc[ix];
-                        let b = &inp.bars[x.bar];
-                        let r =
-                            wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
-                        let st = &case.bars[x.bar].stations;
-                        let s = if x.at_i { st.first() } else { st.last() };
-                        let Some(s) = s else { continue };
-                        // forța pe nod: la capătul i (N, Vy, Vz), la j cu semn schimbat
-                        let (fl, ml) = if x.at_i {
-                            ([s.n, s.vy, s.vz], [s.t, -s.my, s.mz])
-                        } else {
-                            ([-s.n, -s.vy, -s.vz], [-s.t, s.my, -s.mz])
-                        };
-                        let g = |v: [f64; 3]| {
-                            add3(
-                                add3(scale3(r[0], v[0]), scale3(r[1], v[1])),
-                                scale3(r[2], v[2]),
-                            )
-                        };
-                        fsum = add3(fsum, g(fl));
-                        msum = add3(msum, g(ml));
+                        let (f, m) = end_force(inp, case, x);
+                        fsum = add3(fsum, f);
+                        msum = add3(msum, m);
                     }
                     let (s, c) = m.angle_deg.to_radians().sin_cos();
                     let e = add3(scale3(u, c), scale3(w, s));
@@ -387,14 +518,13 @@ pub fn node_from_structure(
                         n: dot3(fsum, e),
                         v: dot3(fsum, pe),
                         m: dot3(msum, nrm),
+                        p,
                     }
                 })
                 .collect()
         })
         .collect();
 
-    // din cazurile generate rămân doar cele extreme pentru un efort al unei piese
-    let keep = extreme_cases(inp.actions.len(), &an.actions, &forces);
     if inp.second_order {
         notes.push("Eforturile din nod sunt de ordinul 1; la structuri cu α_cr mic pot fi ceva mai mari (ordinul 2 e luat în verificarea barelor).".into());
     }
@@ -446,11 +576,290 @@ pub fn node_from_structure(
                 service_class: sc,
                 plastic: true,
                 slip_limit: 10.0,
+                rest: rest.map(|(post, _)| PostRest { post, k_c90: 1.0 }),
             },
-            actions: keep.iter().map(|&k| an.actions[k].clone()).collect(),
-            forces: keep.iter().map(|&k| forces[k].clone()).collect(),
+            actions: an.actions.clone(),
+            forces,
             direct: vec![],
+            others: vec![],
         },
         notes,
     })
+}
+
+// ---- toate îmbinările structurii, pe grupuri de noduri identice ----
+
+/// Un nod al structurii, în planul în care se face îmbinarea.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct JointPlace {
+    pub node: usize,
+    pub normal: V3,
+    /// Cu cât se rotesc piesele din `joint` în planul acestui nod [°]
+    pub turn: f64,
+}
+
+/// Noduri cu aceleași eforturi.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointLoads {
+    pub places: Vec<JointPlace>,
+    /// `forces[acțiune][piesă]`, în ordinea pieselor din `joint`
+    pub forces: Vec<Vec<MemberForces>>,
+}
+
+/// O îmbinare care se repetă în structură: aceleași secțiuni, la aceleași unghiuri (rotite sau
+/// oglindite), cu eforturile fiecărui nod.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointGroup {
+    /// Amprenta geometriei: aceeași = îmbinarea se poate păstra
+    pub key: String,
+    /// Planul nodului e vertical (stâlp, grindă, contrafișă), nu înclinat sau orizontal
+    pub vertical: bool,
+    /// Primul nod al grupului, cu eforturile lui
+    pub joint: NodeFromModel,
+    pub loads: Vec<JointLoads>,
+}
+
+/// Planele în care se detaliază nodul: întâi cele verticale, apoi cele cu mai multe bare, până
+/// când fiecare bară e prinsă într-unul. Barele `seated` (căpriori așezați pe pane) au îmbinarea
+/// lor (`crate::seat`) și nu intră aici.
+fn detail_planes(inp: &Structure3dInput, n: usize, seated: &OnPurlin) -> Vec<NodePlane> {
+    let mut planes = structure_node_planes(inp, n);
+    if seated.all().next().is_some() {
+        let dirs: Vec<(usize, V3)> = incident(inp, n).iter().map(|x| (x.bar, x.d)).collect();
+        let dir = |b: usize| dirs.iter().find(|x| x.0 == b).map(|x| x.1);
+        let upright = |b: usize| dir(b).is_some_and(|d| d[2].abs() > 0.99);
+        planes.retain_mut(|p| {
+            let mut off: Vec<usize> = seated.alone.iter().flat_map(|s| s.1.clone()).collect();
+            for (purlin, bars) in &seated.tied {
+                if p.bars.contains(purlin) {
+                    off.extend(bars);
+                } else if p.bars.iter().any(|b| bars.contains(b)) {
+                    // stau pe pană, iar pana pe stâlp
+                    off.extend(p.bars.iter().filter(|&&b| upright(b)));
+                }
+            }
+            p.bars.retain(|b| !off.contains(b));
+            let names: Vec<String> = p.bars.iter().map(|&k| bar_name(inp, k)).collect();
+            let what = p.label.split(':').next().unwrap_or_default();
+            p.label = format!("{what}: {}", names.join(", "));
+            // rămân cel puțin două bare care nu sunt în prelungire
+            let Some(first) = p.bars.first().and_then(|&b| dir(b)) else {
+                return false;
+            };
+            p.bars
+                .iter()
+                .filter_map(|&b| dir(b))
+                .any(|d| norm3(cross3(first, d)) > 0.05)
+        });
+    }
+    let vertical = |p: &NodePlane| p.normal[2].abs() < 1e-3;
+    planes.sort_by_key(|p| (!vertical(p), std::cmp::Reverse(p.bars.len())));
+    let mut held: Vec<usize> = Vec::new();
+    planes.retain(|p| {
+        let new = p.bars.iter().any(|b| !held.contains(b));
+        if new {
+            held.extend(&p.bars);
+        }
+        new
+    });
+    planes
+}
+
+/// Unghiul adus în [0, p), cu zero și p considerate egale.
+fn fold(a: f64, p: f64) -> f64 {
+    let r = a.rem_euclid(p);
+    if p - r < 0.02 {
+        0.0
+    } else {
+        r
+    }
+}
+
+/// Pune piesele în ordinea canonică (reazemul, apoi trigonometric de la el) și întoarce amprenta
+/// geometriei, cu unghiul de la care se măsoară. Nodurile identice, și rotite, ajung cu aceeași
+/// amprentă și aceeași ordine.
+fn canonical(j: &mut NodeFromModel) -> (String, f64) {
+    let NodeAnalysisInput { spec, forces, .. } = &mut j.input;
+    let bearing = spec.bearing;
+    let base0 = spec.members[bearing].angle_deg;
+    // reazemul continuu n-are capăt: ambele sensuri sunt la fel de bune
+    let bases = if spec.members[bearing].continuous {
+        vec![base0, base0 + 180.0]
+    } else {
+        vec![base0]
+    };
+    let view = |base: f64| {
+        let mut order: Vec<(bool, i64, usize, f64)> = spec
+            .members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let period = if m.continuous { 180.0 } else { 360.0 };
+                let rel = fold(m.angle_deg - base, period);
+                (i != bearing, (rel * 10.0 + 0.137).round() as i64, i, rel)
+            })
+            .collect();
+        order.sort_by_key(|o| (o.0, o.1));
+        let key: Vec<String> = order
+            .iter()
+            .map(|&(_, a, i, _)| {
+                let m = &spec.members[i];
+                format!(
+                    "{:?} {:.0}x{:.0} {a} {}{:.0}",
+                    m.material,
+                    m.b,
+                    m.h,
+                    if m.continuous { "c" } else { "" },
+                    m.end
+                )
+            })
+            .collect();
+        (key.join("; "), base, order)
+    };
+    let mut best = view(bases[0]);
+    for &b in &bases[1..] {
+        let v = view(b);
+        if v.0 < best.0 {
+            best = v;
+        }
+    }
+    let (key, base, order) = best;
+    // piesele continue își iau sensul din ordinea canonică; N și V se întorc cu ele
+    let turned: Vec<bool> = order
+        .iter()
+        .map(|&(_, _, i, rel)| (spec.members[i].angle_deg - base - rel).to_radians().cos() < 0.0)
+        .collect();
+    spec.members = order
+        .iter()
+        .zip(&turned)
+        .map(|(&(_, _, i, _), &t)| {
+            let mut m = spec.members[i].clone();
+            if t {
+                m.angle_deg += if m.angle_deg > 0.0 { -180.0 } else { 180.0 };
+            }
+            m
+        })
+        .collect();
+    for row in forces.iter_mut() {
+        *row = order
+            .iter()
+            .zip(&turned)
+            .map(|(&(_, _, i, _), &t)| {
+                let f = row[i];
+                let s = if t { -1.0 } else { 1.0 };
+                MemberForces {
+                    n: s * f.n,
+                    v: s * f.v,
+                    m: f.m,
+                    p: f.p,
+                }
+            })
+            .collect();
+    }
+    if let Some(r) = &mut spec.rest {
+        r.post = order.iter().position(|o| o.2 == r.post).unwrap_or(0);
+    }
+    let on = if spec.rest.is_some() {
+        " pe stâlp"
+    } else {
+        ""
+    };
+    // reazemul e acum primul
+    spec.bearing = 0;
+    for m in &mut spec.members {
+        if let Some(g) = &mut m.group {
+            if let Link::Timber { target, .. } = &mut g.link {
+                *target = 0;
+            }
+        }
+    }
+    (format!("{:?} {key}{on}", spec.service_class), base)
+}
+
+/// Toate îmbinările structurii, cu alcătuirea `kind`, grupate pe noduri identice. Nodurile unde
+/// se întâlnesc mai multe plane au câte o îmbinare în fiecare plan necesar.
+pub fn structure_joints(
+    inp: &Structure3dInput,
+    kind: Node3dKind,
+) -> Result<Vec<JointGroup>, String> {
+    /// Eforturi mai apropiate de atât [kN, kNm] sunt aceleași
+    const SAME: f64 = 0.005;
+    let an = analyze_structure3d(&first_order(inp)).map_err(|e| e.to_string())?;
+    let mut out: Vec<JointGroup> = Vec::new();
+    // unghiul de bază al primului nod din fiecare grup
+    let mut bases: Vec<f64> = Vec::new();
+    let carriers = surface_carriers(inp);
+    for n in 0..inp.nodes.len() {
+        let seats = on_purlin(inp, &carriers, n);
+        for plane in detail_planes(inp, n, &seats) {
+            let vertical = plane.normal[2].abs() < 1e-3;
+            // și din spate: nodurile simetrice sunt aceeași îmbinare
+            let mut best: Option<(String, f64, NodePlane, NodeFromModel)> = None;
+            for side in [plane.clone(), plane.flipped()] {
+                let Ok(mut j) = node_in_plane(inp, &an, n, &side, kind, &seats) else {
+                    continue;
+                };
+                let (key, base) = canonical(&mut j);
+                if best.as_ref().is_none_or(|b| key < b.0) {
+                    best = Some((key, base, side, j));
+                }
+            }
+            let Some((key, base, side, joint)) = best else {
+                continue;
+            };
+            let place = |first: f64| JointPlace {
+                node: n,
+                normal: side.normal,
+                turn: (base - first + 180.0).rem_euclid(360.0) - 180.0,
+            };
+            let forces = joint.input.forces.clone();
+            let Some(k) = out
+                .iter()
+                .position(|g| g.key == key && g.vertical == vertical)
+            else {
+                bases.push(base);
+                out.push(JointGroup {
+                    key,
+                    vertical,
+                    joint,
+                    loads: vec![JointLoads {
+                        places: vec![place(base)],
+                        forces,
+                    }],
+                });
+                continue;
+            };
+            let (g, place) = (&mut out[k], place(bases[k]));
+            let same = |l: &JointLoads| {
+                l.forces
+                    .iter()
+                    .flatten()
+                    .zip(forces.iter().flatten())
+                    .all(|(a, b)| {
+                        (a.n - b.n).abs() < SAME
+                            && (a.v - b.v).abs() < SAME
+                            && (a.m - b.m).abs() < SAME
+                            && (a.p - b.p).abs() < SAME
+                    })
+            };
+            match g.loads.iter_mut().find(|l| same(l)) {
+                Some(l) => l.places.push(place),
+                None => g.loads.push(JointLoads {
+                    places: vec![place],
+                    forces,
+                }),
+            }
+        }
+    }
+    // grupul are o singură listă de acțiuni: extremele oricăruia dintre nodurile lui
+    for g in &mut out {
+        let all: Vec<_> = g.loads.iter().map(|l| efforts(&l.forces)).collect();
+        let keep = extreme_cases(inp.actions.len(), &g.joint.input.actions, &all);
+        pick(&mut g.joint.input.actions, &keep);
+        pick(&mut g.joint.input.forces, &keep);
+        for l in &mut g.loads {
+            pick(&mut l.forces, &keep);
+        }
+    }
+    Ok(out)
 }

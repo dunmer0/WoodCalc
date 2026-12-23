@@ -4,6 +4,9 @@
   // unghiurile și eforturile de la capetele barelor, pe acțiuni.
   import { newJoint, seismicSite, select, store } from "./project.svelte";
   import { newNotch } from "./notch";
+  import { nodeUtils } from "./assembly";
+  import { applySetup, fitPlate, passes } from "./plateSetup";
+  import { PLATE_OPTIONS as PLATES } from "./structureJoints";
   import { structureNode, structureNodePlanes, type Node3dKind, type NodePlane, type StructureSpec } from "./structure3d";
 
   let { spec, node, structureId = "" }: { spec: StructureSpec; node: number; structureId?: string } = $props();
@@ -13,8 +16,10 @@
   let error = $state("");
   let busy = $state(false);
 
+  // plăcuțele: poziția, tipul și prinderea alese înainte de a crea nodul
+  let plateId = $state("perf-nail");
+
   const KINDS: { id: Node3dKind | "notch"; label: string; title: string }[] = [
-    { id: "plates", label: "Plăcuțe metalice", title: "Plăcuțe de 2 mm pe ambele fețe, bătute în cuie cu profil" },
     { id: "nails", label: "Cuie", title: "Lemn pe lemn, cuie" },
     { id: "screws", label: "Șuruburi", title: "Lemn pe lemn, șuruburi pentru lemn" },
     { id: "bolts", label: "Buloane", title: "Lemn pe lemn, buloane M12" },
@@ -83,6 +88,19 @@
     busy = true;
     try {
       const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), node, planes[plane]?.normal ?? null, kind);
+      if (kind === "plates") {
+        const { spec: s, actions, forces } = r.input;
+        applySetup(s, PLATES.find((x) => x.id === plateId)!.setup);
+        // nota din core descrie plăcuța ei implicită, nu alcătuirea aleasă aici
+        r.notes = r.notes.map((n) => n.startsWith("Tijele sunt propuse") ? "Tijele sunt propuse după secțiunile pieselor. Verifică numărul, distanțele și capetele pieselor, care sunt estimate." : n);
+        if (s.plate?.perforated) {
+          const { quick, full } = nodeUtils({ actions, forces, direct: [] });
+          const f = await fitPlate(s, quick, full);
+          r.notes.push(passes(f.utilization)
+            ? `Plăcuța ${f.model} e cea mai mică din catalog care ține eforturile din nod.`
+            : "Nicio plăcuță din catalog nu ține eforturile din nod cu tijele propuse. Alege o placă custom, mai groasă, sau alte tije.");
+        }
+      }
       const j = newJoint(r.name);
       j.mode = "actions";
       j.node = { spec: r.input.spec, forces: r.input.forces, direct: [], actions: r.input.actions, notes: r.notes };
@@ -107,6 +125,11 @@
   {:else if planes.length === 1}
     <p class="muted">{planes[0].label}</p>
   {/if}
+  <label><span>Plăcuțe metalice</span>
+    <select bind:value={plateId}>{#each PLATES as x}<option value={x.id}>{x.label}</option>{/each}</select>
+  </label>
+  <button class="small outline" disabled={busy || !planes.length} onclick={() => create("plates")}>{busy ? "Caut plăcuța potrivită…" : "Creează nodul cu plăcuțe"}</button>
+  <p class="muted">Sau lemn pe lemn:</p>
   <div class="kinds">
     {#each KINDS as k}
       <button class="small outline" title={k.title} disabled={busy || !planes.length} onclick={() => (k.id === "notch" ? createNotch() : create(k.id))}>{k.label}</button>

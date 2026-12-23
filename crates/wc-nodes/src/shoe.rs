@@ -304,11 +304,13 @@ pub(crate) fn node_spec(sp: &ShoeSpec) -> NodeSpec {
             margin: 0.0,
             fe: false,
             mesh: 0.0,
+            perforated: None,
         }),
         bearing: 1,
         service_class: sp.service_class,
         plastic: sp.plastic,
         slip_limit: sp.slip_limit,
+        rest: None,
     }
 }
 
@@ -328,7 +330,15 @@ fn split(sp: &ShoeSpec, f: &ShoeForces) -> (f64, MemberForces) {
     // în nod, axa piesei e la 90° − θ față de x: e_nod = e, n_nod = perp(e) = n
     let nn = rest[0] * e[0] + rest[1] * e[1];
     let vv = rest[0] * n[0] + rest[1] * n[1];
-    (contact, MemberForces { n: nn, v: vv, m })
+    (
+        contact,
+        MemberForces {
+            n: nn,
+            v: vv,
+            m,
+            p: 0.0,
+        },
+    )
 }
 
 /// Geometria 3D (plăci, găuri, piesa) și extrasul de plăci.
@@ -976,6 +986,7 @@ pub fn template_inclined_post() -> ShoeSpec {
                 a3: 120.0,
                 offset: 0.0,
                 plate_position: Some(PlatePosition::OuterBoth),
+                points: vec![],
             },
             FastenerGroup {
                 fastener: screw,
@@ -987,6 +998,7 @@ pub fn template_inclined_post() -> ShoeSpec {
                 a3: 80.0,
                 offset: 0.0,
                 plate_position: Some(PlatePosition::BothFacesSingle),
+                points: vec![],
             },
         ],
         anchors: Some(Anchors {

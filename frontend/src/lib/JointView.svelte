@@ -9,6 +9,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import JointReportView from "./JointReportView.svelte";
   import JointSketch from "./JointSketch.svelte";
+  import { LBV_PLATES, LBV_STEEL } from "./plateSetup";
   import { store } from "./project.svelte";
   import { DURATIONS, JOINT_TYPES, PERFORATED_PLATES, RAFTER_TIES, defaultFastener, type CheckResult, type JointReport, type JointType, type MaterialEntry } from "./types";
 
@@ -79,6 +80,21 @@
 
   // conectori gata făcuți: placa (bandă) cu cuie, prinsă pe piesa 1
   function preset(model: string) {
+    const l = LBV_PLATES.find((x) => x.model === model);
+    if (l) {
+      // jumătate de placă pe piesă: rânduri la 10 mm (găuri decalate), pe rând o gaură la 40 mm
+      js.spec.joint = { kind: "steel_single", plate_t: l.t };
+      js.spec.fastener = { ...defaultFastener("nail_ring"), length: 40, head_d: 8 };
+      js.spec.rows = l.width / 10;
+      js.spec.per_row = Math.max(1, Math.floor(l.length / 80));
+      js.spec.a1 = 40;
+      js.spec.a2 = 10;
+      js.spec.a3 = 60;
+      js.spec.skip_spacing = true;
+      js.spec.strap = { width: l.width, t: l.t, hole_d: 5, holes_across: l.width / 20, f_u: LBV_STEEL.f_u };
+      js.name = `${js.name.split(" · ")[0]} · ${l.model}`;
+      return;
+    }
     const p = PERFORATED_PLATES.find((x) => x.model === model);
     const t = RAFTER_TIES.find((x) => x.model === model);
     if (!p && !t) return;
@@ -155,7 +171,8 @@
             <label><span>Conector gata făcut (completează datele)</span>
               <select value="" onchange={(e) => { preset(e.currentTarget.value); e.currentTarget.value = ""; }}>
                 <option value="">— alege —</option>
-                <optgroup label="Plăci perforate">{#each PERFORATED_PLATES as p}<option value={p.model}>{p.model}</option>{/each}</optgroup>
+                <optgroup label="Plăci perforate Rothoblaas LBV">{#each LBV_PLATES as p}<option value={p.model}>{p.model}</option>{/each}</optgroup>
+                <optgroup label="Plăci perforate, alte dimensiuni">{#each PERFORATED_PLATES as p}<option value={p.model}>{p.model}</option>{/each}</optgroup>
                 <optgroup label="Ancore de căprior (o latură)">{#each RAFTER_TIES as t}<option value={t.model}>{t.model}</option>{/each}</optgroup>
               </select>
             </label>
@@ -167,7 +184,7 @@
               <label><span>f<sub>u</sub> tablă [N/mm²]</span><input type="number" min="200" bind:value={js.spec.strap.f_u} /></label>
             {/if}
           </div>
-          <Hint>Conectorii gata făcuți se verifică aici prin cuiele de pe o latură (EC5 8.9, placă subțire) și prin întinderea tablei; pentru colțare și papuci de grindă (îndoirea piesei) valorile din ETA-ul producătorului rămân determinante. Plăcuțele custom (verificare de oțel EC3) sunt pe roadmap.</Hint>
+          <Hint>Conectorii gata făcuți se verifică aici prin cuiele de pe o latură (EC5 8.9, placă subțire) și prin întinderea tablei; pentru colțare și papuci de grindă (îndoirea piesei) valorile din ETA-ul producătorului rămân determinante. Pentru plăcuțe perforate sau plăci custom pe mai multe piese folosește „Nod cu plăcuțe pe fețe”.</Hint>
         {/if}
         <h4>Tija</h4>
         <FastenerForm bind:fastener={js.spec.fastener} />

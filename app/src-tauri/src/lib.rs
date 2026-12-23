@@ -91,6 +91,46 @@ fn structure3d_node(
     woodcalc_core::structure3d_nodes::node_from_structure(&input, node, normal, kind)
 }
 
+// (async) = pe alt fir decât fereastra: calculele lungi nu blochează aplicația
+#[tauri::command(async)]
+fn structure3d_joints(
+    input: woodcalc_core::structure3d::Structure3dInput,
+    kind: woodcalc_core::structure3d_nodes::Node3dKind,
+) -> Result<Vec<woodcalc_core::structure3d_nodes::JointGroup>, String> {
+    woodcalc_core::structure3d_nodes::structure_joints(&input, kind)
+}
+
+/// Ipotezele care pot hotărî dimensionarea nodului.
+#[tauri::command(async)]
+fn critical_node_cases(
+    input: woodcalc_core::nodes::NodeAnalysisInput,
+) -> Vec<woodcalc_core::nodes::NodeCase> {
+    woodcalc_core::nodes::critical_node_cases(&input)
+}
+
+/// Reazemele căpriorilor pe pane, grupate.
+#[tauri::command(async)]
+fn structure3d_seats(
+    input: woodcalc_core::structure3d::Structure3dInput,
+) -> Result<Vec<woodcalc_core::seat::SeatGroup>, String> {
+    woodcalc_core::seat::structure_seats(&input)
+}
+
+#[tauri::command(async)]
+fn analyze_seat(
+    input: woodcalc_core::seat::SeatAnalysisInput,
+) -> woodcalc_core::connections::seat::SeatReport {
+    woodcalc_core::seat::analyze_seat(&input)
+}
+
+#[tauri::command(async)]
+fn size_seat(
+    input: woodcalc_core::seat::SeatAnalysisInput,
+    fasteners: Vec<woodcalc_core::connections::Fastener>,
+) -> woodcalc_core::connections::seat::SeatSpec {
+    woodcalc_core::seat::size_seat(&input, &fasteners)
+}
+
 #[tauri::command]
 fn analyze_notch(
     input: woodcalc_core::notch::NotchAnalysisInput,
@@ -169,7 +209,7 @@ fn analyze_connector(input: ConnectorAnalysisInput) -> ConnectorReport {
     joints::analyze_connector(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn analyze_node(
     input: woodcalc_core::nodes::NodeAnalysisInput,
 ) -> woodcalc_core::nodes_model::NodeReport {
@@ -183,7 +223,7 @@ fn analyze_shoe(
     woodcalc_core::nodes::analyze_shoe(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn analyze_assembly(
     input: woodcalc_core::nodes::AssemblyAnalysisInput,
 ) -> woodcalc_core::nodes_model::assembly::AssemblyReport {
@@ -197,7 +237,7 @@ fn shoe_to_assembly(
     woodcalc_core::nodes::shoe_to_assembly(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn node_to_assembly(
     input: woodcalc_core::nodes::NodeAnalysisInput,
 ) -> Result<woodcalc_core::nodes::ShoeAsAssembly, String> {
@@ -415,6 +455,11 @@ pub fn run() {
             structure3d_from_roof,
             structure3d_node_planes,
             structure3d_node,
+            structure3d_joints,
+            structure3d_seats,
+            critical_node_cases,
+            analyze_seat,
+            size_seat,
             analyze_notch,
             export_takeoff,
             export_xlsx,

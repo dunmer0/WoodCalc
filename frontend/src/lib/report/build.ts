@@ -2,6 +2,7 @@
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
 import { analyzeNode } from "../nodes";
+import { plateText } from "../plateSetup";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
 import { floorAnalysisInput, seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
@@ -15,6 +16,7 @@ import {
 import { panelGroups, panelSummary } from "../panel";
 import { analyzeStructure3d, barName, groupLabel, SIDES, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
+import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
 export type Fig =
@@ -28,6 +30,7 @@ export type Fig =
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
   | { kind: "structure"; spec: StructureSpec; a: Structure3dAnalysis }
+  | { kind: "seat"; spec: SeatSpec; geometry: SeatGeometry }
   | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
 export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
@@ -587,6 +590,34 @@ async function notchSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+// ---------------- Căprior pe pană ----------------
+async function seatSection(p: Project, js: JointState): Promise<Section> {
+  const n = snap(js.seat!);
+  const s = empty(js.id, "joint", "Căprior pe pană", js.name);
+  const actions = n.actions ?? actionsOf(p);
+  const own = js.mode === "actions";
+  const r = await analyzeSeat(own ? { ...n, direct: [] } : { ...n, forces: [], others: [] }, own ? actions : []);
+  const sp = n.spec, g = r.geometry;
+  const [rafter, purlin] = n.names ?? ["Căprior", "Pană"];
+  s.subtitle = seatText(sp);
+  s.data.push(
+    ["Piese", `${rafter}: ${sp.rafter.material}, ${f2(sp.rafter.b, 0)} × ${f2(sp.rafter.h, 0)} mm, panta ${f2(sp.slope_deg, 1)}° · ${purlin}: ${sp.purlin.material}, ${f2(sp.purlin.b, 0)} × ${f2(sp.purlin.h, 0)} mm · clasa de serviciu ${sp.service_class.slice(2)}`],
+    ["Rezemarea", `${SEAT_POSITIONS.find((x) => x.id === sp.position)!.label} · ${g.depth >= 0.5 ? `crestătură t = ${f2(g.depth, 0)} mm` : "fără crestătură"}, lungimea de rezemare s = ${f2(g.seat, 0)} mm`],
+    ["Șuruburi", `${sp.count} × ${sp.fastener.eta_screw ?? "șurub pentru lemn"} Ø${sp.fastener.d} × ${f2(sp.fastener.length, 0)} mm${sp.fastener.predrilled ? ", cu gaură pregătită" : ""}, ${sp.tilt_deg ? `înclinate cu ${f2(sp.tilt_deg, 0)}° față de verticală` : "verticale"} · ${f2(g.l_rafter, 0)} mm în căprior, ${f2(g.l_purlin, 0)} mm în pană`],
+  );
+  s.figs.push({ kind: "seat", spec: sp, geometry: g });
+  const row = (x: { fv: number; fh: number; fl: number }) => [f2(x.fv), f2(x.fh), f2(x.fl)];
+  if (own) s.tables.push({ title: "Forțele căpriorului pe pană, caracteristice, pe acțiuni", head: ["Acțiune", "F_v [kN]", "F_h [kN]", "F_l [kN]"], rows: n.forces.slice(0, actions.length).map((f, i) => [actionName(actions, i), ...row(f)]) });
+  else s.tables.push({ title: "Ipoteze de calcul", head: ["Ipoteza", "Durata", "F_v [kN]", "F_h [kN]", "F_l [kN]"], rows: n.direct.map((c) => [c.name, durationLabel(c.duration), ...row(c)]) });
+  const groups: CheckGroup[] = [{ title: "Alcătuire", checks: r.layout }];
+  const c = r.governing !== null ? r.cases[r.governing] : null;
+  if (c) groups.push({ title: `${c.name} · F_v = ${f2(c.fv)} kN, F_h = ${f2(c.fh)} kN`, checks: c.checks });
+  s.blocks.push({ title: `${rafter} pe ${purlin}`, util: r.max_utilization, lines: [], groups, figs: [] });
+  s.notes.push("F_v apasă pe pană (+), F_h împinge spre streașină (+), F_l e în lungul penei.", ...(n.notes ?? []), ...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 // ---------------- Îmbinări independente ----------------
 export function jointSpecText(spec: JointSpec): [string, string][] {
   const fk = FASTENER_KINDS.find((k) => k.id === spec.fastener.kind)?.label ?? spec.fastener.kind;
@@ -628,15 +659,16 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   const spec = snap(ns.spec);
   const actions = ns.actions ? snap(ns.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
   const r = js.mode === "actions"
-    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [])
+    ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [], snap(ns.others))
     : await analyzeNode(spec, [], [], snap(ns.direct));
-  s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · placă ${spec.plate.t} mm` : ""}`;
+  s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · ${plateText(spec.plate)}` : ""}`;
   for (const m of spec.members) {
     const g = m.group;
-    s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm` : ""}`]);
+    s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? (spec.plate?.perforated && g.link.kind === "plate" ? ` · ${r.bolts.filter((b) => b.member === spec.members.indexOf(m)).length} tije Ø${g.fastener.d}×${g.fastener.length} pe față, în găurile plăcuței` : ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`) : ""}`]);
   }
-  if (spec.plate) s.data.push(["Placa", `${spec.plate.t} mm · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
+  if (spec.plate) s.data.push(["Placa", `${plateText(spec.plate)} · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : r.perforated ? `centrul la (${f2(r.perforated.cx, 0)}; ${f2(r.perforated.cy, 0)}) mm de nod, lungimea la ${f2(r.perforated.angle_deg, 0)}°` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
   s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);
+  if (spec.rest) s.data.push(["Contact", `grinda stă pe ${spec.members[spec.rest.post]?.name ?? "stâlp"}: apăsarea trece direct, tijele duc forța orizontală, momentul și ridicarea`]);
   const g = r.governing !== null ? r.cases[r.governing] : null;
   if (g) {
     s.tables.push({ title: `Forțele pe tije · ${g.name}`, head: ["Piesa", "F [kN]", "α [°]", "F_{v,Rd} [kN]", "Utilizare"], rows: g.bolts.map((b, i) => [spec.members[r.bolts[i].member]?.name ?? "", f2(b.f_abs), f2(b.alpha1, 0), f2(b.rd), `${Math.round(b.utilization * 100)}%${b.plastic ? " (plastic)" : ""}`]) });
@@ -712,6 +744,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
 
 async function jointSection(p: Project, js: JointState): Promise<Section> {
   if (js.notch) return notchSection(p, js);
+  if (js.seat) return seatSection(p, js);
   if (js.node) return nodeSection(p, js);
   if (js.shoe) return shoeSection(p, js);
   if (js.assembly) return assemblySection(p, js);
@@ -971,6 +1004,7 @@ export function usedMaterials(p: Project): string[] {
   for (const j of p.joints) {
     if (ex.has(j.id) || j.connector) continue;
     if (j.notch) { out.add(j.notch.spec.strut); out.add(j.notch.spec.chord); continue; }
+    if (j.seat) { out.add(j.seat.spec.rafter.material); out.add(j.seat.spec.purlin.material); continue; }
     if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
     if (j.shoe) { out.add(j.shoe.spec.member.material); continue; }
     if (j.assembly) { for (const m of j.assembly.spec.members) out.add(m.material); continue; }

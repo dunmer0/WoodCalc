@@ -3,15 +3,19 @@ const KEY = "woodcalc-ui";
 
 export const PANE_DEFAULTS = { sideW: 270, checksW: 340 };
 
-type Ui = { hints: boolean; sideW: number; checksW: number };
+type Ui = {
+  hints: boolean; sideW: number; checksW: number;
+  /** Plăcile și tijele îmbinărilor în desenul structurii 3D */
+  joints3d: boolean;
+};
 
 function load(): Ui {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) ? x : d);
-    return { hints: !!v.hints, sideW: num(v.sideW, PANE_DEFAULTS.sideW), checksW: num(v.checksW, PANE_DEFAULTS.checksW) };
+    return { hints: !!v.hints, sideW: num(v.sideW, PANE_DEFAULTS.sideW), checksW: num(v.checksW, PANE_DEFAULTS.checksW), joints3d: v.joints3d !== false };
   } catch {
-    return { hints: false, ...PANE_DEFAULTS };
+    return { hints: false, ...PANE_DEFAULTS, joints3d: true };
   }
 }
 

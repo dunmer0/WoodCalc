@@ -9,6 +9,7 @@ license.workspace = true
 serde.workspace = true
 wc-common = { path = "../wc-common" }
 wc-materials = { path = "../wc-materials" }
+wc-ec5 = { path = "../wc-ec5" }
 
 [dev-dependencies]
 serde_json.workspace = true

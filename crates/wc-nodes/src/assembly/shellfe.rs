@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
+use crate::geometry::{cross, norm, sub};
 use crate::recovery::{l2_project, von_mises, zz_estimate};
 use crate::shell::{shell_k_local, shell_stress, Triplets};
 
@@ -180,6 +181,17 @@ fn add_row(tr: &mut Triplets, row: &[(usize, f64)], k: f64) {
     tr.add_penalty(&r, k);
 }
 
+/// Nodurile alese stau pe o singură dreaptă?
+fn collinear(nodes: &[P2], pick: &[usize], h: f64) -> bool {
+    let a = nodes[pick[0]];
+    let b = pick
+        .iter()
+        .map(|&i| sub(nodes[i], a))
+        .fold([0.0; 2], |m, d| if norm(d) > norm(m) { d } else { m });
+    pick.iter()
+        .all(|&i| cross(sub(nodes[i], a), b).abs() <= 0.05 * h * norm(b).max(1e-9))
+}
+
 impl ShellModel {
     pub fn build(sp: &AssemblySpec, pr: &Prepared, cps: &[Cp]) -> Result<ShellModel, String> {
         Self::build_with(sp, pr, cps, None)
@@ -263,8 +275,13 @@ impl ShellModel {
                 .collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut s: Vec<usize> = near.iter().filter(|x| x.0 <= rr).map(|x| x.1).collect();
-            if s.len() < 3 {
-                s = near.iter().take(3).map(|x| x.1).collect();
+            // inelul trebuie să țină rotirea pe orice axă: cel puțin 3 noduri necoliniare (un punct
+            // căzut exact pe un nod are cei mai apropiați vecini pe aceeași linie)
+            for x in near.iter().skip(s.len()) {
+                if s.len() >= 3 && !collinear(&mesh.nodes, &s, mesh.h) {
+                    break;
+                }
+                s.push(x.1);
             }
             s
         };

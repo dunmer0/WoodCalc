@@ -25,8 +25,10 @@ use wc_materials::coefficients::{gamma_m, k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::StrengthClass;
 
 use crate::anchors::{check_group, GroupLoad};
+use crate::brittle::{block_shear, splitting};
 use crate::geometry::{area, inside, P2};
-use crate::node::hole_steel;
+use crate::node::{closest_pair, hole_steel, opposite_check};
+use crate::rest::{contact, Contact};
 use crate::shoe::{Anchors, Hole3, Plate3, PlateItem};
 use crate::solver::solve_dense;
 use crate::steel::{bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, GAMMA_M0};
@@ -98,6 +100,10 @@ pub struct AsmGroup {
     pub fastener: Fastener,
     pub layout: AsmLayout,
     pub points: Vec<P2>,
+    /// Găuri decalate (plăcuță perforată): distanța dintre tije după elipsa a1, a2, nu separat pe
+    /// rând și între rânduri
+    #[serde(default)]
+    pub staggered: bool,
 }
 
 /// Capătul piesei apasă pe placă (contact doar la compresiune).
@@ -141,6 +147,9 @@ pub struct AssemblySpec {
     /// liberă (nod de fermă / șarpantă). Lipsă = piesa metalică e fixă sau stă pe ancore.
     #[serde(default)]
     pub support: Option<usize>,
+    /// Grinda care stă pe stâlp (din nod): apăsarea trece prin contact
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Contact>,
     /// Când se verifică distanțele minime ale tijelor (EC5 Tabel 8.2–8.6)
     #[serde(default)]
     pub spacing: SpacingCheck,
@@ -194,6 +203,9 @@ pub struct AsmForces {
     pub m: f64,
     #[serde(default)]
     pub mb: f64,
+    /// Apăsarea prin contact (vezi [`crate::MemberForces::p`]) [kN]
+    #[serde(default, skip_serializing_if = "crate::node::zero")]
+    pub p: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -587,7 +599,23 @@ fn plate_area(p: &AsmPlate) -> f64 {
 }
 
 /// Verifică piesa metalică pentru ipotezele date.
-pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
+pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
+    // ce trece prin contactul dintre grindă și stâlp nu mai trece prin tije
+    let relieved: Vec<AsmCase>;
+    let cases = match &sp.rest {
+        Some(q) => {
+            relieved = given
+                .iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    q.relieve_ends(&mut c.forces);
+                    c
+                })
+                .collect();
+            &relieved[..]
+        }
+        None => given,
+    };
     let mut notes: Vec<String> = Vec::new();
     let mut geometry: Vec<CheckResult> = Vec::new();
     let np = sp.plates.len();
@@ -808,6 +836,35 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
                 face,
                 t_pen,
             });
+        }
+    }
+    // cuie / șuruburi din plăci pe fețe opuse, în aceleași poziții
+    for (a, ga) in sp.groups.iter().enumerate() {
+        for (b, gb) in sp.groups.iter().enumerate().skip(a + 1) {
+            if ga.member != gb.member
+                || ga.layout != AsmLayout::Single
+                || gb.layout != AsmLayout::Single
+                || matches!(ga.fastener.kind, FastenerKind::Bolt | FastenerKind::Dowel)
+            {
+                continue;
+            }
+            let of = |g: usize| fx.iter().filter(move |f| f.group == g);
+            let meet = of(a).any(|x| {
+                of(b).any(|y| {
+                    let d = sub3(y.points[0].1, x.points[0].1);
+                    let along = dot3(d, x.nrm);
+                    let side = norm3(sub3(d, scale3(x.nrm, along)));
+                    along.abs() > x.js.member1.t && side < ga.fastener.d + gb.fastener.d
+                })
+            });
+            if let (true, Some(x), Some(y)) = (meet, of(a).next(), of(b).next()) {
+                geometry.push(opposite_check(
+                    &ga.fastener,
+                    x.js.member1.t,
+                    x.t_pen.max(y.t_pen),
+                    &sp.members[ga.member].name,
+                ));
+            }
         }
     }
     // nef: tijele pe un rând paralel cu fibrele
@@ -1110,6 +1167,15 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
             shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
         }
     }
+    if let Some(q) = &sp.rest {
+        for (r, c) in out.iter_mut().zip(given) {
+            let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
+            if let Some(k) = q.check(p, sp.service_class, c.duration) {
+                r.utilization = r.utilization.max(k.utilization);
+                r.groups.push(("Contact".into(), vec![k]));
+            }
+        }
+    }
     let mut governing = None;
     let mut max_u = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
     for (i, r) in out.iter().enumerate() {
@@ -1201,7 +1267,21 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
 /// → z), grosimea pieselor în lungul lui y; plăcile după poziția lor (în fantă, pe o față, pe
 /// ambele fețe), tijele în pozițiile din nod; piesa-reazem a nodului devine piesa ținută fix.
 pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, String> {
-    use crate::node::{check_node, group_local, Link, PlatePosition};
+    use crate::node::{check_node, group_local, unheld_members, Link, PlatePosition};
+    // placa perforată: conturul și tijele din găurile ei
+    let (resolved, _) = crate::perforated::resolve(ns);
+    if let Some(&i) = unheld_members(ns, &resolved).first() {
+        return Err(format!(
+            "{}: nicio gaură a plăcii perforate nu cade pe piesă",
+            ns.members[i].name
+        ));
+    }
+    let mut ns = resolved;
+    // de aici se ia doar conturul plăcii: rețeaua FE plană ar fi timp pierdut
+    if let Some(p) = &mut ns.plate {
+        p.fe = false;
+    }
+    let ns = &ns;
     let Some(pl) = ns.plate.as_ref() else {
         return Err("nodul nu are placă metalică".into());
     };
@@ -1266,6 +1346,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
                     fastener: g.fastener,
                     layout,
                     points: pts.clone(),
+                    staggered: pl.perforated.is_some(),
                 })
             };
             match pos {
@@ -1304,6 +1385,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         fe: true,
         fe_timber: true,
         support: (ns.bearing < ns.members.len()).then_some(ns.bearing),
+        rest: contact(ns),
     })
 }
 
@@ -1321,6 +1403,7 @@ pub fn node_forces(ns: &crate::node::NodeSpec, f: &[crate::node::MemberForces]) 
                 vb: 0.0,
                 m: x.m - s0 * x.v / 1000.0,
                 mb: 0.0,
+                p: x.p,
             }
         })
         .collect()
@@ -1396,6 +1479,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
                     fastener: g.fastener,
                     layout: AsmLayout::Single,
                     points: points.clone(),
+                    staggered: false,
                 });
             }
         } else {
@@ -1405,10 +1489,12 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
                 fastener: g.fastener,
                 layout: AsmLayout::Through { plate2: 2 },
                 points,
+                staggered: false,
             });
         }
     }
     AssemblySpec {
+        rest: None,
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
@@ -1452,6 +1538,7 @@ pub fn shoe_forces(f: &crate::shoe::ShoeForces) -> AsmForces {
         vb: -f.v_lat,
         m: f.m,
         mb: 0.0,
+        p: 0.0,
     }
 }
 
@@ -1567,6 +1654,94 @@ fn contact_points(sp: &AssemblySpec, pr: &Prepared) -> Vec<Cp> {
         }
     }
     cps
+}
+
+/// Cedările fragile ale lemnului: despicarea (EC5 8.1.4) și ruperea în bloc (Anexa A).
+/// `on_timber` = forța laterală a fiecărei tije pe lemn [N].
+fn brittle_checks(
+    sp: &AssemblySpec,
+    pr: &Prepared,
+    mi: usize,
+    on_timber: &[V3],
+    kmod: f64,
+    out: &mut Vec<CheckResult>,
+) {
+    /// Sub atât [N] forța e zgomot numeric
+    const NOISE: f64 = 1.0;
+    let m = &sp.members[mi];
+    let (e, nh, bd) = pr.mframes[mi];
+    let props = m.material.props();
+    // tijele piesei pe grupuri, cu fața străpunsă: direcția y a feței și lățimea piesei ⟂ pe ea
+    struct Set {
+        fx: Vec<usize>,
+        on_b: bool,
+        s: (f64, f64),
+    }
+    let mut sets: Vec<Set> = Vec::new();
+    for gi in (0..sp.groups.len()).filter(|&g| sp.groups[g].member == mi) {
+        let fx: Vec<usize> = (0..pr.fx.len()).filter(|&i| pr.fx[i].group == gi).collect();
+        let Some(&first) = fx.first() else { continue };
+        let f0 = &pr.fx[first];
+        // fața laterală (y pe h) sau fața de sus / de jos (y pe b)
+        let on_b = dot3(f0.nrm, bd).abs() < dot3(f0.nrm, nh).abs();
+        let s = fx
+            .iter()
+            .map(|&i| pr.fx[i].s)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |a, s| {
+                (a.0.min(s), a.1.max(s))
+            });
+        // ruperea în bloc: pe fiecare față, cu forța dusă de tijele ei
+        if !m.continuous {
+            let n = -fx.iter().map(|&i| dot3(on_timber[i], e)).sum::<f64>();
+            let pts: Vec<P2> = fx.iter().map(|&i| [pr.fx[i].s, pr.fx[i].y]).collect();
+            if n > NOISE {
+                out.extend(block_shear(
+                    &f0.js,
+                    &pts,
+                    n,
+                    1.0,
+                    wc_common::units::in_n_mm2(props.f_t0_k),
+                    wc_common::units::in_n_mm2(props.f_v_k),
+                    kmod,
+                    format!(
+                        "Ruperea în bloc a lemnului din dreptul tijelor ({})",
+                        sp.plates[sp.groups[gi].plate].name
+                    ),
+                ));
+            }
+        }
+        // despicarea: grupurile din același loc (cele două fețe) împing împreună
+        let near = |q: &Set| {
+            let depth = if on_b { m.b } else { m.h };
+            q.on_b == on_b && s.0 - q.s.1 < depth && q.s.0 - s.1 < depth
+        };
+        let mut joined = Set { fx, on_b, s };
+        while let Some(k) = sets.iter().position(near) {
+            let q = sets.swap_remove(k);
+            joined.s = (joined.s.0.min(q.s.0), joined.s.1.max(q.s.1));
+            joined.fx.extend(q.fx);
+        }
+        sets.push(joined);
+    }
+    for q in &sets {
+        let (dir, depth, width) = if q.on_b {
+            (bd, m.b, m.h)
+        } else {
+            (nh, m.h, m.b)
+        };
+        let fy: f64 = q.fx.iter().map(|&i| dot3(on_timber[i], dir)).sum();
+        if fy.abs() > NOISE {
+            out.extend(splitting(
+                width,
+                depth,
+                q.fx.iter().map(|&i| pr.fx[i].y),
+                fy,
+                if m.continuous { 0.5 } else { 1.0 },
+                kmod,
+                &m.name,
+            ));
+        }
+    }
 }
 
 fn run_case(
@@ -1833,6 +2008,8 @@ fn run_case_with(
     let mut plate_loads: Vec<Wrench> = vec![Wrench::default(); sp.plates.len()];
     let mut point_loads: Vec<Vec<(V3, V3)>> = vec![Vec::new(); sp.plates.len()];
     let mut fres: Vec<AsmFastenerResult> = Vec::with_capacity(nf);
+    // forța laterală a fiecărei tije pe lemn [N]
+    let mut on_timber: Vec<V3> = Vec::with_capacity(nf);
     let mut max_slip = 0.0f64;
     let mut plate_bearing: Vec<(usize, f64, P2, f64)> = Vec::new();
     for (i, f) in pr.fx.iter().enumerate() {
@@ -1855,6 +2032,7 @@ fn run_case_with(
             let l = fr.local(*p);
             plate_bearing.push((*pi, norm3(lat), [l[0], l[1]], sp.groups[f.group].fastener.d));
         }
+        on_timber.push(scale3(flat, -1.0));
         let (rd, ductile, _, alpha) = caps[i].clone();
         let plastic = sp.plastic && ductile && k_lat[i] < f.k_lat * 0.999;
         if plastic {
@@ -2012,7 +2190,7 @@ fn run_case_with(
                 req[3] = req[3].max(if to_edge { ms.a4_t } else { ms.a4_c });
                 have[3] = have[3].min(fi.face / 2.0 - fi.y.abs());
                 for &j in &idx {
-                    if j == i {
+                    if j == i || g.staggered {
                         continue;
                     }
                     let fj = &pr.fx[j];
@@ -2033,6 +2211,13 @@ fn run_case_with(
                     sv.push(v(&format!("{},min", names[k]), req[k], "mm"));
                 }
             }
+            if g.staggered {
+                let pts: Vec<P2> = idx.iter().map(|&i| [pr.fx[i].s, pr.fx[i].y]).collect();
+                if let Some((u, pair)) = closest_pair(&pts, req[0], req[1]) {
+                    us = us.max(u);
+                    sv.extend(pair);
+                }
+            }
             if !sv.is_empty() {
                 ch.push(CheckResult::new_or_zero(
                     "EC5 Tabel 8.2–8.6",
@@ -2042,6 +2227,7 @@ fn run_case_with(
                 ));
             }
         }
+        brittle_checks(sp, pr, mi, &on_timber, kmods[mi], &mut ch);
         // contactul pe capăt (EC5 6.16)
         for &(cm, cpl, fc) in &contact_force {
             if cm != mi || fc <= 0.0 {
@@ -2746,6 +2932,7 @@ mod tests {
             weld_a: 5.0,
         };
         AssemblySpec {
+            rest: None,
             spacing: SpacingCheck::All,
             plate_plastic: true,
             plate_buckling: true,
@@ -2772,6 +2959,7 @@ mod tests {
                 fastener: bolt(),
                 layout: AsmLayout::Through { plate2: 2 },
                 points: vec![[80.0, 70.0], [80.0, 160.0]],
+                staggered: false,
             }],
             contacts: vec![AsmContact {
                 member: 0,
@@ -3009,7 +3197,11 @@ mod cmp_shoe {
                 forces: vec![shoe_forces(&f)],
             }],
         );
-        assert!(r2.geometry.is_empty(), "{:?}", r2.geometry);
+        assert!(
+            r2.geometry.iter().all(|c| c.utilization <= 1.0),
+            "{:?}",
+            r2.geometry
+        );
         assert_eq!(r2.welds.len(), 4);
         let rod1 = r1.node.cases[0].bolts[0].f_abs;
         let rod2 = r2.cases[0].fasteners[0].f_lat;
@@ -3100,5 +3292,57 @@ mod cmp_node {
         let s3: f64 = c3.fasteners.iter().map(|f| f.f_lat).sum();
         assert!((s1 - s3).abs() < 0.15 * s1, "{s1} {s3}");
         assert!(c3.plate_vm.iter().any(|v| !v.is_empty()));
+    }
+
+    #[test]
+    fn brittle_checks_match_the_planar_node() {
+        use crate::node::PlatePosition::*;
+        let find = |c: &[CheckResult], r: &str| -> Vec<f64> {
+            c.iter()
+                .filter(|k| k.reference.starts_with(r))
+                .map(|k| k.utilization)
+                .collect()
+        };
+        for pos in [Slot, OuterBoth, OuterOne, BothFacesSingle] {
+            let mut ns = truss_node();
+            ns.plate.as_mut().unwrap().position = pos;
+            if matches!(pos, OuterOne | BothFacesSingle) {
+                for m in &mut ns.members {
+                    let f = &mut m.group.as_mut().unwrap().fastener;
+                    *f = Fastener::new(FastenerKind::Screw, 8.0, 50.0, 600.0);
+                }
+            }
+            // sub capacitatea tijelor, ca forțele să fie aceleași în ambele calcule
+            let mut c = case(4.0);
+            c.forces[1].v = 1.0;
+            let r1 = check_node(&ns, std::slice::from_ref(&c));
+            let mut a = node_to_assembly(&ns).unwrap();
+            a.fe = false;
+            a.fe_timber = false;
+            let ac = AsmCase {
+                name: "c".into(),
+                duration: c.duration,
+                forces: node_forces(&ns, &c.forces),
+            };
+            let r2 = check_assembly(&a, &[ac]);
+            for (mi, m) in ns.members.iter().enumerate() {
+                let p = &r1.cases[0].members[mi].checks;
+                let q = &r2.cases[0].groups.iter().find(|g| g.0 == m.name).unwrap().1;
+                let (s1, s2) = (find(p, "EC5 8.1.4"), find(q, "EC5 8.1.4"));
+                assert_eq!((s1.len(), s2.len()), (1, 1), "{pos:?} {}", m.name);
+                assert!(
+                    (s1[0] - s2[0]).abs() < 0.01 * s1[0],
+                    "{pos:?} {s1:?} {s2:?}"
+                );
+                let (b1, b2) = (find(p, "EC5 Anexa A"), find(q, "EC5 Anexa A"));
+                // pe două fețe, calculul 3D verifică fiecare față cu forța ei
+                let faces = if pos == BothFacesSingle { 2 } else { 1 };
+                let n = if m.continuous { 0 } else { 1 };
+                assert_eq!((b1.len(), b2.len()), (n, n * faces), "{pos:?} {}", m.name);
+                for x in &b2 {
+                    assert!((b1[0] - x).abs() < 0.01 * x, "{pos:?} {b1:?} {b2:?}");
+                }
+            }
+        }
     }
 }

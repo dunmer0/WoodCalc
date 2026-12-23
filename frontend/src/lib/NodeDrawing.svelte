@@ -46,7 +46,7 @@
   // harta von Mises a plăcii FE: raportul σ_vm / f_y, albastru → verde → galben → roșu (≥ 1)
   const fe = $derived(
     spec.plate && report?.plate_mesh && result?.plate_vm?.length === report.plate_mesh.tris.length
-      ? { mesh: report.plate_mesh, vm: result.plate_vm, fy: spec.plate.f_y,
+      ? { mesh: report.plate_mesh, vm: result.plate_vm, fy: report.perforated?.f_y_eq ?? spec.plate.f_y,
           nodal: result.plate_vm_nodes?.length === report.plate_mesh.nodes.length ? result.plate_vm_nodes : null }
       : null,
   );
@@ -112,6 +112,9 @@
     <polygon points={poly(report.outline)} fill="#9aa6b2" fill-opacity={spec.plate.position === "slot" ? 0.35 : 0.55} stroke="#3d4650" stroke-width="1.4" stroke-dasharray={spec.plate.position === "slot" ? "6 3" : ""} />
   {/if}
 
+  {#if report?.perforated}
+    {#each report.perforated.holes as h}<circle cx={X(h)} cy={Y(h)} r={Math.max(1.2, 2.5 * view.k)} fill="#fff" stroke="#5b6570" stroke-width="0.6" />{/each}
+  {/if}
   {#if report}
     {#each report.bolts as b, i}
       {@const r = result?.bolts[i]}

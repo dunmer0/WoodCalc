@@ -749,6 +749,31 @@ fn auto_carriers(inp: &Structure3dInput, cands: &[usize]) -> Vec<usize> {
     }
 }
 
+/// Barele care poartă suprafețele încărcate (căpriori, grinzișoare), fără repetare.
+pub fn surface_carriers(inp: &Structure3dInput) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for s in &inp.surfaces {
+        if s.nodes.len() < 3 || s.nodes.iter().any(|&n| n >= inp.nodes.len()) {
+            continue;
+        }
+        let pts: Vec<V3> = s.nodes.iter().map(|&n| inp.nodes[n].v()).collect();
+        let Some((pl, _)) = plane_of(&pts) else {
+            continue;
+        };
+        let poly: Vec<[f64; 2]> = pts.iter().map(|&p| pl.to2(p)).collect();
+        let bars = match &s.carriers {
+            Some(c) => c.iter().copied().filter(|&k| k < inp.bars.len()).collect(),
+            None => auto_carriers(inp, &bars_in_surface(inp, &pl, &poly)),
+        };
+        for k in bars {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
 /// Barele care preiau o forță concentrată din punctul `p`: cea mai apropiată și, dacă există, cea
 /// mai apropiată de partea cealaltă, cu regula pârghiei. Întoarce (bara, poziția 0…1, partea).
 fn point_carriers(segs: &[([f64; 2], [f64; 2], f64)], p: [f64; 2]) -> Vec<(usize, f64, f64)> {

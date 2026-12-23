@@ -723,6 +723,244 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
     assert!(!rep.cases.is_empty());
 }
 
+#[test]
+fn rafters_sit_on_the_purlins() {
+    use crate::seat::{analyze_seat, structure_seats, SeatForceSet};
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use wc_connections::seat::SeatPosition;
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 1.5,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    inp.self_weight = false;
+    let seats = structure_seats(&inp).unwrap();
+    // 5 perechi de căpriori; și cele 3 din dreptul stâlpilor stau tot pe pane
+    let count = |p: SeatPosition| -> usize {
+        seats
+            .iter()
+            .filter(|g| g.input.spec.position == p)
+            .flat_map(|g| &g.loads)
+            .map(|l| l.places.len())
+            .sum()
+    };
+    assert_eq!(count(SeatPosition::Eave), 10);
+    assert_eq!(count(SeatPosition::Ridge), 10);
+    // doar jos, în planul cadrelor cu popă, căpriorul trebuie să poată luneca
+    let frames = |p: SeatPosition| {
+        seats
+            .iter()
+            .filter(|g| g.input.spec.position == p)
+            .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+            .filter(|x| x.frame)
+            .count()
+    };
+    assert_eq!(frames(SeatPosition::Eave), 6);
+    assert_eq!(frames(SeatPosition::Ridge), 0);
+    // tot acoperișul ajunge pe pane prin reazeme: 6 m × 0,5 kN/m²
+    let sum: f64 = seats
+        .iter()
+        .flat_map(|g| &g.loads)
+        .map(|l| l.forces[0].fv * l.places.len() as f64)
+        .sum();
+    let area = 6.0 * 3.5 / 25f64.to_radians().cos();
+    assert!(
+        (sum - 0.5 * area).abs() < 0.02 * area,
+        "{sum} / {}",
+        0.5 * area
+    );
+    // u = z × n merge spre streașină: în afara coamei
+    for (g, p) in seats.iter().flat_map(|g| {
+        g.loads
+            .iter()
+            .flat_map(move |l| l.places.iter().map(move |p| (g, p)))
+    }) {
+        let out = [-p.normal[1], p.normal[0]];
+        let b = &inp.bars[p.bars[0]];
+        let o = if b.i == p.node { b.j } else { b.i };
+        let (a, c) = (inp.nodes[p.node].v(), inp.nodes[o].v());
+        let toward = out[0] * (c[0] - a[0]) + out[1] * (c[1] - a[1]);
+        assert_eq!(toward > 0.0, g.input.spec.position == SeatPosition::Ridge);
+    }
+    // căpriorii pot luneca jos ca un șurub Ø8: popa duce coama, apăsată pe ea
+    let mut slip = inp.clone();
+    for p in seats
+        .iter()
+        .filter(|g| g.input.spec.position == SeatPosition::Eave)
+        .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+    {
+        let b = &mut slip.bars[p.bars[0]];
+        if b.i == p.node {
+            b.end_i.ux = Some(3.0);
+        } else {
+            b.end_j.ux = Some(3.0);
+        }
+    }
+    // niciun căprior nu mai e prins cu plăcuțe, iar panele stau pe stâlpi și pe popi prin contact
+    let groups = structure_joints(&slip, Node3dKind::Plates).unwrap();
+    let mut rests = 0;
+    for g in &groups {
+        assert!(g.vertical, "{}", g.key);
+        let s = &g.joint.input.spec;
+        assert!(s.members.iter().all(|m| !m.name.starts_with("Căprior")));
+        let Some(r) = s.rest else { continue };
+        assert!((s.members[r.post].angle_deg.abs() - 90.0).abs() < 1e-6);
+        for l in &g.loads {
+            let f = &l.forces[0];
+            // popa apasă pe grinda transversală; sus, contrafișele pot ridica puțin pana de pe ea
+            let tie = s.members.iter().any(|m| m.name.contains("transversală"));
+            assert!(
+                f[r.post].p > if tie { 0.0 } else { -1.0 },
+                "{} {f:?}",
+                g.key
+            );
+            assert!(f.iter().enumerate().all(|(i, x)| i == r.post || x.p == 0.0));
+            rests += l.places.len();
+        }
+    }
+    // 6 stâlpi, 3 popi pe grinda transversală și 3 sub coamă
+    assert_eq!(rests, 12);
+    // toate reazemele grupului intră în calcul
+    let g = &seats[0];
+    let mut i = g.input.clone();
+    i.others = g.loads[1..]
+        .iter()
+        .map(|l| SeatForceSet {
+            name: "alt".into(),
+            forces: l.forces.clone(),
+        })
+        .collect();
+    let one = analyze_seat(&g.input).cases.len();
+    assert_eq!(analyze_seat(&i).cases.len(), one * g.loads.len());
+}
+
+#[test]
+fn tied_rafter_and_collar_put_only_their_sum_on_the_purlin() {
+    use crate::seat::structure_seats;
+    use crate::structure3d_library::{mansard, MansardParams};
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    let inp = input(
+        mansard(&MansardParams {
+            length: 6.0,
+            span: 8.0,
+            break_height: 2.6,
+            lower_slope_deg: 70.0,
+            upper_slope_deg: 30.0,
+            rafter_spacing: 1.0,
+            frame_spacing: 3.0,
+            brace: 0.7,
+            roof_dead: 0.6,
+            ceiling_dead: 0.3,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let seats = structure_seats(&inp).unwrap();
+    assert!(!seats.is_empty());
+    for g in &seats {
+        for l in &g.loads {
+            // cleștele, căpriorul de sus și cel de jos
+            assert!(l.places.iter().all(|p| p.bars.len() == 3), "{}", g.key);
+            // împingerea căpriorului de sus se închide prin clește; pe pană rămâne doar ce aduce
+            // căpriorul de jos din încărcarea lui
+            for f in &l.forces {
+                assert!(f.fh.abs() < 1.0, "{} {f:?}", g.key);
+            }
+        }
+    }
+    // nicio îmbinare a penei cu căpriorii în plan înclinat
+    let groups = structure_joints(&inp, Node3dKind::Plates).unwrap();
+    for p in groups.iter().flat_map(|g| &g.loads).flat_map(|l| &l.places) {
+        assert!(p.normal[2].abs() < 1e-3, "{p:?}");
+    }
+}
+
+#[test]
+fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
+    use crate::nodes::{analyze_node, ForceSet};
+    use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
+    let inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 1.5,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let groups = structure_joints(&inp, Node3dKind::Plates).unwrap();
+    let places: usize = groups
+        .iter()
+        .flat_map(|g| &g.loads)
+        .map(|l| l.places.len())
+        .sum();
+    assert!(groups.len() * 3 < places, "{} / {places}", groups.len());
+    // fiecare bară e prinsă la fiecare capăt unde se întâlnește cu altele, în nod sau pe pană
+    let seats = crate::seat::structure_seats(&inp).unwrap();
+    for n in 0..inp.nodes.len() {
+        let bars = inp.bars.iter().filter(|b| b.i == n || b.j == n).count();
+        let has = groups
+            .iter()
+            .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+            .any(|p| p.node == n)
+            || seats
+                .iter()
+                .any(|g| g.loads.iter().any(|l| l.places.iter().any(|p| p.node == n)));
+        assert!(has || bars < 3, "nodul {} cu {bars} bare", n + 1);
+    }
+    for g in &groups {
+        let mut all = g.joint.input.clone();
+        // placa rigidă: aici contează doar tijele, iar rețeaua FE e lentă în modul de test
+        all.spec.plate.as_mut().unwrap().fe = false;
+        let rest = g.loads[1..].iter().map(|l| ForceSet {
+            name: format!("N{}", l.places[0].node + 1),
+            forces: l.forces.clone(),
+        });
+        all.others = rest.collect();
+        let r = analyze_node(&all);
+        let per = r.cases.len() / g.loads.len();
+        for (k, l) in g.loads.iter().enumerate() {
+            let u = r.cases[k * per..(k + 1) * per]
+                .iter()
+                .map(|c| c.utilization)
+                .fold(0.0, f64::max);
+            // aceeași utilizare ca nodul calculat singur, în planul lui
+            for p in l.places.iter().take(2) {
+                let mut own =
+                    node_from_structure(&inp, p.node, Some(p.normal), Node3dKind::Plates).unwrap();
+                own.input.spec.plate.as_mut().unwrap().fe = false;
+                let v = analyze_node(&own.input)
+                    .cases
+                    .iter()
+                    .map(|c| c.utilization)
+                    .fold(0.0, f64::max);
+                assert!(
+                    (u.is_infinite() && v.is_infinite()) || (u - v).abs() < 0.02 * v.max(0.1),
+                    "{} nodul {}: {u} / {v}",
+                    g.key,
+                    p.node + 1
+                );
+            }
+        }
+    }
+}
+
 /// Model cu o singură grupă de secțiuni b×h și bare între nodurile date (reazemele și încărcările
 /// se pun de test).
 fn plain(b: f64, h: f64, nodes: Vec<[f64; 3]>, bars: &[(usize, usize)]) -> Structure3dInput {

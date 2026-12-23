@@ -1,8 +1,9 @@
 <script lang="ts">
   // Arborele proiectului: date proiect, clădire și 4 categorii de elemente, fiecare cu un singur „+”.
-  import { newNode } from "./nodes";
+  import { newNode, newPlateNode } from "./nodes";
   import { newShoe } from "./shoe";
   import { newNotch } from "./notch";
+  import { newSeat } from "./seat";
   import { newAssembly } from "./assembly";
   import { newBeam, newConnector, newFloor, newHipRoof, newJoint, newOutlineRoof, newPaecoRoof, newPaecoPartition, newPaecoWall, newRafter, newRoof, newTruss, newWall, openProject, select, store, type ViewKind } from "./project.svelte";
   import { fmtNum, pct, utilClass } from "./types";
@@ -80,14 +81,16 @@
     joints: [
       { label: "Îmbinare cu tije", hint: "cuie, șuruburi, buloane, EC5 cap. 8", add: () => push("joint", p.joints, newJoint(`Îmbinare Î${p.joints.length + 1}`)) },
       { label: "Colțar / papuc din catalog (ETA)", hint: "piese metalice cu valori din agremente", add: () => push("joint", p.joints, newConnector(`Conector C${count((j) => j.connector)}`)) },
-      { label: "Nod cu mai multe piese", hint: "placă, tije-arc", add: () => push("joint", p.joints, newNode(`Nod N${count((j) => j.node)}`)) },
+      { label: "Nod cu plăcuțe pe fețe", hint: "plăcuțe perforate sau plăci custom, cuie, șuruburi, buloane", add: () => push("joint", p.joints, newPlateNode(`Nod N${count((j) => j.node)}`)) },
+      { label: "Nod cu mai multe piese", hint: "placă în mijloc sau pe fețe, tije-arc", add: () => push("joint", p.joints, newNode(`Nod N${count((j) => j.node)}`)) },
+      { label: "Căprior pe pană", hint: "crestătură și șuruburi, la streașină sau la coamă", add: () => push("joint", p.joints, newSeat(`Căprior pe pană R${count((j) => j.seat)}`)) },
       { label: "Chertare (prag)", hint: "contrafișă / căprior intrat în altă piesă", add: () => push("joint", p.joints, newNotch(`Chertare K${count((j) => j.notch)}`)) },
       { label: "Papuc metalic sudat", hint: "plăci, ancore, rigidizări", add: () => push("joint", p.joints, newShoe(`Papuc P${count((j) => j.shoe)}`)) },
       { label: "Piesă metalică liberă", hint: "editor de plăci 3D", add: () => push("joint", p.joints, newAssembly(`Piesă metalică M${count((j) => j.assembly)}`)) },
     ],
   };
 
-  const jointKind = (j: (typeof p.joints)[number]) => (j.notch ? "chertare" : j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
+  const jointKind = (j: (typeof p.joints)[number]) => (j.notch ? "chertare" : j.seat ? "pe pană" : j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
   const sectionLabel = (s: { b: number; h: number }) => `${s.b / 10}×${s.h / 10}`;
 
   const groups = $derived.by((): { id: Group; title: string; rows: Row[] }[] => [

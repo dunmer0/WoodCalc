@@ -22,6 +22,7 @@
   import ConnectorView from "./lib/ConnectorView.svelte";
   import NodeView from "./lib/NodeView.svelte";
   import NotchView from "./lib/NotchView.svelte";
+  import SeatView from "./lib/SeatView.svelte";
   import ShoeView from "./lib/ShoeView.svelte";
   import AssemblyView from "./lib/AssemblyView.svelte";
   import WallView from "./lib/WallView.svelte";
@@ -206,7 +207,7 @@
       <WallView {materials} />
     {:else if store.view.kind === "joint"}
       {@const j = store.project.joints[store.view.index]}
-      {#if j?.notch}<NotchView {materials} />{:else if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.view.kind === "truss"}
       <TrussView {materials} />
     {:else if store.view.kind === "roof"}

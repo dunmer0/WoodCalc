@@ -1,7 +1,7 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./invoke";
 import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SeismicSite, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
@@ -22,6 +22,8 @@ export interface SBar {
   restraint_z?: number | null;
   /** Îmbinări semi-rigide: arcurile capetelor (axe locale; null = rigid, 0 = eliberat) */
   end_i?: EndSprings; end_j?: EndSprings;
+  /** Capătul la care programul a pus lunecarea șuruburilor căpriorului așezat pe pană */
+  slip?: "i" | "j";
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
   /** Bară doar comprimată (iese din lucru când ar fi întinsă) */

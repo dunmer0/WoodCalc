@@ -23,10 +23,26 @@ pub struct MinSpacing {
 /// Distanțele minime pentru unghiul α dintre forță și fibre.
 /// `steel` = îmbinare oțel-lemn (la cuie a1 și a2 se înmulțesc cu 0,7, EC5 8.3.1.4(1)).
 pub fn min_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64, steel: bool) -> MinSpacing {
+    spacing_table(f, rho_k, alpha_deg, steel, false)
+}
+
+/// Distanțele minime ale unui șurub lemn pe lemn. Șuruburile din ETA-11/0030, oricât de groase, se
+/// bat la distanțele cuielor din Tabelul 8.2 (cu sau fără găuri), nu la cele ale buloanelor.
+pub fn screw_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64) -> MinSpacing {
+    spacing_table(f, rho_k, alpha_deg, false, f.is_eta_screw())
+}
+
+fn spacing_table(
+    f: &Fastener,
+    rho_k: f64,
+    alpha_deg: f64,
+    steel: bool,
+    as_nails: bool,
+) -> MinSpacing {
     let a = alpha_deg.to_radians();
     let (c, s) = (a.cos().abs(), a.sin().abs());
     let d = f.d_ef();
-    if f.nail_rules() {
+    if f.nail_rules() || as_nails {
         let d = f.d;
         let small = d < 5.0;
         let mut out = if f.predrilled {
@@ -105,6 +121,24 @@ pub fn min_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64, steel: bool) -> Min
     }
 }
 
+/// Depărtarea dintre două tije raportată la minime: `along` în lungul fibrelor, `across`
+/// perpendicular; ≥ 1 = destul de departe. Pe același rând decide a1, pe aceeași coloană a2, iar la
+/// găurile decalate elipsa de semiaxe a1 și a2 (EC5 dă doar cele două direcții).
+pub fn pair_distance(along: f64, across: f64, a1: f64, a2: f64) -> f64 {
+    (along / a1.max(1e-9)).hypot(across / a2.max(1e-9))
+}
+
+/// Cuie / șuruburi bătute din ambele fețe în aceleași poziții, într-o piesă de grosime `b`, cu
+/// pătrunderea `t_pen`: utilizarea și referința. Cuiele se pot suprapune dacă b − t_pen > 4d
+/// (EC5 8.3.1.1(7)); șuruburile groase nu trebuie să se întâlnească.
+pub fn opposite_faces(f: &Fastener, b: f64, t_pen: f64) -> (f64, &'static str) {
+    if f.nail_rules() {
+        (4.0 * f.d / (b - t_pen).max(1e-9), "EC5 8.3.1.1(7)")
+    } else {
+        (2.0 * t_pen / b.max(1e-9), "geometrie")
+    }
+}
+
 /// Raportul nef / n pentru un rând de `n` tije în lungul fibrelor, la distanța a1, cu forța la
 /// unghiul α față de fibre. α = 0: (8.17) cuie / (8.34) buloane; α = 90°: nef = n; între ele se
 /// interpolează liniar (EC5 8.5.1.1(4)).
@@ -147,6 +181,18 @@ mod tests {
         let s = min_spacing(&b, 350.0, 90.0, false);
         assert!((s.a1 - 48.0).abs() < 1e-9);
         assert!((s.a4_t - 48.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn eta_screw_spacing_as_nails() {
+        // ETA-11/0030, Ø8: fără găuri a1 = 12d, a3,t = 15d, a3,c = 10d; cu găuri 5d, 12d, 7d
+        let mut f = Fastener::new(FastenerKind::Screw, 8.0, 200.0, 1000.0);
+        f.m_y_k_nm = Some(20.1);
+        let s = screw_spacing(&f, 350.0, 0.0);
+        assert_eq!((s.a1, s.a3_t, s.a3_c), (96.0, 120.0, 80.0));
+        f.predrilled = true;
+        let s = screw_spacing(&f, 350.0, 0.0);
+        assert_eq!((s.a1, s.a3_t, s.a3_c), (40.0, 96.0, 56.0));
     }
 
     #[test]

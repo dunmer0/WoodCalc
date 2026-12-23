@@ -15,7 +15,7 @@ use wc_common::utilization;
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
 use wc_connections::axial::GAMMA_M2;
 use wc_connections::slip::k_ser;
-use wc_connections::spacing::{k_ef, min_spacing};
+use wc_connections::spacing::{k_ef, min_spacing, opposite_faces, pair_distance};
 use wc_connections::{
     fastener_shear, Fastener, FastenerKind, FastenerShear, JointMember, JointSpec, JointType,
 };
@@ -23,10 +23,13 @@ use wc_materials::coefficients::{gamma_m, k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::StrengthClass;
 
 use crate::body::{Body, RigidBody};
+use crate::brittle::{block_shear, splitting};
 use crate::fe::{mesh_polygon, FePlate, PlateMesh};
 use crate::geometry::{
     add, chord_length, dir, dot, hull_with_margin, inside, norm, perp, ray_to_edge, scale, sub, P2,
 };
+use crate::perforated::{resolve, PerforatedInfo, PerforatedPlate, PITCH};
+use crate::rest::{contact, PostRest};
 use crate::solver::{solve, Load, Solution, Spring};
 
 /// γM0 pentru oțelul plăcii (SR EN 1993-1-1 6.1).
@@ -69,6 +72,9 @@ pub struct NodePlate {
     /// Latura ochiului rețelei [mm] (0 = automat)
     #[serde(default)]
     pub mesh: f64,
+    /// Plăcuță perforată din catalog: conturul și pozițiile tijelor vin din găurile ei
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perforated: Option<PerforatedPlate>,
 }
 
 /// Cu ce se leagă tijele unei piese.
@@ -109,6 +115,10 @@ pub struct FastenerGroup {
     /// filetate care trec prin tot); lipsă = poziția plăcii
     #[serde(default)]
     pub plate_position: Option<PlatePosition>,
+    /// Pozițiile tijelor în axele piesei [mm], când nu sunt pe rânduri regulate (găurile unei
+    /// plăcuțe perforate); gol = din rânduri și distanțe
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<P2>,
 }
 
 /// O piesă de lemn din nod.
@@ -161,6 +171,9 @@ pub struct NodeSpec {
     /// Lunecarea ultimă admisă a unei tije plasticizate [mm]
     #[serde(default = "crate::defaults::slip")]
     pub slip_limit: f64,
+    /// Grinda stă pe stâlp: apăsarea trece prin contact, nu prin tije
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<PostRest>,
 }
 
 /// Eforturile pe o piesă, în originea nodului (kN, kNm).
@@ -172,6 +185,13 @@ pub struct MemberForces {
     pub v: f64,
     #[serde(default)]
     pub m: f64,
+    /// La stâlpul pe care stă grinda: apăsarea prin contact (> 0 = se apasă) [kN]
+    #[serde(default, skip_serializing_if = "zero")]
+    pub p: f64,
+}
+
+pub(crate) fn zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 /// O ipoteză de calcul: eforturile de calcul pe fiecare piesă (aceeași ordine ca `members`).
@@ -269,6 +289,9 @@ pub struct NodeReport {
     /// Rețeaua plăcii în elemente finite (pentru desen)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate_mesh: Option<PlateMesh>,
+    /// Plăcuța perforată: poziția folosită și toate găurile ei
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perforated: Option<PerforatedInfo>,
 }
 
 /// Unghiul 0…90° dintre o direcție (versor) și fibrele de unghi `grain_deg`.
@@ -331,6 +354,14 @@ impl Member {
 /// Pozițiile locale (x, y) ale tijelor unui grup, cu indicele coloanei (0 = cea mai apropiată de
 /// nod).
 pub(crate) fn group_local(m: &NodeMember, g: &FastenerGroup) -> Vec<(f64, f64, usize)> {
+    if !g.points.is_empty() {
+        let first = g.points.iter().map(|q| q[0]).fold(f64::INFINITY, f64::min);
+        return g
+            .points
+            .iter()
+            .map(|q| (q[0], q[1], usize::from(q[0] - first > 1.0)))
+            .collect();
+    }
     let rows = g.rows.max(1);
     let per = g.per_row.max(1);
     let mut out = Vec::with_capacity(rows * per);
@@ -346,6 +377,40 @@ pub(crate) fn group_local(m: &NodeMember, g: &FastenerGroup) -> Vec<(f64, f64, u
         }
     }
     out
+}
+
+/// Tijele bătute din cele două fețe în aceleași poziții.
+pub(crate) fn opposite_check(f: &Fastener, b: f64, t_pen: f64, name: &str) -> CheckResult {
+    let (u, reference) = opposite_faces(f, b, t_pen);
+    CheckResult::new_or_zero(
+        reference,
+        format!("{name}: tijele din cele două fețe nu se lovesc"),
+        u,
+        vec![v("b", b, "mm"), v("t_pen", t_pen, "mm"), v("d", f.d, "mm")],
+    )
+}
+
+/// Perechea cea mai apropiată dintr-un grup cu poziții decalate, față de a1 și a2 cerute.
+pub(crate) fn closest_pair(points: &[P2], a1: f64, a2: f64) -> Option<(f64, Vec<Value>)> {
+    let mut best: Option<(f64, P2)> = None;
+    for (i, p) in points.iter().enumerate() {
+        for q in &points[i + 1..] {
+            let d = [(p[0] - q[0]).abs(), (p[1] - q[1]).abs()];
+            let r = pair_distance(d[0], d[1], a1, a2);
+            if best.is_none_or(|b| r < b.0) {
+                best = Some((r, d));
+            }
+        }
+    }
+    best.map(|(r, d)| {
+        let vals = vec![
+            v("Δ∥", d[0], "mm"),
+            v("Δ⊥", d[1], "mm"),
+            v("a1,min", a1, "mm"),
+            v("a2,min", a2, "mm"),
+        ];
+        (1.0 / r.max(1e-9), vals)
+    })
 }
 
 /// Datele unui grup pregătite pentru calcul.
@@ -480,8 +545,18 @@ fn governing_mode(fs: &FastenerShear) -> (String, bool) {
         .unwrap_or_default()
 }
 
+/// Piesele care trebuiau prinse de placa perforată, dar nu au nicio gaură pe ele.
+pub(crate) fn unheld_members(given: &NodeSpec, resolved: &NodeSpec) -> Vec<usize> {
+    (0..given.members.len())
+        .filter(|&i| given.members[i].group.is_some() && resolved.members[i].group.is_none())
+        .collect()
+}
+
 /// Verifică nodul pentru ipotezele date.
 pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
+    let (resolved, perforated) = resolve(spec);
+    let unheld = unheld_members(spec, &resolved);
+    let spec = &resolved;
     let nm = spec.members.len();
     let mut notes = Vec::new();
     let mut geometry = Vec::new();
@@ -496,7 +571,19 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             max_utilization: 0.0,
             notes: vec!["Nodul nu are piese.".into()],
             plate_mesh: None,
+            perforated,
         };
+    }
+    for mi in unheld {
+        geometry.push(CheckResult::new_or_zero(
+            "placă perforată",
+            format!(
+                "{}: nicio gaură a plăcii nu cade pe piesă la distanțele minime (placă mai lungă sau altă poziție)",
+                spec.members[mi].name
+            ),
+            f64::INFINITY,
+            vec![],
+        ));
     }
     let has_plate = spec.plate.is_some();
     let plate_fixed = has_plate && spec.bearing >= nm;
@@ -736,6 +823,10 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
                 vec![v("a3", g.a3, "mm")],
             ));
         }
+        if let (Some(PlatePosition::BothFacesSingle), Some(p)) = (pg.position, &spec.plate) {
+            let t_pen = (g.fastener.length - p.t).clamp(0.0, m.b);
+            geometry.push(opposite_check(&g.fastener, m.b, t_pen, &m.name));
+        }
         if let (true, Some(p)) = (pg.steel, &spec.plate) {
             if pg.position == Some(PlatePosition::Slot) && p.t + 2.0 >= m.b {
                 geometry.push(CheckResult::new_or_zero(
@@ -802,8 +893,13 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
     let mut out_cases = Vec::with_capacity(cases.len());
     let mut gov: Option<(usize, f64)> = None;
+    let rest = contact(spec);
     for c in cases {
-        let r = run_case(
+        let mut left = c.clone();
+        if let Some(q) = &rest {
+            q.relieve(&mut left.forces);
+        }
+        let mut r = run_case(
             spec,
             &members,
             &prepared,
@@ -813,9 +909,18 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             &outline,
             &bodies,
             bearing,
-            c,
+            &left,
             fe_plate.as_ref(),
         );
+        let press = rest.as_ref().and_then(|q| {
+            let p = c.forces.get(q.post)?.p;
+            Some((q.post, q.check(p, spec.service_class, c.duration)?))
+        });
+        if let Some((post, k)) = press {
+            r.utilization = r.utilization.max(k.utilization);
+            r.members[post].utilization = r.members[post].utilization.max(k.utilization);
+            r.members[post].checks.push(k);
+        }
         out_cases.push(r);
     }
     // ipoteza determinantă după capacitate (distanțele minime depind doar de unghiuri)
@@ -835,6 +940,12 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             gov = Some((i, cap));
         }
     }
+    if let (Some(i), Some(p)) = (&perforated, &spec.plate) {
+        notes.push(format!(
+            "Plăcuța perforată: tijele stau în găurile care cad pe fiecare piesă la distanțele minime de capăt și margine; la găurile decalate distanța dintre tije se compară cu elipsa a1, a2. Tabla e modelată plină, cu limita echivalentă {:.0} N/mm² din secțiunea netă (EN 1993-1-1 6.2.3, fu = {:.0} N/mm²).",
+            i.f_y_eq, p.f_u
+        ));
+    }
     let case_max = out_cases.iter().map(|r| r.utilization).fold(0.0, f64::max);
     let geo_max = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
 
@@ -843,6 +954,9 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             "Lemn-lemn: distanțele minime și nef se verifică în piesa care poartă grupul; în piesa-țintă se verifică despicarea (8.1.4)."
                 .into(),
         );
+    }
+    if rest.is_some() {
+        notes.push("Grinda stă pe stâlp: apăsarea trece prin contact, iar tijele duc doar forța orizontală, momentul și ridicarea.".into());
     }
     if spec.plastic {
         notes.push(format!(
@@ -876,6 +990,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         cases: out_cases,
         notes,
         plate_mesh: fe_plate.map(|f| f.mesh),
+        perforated,
     }
 }
 
@@ -992,6 +1107,7 @@ fn run_case(
         n: -dot(fb, ex) / 1000.0,
         v: -dot(fb, ny) / 1000.0,
         m: -mb / 1e6,
+        p: 0.0,
     };
 
     // ---------------- tijele ----------------
@@ -1166,10 +1282,14 @@ fn run_case(
                 vals.push(v(&format!("{name},min"), req, "mm"));
             }
         };
-        push("a1", g.a1, need[0], per > 1);
-        push("a2", g.a2, need[1], rows > 1);
+        push("a1", g.a1, need[0], per > 1 && g.points.is_empty());
+        push("a2", g.a2, need[1], rows > 1 && g.points.is_empty());
         push(a3_lab, g.a3, need[2], !m.continuous);
         push(a4_lab, a4_have, need[3], true);
+        if let Some((u, pair)) = closest_pair(&g.points, need[0], need[1]) {
+            u_sp = u_sp.max(u);
+            vals.extend(pair);
+        }
         member_checks[mi].checks.push(CheckResult::new_or_zero(
             ms_table,
             "Distanțe minime în piesă",
@@ -1235,38 +1355,25 @@ fn run_case(
         }
 
         // 5. ruperea în bloc (Anexa A), oțel-lemn, piesă întinsă care se termină în nod
-        if pg.steel && n_g > 0.0 && !m.continuous {
-            let d = f.d;
-            let l_v = g.a3 + (per as f64 - 1.0) * g.a1 - (per as f64 - 0.5) * d;
-            let l_net_v = 2.0 * l_v.max(0.0);
-            let l_net_t = ((rows as f64 - 1.0) * (g.a2 - d)).max(0.0);
-            let t_tim = (m.b - slot).max(0.0);
-            let fs = fastener_shear(&pg.spec, 0.0, 0.0);
-            let fh = fs.fh1.max(1e-9);
-            let t_ef = 2.0 * (f.m_y_rk() / (fh * d)).sqrt();
-            let faces = match pg.position {
-                Some(PlatePosition::OuterOne) => 1.0,
-                _ => 2.0,
-            };
-            let a_t = l_net_t * t_tim;
-            let a_v =
-                (l_net_v * t_tim).min(l_net_v / 2.0 * (l_net_t + 2.0 * t_ef.min(t_tim)) * faces);
-            let ftk = wc_common::units::in_n_mm2(props.f_t0_k);
-            let fvk = wc_common::units::in_n_mm2(props.f_v_k);
-            let rk = (1.5 * a_t * ftk).max(0.7 * a_v * fvk);
-            let rd = kmod * rk / GAMMA_M_CONNECTIONS;
-            member_checks[mi].checks.push(CheckResult::new_or_zero(
-                "EC5 Anexa A (A.1)",
+        if pg.steel && !m.continuous {
+            let pts: Vec<P2> = range()
+                .map(|b| {
+                    let (x, y, _) = bolt_local[b];
+                    [x - m.end - y * m.end_cut_deg.to_radians().tan(), y]
+                })
+                .collect();
+            if let Some(r) = block_shear(
+                &pg.spec,
+                &pts,
+                n_g,
+                pg.faces,
+                wc_common::units::in_n_mm2(props.f_t0_k),
+                wc_common::units::in_n_mm2(props.f_v_k),
+                kmod,
                 "Ruperea în bloc a lemnului din dreptul tijelor",
-                utilization(n_g, rd),
-                vec![
-                    v("N", n_g / 1000.0, "kN"),
-                    v("A_net,t", a_t, "mm²"),
-                    v("A_net,v", a_v, "mm²"),
-                    v("t_ef", t_ef, "mm"),
-                    v("F_bs,Rd", rd / 1000.0, "kN"),
-                ],
-            ));
+            ) {
+                member_checks[mi].checks.push(r);
+            }
         }
 
         // 6. oțelul: forfecarea tijei și strivirea găurii în placă
@@ -1372,7 +1479,10 @@ fn run_case(
                 let x_cut = x0 - 0.0;
                 let pc = mem.to_global(x_cut, 0.0);
                 let l = chord_length(outline, pc, mem.n);
-                let holes = rows as f64;
+                let (holes, d0) = match &p.perforated {
+                    Some(pf) => (l / PITCH, pf.hole_d),
+                    None => (rows as f64, d0),
+                };
                 let a_g = l * p.t * n_plates;
                 let a_n = (l - holes * d0).max(0.0) * p.t * n_plates;
                 let fsum = range().fold([0.0; 2], |acc, b| add(acc, sol.force[b]));
@@ -1497,43 +1607,6 @@ fn run_case(
     }
 }
 
-/// Despicarea la forța perpendiculară pe fibre (EC5 8.1.4): `ys` = pozițiile tijelor pe y local,
-/// `fy` = suma forțelor tijelor pe piesă pe y local [N].
-fn splitting(
-    b: f64,
-    h: f64,
-    ys: impl Iterator<Item = f64>,
-    fy: f64,
-    share: f64,
-    kmod: f64,
-    name: &str,
-) -> Option<CheckResult> {
-    if fy.abs() <= 1e-6 || h <= 0.0 {
-        return None;
-    }
-    // marginea solicitată: spre care împing tijele; he = de la ea la tija cea mai depărtată
-    let s = fy.signum();
-    let he = ys
-        .map(|y| h / 2.0 - s * y)
-        .fold(0.0, f64::max)
-        .min(h * 0.999);
-    let rk = 14.0 * b * (he / (1.0 - he / h)).sqrt();
-    let rd = kmod * rk / GAMMA_M_CONNECTIONS;
-    let fe = fy.abs() * share;
-    Some(CheckResult::new_or_zero(
-        "EC5 8.1.4 (8.4)",
-        format!("Despicarea {name} (forță ⊥ fibre)"),
-        utilization(fe, rd),
-        vec![
-            v("F_v,Ed", fe / 1000.0, "kN"),
-            v("he", he, "mm"),
-            v("h", h, "mm"),
-            v("b", b, "mm"),
-            v("F90,Rd", rd / 1000.0, "kN"),
-        ],
-    ))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1564,6 +1637,7 @@ pub(crate) mod tests {
             a3: 100.0,
             offset: 0.0,
             plate_position: None,
+            points: vec![],
         }
     }
 
@@ -1577,6 +1651,7 @@ pub(crate) mod tests {
             margin: 0.0,
             fe: false,
             mesh: 0.0,
+            perforated: None,
         }
     }
 
@@ -1594,6 +1669,7 @@ pub(crate) mod tests {
             service_class: ServiceClass::SC1,
             plastic: false,
             slip_limit: 10.0,
+            rest: None,
         }
     }
 
@@ -1601,7 +1677,13 @@ pub(crate) mod tests {
         NodeCase {
             name: "c".into(),
             duration: LoadDuration::ShortTerm,
-            forces: vec![MemberForces::default(), MemberForces { n, v: 0.0, m: 0.0 }],
+            forces: vec![
+                MemberForces::default(),
+                MemberForces {
+                    n,
+                    ..Default::default()
+                },
+            ],
         }
     }
 
@@ -1702,6 +1784,7 @@ pub(crate) mod tests {
             service_class: ServiceClass::SC2,
             plastic: true,
             slip_limit: 10.0,
+            rest: None,
         };
         let r = check_node(&s, &[case(-8.0)]);
         let c = &r.cases[0];

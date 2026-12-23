@@ -13,6 +13,7 @@
   import EndJoint from "./EndJoint.svelte";
   import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
+  import StructureJoints from "./StructureJoints.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
   import Diagram from "./Diagram.svelte";
@@ -21,7 +22,7 @@
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
-  import { jointGlyphs } from "./joints3d";
+  import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { imposedAction, seismicSite, store, select as openView } from "./project.svelte";
@@ -237,7 +238,16 @@
   let sectionsOpen = $state(false);
   let cutsOpen = $state(false);
   /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
-  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id) : []);
+  /** Plăcile și tijele la locul lor, din calculul nodului */
+  let jointDrawings = $state.raw<Record<string, NodeDrawing | null>>({});
+  let drawSeq = 0;
+  $effect(() => {
+    const mine = st ? p.joints.filter((j) => (j.node || j.seat) && j.from3d?.structure === st.id).map((j) => ({ id: j.id, node: $state.snapshot(j.node?.spec), seat: $state.snapshot(j.seat?.spec) })) : [];
+    const my = ++drawSeq;
+    void Promise.all(mine.map(async (m) => [m.id, m.node ? await nodeDrawing(m.node) : m.seat ? await seatDrawing(m.seat) : null] as const))
+      .then((d) => { if (my === drawSeq) jointDrawings = Object.fromEntries(d); });
+  });
+  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id, jointDrawings) : []);
   const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
   function cutsCsv() {
     const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
@@ -924,6 +934,7 @@
           <p class="muted small">Pe combinația {combo === null ? "determinantă a barei" : "aleasă sus"}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
         </section>
       {/if}
+      {#if st}<StructureJoints {st} />{/if}
       <p class="muted small">
         {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
         {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).
