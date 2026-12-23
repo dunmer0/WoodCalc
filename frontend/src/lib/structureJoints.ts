@@ -273,7 +273,8 @@ export class JointPlanner {
     const g = (await this.groups(opt.kind))[k];
     const spec = structuredClone(g.joint.input.spec);
     const { quick, full, all } = await this.utils(g, loads);
-    if (opt.setup) applySetup(spec, opt.setup);
+    // piesele care trec una printre alta se prind între ele, fără placă
+    if (opt.setup && spec.plate) applySetup(spec, opt.setup);
     const r = spec.plate?.perforated
       ? { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec }
       : await growFasteners(spec, quick, full);
@@ -285,7 +286,7 @@ export class JointPlanner {
   async auto(k: number, loads: JointLoads[]) {
     const g = (await this.groups())[k];
     let best: Awaited<ReturnType<JointPlanner["size"]>> | undefined;
-    for (const id of g.vertical ? AUTO.vertical : AUTO.sloped) {
+    for (const id of !g.joint.input.spec.plate ? ["bolts"] : g.vertical ? AUTO.vertical : AUTO.sloped) {
       const r = await this.size(k, loads, id);
       if (!best || r.utilization < best.utilization) best = r;
       if (passes(r.utilization)) break;

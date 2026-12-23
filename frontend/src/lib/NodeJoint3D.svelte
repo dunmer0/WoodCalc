@@ -88,7 +88,7 @@
     busy = true;
     try {
       const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), node, planes[plane]?.normal ?? null, kind);
-      if (kind === "plates") {
+      if (kind === "plates" && r.input.spec.plate) {
         const { spec: s, actions, forces } = r.input;
         applySetup(s, PLATES.find((x) => x.id === plateId)!.setup);
         // nota din core descrie plăcuța ei implicită, nu alcătuirea aleasă aici

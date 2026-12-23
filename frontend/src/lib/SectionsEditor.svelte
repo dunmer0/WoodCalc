@@ -2,7 +2,7 @@
   // Grupele de secțiuni ale unei structuri 3D: adaugă, editează, duplică, șterge (cu mutarea barelor).
   import Hint from "./Hint.svelte";
   import FastenerForm from "./FastenerForm.svelte";
-  import { defaultPackFasteners, defaultSpacing, newMember, remapSections, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
+  import { defaultJoining, defaultPackFasteners, defaultSpacing, joinedOf, newMember, remapSections, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
   import { DEFLECTION_CATEGORIES, pct, utilClass, type MaterialEntry } from "./types";
 
   let { spec, materials, util = () => null }: {
@@ -17,7 +17,18 @@
   function add() {
     spec.sections.push({ name: `Secțiune ${spec.sections.length + 1}`, member: newMember(100, 200), sls: null, pieces: 1 });
   }
-  const setSpaced = (g: SectionGroup, on: boolean) => (g.spacing = on ? defaultSpacing(g) : null);
+  type Layout = "joined" | "glued" | "spaced";
+  const layoutOf = (g: SectionGroup): Layout => (spacedOf(g) ? "spaced" : joinedOf(g) ? "joined" : "glued");
+  function setLayout(g: SectionGroup, l: Layout) {
+    g.spacing = l === "spaced" ? defaultSpacing(g) : null;
+    g.joined = l === "joined" ? defaultJoining(g) : null;
+  }
+  function setPieces(g: SectionGroup, n: number) {
+    const one = (g.pieces ?? 1) < 2;
+    g.pieces = Math.max(1, Math.round(n || 1));
+    if (g.pieces < 2) g.joined = null;
+    else if (one && !g.spacing) g.joined = defaultJoining(g);
+  }
   function setJoint(g: SectionGroup, joint: PackJoint) {
     g.spacing!.joint = joint;
     g.spacing!.fasteners = defaultPackFasteners(joint, g);
@@ -62,11 +73,11 @@
               <optgroup label="Lemn lamelat (EN 14080)">{#each materials.filter((m) => m.kind === "glulam") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
             </select>
           </td>
-          <td><input class="n" type="number" min="1" max="6" step="1" value={g.pieces ?? 1} onchange={(e) => (g.pieces = Math.max(1, Math.round(Number(e.currentTarget.value) || 1)))} aria-label="Numărul de piese" title="Piese puse una lângă alta pe direcția b" /></td>
+          <td><input class="n" type="number" min="1" max="6" step="1" value={g.pieces ?? 1} onchange={(e) => setPieces(g, Number(e.currentTarget.value))} aria-label="Numărul de piese" title="Piese puse una lângă alta pe direcția b" /></td>
           <td>
             {#if (g.pieces ?? 1) > 1}
-              <select value={spacedOf(g) ? "spaced" : "side"} onchange={(e) => setSpaced(g, e.currentTarget.value === "spaced")} aria-label="Așezarea pieselor">
-                <option value="side">alăturate</option><option value="spaced">distanțate</option>
+              <select value={layoutOf(g)} onchange={(e) => setLayout(g, e.currentTarget.value as Layout)} aria-label="Așezarea pieselor">
+                <option value="joined">alăturate, prinse cu tije</option><option value="glued">alăturate, lipite</option><option value="spaced">distanțate</option>
               </select>
             {:else}<span class="muted">—</span>{/if}
           </td>
@@ -95,6 +106,19 @@
             {/if}
           </td>
         </tr>
+        {#if joinedOf(g) && g.joined}
+          <tr class="spaced">
+            <td colspan="11">
+              <div class="fit"><div class="packs">
+                <b>Prinderea pieselor alăturate · {g.name}</b>
+                <label><span>Rânduri pe h, pe fiecare plan</span><input type="number" min="1" step="1" bind:value={g.joined.rows} /></label>
+                <label><span>Pasul în lungul barei [mm]</span><input type="number" min="20" step="10" bind:value={g.joined.step} /></label>
+              </div>
+              <FastenerForm bind:fastener={g.joined.fastener} kinds={["nail_ring", "nail_smooth", "screw", "bolt", "dowel"]} />
+              </div>
+            </td>
+          </tr>
+        {/if}
         {#if g.spacing && (g.pieces ?? 1) > 1}
           {@const note = layoutNote(g)}
           <tr class="spaced">
@@ -126,7 +150,7 @@
     </tbody>
   </table>
   <button class="outline small" onclick={add}>+ Secțiune nouă</button>
-  <Hint>b e lățimea unei piese. Piesele alăturate (de ex. clești 2×50×200) lucrează împreună, ca o secțiune n·b × h, iar torsiunea se ia pe fiecare piesă. Piesele distanțate se calculează după EC5 Anexa C: fururi la capete și între ele, cu cel puțin trei câmpuri pe piesa continuă; numărul de tije e pe fiecare plan dintre o piesă și o furură, împărțite egal. La buloane se ia capacitatea fără conectori (acoperitor). În îmbinări, piesele distanțate intră ca și cum ar fi alăturate. Săgeata se verifică doar pentru grupele cu o limită aleasă.</Hint>
+  <Hint>b e lățimea unei piese. Piesele alăturate prinse cu tije (de ex. clești 2×50×200) lucrează împreună pe h, iar pe direcția b alunecă una față de alta cât le lasă tijele (EC5 Anexa C.2 și Anexa B); se verifică și tijele. „Lipite” le ia ca o singură secțiune n·b × h și e potrivit doar pentru lemn încleiat. Torsiunea se ia pe fiecare piesă. Piesele distanțate se calculează după EC5 Anexa C: fururi la capete și între ele, cu cel puțin trei câmpuri pe piesa continuă; numărul de tije e pe fiecare plan dintre o piesă și o furură, împărțite egal. La buloane se ia capacitatea fără conectori (acoperitor). În îmbinări intră cu golul real: o bară care încape în gol trece printre piese și se prinde cu buloane prin tot. Săgeata se verifică doar pentru grupele cu o limită aleasă.</Hint>
 </div>
 
 <style>

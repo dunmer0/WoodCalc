@@ -2,7 +2,7 @@
 // prind (contrafișe, stâlpi sub grindă), vertical la capetele libere înclinate (streașină).
 // Din ele: forma barei în 3D și lungimea reală de debitare.
 import type { SBar, SectionGroup, StructureSpec, V3 } from "./structure3d";
-import { add, barAxes, barName, dot, eccOffset, groupB, groupLabel, nodeV, norm, packBays, scale, spacedOf, sub, unit } from "./structure3d";
+import { add, barAxes, barName, dot, eccOffset, groupB, groupLabel, joinedOf, nodeV, norm, packBays, scale, spacedOf, sub, unit } from "./structure3d";
 
 export type CutKind = "drept" | "coamă" | "la fața barei" | "vertical" | "prelungit";
 export interface Cut { n: V3; q: V3; kind: CutKind; other: number | null }
@@ -52,6 +52,23 @@ function faceCut(s: StructureSpec, t: Arm, d: V3): Cut | null {
   return { n, q: add(t.a, scale(n, half(s, t.k, n))), kind: "la fața barei", other: t.k };
 }
 
+/** Una dintre barele k și o e din două piese distanțate, iar cealaltă îi încape în gol (ca în îmbinare) */
+function interleaved(s: StructureSpec, k: number, o: number): boolean {
+  const into = (inner: number, outer: number) => {
+    const b = s.bars[outer], g = s.sections[b.section], sp = spacedOf(g);
+    if (!sp || g.pieces !== 2) return false;
+    const [x, y] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
+    const q = s.bars[inner], [d] = barAxes(nodeV(s.nodes[q.i]), nodeV(s.nodes[q.j]), 0);
+    return Math.abs(dot(d, y)) < 0.05 && Math.abs(dot(d, x)) < 0.98 && 2 * half(s, inner, y) <= (sp.gap + 0.5) / 1000;
+  };
+  return into(k, o) || into(o, k);
+}
+/** Cât trece piesa dincolo de nod ca să încapă buloanele M12 din îmbinarea propusă (woodcalc-core, `slide_between`) [m] */
+function throughLength(s: StructureSpec, o: number): number {
+  const room = s.sections[s.bars[o].section].member.section.h - 96;
+  return (84 + (room >= 60 ? Math.min(84, Math.floor(room / 5) * 5) / 2 : 0)) / 1000;
+}
+
 /** Tăietura capătului: p = capătul axei, d = direcția spre interiorul barei */
 function endCut(s: StructureSpec, k: number, node: number, p: V3, d: V3): Cut {
   const square: Cut = { n: d, q: p, kind: "drept", other: null };
@@ -64,6 +81,14 @@ function endCut(s: StructureSpec, k: number, node: number, p: V3, d: V3): Cut {
   }
   // bara continuă prin nod (împărțită în două): îmbinare cap la cap, dreaptă
   if (others.some((o) => dot(o.d, d) < -0.98)) return square;
+  // piese distanțate: una trece prin golul celeilalte, fără tăietură la față; stâlpul urcă până la
+  // fața de sus a grinzii care îl străpunge
+  const gap = others.find((o) => interleaved(s, k, o.k));
+  if (gap) {
+    const ends = !others.some((q) => q !== gap && dot(q.d, gap.d) < -0.98);
+    const post = ends && Math.abs(d[2]) > 0.95;
+    return { n: d, q: sub(p, scale(d, post ? half(s, gap.k, d) : throughLength(s, gap.k))), kind: "prelungit", other: gap.k };
+  }
   // coamă: o bară din aceeași grupă aproape în prelungire (căpriorii perechi), chiar dacă sub ei
   // trece pana de coamă
   const me0 = s.bars[k];
@@ -175,6 +200,17 @@ export function packs(s: StructureSpec): Pack[] {
       for (let k = 0; k + 1 < n; k++) out.push({ bar, piece, c: add(at, scale(y, ((k - (n - 2) / 2) * (t + sp.gap)) / 1000)), x, y, z, size: [l2, sp.gap / 1000, h] });
     }
   });
+  return out;
+}
+
+/** Tijele care prind piesele alăturate, pe fiecare secțiune: câte pe un plan, în lungul tuturor pieselor */
+export function joiningCount(s: StructureSpec): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!s.sections.some((g) => joinedOf(g))) return out;
+  for (const pc of pieces(s)) {
+    const k = s.bars[pc.bars[0]].section, j = joinedOf(s.sections[k]);
+    if (j) out.set(k, (out.get(k) ?? 0) + Math.max(1, j.rows) * (Math.ceil((pc.length * 1000) / Math.max(j.step, 1) - 1e-6) + 1));
+  }
   return out;
 }
 

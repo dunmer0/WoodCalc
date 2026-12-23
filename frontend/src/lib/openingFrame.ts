@@ -9,7 +9,7 @@
 import { inside, segDist, snap } from "./util";
 import { detach } from "./groups";
 import {
-  add, addBarConnected, barAxes, barLength, barName, cross, dot, eccOffset, groupB, newBar, nodeOnStructure, nodeV, norm, removeBars, removeNode, round, scale, splitBar, sub, unit,
+  add, addBarConnected, barAxes, barLength, barName, cross, dot, eccOffset, defaultJoining, groupB, newBar, nodeOnStructure, nodeV, norm, removeBars, removeNode, round, scale, spacedOf, splitBar, sub, unit,
   type CutBar, type OpeningFrame, type SBar, type StructureSpec, type Surface, type SurfaceOpening, type V3,
 } from "./structure3d";
 
@@ -114,7 +114,9 @@ function doubledSection(s: StructureSpec, k: number): number {
   const g = s.sections[k], name = doubledName(g.name), pieces = 2 * Math.max(1, g.pieces ?? 1);
   const have = s.sections.findIndex((x) => x.name === name && x.pieces === pieces && x.member.section.b === g.member.section.b && x.member.section.h === g.member.section.h);
   if (have >= 0) return have;
-  s.sections.push({ ...snap(g), name, pieces });
+  const twin = { ...snap(g), name, pieces };
+  // barele dublate se prind între ele cu cuie sau buloane
+  s.sections.push(spacedOf(twin) ? twin : { ...twin, joined: defaultJoining(twin) });
   return s.sections.length - 1;
 }
 
