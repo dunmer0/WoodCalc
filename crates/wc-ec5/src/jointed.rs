@@ -15,7 +15,7 @@
 //! - Fᵢ = γᵢ·Eᵢ·Aᵢ·aᵢ·sᵢ·V/(EI)_ef (B.10).
 //!
 //! Starea finală (EC5 2.3.2.2): Eᵢ/(1 + ψ₂·k_def,i) pe fiecare material și K/(1 + ψ₂·k_def,c)
-//! la tije, cu k_def,c = 2·√(k_def,1·k_def,2) între materiale diferite (2.3.2.2(3)).
+//! la tije, cu k_def,c = 2·√(k_def,1·k_def,2) (2.3.2.2(3) și (4)).
 //!
 //! Unități: N, mm, N/mm² (ca modulele de calcul din `wc-nodes`); momentele în N·mm.
 
@@ -184,13 +184,10 @@ impl JointedBeam {
         }
     }
 
-    /// k_def al îmbinării dintre două materiale (EC5 2.3.2.2(3)).
+    /// k_def al îmbinării: dublat între piese cu aceeași comportare (EC5 2.3.2.2(3)), 2·√(k₁·k₂)
+    /// între materiale diferite (2.13)
     pub fn link_kdef(kdef_1: f64, kdef_2: f64) -> f64 {
-        if (kdef_1 - kdef_2).abs() < 1e-12 {
-            kdef_1
-        } else {
-            2.0 * (kdef_1 * kdef_2).sqrt()
-        }
+        2.0 * (kdef_1 * kdef_2).sqrt()
     }
 }
 
