@@ -15,7 +15,7 @@ use crate::structure3d::{
     analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
 };
 use crate::structure3d_nodes::{
-    bar_name, end_force, extreme_cases, first_order, incident, pick, Incident,
+    bar_name, end_force, extreme_cases, first_order, incident, lay, pick, same_lay, Incident, Lay,
 };
 
 /// Forțele altui reazem cu aceeași îmbinare, pe aceleași acțiuni.
@@ -168,6 +168,14 @@ fn propped(inp: &Structure3dInput, x: &Incident) -> bool {
     false
 }
 
+/// Secțiunea barei în planul ei vertical: b pe orizontală, h în plan
+fn upright(inp: &Structure3dInput, bar: usize) -> Lay {
+    let b = &inp.bars[bar];
+    let (a, c) = (inp.nodes[b.i].v(), inp.nodes[b.j].v());
+    let d = horizontal([c[0] - a[0], c[1] - a[1], 0.0]);
+    lay(inp, bar, [-d[1], d[0], 0.0])
+}
+
 const PERP: f64 = 0.09; // ≈ 5°
 
 fn horizontal(d: V3) -> V3 {
@@ -199,9 +207,9 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
             })
             .max_by(|a, b| {
                 let w = |p: &Incident| {
-                    inp.sections
-                        .get(inp.bars[p.bar].section)
-                        .map_or(0.0, |g| in_mm(g.design().section.b))
+                    inp.sections.get(inp.bars[p.bar].section).map_or(0.0, |g| {
+                        in_mm(upright(inp, p.bar).turn(g.design()).section.b)
+                    })
                 };
                 w(a).total_cmp(&w(b))
             })
@@ -240,6 +248,7 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
                 && !a.hinged
                 && inp.bars[y.bar].section == inp.bars[a.bar].section
                 && dot(y.d, a.d) < -0.999
+                && same_lay(inp, y.bar, a.bar)
         };
         // ce mai e în planul vertical al căpriorului, în afara stâlpilor și a prelungirii lui
         let plane: Vec<&Incident> = inc
@@ -398,9 +407,12 @@ fn forces_of(
                 };
                 if let (Some(a), Some(b)) = (st(&s.parts[0]), st(&s.parts[1])) {
                     r.n = if a.n.abs() > b.n.abs() { a.n } else { b.n };
-                    r.v1 = a.vz;
-                    r.v2 = b.vz;
-                    r.m = a.my;
+                    // V și M în planul vertical, oricum ar fi rotită secțiunea
+                    let roll = |x: &Incident| inp.bars[x.bar].roll_deg.to_radians().sin_cos();
+                    let ((sa, ca), (sb, cb)) = (roll(&s.parts[0]), roll(&s.parts[1]));
+                    r.v1 = ca * a.vz + sa * a.vy;
+                    r.v2 = cb * b.vz + sb * b.vy;
+                    r.m = ca * a.my + sa * a.mz;
                 }
             }
             r
@@ -431,7 +443,8 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
             else {
                 return Err("secțiune lipsă".into());
             };
-            let (rd, pd) = (rg.design(), pg.design());
+            let (rl, pl) = (upright(inp, s.parts[0].bar), upright(inp, s.purlin));
+            let (rd, pd) = (rl.turn(rg.design()), pl.turn(pg.design()));
             let m = |d: &wc_ec5::MemberDesign| SeatMember {
                 material: d.material,
                 b: in_mm(d.section.b),
@@ -508,6 +521,8 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                         .first()
                         .map(|q| format!("{} și {} se prind între ele cu îmbinarea din planul lor vertical; pe pană trece doar rezultanta.", bar_name(inp, s.parts[0].bar), bar_name(inp, q.bar)))
                         .into_iter()
+                        .chain(rl.note(&bar_name(inp, s.parts[0].bar), "planul lui vertical"))
+                        .chain(pl.note(&bar_name(inp, s.purlin), "planul ei vertical"))
                         .chain(s.corner.map(|_| "Căprior de colț: crestătura stă pe colțul celor două cosoroabe, cu ambele muchii tăiate după ele. În calcul colțul e o pană ⟂ pe căprior, cât lățimea unei cosoroabe, deci rezemarea reală e puțin mai lungă.".to_string()))
                         .chain([
                         "Forțele sunt cele cu care capătul căpriorului apasă, împinge sau trage de pană, pe acțiuni.".into(),

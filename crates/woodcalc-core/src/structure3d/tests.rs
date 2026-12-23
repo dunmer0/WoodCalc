@@ -1211,6 +1211,8 @@ fn beam_passes_between_the_pieces_of_a_spaced_post() {
     turned.bars[1].roll_deg = 90.0;
     let r = node_from_structure(&turned, 1, None, Node3dKind::Bolts).unwrap();
     assert!(r.input.spec.members.iter().all(|m| !m.split()));
+    let post = &r.input.spec.members[r.input.spec.bearing];
+    assert_eq!((post.b.round(), post.h.round()), (160.0, 120.0));
     assert!(r.notes.iter().any(|n| n.contains("pe înălțimea nodului")));
 }
 
@@ -1510,6 +1512,126 @@ fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
             }
         }
     }
+}
+
+#[test]
+fn rotated_bars_give_the_same_joints_as_swapped_sections() {
+    use crate::seat::structure_seats;
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    // fiecare bară rotită cu 90° și cu b, h schimbate între ele e aceeași structură
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 1.5,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    inp.sections[0].member.section.b = wc_common::units::mm(120.0);
+    let mut turned = inp.clone();
+    for g in &mut turned.sections {
+        let s = &mut g.member.section;
+        std::mem::swap(&mut s.b, &mut s.h);
+    }
+    for b in &mut turned.bars {
+        b.roll_deg += 90.0;
+    }
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let (a, b) = (
+        structure_joints(&inp, Node3dKind::Plates).unwrap(),
+        structure_joints(&turned, Node3dKind::Plates).unwrap(),
+    );
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.key, y.key);
+        assert_eq!(x.loads.len(), y.loads.len());
+        for (l, m) in x.loads.iter().zip(&y.loads) {
+            for (f, g) in l.forces.iter().flatten().zip(m.forces.iter().flatten()) {
+                assert!(
+                    near(f.n, g.n) && near(f.v, g.v) && near(f.m, g.m) && near(f.p, g.p),
+                    "{} {f:?} {g:?}",
+                    x.key
+                );
+            }
+        }
+    }
+    let (a, b) = (
+        structure_seats(&inp).unwrap(),
+        structure_seats(&turned).unwrap(),
+    );
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.key, y.key);
+        for (l, m) in x.loads.iter().zip(&y.loads) {
+            for (f, g) in l.forces.iter().zip(&m.forces) {
+                let same = f.row().iter().zip(g.row()).all(|(p, q)| near(*p, q));
+                assert!(same, "{} {f:?} {g:?}", x.key);
+            }
+        }
+    }
+}
+
+#[test]
+fn joint_takes_the_section_as_it_lies() {
+    use crate::structure3d_nodes::{node_from_structure, Node3dKind};
+    let corner = |x: f64, y: f64| {
+        let nodes = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 3.0], [x, y, 3.0]];
+        let mut inp = plain(100.0, 200.0, nodes, &[(0, 1), (1, 2)]);
+        inp.supports = vec![Support {
+            node: 0,
+            ux: true,
+            uy: true,
+            uz: true,
+            rx: true,
+            ry: true,
+            rz: true,
+            ..Default::default()
+        }];
+        inp
+    };
+    // (stâlp, grindă): (b pe grosimea nodului, h în planul lui), și notele despre rotire
+    let sizes = |inp: &Structure3dInput| {
+        let r = node_from_structure(inp, 1, None, Node3dKind::Bolts).unwrap();
+        let s = &r.input.spec;
+        let m = |i: usize| (s.members[i].b.round(), s.members[i].h.round());
+        let skew = r.notes.iter().filter(|n| n.contains("e rotită cu")).count();
+        (m(s.bearing), m(1 - s.bearing), skew)
+    };
+    let (edge, flat) = ((100.0, 200.0), (200.0, 100.0));
+    let mut x = corner(2.0, 0.0);
+    assert_eq!(sizes(&x), (edge, edge, 0));
+    x.bars[1].roll_deg = 90.0;
+    assert_eq!(sizes(&x), (edge, flat, 0));
+    x.bars[1].roll_deg = 30.0;
+    assert_eq!(sizes(&x), (edge, edge, 1));
+    // stâlpul nerotit are h pe X: în planul Y–Z se vede pe lat
+    let mut y = corner(0.0, 2.0);
+    assert_eq!(sizes(&y), (flat, edge, 0));
+    y.bars[0].roll_deg = 90.0;
+    assert_eq!(sizes(&y), (edge, edge, 0));
+    // două bare în prelungire, una pe cant și una pe lat, nu sunt o singură piesă
+    let nodes = vec![
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 3.0],
+        [2.0, 0.0, 3.0],
+        [-2.0, 0.0, 3.0],
+    ];
+    let mut t = plain(100.0, 200.0, nodes, &[(0, 1), (1, 2), (3, 1)]);
+    t.supports = x.supports.clone();
+    let count = |t: &Structure3dInput| {
+        let r = node_from_structure(t, 1, None, Node3dKind::Bolts).unwrap();
+        r.input.spec.members.len()
+    };
+    assert_eq!(count(&t), 2);
+    t.bars[2].roll_deg = 90.0;
+    assert_eq!(count(&t), 3);
 }
 
 /// Model cu o singură grupă de secțiuni b×h și bare între nodurile date (reazemele și încărcările
