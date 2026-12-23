@@ -19,6 +19,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod element;
+pub mod second_order;
 pub mod skyline;
 
 use serde::{Deserialize, Serialize};
@@ -574,13 +575,29 @@ pub fn solve_tension_only(
     Ok(out)
 }
 
-/// `inactive[b]` = bara b iese din lucru axial (capătul j cu un arc axial foarte moale).
-fn solve_inner(
+/// Arcul axial al unei bare ieșite din lucru: 10⁻⁶·EA/L
+fn soft_axial(bar: &Bar, l: f64) -> f64 {
+    let p = props(bar);
+    1e-6 * p.e * p.a / l
+}
+
+/// Modelul verificat și împărțit în elemente finite.
+struct Mesh {
+    axes_v: Vec<[[f64; 3]; 3]>,
+    lengths: Vec<f64>,
+    segments: Vec<Segment>,
+    bar_segs: Vec<std::ops::Range<usize>>,
+    mesh_pos: Vec<V3>,
+    /// pentru nodurile interne: (bara, x)
+    mesh_origin: Vec<(usize, f64)>,
+}
+
+fn mesh(
     model: &Model,
     cases: &[LoadCase],
     mesh_cases: &[LoadCase],
     inactive: &[bool],
-) -> Result<Vec<CaseResult>, FrameError> {
+) -> Result<Mesh, FrameError> {
     let nn = model.nodes.len();
     for s in &model.supports {
         if s.node >= nn {
@@ -670,9 +687,8 @@ fn solve_inner(
                     // ieșită din lucru: un arc axial foarte moale (10⁻⁶·EA/L) în loc de
                     // eliberare, ca structura să nu devină mecanism când toate barele doar
                     // întinse ale unei contravântuiri sunt comprimate (de ex. sub G singură)
-                    let pr = props(bar);
                     springs.retain(|s| s.0 != 6);
-                    springs.push((6, 1e-6 * pr.e * pr.a / l));
+                    springs.push((6, soft_axial(bar, l)));
                 }
             }
             segments.push(Segment {
@@ -690,6 +706,82 @@ fn solve_inner(
         }
         bar_segs.push(first..segments.len());
     }
+    Ok(Mesh {
+        axes_v,
+        lengths,
+        segments,
+        bar_segs,
+        mesh_pos,
+        mesh_origin,
+    })
+}
+
+/// Forțele echivalente pe segmente, în axe locale (necondensate).
+fn segment_loads(
+    c: &LoadCase,
+    axes_v: &[[[f64; 3]; 3]],
+    lengths: &[f64],
+    segments: &[Segment],
+    bar_segs: &[std::ops::Range<usize>],
+) -> Vec<V12> {
+    let mut pseg: Vec<V12> = vec![[0.0; 12]; segments.len()];
+    for bl in &c.bar_loads {
+        let l = lengths[bl.bar];
+        let a = bl.a.clamp(0.0, l);
+        let b = bl.b.unwrap_or(l).clamp(0.0, l);
+        if b <= a {
+            continue;
+        }
+        let u = load_vector(&axes_v[bl.bar], bl.dir, bl.projected);
+        let q_at = |x: f64| bl.q1 + (bl.q2 - bl.q1) * (x - a) / (b - a);
+        for si in bar_segs[bl.bar].clone() {
+            let s = &segments[si];
+            let (o0, o1) = (a.max(s.x0), b.min(s.x1));
+            if o1 <= o0 {
+                continue;
+            }
+            let (qa, qb) = (q_at(o0), q_at(o1));
+            element::add_linear(
+                &mut pseg[si],
+                s.x1 - s.x0,
+                o0 - s.x0,
+                o1 - s.x0,
+                scale3(u, qa),
+                scale3(u, qb),
+            );
+        }
+    }
+    for bp in &c.bar_points {
+        let u = load_vector(&axes_v[bp.bar], bp.dir, false);
+        let l = lengths[bp.bar];
+        let at = bp.at.clamp(0.0, l);
+        if let Some(si) = bar_segs[bp.bar]
+            .clone()
+            .find(|&si| at <= segments[si].x1 + 1e-9)
+        {
+            let s = &segments[si];
+            element::add_point(&mut pseg[si], s.x1 - s.x0, at - s.x0, scale3(u, bp.f));
+        }
+    }
+    pseg
+}
+
+/// `inactive[b]` = bara b iese din lucru axial (capătul j cu un arc axial foarte moale).
+fn solve_inner(
+    model: &Model,
+    cases: &[LoadCase],
+    mesh_cases: &[LoadCase],
+    inactive: &[bool],
+) -> Result<Vec<CaseResult>, FrameError> {
+    let nn = model.nodes.len();
+    let Mesh {
+        axes_v,
+        lengths,
+        segments,
+        bar_segs,
+        mesh_pos,
+        mesh_origin,
+    } = mesh(model, cases, mesh_cases, inactive)?;
     let nm = mesh_pos.len();
 
     // ---- numerotarea (Cuthill–McKee invers) ----
@@ -804,46 +896,7 @@ fn solve_inner(
     // ---- cazurile de încărcare ----
     let mut out = Vec::with_capacity(cases.len());
     for c in cases {
-        // forțele echivalente pe segmente, în axe locale (necondensate)
-        let mut pseg: Vec<V12> = vec![[0.0; 12]; segments.len()];
-        for bl in &c.bar_loads {
-            let l = lengths[bl.bar];
-            let a = bl.a.clamp(0.0, l);
-            let b = bl.b.unwrap_or(l).clamp(0.0, l);
-            if b <= a {
-                continue;
-            }
-            let u = load_vector(&axes_v[bl.bar], bl.dir, bl.projected);
-            let q_at = |x: f64| bl.q1 + (bl.q2 - bl.q1) * (x - a) / (b - a);
-            for si in bar_segs[bl.bar].clone() {
-                let s = &segments[si];
-                let (o0, o1) = (a.max(s.x0), b.min(s.x1));
-                if o1 <= o0 {
-                    continue;
-                }
-                let (qa, qb) = (q_at(o0), q_at(o1));
-                element::add_linear(
-                    &mut pseg[si],
-                    s.x1 - s.x0,
-                    o0 - s.x0,
-                    o1 - s.x0,
-                    scale3(u, qa),
-                    scale3(u, qb),
-                );
-            }
-        }
-        for bp in &c.bar_points {
-            let u = load_vector(&axes_v[bp.bar], bp.dir, false);
-            let l = lengths[bp.bar];
-            let at = bp.at.clamp(0.0, l);
-            if let Some(si) = bar_segs[bp.bar]
-                .clone()
-                .find(|&si| at <= segments[si].x1 + 1e-9)
-            {
-                let s = &segments[si];
-                element::add_point(&mut pseg[si], s.x1 - s.x0, at - s.x0, scale3(u, bp.f));
-            }
-        }
+        let pseg = segment_loads(c, &axes_v, &lengths, &segments, &bar_segs);
         let mut rhs = vec![0.0; neq];
         let mut pcond: Vec<V12> = Vec::with_capacity(segments.len());
         let mut kcond: Vec<M12> = Vec::with_capacity(segments.len());

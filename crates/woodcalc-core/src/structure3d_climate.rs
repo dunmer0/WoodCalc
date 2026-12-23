@@ -20,9 +20,9 @@
 //! excentricitatea accidentală de 5% din lungime.
 
 use serde::{Deserialize, Serialize};
-use wc_actions::{Action, ActionKind};
+use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::geom::{add3, dot3, norm3, scale3, sub3, V3};
-use wc_frame3d::{BarLoad, Dir, LoadCase};
+use wc_frame3d::{BarLoad, BarPoint, Dir, LoadCase, NodeLoad};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
 use wc_loads::wall_wind::{wall_cpe, WallZone};
@@ -344,15 +344,15 @@ fn roof_type(faces: &[Face], dirs: &[P; 4]) -> RoofType {
         [p, q] if q - p == 2 => {
             // fața care coboară spre +d e în partea +d a acoperișului (coamă) sau nu (dolie)
             let pos = |k: usize| {
-                let (s, w) = sloped
-                    .iter()
-                    .filter(|f| quadrant(f.down, dirs) == k)
-                    .fold((0.0, 0.0), |acc, f| {
+                let (s, w) = sloped.iter().filter(|f| quadrant(f.down, dirs) == k).fold(
+                    (0.0, 0.0),
+                    |acc, f| {
                         (
                             acc.0 + f.tr.area * dot(f.centroid, dirs[*p]),
                             acc.1 + f.tr.area,
                         )
-                    });
+                    },
+                );
                 s / w
             };
             if pos(*p) >= pos(*q) {
@@ -398,6 +398,219 @@ fn loaded_areas(inp: &Structure3dInput, tr: &Tributary) -> Vec<f64> {
                 .sum()
         })
         .collect()
+}
+
+/// Acțiunile, cazurile și combinațiile, cu cele generate adăugate la sfârșit.
+pub(crate) struct Extended {
+    pub actions: Vec<Action>,
+    /// Pentru fiecare acțiune generată (de la `inp.actions.len()` în sus), acțiunile ei de bază
+    pub base: Vec<Vec<usize>>,
+    pub seismic: Option<SeismicInfo>,
+    pub combos: Vec<Combination>,
+}
+
+pub(crate) fn generate(
+    inp: &Structure3dInput,
+    trs: &[(usize, Tributary)],
+    cases: &[LoadCase],
+    warnings: &mut Vec<String>,
+) -> (Vec<Generated>, Option<SeismicInfo>) {
+    let mut out = wind_cases(inp, trs, warnings);
+    let direct = |a: usize| {
+        inp.bar_loads.iter().any(|l| l.action == a)
+            || inp.point_loads.iter().any(|l| l.action == a)
+            || inp.node_loads.iter().any(|l| l.action == a)
+    };
+    if !out.is_empty() && wind_base(inp).into_iter().any(direct) {
+        warnings.push("Vântul: încărcările puse direct pe bare sau în noduri la acțiunile de vânt se iau ca un caz separat, nu împreună cu vântul pe zone.".into());
+    }
+    out.extend(snow_cases(inp, trs, warnings));
+    let (seis, info) = seismic_cases(inp, cases, warnings);
+    out.extend(seis);
+    (out, info)
+}
+
+pub(crate) fn extend(
+    inp: &Structure3dInput,
+    (gen, seismic): (Vec<Generated>, Option<SeismicInfo>),
+    cases: &mut Vec<LoadCase>,
+    drawn: &mut Vec<Vec<DrawnLoad>>,
+) -> Extended {
+    let na = inp.actions.len();
+    let mut actions = inp.actions.clone();
+    let mut base = Vec::with_capacity(gen.len());
+    if gen.is_empty() {
+        return Extended {
+            combos: combinations::uls(&actions),
+            actions,
+            base,
+            seismic,
+        };
+    }
+    for mut g in gen {
+        // acțiunile de bază se exclud cu cele generate din ele
+        for &b in &g.base {
+            actions[b].exclusive_group = g.action.exclusive_group.clone();
+        }
+        // zăpada pusă direct pe bare rămâne și în cazurile aglomerate
+        if g.action.kind == ActionKind::Snow {
+            let b = g.base[0];
+            g.case
+                .bar_loads
+                .extend(
+                    inp.bar_loads
+                        .iter()
+                        .filter(|l| l.action == b)
+                        .map(|l| BarLoad {
+                            bar: l.bar,
+                            q1: l.q1,
+                            q2: l.q2.unwrap_or(l.q1),
+                            a: l.a,
+                            b: l.b,
+                            dir: l.dir,
+                            projected: l.projected,
+                        }),
+                );
+            g.case
+                .bar_points
+                .extend(
+                    inp.point_loads
+                        .iter()
+                        .filter(|l| l.action == b)
+                        .map(|l| BarPoint {
+                            bar: l.bar,
+                            f: l.f,
+                            at: l.at,
+                            dir: l.dir,
+                        }),
+                );
+            g.case
+                .node_loads
+                .extend(
+                    inp.node_loads
+                        .iter()
+                        .filter(|l| l.action == b)
+                        .map(|l| NodeLoad {
+                            node: l.node,
+                            f: l.f,
+                        }),
+                );
+        }
+        actions.push(g.action);
+        base.push(g.base);
+        cases.push(g.case);
+        drawn.push(g.drawn);
+    }
+    // combinațiile, doar cu acțiunile care au încărcări (altfel numărul lor crește degeaba)
+    let on: Vec<usize> = (0..actions.len())
+        .filter(|&a| {
+            let c = &cases[a];
+            actions[a].kind.is_permanent()
+                || !(c.bar_loads.is_empty() && c.bar_points.is_empty() && c.node_loads.is_empty())
+        })
+        .collect();
+    debug_assert!(on.len() <= actions.len() && na <= actions.len());
+    let sub: Vec<Action> = on.iter().map(|&a| actions[a].clone()).collect();
+    let combos = combinations::uls(&sub)
+        .into_iter()
+        .map(|mut c| {
+            let mut f = vec![0.0; actions.len()];
+            for (&a, &v) in on.iter().zip(&c.factors) {
+                f[a] = v;
+            }
+            c.factors = f;
+            c.leading = c.leading.map(|l| on[l]);
+            c
+        })
+        .collect();
+    Extended {
+        actions,
+        base,
+        seismic,
+        combos,
+    }
+}
+
+/// Săgețile pe acțiunile proiectului: acțiunea de bază primește cel mai defavorabil caz generat
+/// (acțiunile unui grup se exclud, deci doar el contează); seismul nu intră la SLS.
+/// Întoarce și perechile (acțiunea de bază, cazul determinant).
+pub(crate) fn collapse_sls(
+    inp: &Structure3dInput,
+    base: &[Vec<usize>],
+    w: &[f64],
+) -> (Vec<f64>, Vec<(usize, usize)>) {
+    let na = inp.actions.len();
+    let mut out = w[..na].to_vec();
+    let mut worst: Vec<(usize, usize)> = Vec::new();
+    for (k, b) in base.iter().enumerate() {
+        let Some(&b0) = b.first() else { continue };
+        if w[na + k] > out[b0] {
+            out[b0] = w[na + k];
+            worst.retain(|x| x.0 != b0);
+            worst.push((b0, na + k));
+        }
+    }
+    (out, worst)
+}
+
+/// Reacțiunile unui reazem pe acțiunile proiectului (pentru pereți și export): zăpada ia cazul cu
+/// reacțiunea verticală cea mai mare; la vânt, acțiunea de presiune ia cazul cu cea mai mare
+/// reacțiune în sus, cea de sucțiune cazul cu cea mai mare smulgere.
+pub(crate) fn collapse_reactions(
+    inp: &Structure3dInput,
+    base: &[Vec<usize>],
+    per_case: &[[f64; 6]],
+) -> Vec<[f64; 6]> {
+    let na = inp.actions.len();
+    let mut out = per_case[..na].to_vec();
+    let cp = |a: usize| -> f64 {
+        inp.surfaces
+            .iter()
+            .flat_map(|s| &s.loads)
+            .map(|l| match l {
+                SurfaceLoad::Wind { action, cp } if *action == a => *cp,
+                _ => 0.0,
+            })
+            .sum()
+    };
+    let mut done: Vec<usize> = Vec::new();
+    for b in base.iter().flatten().copied() {
+        if done.contains(&b) {
+            continue;
+        }
+        done.push(b);
+        let list = || {
+            base.iter()
+                .enumerate()
+                .filter(|(_, x)| x.contains(&b))
+                .map(|(k, _)| per_case[na + k])
+        };
+        let snow = inp.actions[b].kind == ActionKind::Snow;
+        let single = !snow
+            && base
+                .iter()
+                .find(|x| x.contains(&b))
+                .is_some_and(|x| x.len() == 1);
+        let key = |r: &[f64; 6]| {
+            if single {
+                r[2].abs()
+            } else if snow || cp(b) >= 0.0 {
+                r[2]
+            } else {
+                -r[2]
+            }
+        };
+        // acțiunile de vânt nu mai au caz propriu; zăpada își păstrează cazul neaglomerat
+        let own = snow.then_some(per_case[b]);
+        if let Some(r) = own
+            .into_iter()
+            .chain(list())
+            .max_by(|x, y| key(x).total_cmp(&key(y)))
+        {
+            out[b] = r;
+        }
+    }
+    out
 }
 
 // ---------- vântul ----------
@@ -462,14 +675,7 @@ struct Around {
     high: f64,
 }
 
-fn spot(
-    f: &Face,
-    kind: RoofType,
-    w: P,
-    e: f64,
-    upstream: bool,
-    a: &Around,
-) -> Spot {
+fn spot(f: &Face, kind: RoofType, w: P, e: f64, upstream: bool, a: &Around) -> Spot {
     use CpeTable as T;
     use RoofZone::*;
     let r = |t, z, p| Spot::Roof(t, TableZone::of(z), p);
@@ -918,7 +1124,10 @@ impl WindCtx<'_> {
                 }
             }
         }
-        if self.fs.iter().any(|f| !f.wall && f.slope > 5.0 && f.slope < 75.0)
+        if self
+            .fs
+            .iter()
+            .any(|f| !f.wall && f.slope > 5.0 && f.slope < 75.0)
             && self.kind == RoofType::Hipped
             && self.fs.iter().filter(|f| !f.wall).count() > 4
         {
@@ -1001,24 +1210,19 @@ impl WindCtx<'_> {
             })
             .collect();
         let cp = |f: &Face, mask: u8, max: bool| {
-            [
-                CanopyZone::A,
-                CanopyZone::B,
-                CanopyZone::C,
-                CanopyZone::D,
-            ]
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| mask & (1 << i) != 0)
-            .map(|(_, z)| {
-                let c = canopy_cp(roof, *z, sgn * f.slope, obstruction);
-                if max {
-                    c.max
-                } else {
-                    -c.min
-                }
-            })
-            .fold(0.0, f64::max)
+            [CanopyZone::A, CanopyZone::B, CanopyZone::C, CanopyZone::D]
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, z)| {
+                    let c = canopy_cp(roof, *z, sgn * f.slope, obstruction);
+                    if max {
+                        c.max
+                    } else {
+                        -c.min
+                    }
+                })
+                .fold(0.0, f64::max)
                 * if max { 1.0 } else { -1.0 }
         };
         let bare = self.bare_bars();
@@ -1061,9 +1265,9 @@ impl WindCtx<'_> {
                 match self.kind {
                     RoofType::Mono | RoofType::Flat => {
                         // cf cu centrul de presiune la d/4: rezultanta pe jumătatea din vânt
-                        let along = fs
-                            .iter()
-                            .any(|f| self.kind == RoofType::Flat || dot(f.down, self.dirs[k]).abs() > 0.7);
+                        let along = fs.iter().any(|f| {
+                            self.kind == RoofType::Flat || dot(f.down, self.dirs[k]).abs() > 0.7
+                        });
                         if along {
                             emit(format!("W{l} {}, la d/4", tag(max)), k, &|fi, z| {
                                 let c = canopy_cf(roof, fs[fi].slope, obstruction);
@@ -1318,8 +1522,10 @@ pub(crate) fn snow_cases(
     // (ii), (iii): jumătate pe o parte (la patru ape, pe fiecare pereche de ape opuse)
     let (u, v) = axes(&fs);
     let dirs = [u, v, neg(u), neg(v)];
-    let has: [bool; 4] =
-        std::array::from_fn(|k| fs.iter().any(|f| f.slope >= 1.0 && quadrant(f.down, &dirs) == k));
+    let has: [bool; 4] = std::array::from_fn(|k| {
+        fs.iter()
+            .any(|f| f.slope >= 1.0 && quadrant(f.down, &dirs) == k)
+    });
     for k in 0..4 {
         if has[k] && has[(k + 2) % 4] {
             emit(
@@ -1569,7 +1775,11 @@ pub(crate) fn seismic_cases(
         let (lo, hi) = lumped.iter().fold((f64::MAX, f64::MIN), |a, m| {
             (a.0.min(m.1[ax]), a.1.max(m.1[ax]))
         });
-        let t = if i2 > 1e-6 { 0.05 * (hi - lo) / i2 } else { 0.0 };
+        let t = if i2 > 1e-6 {
+            0.05 * (hi - lo) / i2
+        } else {
+            0.0
+        };
         (yc, t)
     };
     // forța pe X se excentrează pe Y și invers

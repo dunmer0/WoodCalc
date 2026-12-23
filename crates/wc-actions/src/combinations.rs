@@ -149,27 +149,23 @@ pub const GAMMA_Q: f64 = 1.5;
 /// Toate submulțimile de acțiuni variabile compatibile cu grupurile exclusive
 /// (fără acțiunea seismică, care intră doar în gruparea seismică).
 fn variable_subsets(actions: &[Action]) -> Vec<Vec<usize>> {
-    let vars: Vec<usize> = (0..actions.len())
-        .filter(|&i| !actions[i].kind.is_permanent() && !actions[i].kind.is_seismic())
-        .collect();
-    let mut out = Vec::new();
-    for mask in 0u64..(1u64 << vars.len()) {
-        let set: Vec<usize> = vars
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| mask & (1 << k) != 0)
-            .map(|(_, &i)| i)
-            .collect();
-        let mut groups: Vec<&str> = set
-            .iter()
-            .filter_map(|&i| actions[i].exclusive_group.as_deref())
-            .collect();
-        let n = groups.len();
-        groups.sort_unstable();
-        groups.dedup();
-        if groups.len() == n {
-            out.push(set);
+    let mut out: Vec<Vec<usize>> = vec![Vec::new()];
+    for (i, a) in actions.iter().enumerate() {
+        if a.kind.is_permanent() || a.kind.is_seismic() {
+            continue;
         }
+        // fiecare acțiune se adaugă la submulțimile care nu au deja una din grupul ei
+        let with: Vec<Vec<usize>> = out
+            .iter()
+            .filter(|set| {
+                a.exclusive_group.is_none()
+                    || !set
+                        .iter()
+                        .any(|&j| actions[j].exclusive_group == a.exclusive_group)
+            })
+            .map(|set| set.iter().copied().chain([i]).collect())
+            .collect();
+        out.extend(with);
     }
     out
 }

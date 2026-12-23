@@ -579,3 +579,189 @@ fn eccentric_bar_matches_explicit_rigid_links() {
     // momentul din excentricitate: forța axială de 10 kN la 0,1 m
     assert!(s1.iter().any(|s| s.my.abs() > 0.5));
 }
+
+fn fixed(node: usize) -> Support {
+    Support {
+        node,
+        ux: true,
+        uy: true,
+        uz: true,
+        rx: true,
+        ry: true,
+        rz: true,
+    }
+}
+
+fn node_load(node: usize, f: [f64; 6]) -> LoadCase {
+    LoadCase {
+        node_loads: vec![NodeLoad { node, f }],
+        ..Default::default()
+    }
+}
+
+/// Consolă verticală comprimată și înclinată: M la bază = P·φ·tan(kL)/k (soluția exactă)
+#[test]
+fn second_order_leaning_cantilever() {
+    use crate::second_order::{Cache, SecondOrder};
+    let l = 4.0;
+    let m = Model {
+        nodes: vec![n(0.0, 0.0, 0.0), n(0.0, 0.0, l)],
+        bars: vec![bar(0, 1)],
+        supports: vec![fixed(0)],
+        segments: 8,
+    };
+    let so = SecondOrder::new(&m, &[]).unwrap();
+    let (p, phi) = (20.0, 0.005);
+    let c = node_load(1, [0.0, 0.0, -p, 0.0, 0.0, 0.0]);
+    let (_, iy, iz, _) = rect(100.0, 200.0);
+    // la bara verticală z local (h) = X global
+    for (sway, i) in [([phi, 0.0], iy), ([0.0, phi], iz)] {
+        let ei = 11000.0 * i * 1e-9;
+        let k = (p / ei).sqrt();
+        let s = so.combination(&c, sway, &mut Cache::default());
+        assert!(s.stable && s.converged);
+        let st = &s.result.bars[0].stations;
+        let mb = st[0].my.hypot(st[0].mz);
+        let exact = p * phi * (k * l).tan() / k;
+        assert!((mb / exact - 1.0).abs() < 1e-3, "{mb} vs {exact}");
+        // înclinarea nu adaugă forțe orizontale din exterior
+        assert!(s.result.reactions[0].f[0].abs() < 1e-9);
+        assert!((s.result.reactions[0].f[2] - p).abs() < 1e-6);
+        // α_cr = π²EI/(4L²)/P, pe axa slabă
+        let ncr = std::f64::consts::PI.powi(2) * 11000.0 * iz * 1e-9 / (4.0 * l * l);
+        let a = so.critical_factor(&s, 100.0).unwrap();
+        assert!((a / (ncr / p) - 1.0).abs() < 2e-3, "{a} vs {}", ncr / p);
+    }
+    let s = so.combination(
+        &node_load(1, [0.0, 0.0, -60.0, 0.0, 0.0, 0.0]),
+        [phi, 0.0],
+        &mut Cache::default(),
+    );
+    assert!(!s.stable);
+}
+
+/// Cu eforturi mici, calculul condensat dă rezultatele de ordinul 1 ale lui `solve`
+#[test]
+fn second_order_tends_to_first_order() {
+    use crate::second_order::{Cache, SecondOrder};
+    let mut b = [bar(0, 1), bar(1, 2), bar(3, 2), bar(0, 2)];
+    b[1].end_i.ry = Some(50.0);
+    b[1].hinge_j = true;
+    b[1].ecc_i = Some([0.0, 0.05, 0.15]);
+    b[1].ecc_j = Some([0.0, 0.05, 0.15]);
+    b[3].hinge_i = true;
+    b[3].hinge_j = true;
+    b[2].kappa = 5.0 / 6.0;
+    let m = Model {
+        nodes: vec![
+            n(0.0, 0.0, 0.0),
+            n(0.0, 0.0, 3.0),
+            n(4.0, 0.5, 3.0),
+            n(4.0, 0.5, 0.0),
+        ],
+        bars: b.to_vec(),
+        supports: vec![fixed(0), fixed(3)],
+        segments: 4,
+    };
+    let c = LoadCase {
+        bar_loads: vec![BarLoad {
+            bar: 1,
+            q1: -1e-4,
+            q2: -3e-4,
+            a: 0.5,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        }],
+        bar_points: vec![BarPoint {
+            bar: 0,
+            f: 2e-4,
+            at: 1.1,
+            dir: Dir::Y,
+        }],
+        node_loads: vec![NodeLoad {
+            node: 1,
+            f: [1e-4, 2e-4, 0.0, 0.0, 1e-4, 0.0],
+        }],
+    };
+    let a = solve(&m, std::slice::from_ref(&c)).unwrap().remove(0);
+    let so = SecondOrder::new(&m, std::slice::from_ref(&c)).unwrap();
+    let r = so.combination(&c, [0.0, 0.0], &mut Cache::default()).result;
+    for (x, y) in a.bars.iter().zip(&r.bars) {
+        assert_eq!(x.stations.len(), y.stations.len());
+        for (s, t) in x.stations.iter().zip(&y.stations) {
+            for (p, q) in [
+                (s.x, t.x),
+                (s.n, t.n),
+                (s.vy, t.vy),
+                (s.vz, t.vz),
+                (s.t, t.t),
+                (s.my, t.my),
+                (s.mz, t.mz),
+                (s.u[0], t.u[0]),
+                (s.u[1], t.u[1]),
+                (s.u[2], t.u[2]),
+                (s.w[0], t.w[0]),
+                (s.w[1], t.w[1]),
+            ] {
+                assert!((p - q).abs() < 1e-7, "{s:?}\n{t:?}");
+            }
+        }
+    }
+    for (x, y) in a.reactions.iter().zip(&r.reactions) {
+        for q in 0..6 {
+            assert!((x.f[q] - y.f[q]).abs() < 1e-7);
+        }
+    }
+}
+
+/// Cadru cu două diagonale doar întinse: încărcarea verticală le-ar scoate pe amândouă din lucru,
+/// dar la înclinare una se întinde și ține cadrul
+#[test]
+fn second_order_tension_only_braces_hold_sway() {
+    use crate::second_order::{Cache, SecondOrder};
+    let mut b = [bar(0, 1), bar(1, 2), bar(3, 2), bar(0, 2), bar(3, 1)];
+    b[1].hinge_i = true;
+    b[1].hinge_j = true;
+    for k in [3, 4] {
+        b[k].hinge_i = true;
+        b[k].hinge_j = true;
+        b[k].tension_only = true;
+        b[k].area = 200.0;
+    }
+    let pin = |node| Support {
+        node,
+        ux: true,
+        uy: true,
+        uz: true,
+        rx: true,
+        rz: true,
+        ..Default::default()
+    };
+    let m = Model {
+        nodes: vec![
+            n(0.0, 0.0, 0.0),
+            n(0.0, 0.0, 3.0),
+            n(4.0, 0.0, 3.0),
+            n(4.0, 0.0, 0.0),
+        ],
+        bars: b.to_vec(),
+        supports: vec![pin(0), pin(3)],
+        segments: 4,
+    };
+    let mut c = node_load(1, [0.0, 0.0, -30.0, 0.0, 0.0, 0.0]);
+    c.node_loads.push(NodeLoad {
+        node: 2,
+        f: [0.0, 0.0, -30.0, 0.0, 0.0, 0.0],
+    });
+    let so = SecondOrder::new(&m, &[]).unwrap();
+    for (sx, slack) in [(0.005, 4), (-0.005, 3)] {
+        let s = so.combination(&c, [sx, 0.0], &mut Cache::default());
+        assert!(s.stable && s.converged, "{s:?}");
+        assert_eq!(s.slack, vec![slack]);
+        // diagonala întinsă duce ΣP·φ = 0,3 kN pe orizontală, mărit de efectul P-Δ
+        let on = 7 - slack;
+        let nb = s.result.bars[on].stations[0].n * 0.8;
+        assert!(nb > 0.3 && nb < 0.36, "{nb}");
+    }
+}

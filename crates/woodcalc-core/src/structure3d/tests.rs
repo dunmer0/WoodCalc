@@ -52,6 +52,10 @@ fn input(t: TemplateModel) -> Structure3dInput {
             building: None,
         }),
         segments: None,
+        wind_zones: None,
+        snow_drift: None,
+        seismic: None,
+        second_order: false,
     }
 }
 
@@ -942,3 +946,5 @@ fn garage_purlin_spans_between_posts() {
         .fold(0.0, f64::max);
     assert!(mid >= 1.8 - 1e-9, "{mid}");
 }
+
+mod climate;

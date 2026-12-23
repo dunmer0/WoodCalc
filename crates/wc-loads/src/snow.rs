@@ -351,8 +351,14 @@ mod tests {
     fn drift_next_to_taller_building() {
         // exemplu publicat (Dlubal, SR EN 1991-1-3 5.3.6): b1 = 10, b2 = 5, h = 3, sk = 0,85:
         // μw = 2,5, μs = 0,67 (panta > 15°), l_s = 6 m
-        let st = SnowSite { s_k: 0.85, ..site() };
-        let b = |slope_deg| SnowObstacle::Building { b1: 10.0, slope_deg };
+        let st = SnowSite {
+            s_k: 0.85,
+            ..site()
+        };
+        let b = |slope_deg| SnowObstacle::Building {
+            b1: 10.0,
+            slope_deg,
+        };
         let d = snow_drift(&st, 3.0, 5.0, b(30.0));
         close(d.mu_w, 2.5);
         assert!((d.mu_s - 0.8 * 5.0 / 6.0).abs() < 1e-12, "{}", d.mu_s);
@@ -367,8 +373,14 @@ mod tests {
         close(lo.l_s, 5.0);
         close(snow_drift(&site(), 10.0, 200.0, b(0.0)).mu_w, 4.0);
         // parapet: γh/sk = 1 la h = 1 m, sk = 2; cel mult 2
-        close(snow_drift(&site(), 1.0, 5.0, SnowObstacle::Parapet).mu2, 1.0);
-        close(snow_drift(&site(), 5.0, 5.0, SnowObstacle::Parapet).mu2, 2.0);
+        close(
+            snow_drift(&site(), 1.0, 5.0, SnowObstacle::Parapet).mu2,
+            1.0,
+        );
+        close(
+            snow_drift(&site(), 5.0, 5.0, SnowObstacle::Parapet).mu2,
+            2.0,
+        );
     }
 
     #[test]
