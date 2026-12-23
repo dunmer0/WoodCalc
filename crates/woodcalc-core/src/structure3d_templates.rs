@@ -26,6 +26,9 @@ pub struct TemplateActions {
     pub dead: Option<usize>,
     #[serde(default)]
     pub snow: Option<usize>,
+    /// Utila (terase)
+    #[serde(default)]
+    pub imposed: Option<usize>,
     /// Vântul: (acțiune, c_p)
     #[serde(default)]
     pub wind: Vec<(usize, f64)>,

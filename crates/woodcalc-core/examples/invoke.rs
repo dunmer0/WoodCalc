@@ -149,11 +149,22 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 woodcalc_core::floor::analyze_floor(&i).map_err(|e| e.to_string())?,
             ))
         }
+        "design_summary" => {
+            let m: woodcalc_core::sizing::DesignModel = arg(args, "model")?;
+            to(serde_json::to_value(woodcalc_core::sizing::summarize(&m)?))
+        }
+        "size_design" => {
+            let m: woodcalc_core::sizing::DesignModel = arg(args, "model")?;
+            let o: woodcalc_core::sizing::SizingOptions = arg(args, "options")?;
+            to(serde_json::to_value(woodcalc_core::sizing::size_design(
+                &m, &o,
+            )?))
+        }
         "truss_layout" => {
             let t: woodcalc_core::truss_geometry::TrussType = arg(args, "truss")?;
-            to(serde_json::to_value(
-                woodcalc_core::truss::truss_layout(&t).map_err(|e| e.to_string())?,
-            ))
+            to(serde_json::to_value(woodcalc_core::truss::truss_layout(
+                &t,
+            )?))
         }
         "analyze_structure3d" => {
             let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
@@ -161,18 +172,21 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
             ))
         }
-        "structure3d_garage" => {
-            let i: woodcalc_core::structure3d_templates::GarageParams = arg(args, "params")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d_templates::garage(&i).map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_gazebo" => {
-            let i: woodcalc_core::structure3d_templates::GazeboParams = arg(args, "params")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d_templates::gazebo(&i).map_err(|e| e.to_string())?,
-            ))
-        }
+        "structure3d_garage" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
+        )),
+        "structure3d_terrace" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
+        )),
+        "structure3d_carport" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::carport(&arg(args, "params")?)?,
+        )),
+        "structure3d_mansard" => to(serde_json::to_value(
+            woodcalc_core::structure3d_library::mansard(&arg(args, "params")?)?,
+        )),
+        "structure3d_gazebo" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
+        )),
         "structure3d_from_roof" => {
             let r: PurlinRoofInput = arg(args, "roof")?;
             let a: woodcalc_core::structure3d_templates::TemplateActions = arg(args, "actions")?;
