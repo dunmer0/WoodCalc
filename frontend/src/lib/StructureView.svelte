@@ -833,6 +833,18 @@
   const DISPLAYS: { id: Display; label: string }[] = [
     { id: "util", label: "Utilizare" }, { id: "n", label: "N" }, { id: "my", label: "My" }, { id: "mz", label: "Mz" }, { id: "vz", label: "Vz" }, { id: "deformed", label: "Deformata" },
   ];
+
+  /** β calculat pentru stâlpii cu capete deplasabile, rotunjit în sus la 0,05 */
+  function applySwayBeta() {
+    if (!spec) return;
+    for (const s of analysis?.sway_posts ?? []) {
+      const beta = Math.ceil(s.beta * 20 - 1e-6) / 20;
+      for (const b of analysis!.elements[s.element].bars) {
+        if (s.strong) spec.bars[b].beta_y = beta;
+        else spec.bars[b].beta_z = beta;
+      }
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -866,6 +878,7 @@
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
     {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
+    {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
 
     {#if tab === "results"}
       <div class="combo-pick">

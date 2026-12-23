@@ -17,6 +17,7 @@
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
 use crate::structure3d_elements::{elements, spans, Demand, Element};
+use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, Combination};
 use wc_common::geom::{cross3, dot3, norm3, scale3, sub3, unit3, V3};
@@ -387,6 +388,9 @@ pub struct Structure3dAnalysis {
     /// Reazemele (indici în `supports`) care se ridică, pe combinații SLU
     #[serde(default)]
     pub combo_lifted: Vec<Vec<usize>>,
+    /// Stâlpii cu un capăt care se poate deplasa lateral și β-ul de care au nevoie
+    #[serde(default)]
+    pub sway_posts: Vec<SwayPost>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1229,7 +1233,7 @@ pub fn analyze_structure3d(
         .iter()
         .map(|e| {
             let mut d = Demand::default();
-            if e.bars.len() < 2 {
+            if e.bars.len() < 2 && !vertical(&model_u, e) {
                 return d;
             }
             let h = wc_common::units::in_mm(
@@ -1247,6 +1251,38 @@ pub fn analyze_structure3d(
         })
         .collect();
     let el_spans = spans(&model_u, &els, &demand).map_err(ferr)?;
+    let sway: Vec<SwayPost> = sway_posts(&model_u, &els, &demand, &el_spans)
+        .into_iter()
+        .filter(|s| {
+            let bar = &inp.bars[els[s.element].bars[0]];
+            // β dat de utilizator acoperă deja deplasarea
+            s.beta > 1.05 * if s.strong { bar.beta_y } else { bar.beta_z }
+        })
+        .collect();
+    for (dir, axis) in ["X", "Y"].iter().enumerate() {
+        let names: Vec<String> = sway
+            .iter()
+            .filter(|s| s.dir == dir)
+            .map(|s| {
+                let b = els[s.element].bars[0];
+                let name = match inp.bars[b].name.trim() {
+                    "" => format!("Bara {}", b + 1),
+                    n => n.to_string(),
+                };
+                format!(
+                    "{name} (β{} ≥ {})",
+                    if s.strong { "y" } else { "z" },
+                    format!("{:.2}", s.beta).replace('.', ",")
+                )
+            })
+            .collect();
+        if !names.is_empty() {
+            warnings.push(format!(
+                "Pe direcția {axis} structura nu e contravântuită și capetele acestor stâlpi se pot deplasa lateral: {}. Flambajul lor e calculat cu un β prea mic: mărește β sau adaugă contravântuiri.",
+                names.join(", ")
+            ));
+        }
+    }
     // bara → (elementul, poziția în element)
     let mut place = vec![(0, 0); inp.bars.len()];
     for (k, e) in els.iter().enumerate() {
@@ -1478,6 +1514,7 @@ pub fn analyze_structure3d(
         combo_slack,
         case_slack,
         combo_lifted,
+        sway_posts: sway,
     })
 }
 

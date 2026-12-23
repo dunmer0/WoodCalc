@@ -103,7 +103,9 @@ fn garage_duopitch_equilibrium() {
             sf.carriers
         );
     }
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // doar stâlpii ținuți numai de contrafișe
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].starts_with("Pe direcția Y"));
     eprintln!(
         "garaj: {} noduri, {} bare, {} combinații, {:?}, u max {:.2} la {}",
         inp.nodes.len(),
@@ -1084,4 +1086,92 @@ fn surface_openings_zones_and_points() {
     close(f(2), 2.0 * 0.75 * 0.75);
     close(f(3), 2.0 * 0.75 * 0.25);
     close(f(4) + f(5), 0.5);
+}
+
+/// Doi stâlpi de 3 m, 120×120, cu 20 kN fiecare, legați sus de o grindă pe X.
+fn portal(fixed: bool, bars: &[(usize, usize)], extra: Vec<[f64; 3]>) -> Structure3dInput {
+    let mut nodes = vec![
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 3.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 0.0, 3.0],
+    ];
+    nodes.extend(extra);
+    let mut all = vec![(0, 1), (2, 3), (1, 3)];
+    all.extend(bars);
+    let mut inp = plain(120.0, 120.0, nodes, &all);
+    inp.self_weight = false;
+    for b in inp.bars[2..].iter_mut() {
+        b.hinge_i = true;
+        b.hinge_j = true;
+    }
+    let base = |n: usize| {
+        if fixed {
+            Support::fixed(n)
+        } else {
+            let mut s = Support::pinned(n);
+            s.rz = true;
+            s
+        }
+    };
+    inp.supports = vec![base(0), base(2)];
+    // pe Y vârfurile sunt ținute
+    for n in [1, 3] {
+        let mut s = Support::pinned(n);
+        (s.ux, s.uz) = (false, false);
+        inp.supports.push(s);
+    }
+    inp.node_loads = [1, 3]
+        .map(|node| StructNodeLoad {
+            action: 1,
+            node,
+            f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+        })
+        .to_vec();
+    inp
+}
+
+/// Stâlpi încastrați jos, liberi pe X: consolă, β = 2. Cu o diagonală capetele sunt ținute.
+#[test]
+fn sway_posts_need_larger_beta() {
+    let r = analyze_structure3d(&portal(true, &[], vec![])).unwrap();
+    assert_eq!(r.sway_posts.len(), 2, "{:?}", r.sway_posts);
+    for s in &r.sway_posts {
+        assert!(s.dir == 0 && s.strong);
+        assert!((s.beta - 2.0).abs() < 0.03, "β {}", s.beta);
+    }
+    let mut inp = portal(true, &[], vec![]);
+    for b in inp.bars[..2].iter_mut() {
+        b.beta_y = 2.0;
+    }
+    assert!(analyze_structure3d(&inp).unwrap().sway_posts.is_empty());
+    let r = analyze_structure3d(&portal(false, &[(0, 3)], vec![])).unwrap();
+    assert!(r.sway_posts.is_empty(), "{:?}", r.sway_posts);
+}
+
+/// Garajul din șablon e ținut lateral doar de contrafișe: stâlpii din mijloc sunt deplasabili.
+#[test]
+fn garage_on_knee_braces_sways() {
+    let r = analyze_structure3d(&input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    ))
+    .unwrap();
+    // pe Y cadrul din mijloc duce de două ori mai mult; în rest efectele de ordinul 2 sunt sub 10%
+    let posts: Vec<usize> = r.sway_posts.iter().map(|s| s.element).collect();
+    assert_eq!(posts, [1, 4]);
+    for s in &r.sway_posts {
+        assert!(s.dir == 1 && !s.strong && s.beta > 1.6 && s.beta < 2.1);
+    }
 }

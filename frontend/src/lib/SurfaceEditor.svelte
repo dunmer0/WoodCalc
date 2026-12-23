@@ -1,6 +1,6 @@
 <script lang="ts">
   // Încărcările și golurile unei suprafețe din structura 3D (în „Model 3D” și în „Date”).
-  import type { Action } from "./types";
+  import { fmtNum, type Action } from "./types";
   import type { Rect, Surface, SurfaceInfo, SurfaceLoad, SurfaceOpening } from "./structure3d";
   import Hint from "./Hint.svelte";
 
@@ -47,7 +47,7 @@
   </span>
 {/snippet}
 
-{#if info}<p class="muted small">Suprafața are {r2(info.size[0])} m pe orizontală (x) și {r2(info.size[1])} m pe pantă (y).{info.openings > 0 ? ` Goluri: ${r2(info.openings)} m².` : ""}</p>{/if}
+{#if info}<p class="muted small">Suprafața are {fmtNum(info.size[0])} m pe orizontală (x) și {fmtNum(info.size[1])} m pe pantă (y).{info.openings > 0 ? ` Goluri: ${fmtNum(info.openings)} m².` : ""}</p>{/if}
 {#each f.loads as l, li}
   <div class="load">
     <select value={l.action} onchange={(e) => (l.action = Number(e.currentTarget.value))} aria-label="Acțiunea">{#each actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
@@ -60,7 +60,7 @@
       <label class="inline small">c_p <input class="num" type="number" step="0.1" bind:value={l.cp} /></label>
     {:else if l.type === "point"}
       <input class="num" type="number" step="0.1" bind:value={l.value} aria-label="Forța [kN]" />
-      <span class="rect"><label>x <input class="num" type="number" step="0.1" bind:value={l.x} /></label><label>y <input class="num" type="number" step="0.1" bind:value={l.y} /></label></span>
+      <span class="rect inline"><label>x <input class="num" type="number" step="0.1" bind:value={l.x} /></label><label>y <input class="num" type="number" step="0.1" bind:value={l.y} /></label></span>
     {:else}
       <input class="num" type="number" step="0.05" bind:value={l.value} aria-label="Presiunea" />
     {/if}
@@ -86,6 +86,7 @@
   .load select { min-width: 0; max-width: 100%; }
   .rect { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; font-size: 12px; }
   .rect label { display: inline-flex; gap: 4px; align-items: center; }
+  .rect.inline { flex-basis: auto; }
   .num { width: 64px; }
   .warn { color: #b3261e; }
 </style>

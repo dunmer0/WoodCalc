@@ -142,6 +142,8 @@ export interface Structure3dAnalysis {
   case_slack?: number[][];
   /** Reazemele care se ridică, pe combinații SLU */
   combo_lifted?: number[][];
+  /** Stâlpii cu un capăt care se poate deplasa lateral (dir 0 = X, 1 = Y) și β-ul necesar */
+  sway_posts?: { element: number; dir: number; strong: boolean; alpha: number; beta: number }[];
 }
 
 const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({

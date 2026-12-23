@@ -38,6 +38,7 @@ pub mod structure3d_elements;
 pub mod structure3d_faces;
 pub mod structure3d_nodes;
 pub mod structure3d_roof;
+pub mod structure3d_sway;
 pub mod structure3d_templates;
 pub mod truss;
 pub mod valley_roof;
