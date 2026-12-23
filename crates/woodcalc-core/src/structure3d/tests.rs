@@ -394,6 +394,7 @@ fn tension_only_x_bracing_per_combination() {
                 end_i: Default::default(),
                 end_j: Default::default(),
                 tension_only: s == 2,
+                ecc: None,
             })
             .collect(),
         sections: garage(&GarageParams {
@@ -493,6 +494,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         end_i: springs,
         end_j: springs,
         tension_only: false,
+        ecc: None,
     };
     let t = TemplateModel {
         nodes: vec![
@@ -637,6 +639,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         end_i: Default::default(),
         end_j: Default::default(),
         tension_only: false,
+        ecc: None,
     };
     inp.nodes = vec![
         Node {

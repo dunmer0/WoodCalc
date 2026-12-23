@@ -96,6 +96,22 @@ pub struct StructBar {
     /// Bară doar întinsă: iese din lucru în combinațiile în care ar fi comprimată
     #[serde(default)]
     pub tension_only: bool,
+    /// Excentricitatea axei barei față de noduri (aceeași la ambele capete)
+    #[serde(default)]
+    pub ecc: Option<BarEcc>,
+}
+
+/// Bara deplasată paralel cu axa nodurilor, în axele locale [mm] (de ex. căpriorul așezat pe pană:
+/// z = (h_pană + h_căprior)/2). `calc` = intră în calcul ca brațe rigide la capete; altfel e
+/// doar în desen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct BarEcc {
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub z: f64,
+    #[serde(default)]
+    pub calc: bool,
 }
 
 /// Încărcare pe o suprafață [kN/m²].
@@ -400,7 +416,19 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             end_i: b.end_i,
             end_j: b.end_j,
             tension_only: b.tension_only,
+            ecc_i: None,
+            ecc_j: None,
         });
+        if let Some(e) = b.ecc.filter(|e| e.calc && (e.y != 0.0 || e.z != 0.0)) {
+            let (Some(ni), Some(nj)) = (inp.nodes.get(b.i), inp.nodes.get(b.j)) else {
+                continue;
+            };
+            let r = wc_frame3d::axes(ni.v(), nj.v(), b.roll_deg);
+            let off: [f64; 3] = std::array::from_fn(|q| (e.y * r[1][q] + e.z * r[2][q]) / 1000.0);
+            let last = bars.last_mut().unwrap();
+            last.ecc_i = Some(off);
+            last.ecc_j = Some(off);
+        }
     }
     Ok(Model {
         nodes: inp.nodes.clone(),
