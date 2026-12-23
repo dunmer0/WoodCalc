@@ -19,7 +19,7 @@
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
-  import { jointGlyphs } from "./joints3d";
+  import { jointGlyphs, nodeDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
@@ -235,7 +235,16 @@
   let sectionsOpen = $state(false);
   let cutsOpen = $state(false);
   /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
-  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id) : []);
+  /** Plăcile și tijele la locul lor, din calculul nodului */
+  let jointDrawings = $state.raw<Record<string, NodeDrawing | null>>({});
+  let drawSeq = 0;
+  $effect(() => {
+    const mine = st ? p.joints.filter((j) => j.node && j.from3d?.structure === st.id).map((j) => ({ id: j.id, spec: $state.snapshot(j.node!.spec) })) : [];
+    const my = ++drawSeq;
+    void Promise.all(mine.map(async (m) => [m.id, await nodeDrawing(m.spec)] as const))
+      .then((d) => { if (my === drawSeq) jointDrawings = Object.fromEntries(d); });
+  });
+  const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id, jointDrawings) : []);
   const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
   function cutsCsv() {
     const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];

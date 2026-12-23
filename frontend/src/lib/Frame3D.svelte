@@ -520,7 +520,7 @@
   let showJoints = $state(true);
   /** Îmbinările: plăcile pe fețele lor, tijele și un inel în planul nodului, colorate după utilizare */
   function drawJoints(nodeR: number) {
-    let pinBudget = 1500;
+    const pins: JointGlyph["pins"] = [];
     for (const g of joints) {
       if (nodeHidden[g.node]) continue;
       const color = UTIL_COLOR(g.util);
@@ -540,13 +540,7 @@
         pickables.push(m);
         root.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(c.map(v3)), new THREE.LineBasicMaterial({ color: 0x3b4450 })));
       }
-      for (const pin of g.pins) {
-        if (pinBudget-- <= 0) break;
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(pin.d * 0.7, 0.004), Math.max(pin.d * 0.7, 0.004), pin.len, 8), new THREE.MeshLambertMaterial({ color: 0x4b5563 }));
-        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v3(pin.axis));
-        cyl.position.copy(v3(pin.p));
-        root.add(cyl);
-      }
+      pins.push(...g.pins);
       // inelul: îmbinarea e în nod, chiar dacă n-are plăci (chertare, cuie)
       const ring = new THREE.Mesh(new THREE.TorusGeometry(nodeR * 2.6, nodeR * 0.45, 8, 24), new THREE.MeshBasicMaterial({ color }));
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v3(g.normal));
@@ -555,6 +549,19 @@
       root.add(ring);
       pickables.push(ring);
     }
+    if (!pins.length) return;
+    // tijele pot fi mii (plăcuțe perforate în toate nodurile): un singur obiect instanțiat
+    const cyl = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), new THREE.MeshLambertMaterial({ color: 0x4b5563 }), pins.length);
+    const at = new THREE.Object3D();
+    pins.forEach((pin, i) => {
+      const r = Math.max(pin.d * 0.7, 0.004);
+      at.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v3(pin.axis));
+      at.position.copy(v3(pin.p));
+      at.scale.set(r, pin.len, r);
+      at.updateMatrix();
+      cyl.setMatrixAt(i, at.matrix);
+    });
+    root.add(cyl);
   }
   /** Prisma barei din cele 8 colțuri (0–3 la capătul i, 4–7 la j), fețe plane */
   function prismGeometry(c: V3[]) {

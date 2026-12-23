@@ -1,7 +1,7 @@
 // Îmbinările din nodurile structurii 3D, pentru desen: plăcile (după poziția lor: în fantă, pe o
 // față, pe ambele fețe), tijele (cuie, șuruburi, buloane) și culoarea după utilizare.
 import type { JointState } from "./project.svelte";
-import type { NodeMember, NodeSpec } from "./nodes";
+import { analyzeNode, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "./nodes";
 import type { StructureSpec, V3 } from "./structure3d";
 import { add, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
 
@@ -13,6 +13,22 @@ export interface JointGlyph {
   /** Tijele: centrul capului, axa, diametrul și lungimea [m] */
   pins: { p: V3; axis: V3; d: number; len: number }[];
   normal: V3;
+}
+
+/** Conturul plăcii și tijele la locul lor, în planul nodului [mm] (din calcul: la plăcuțele perforate
+ *  tijele stau în găuri, iar poziția plăcuței o alege programul) */
+export interface NodeDrawing { outline: P2[]; bolts: BoltInfo[] }
+const drawings = new Map<string, Promise<NodeDrawing | null>>();
+export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
+  const s = spec.plate ? { ...spec, plate: { ...spec.plate, fe: false } } : spec;
+  const key = JSON.stringify(s);
+  let d = drawings.get(key);
+  if (!d) {
+    if (drawings.size > 300) drawings.clear();
+    d = analyzeNode(s, [], [], []).then((r) => ({ outline: r.outline, bolts: r.bolts }), () => null);
+    drawings.set(key, d);
+  }
+  return d;
 }
 
 /** Axele planului: u orizontală dacă se poate, w = n × u (ca în calculul nodului) */
@@ -27,7 +43,8 @@ function orient(n: V3): V3 {
 }
 /** Planul nodului: cel dat sau cel cu cele mai multe bare */
 function nodePlane(s: StructureSpec, n: number, given: V3 | null): V3 | null {
-  if (given && norm(given) > 1e-9) return orient(unit(given));
+  // semnul contează: nodurile în oglindă sunt văzute din spate
+  if (given && norm(given) > 1e-9) return unit(given);
   const p = nodeV(s.nodes[n]);
   const ds = s.bars.filter((b) => b.i === n || b.j === n).map((b) => unit(sub(nodeV(s.nodes[b.i === n ? b.j : b.i]), p)));
   let best: V3 | null = null, cnt = 0;
@@ -59,13 +76,13 @@ const reach = (m: NodeMember) => {
   return g.a3 + Math.max(0, g.rows - 1) * g.a1 + g.a1 * 0.6;
 };
 
-function glyphsOfNode(sp: NodeSpec, o: V3, u: V3, w: V3, n: V3) {
+function glyphsOfNode(sp: NodeSpec, drawn: NodeDrawing | null, o: V3, u: V3, w: V3, n: V3) {
   const plates: { outline: V3[]; t: number }[] = [];
   const pins: { p: V3; axis: V3; d: number; len: number }[] = [];
   const at = (x: number, y: number): V3 => add(o, add(scale(u, x / 1000), scale(w, y / 1000)));
   const thick = Math.max(...sp.members.map((m) => m.b), 40);
   if (sp.plate) {
-    let ol: [number, number][] = sp.plate.outline.map((q) => [q[0], q[1]]);
+    let ol: [number, number][] = (drawn?.outline.length ? drawn.outline : sp.plate.outline).map((q) => [q[0], q[1]]);
     if (ol.length < 3) {
       const pts: [number, number][] = [];
       for (const m of sp.members) {
@@ -82,7 +99,11 @@ function glyphsOfNode(sp: NodeSpec, o: V3, u: V3, w: V3, n: V3) {
       plates.push({ outline: ol.map(([x, y]) => add(at(x, y), off)), t });
     }
   }
-  for (const m of sp.members) {
+  for (const b of drawn?.bolts ?? []) {
+    const f = sp.members[b.member]?.group?.fastener;
+    pins.push({ p: at(b.p[0], b.p[1]), axis: n, d: b.d / 1000, len: Math.max(f?.length ?? 0, thick) / 1000 });
+  }
+  for (const m of drawn?.bolts.length ? [] : sp.members) {
     for (const g of [m.group, ...(m.extra_groups ?? [])]) {
       if (!g) continue;
       const a = (m.angle_deg * Math.PI) / 180, d = [Math.cos(a), Math.sin(a)], q = [-d[1], d[0]];
@@ -99,21 +120,28 @@ function glyphsOfNode(sp: NodeSpec, o: V3, u: V3, w: V3, n: V3) {
   return { plates, pins };
 }
 
-export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId: string): JointGlyph[] {
+/** `drawn` = desenele din calcul, pe id-ul îmbinării; până vin, tijele se așază după grupuri */
+export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId: string, drawn: Record<string, NodeDrawing | null> = {}): JointGlyph[] {
   const out: JointGlyph[] = [];
   joints.forEach((j, idx) => {
     const f = j.from3d;
-    if (!f || f.structure !== structureId || !s.nodes[f.node]) return;
-    const n = nodePlane(s, f.node, f.normal);
-    const g: JointGlyph = { node: f.node, joint: idx, name: j.name, util: j.lastUtil, kind: j.notch ? "notch" : "other", plates: [], pins: [], normal: n ?? [0, 0, 1] };
-    if (j.node && n) {
-      const [u, w] = basis(n);
-      const r = glyphsOfNode(j.node.spec, nodeV(s.nodes[f.node]), u, w, n);
-      g.plates = r.plates;
-      g.pins = r.pins;
-      g.kind = r.plates.length ? "plates" : "fasteners";
+    if (!f || f.structure !== structureId) return;
+    // o îmbinare de grup apare la fiecare nod al ei, rotită ca piesele de acolo
+    for (const pl of f.cover?.places ?? [{ node: f.node, normal: f.normal, turn: 0 }]) {
+      if (!s.nodes[pl.node]) continue;
+      const n = nodePlane(s, pl.node, pl.normal);
+      const g: JointGlyph = { node: pl.node, joint: idx, name: j.name, util: j.lastUtil, kind: j.notch ? "notch" : "other", plates: [], pins: [], normal: n ?? [0, 0, 1] };
+      if (j.node && n) {
+        const [u0, w0] = basis(n);
+        const a = (pl.turn * Math.PI) / 180;
+        const u = add(scale(u0, Math.cos(a)), scale(w0, Math.sin(a)));
+        const r = glyphsOfNode(j.node.spec, drawn[j.id] ?? null, nodeV(s.nodes[pl.node]), u, cross(n, u), n);
+        g.plates = r.plates;
+        g.pins = r.pins;
+        g.kind = r.plates.length ? "plates" : "fasteners";
+      }
+      out.push(g);
     }
-    out.push(g);
   });
   return out;
 }
