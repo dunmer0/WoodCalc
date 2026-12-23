@@ -143,6 +143,8 @@ struct Seated {
     /// În planul unui cadru cu popă: prinderea trebuie să poată luneca, altfel căpriorul duce coama
     frame: bool,
     purlin: usize,
+    /// Căprior de colț: a doua cosoroabă a colțului pe care stă
+    corner: Option<usize>,
     /// Orizontal, spre streașină
     out: V3,
     slope: f64,
@@ -203,7 +205,32 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
                 w(a).total_cmp(&w(b))
             })
             .map(|p| p.bar);
-        let Some(purlin) = purlin else { continue };
+        // la colț: două cosoroabe care pleacă la fel de-o parte și de alta a căpriorului (la foișor
+        // poartă și ele o fâșie din acoperiș)
+        let ring: Vec<usize> = inc
+            .iter()
+            .filter(|p| {
+                let d = horizontal(p.d);
+                let t = dot(d, h);
+                p.d[2].abs() < 0.02
+                    && t > PERP
+                    && t < 0.8
+                    && inc.iter().any(|q| {
+                        let e = horizontal(q.d);
+                        q.bar != p.bar
+                            && q.d[2].abs() < 0.02
+                            && inp.bars[q.bar].section == inp.bars[p.bar].section
+                            && (dot(e, h) - t).abs() < 0.035
+                            && (d[0] * h[1] - d[1] * h[0]) * (e[0] * h[1] - e[1] * h[0]) < 0.0
+                    })
+            })
+            .map(|p| p.bar)
+            .collect();
+        let (purlin, corner) = match (purlin, ring.as_slice()) {
+            (Some(p), _) => (p, None),
+            (None, [a, b]) if x.d[2] > 0.02 => (*a, Some(*b)),
+            _ => continue,
+        };
         let across = [-h[1], h[0], 0.0];
         let twin = |a: &Incident, y: &Incident| {
             y.bar != a.bar
@@ -281,6 +308,7 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
             tied,
             frame,
             purlin,
+            corner,
             out: out_dir,
             position,
         });
@@ -318,13 +346,14 @@ impl OnPurlin {
 pub(crate) fn on_purlin(inp: &Structure3dInput, carriers: &[usize], n: usize) -> OnPurlin {
     let mut out = OnPurlin::default();
     for s in seated(inp, carriers, n) {
-        let bars = s.parts.iter().chain(&s.tied).map(|p| p.bar).collect();
-        if s.tied.is_empty() {
+        let bars: Vec<usize> = s.parts.iter().chain(&s.tied).map(|p| p.bar).collect();
+        let list = if s.tied.is_empty() {
             &mut out.alone
         } else {
             &mut out.tied
-        }
-        .push((s.purlin, bars));
+        };
+        list.extend(s.corner.map(|c| (c, bars.clone())));
+        list.push((s.purlin, bars));
     }
     out
 }
@@ -419,7 +448,11 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                 purlin.b,
                 purlin.h,
                 pd.service_class,
-                if s.tied.is_empty() { "" } else { " legat" },
+                match (&s.corner, s.tied.is_empty()) {
+                    (Some(_), _) => " la colț",
+                    (None, true) => "",
+                    (None, false) => " legat",
+                },
             );
             let place = SeatPlace {
                 node: n,
@@ -458,6 +491,7 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                             tail,
                             k_c90: 1.0,
                             service_class: pd.service_class,
+                            anchor: None,
                         },
                         actions: an.actions.clone(),
                         forces: forces.clone(),
@@ -473,6 +507,7 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                         .first()
                         .map(|q| format!("{} și {} se prind între ele cu îmbinarea din planul lor vertical; pe pană trece doar rezultanta.", bar_name(inp, s.parts[0].bar), bar_name(inp, q.bar)))
                         .into_iter()
+                        .chain(s.corner.map(|_| "Căprior de colț: crestătura stă pe colțul celor două cosoroabe, cu ambele muchii tăiate după ele. În calcul colțul e o pană ⟂ pe căprior, cât lățimea unei cosoroabe, deci rezemarea reală e puțin mai lungă.".to_string()))
                         .chain([
                         "Forțele sunt cele cu care capătul căpriorului apasă, împinge sau trage de pană, pe acțiuni.".into(),
                         "Răsucirea penei de la reazemul excentric nu se verifică aici.".into(),

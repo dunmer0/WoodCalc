@@ -76,7 +76,31 @@ pub struct SeatSpec {
     #[serde(default = "wc_common::defaults::one")]
     pub k_c90: f64,
     pub service_class: ServiceClass,
+    /// Plăcuțe-ancoră pană-căprior, una pe fiecare față a căpriorului: duc ridicarea din vânt
+    #[serde(default)]
+    pub anchor: Option<SeatAnchor>,
 }
+
+/// Două plăcuțe-ancoră identice, cu valorile din agrementul lor pentru direcția F1 (în lungul lor).
+/// Agrementul nu dă capacitate pe orizontală, deci împingerea rămâne în șuruburi.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatAnchor {
+    pub model: String,
+    /// Lungimea unei plăcuțe [mm]
+    pub length: f64,
+    /// Cuiele unei plăcuțe, pe ambele piese
+    pub nails: usize,
+    /// Capacitatea caracteristică a cuielor și a tablei, pentru amândouă plăcuțele, la ρk 350 [kN]
+    pub f_nail_k: f64,
+    pub f_steel_k: f64,
+    #[serde(default)]
+    pub eta: String,
+}
+
+/// γ_M al tablei plăcuței-ancoră (SR EN 1993-1-1/NA, γ_M2: ruperea în secțiunea cu găuri)
+const GAMMA_M_ANCHOR: f64 = 1.25;
+/// Ultimul cui e la atât de capătul plăcuței [mm] (ETA-08/0186, anexa A)
+const ANCHOR_END: f64 = 20.0;
 
 /// Forțele căpriorului pe pană și eforturile lui lângă reazem, la o ipoteză (sau pe o acțiune).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -235,6 +259,54 @@ pub fn seat_geometry(s: &SeatSpec) -> SeatGeometry {
     }
 }
 
+/// Plăcuțele-ancoră la ridicarea `up` [kN]: cuiele, tabla și despicarea celor două piese
+/// (ETA-08/0186, 2.2 și anexa B, relația B.1).
+fn anchor_checks(s: &SeatSpec, a: &SeatAnchor, up: f64, k_conn: f64) -> Vec<CheckResult> {
+    let rho = in_kg_m3(
+        s.rafter
+            .material
+            .props()
+            .rho_k
+            .min(s.purlin.material.props().rho_k),
+    );
+    let dens = (rho / 350.0).min(1.0).sqrt();
+    let nail = k_conn * dens * a.f_nail_k;
+    let steel = a.f_steel_k / GAMMA_M_ANCHOR;
+    let mut out = vec![CheckResult::new_or_zero(
+        a.eta.as_str(),
+        "Plăcuțele-ancoră la ridicarea din vânt",
+        up / nail.min(steel),
+        vec![
+            v("F1,Ed", up, "kN"),
+            v("FRk,H", a.f_nail_k, "kN"),
+            v("FRk,S", a.f_steel_k, "kN"),
+            v("k_dens", dens, ""),
+            v("F1,Rd", nail.min(steel), "kN"),
+        ],
+    )];
+    let ca = s.slope_deg.to_radians().cos();
+    for (name, m, f) in [
+        ("penei", &s.purlin, up),
+        ("căpriorului", &s.rafter, up * ca),
+    ] {
+        let he = (a.length / 2.0 - ANCHOR_END).clamp(1.0, m.h * 0.999);
+        let rd = k_conn * 14.0 * m.b * (he / (1.0 - he / m.h)).sqrt() / 1000.0;
+        out.push(CheckResult::new_or_zero(
+            "EC5 8.1.4 (8.4)",
+            format!("Despicarea {name} la plăcuțele-ancoră"),
+            f / rd,
+            vec![
+                v("F90,Ed", f, "kN"),
+                v("he", he, "mm"),
+                v("h", m.h, "mm"),
+                v("b", m.b, "mm"),
+                v("F90,Rd", rd, "kN"),
+            ],
+        ));
+    }
+    out
+}
+
 pub fn check_seat(s: &SeatSpec, cases: &[SeatCase]) -> SeatReport {
     let g = seat_geometry(s);
     let (sa, ca) = s.slope_deg.to_radians().sin_cos();
@@ -348,9 +420,15 @@ pub fn check_seat(s: &SeatSpec, cases: &[SeatCase]) -> SeatReport {
             let press = q.fv - fh * sb / cb;
             let (contact, lat, ax) = if press >= 0.0 {
                 (press, fh / cb, 0.0)
+            } else if s.anchor.is_some() {
+                // plăcuțele duc ridicarea; șurubul rămâne cu împingerea
+                (0.0, fh * cb, (fh * sb).max(0.0))
             } else {
                 (0.0, fh * cb + q.fv * sb, fh * sb - q.fv * cb)
             };
+            if let Some(a) = s.anchor.as_ref().filter(|_| q.fv < -1e-9) {
+                checks.extend(anchor_checks(s, a, -q.fv, k_conn));
+            }
 
             // compresiunea pe suprafața crestăturii
             let sigma_n = contact * 1000.0;
@@ -794,6 +872,7 @@ mod tests {
             tail: 200.0,
             k_c90: 1.0,
             service_class: ServiceClass::SC2,
+            anchor: None,
         }
     }
     fn case(fv: f64, fh: f64) -> SeatCase {
@@ -908,5 +987,36 @@ mod tests {
         };
         assert!((limit(40.0) - 40.0 / (160.0 / 3.0)).abs() < 1e-9);
         assert!(limit(53.0) < 1.0 && limit(54.0) > 1.0);
+    }
+
+    #[test]
+    fn anchor_plates_take_the_uplift_and_leave_the_thrust_to_the_screw() {
+        let mut s = spec(SeatPosition::Over);
+        let up = case(-5.0, 1.5);
+        let screw_only = check_seat(&s, std::slice::from_ref(&up));
+        assert!(screw_only.cases[0].axial > 4.9);
+        s.anchor = Some(SeatAnchor {
+            model: "universal 210".into(),
+            length: 210.0,
+            nails: 10,
+            f_nail_k: 8.64,
+            f_steel_k: 10.1,
+            eta: "ETA-08/0186".into(),
+        });
+        let r = check_seat(&s, &[up, case(6.0, 1.5)]);
+        let find = |k: usize, t: &str| r.cases[k].checks.iter().find(|c| c.title.contains(t));
+        assert!(r.cases[0].axial.abs() < 1e-9);
+        assert!((r.cases[0].lateral - 1.5).abs() < 1e-9);
+        // cuiele hotărăsc: 0,9 · 8,64 / 1,3 = 5,98 kN < 10,1 / 1,25
+        let u = find(0, "Plăcuțele-ancoră la ridicarea")
+            .unwrap()
+            .utilization;
+        assert!((u - 5.0 / (0.9 * 8.64 / 1.3)).abs() < 1e-9, "{u}");
+        // B.1: b = 120, h = 200, he = 105 − 20
+        let rk = 14.0 * 120.0 * (85.0f64 / (1.0 - 85.0 / 200.0)).sqrt() / 1000.0;
+        let split = find(0, "Despicarea penei la plăcuțe").unwrap().utilization;
+        assert!((split - 5.0 / (0.9 * rk / 1.3)).abs() < 1e-9, "{split}");
+        // când căpriorul apasă, plăcuțele nu lucrează
+        assert!(find(1, "Plăcuțele-ancoră").is_none());
     }
 }

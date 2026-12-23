@@ -33,6 +33,12 @@
   <!-- șurubul -->
   <line x1={k.X(k.sh.head[0])} y1={k.Y(k.sh.head[1])} x2={k.X(k.sh.tip[0])} y2={k.Y(k.sh.tip[1])} stroke="#33475b" stroke-width={Math.max(2.5, spec.fastener.d * k.s)} />
   <circle cx={k.X(k.sh.head[0])} cy={k.Y(k.sh.head[1])} r={Math.max(4, ((spec.fastener.head_d ?? 2 * spec.fastener.d) / 2) * k.s)} fill="#33475b" />
+  {#if spec.anchor}
+    <!-- plăcuța-ancoră: jos pe fața penei (văzută din muchie), răsucită sus pe fața căpriorului -->
+    {@const a = spec.anchor.length / 2}
+    <path d="M{k.X(-k.B - 1)} {k.Y(-a)} V{k.Y(0)}" stroke="#5b7083" stroke-width={Math.max(2.5, 2 * k.s)} fill="none" />
+    <polygon points={k.poly([[-k.B - 1, 0], [-k.B - 1, a], [-k.B - 36, a], [-k.B - 36, 30]])} fill="#9fb1c1" fill-opacity="0.85" stroke="#5b7083" />
+  {/if}
   <!-- cote -->
   <text x={k.X(0)} y={k.Y(-spec.purlin.h) + 32} class="dim" text-anchor="middle">rezemare {fmtNum(g.seat, 0)} mm, crestătură {fmtNum(g.depth, 0)} mm</text>
   <text x={k.X(0)} y={k.Y(-spec.purlin.h) + 16} class="lbl" text-anchor="middle">pană {fmtNum(spec.purlin.b, 0)} × {fmtNum(spec.purlin.h, 0)} · {spec.purlin.material}</text>

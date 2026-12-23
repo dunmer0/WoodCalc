@@ -5,7 +5,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import Hint from "./Hint.svelte";
   import SeatSketch from "./SeatSketch.svelte";
-  import { analyzeSeat, NO_FORCES, SEAT_POSITIONS, seatText, sizeSeat, type SeatForces, type SeatReport, type SeatState } from "./seat";
+  import { analyzeSeat, NO_FORCES, SEAT_ANCHORS, SEAT_POSITIONS, seatText, sizeSeat, type SeatForces, type SeatReport, type SeatState } from "./seat";
   import { nodeList } from "./structureJoints";
   import { select, store } from "./project.svelte";
   import { DURATIONS, fmtNum, pct, utilClass, type Action, type MaterialEntry } from "./types";
@@ -160,6 +160,14 @@
           <label><span>Înclinarea față de verticală [°]</span><input type="number" min="0" max="60" step="5" bind:value={ss.spec.tilt_deg} /></label>
           <label><span>Intră în pană la [mm] de axa ei</span><input type="number" step="5" bind:value={ss.spec.screw_u} /></label>
         </div>
+        <h3>Plăcuțe-ancoră pană-căprior</h3>
+        <div class="grid">
+          <label><span>Câte una pe fiecare față a căpriorului</span><select value={ss.spec.anchor?.model ?? ""} onchange={(e) => (ss!.spec.anchor = structuredClone(SEAT_ANCHORS.find((a) => a.model === e.currentTarget.value)) ?? null)}>
+            <option value="">fără</option>
+            {#each SEAT_ANCHORS as a}<option value={a.model}>{a.model} · {a.nails} cuie 4×40 pe plăcuță</option>{/each}
+          </select></label>
+        </div>
+        {#if ss.spec.anchor}<p class="muted small">Plăcuțele duc ridicarea din vânt, cu valorile din {ss.spec.anchor.eta}. Agrementul nu dă capacitate pe orizontală, deci crestătura și șurubul rămân: șurubul duce împingerea căpriorului.</p>{/if}
         <Hint>Căpriorul apasă pe pană prin crestătură; șuruburile duc împingerea și ridicarea din vânt, fără aportul frecării. Se verifică strivirea penei și a căpriorului, șurubul la forfecare, smulgere și ambele, distanțele lui, despicarea penei și căpriorul slăbit de crestătură. Înclinarea egală cu panta înseamnă șurub perpendicular pe căprior.</Hint>
         <div class="grid">
           <label><span>Eforturi</span><select bind:value={js.mode}><option value="actions">pe acțiuni (combinate CR 0)</option><option value="direct">ipoteze date direct</option></select></label>

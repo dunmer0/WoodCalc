@@ -27,7 +27,19 @@ export interface SeatSpec {
   tail: number;
   k_c90: number;
   service_class: ServiceClass;
+  /** Două plăcuțe-ancoră pană-căprior, pentru ridicarea din vânt */
+  anchor?: SeatAnchor | null;
 }
+export interface SeatAnchor { model: string; length: number; nails: number; f_nail_k: number; f_steel_k: number; eta: string }
+
+const ANCHOR_ETA = "ETA-08/0186 din 20.06.2013";
+/** Plăcuțe-ancoră pană-căprior (tablă S250GD de 2 mm, cuie cu profil 4,0×40): tabelul B.1 al
+ *  agrementului, pentru două plăcuțe la o îmbinare. `nails` = cuiele unei plăcuțe, pe ambele piese. */
+export const SEAT_ANCHORS: SeatAnchor[] = ([
+  ["universală 170", 170, 6, 4.82, 10.1], ["stânga/dreapta 170", 170, 8, 5.24, 10.4],
+  ["universală 210", 210, 10, 8.64, 10.1], ["stânga/dreapta 210", 210, 12, 9.56, 10.4],
+  ["universală 250", 250, 14, 13.5, 10.1], ["stânga/dreapta 250", 250, 16, 15.0, 10.4],
+] as [string, number, number, number, number][]).map(([model, length, nails, f_nail_k, f_steel_k]) => ({ model, length, nails, f_nail_k, f_steel_k, eta: ANCHOR_ETA }));
 export interface SeatForces { fv: number; fh: number; fl: number; fh_mate: number; n: number; v1: number; v2: number; m: number }
 export interface SeatCase extends SeatForces { name: string; duration: LoadDuration }
 export interface SeatGeometry { seat: number; depth: number; h_ef: number; l_rafter: number; l_purlin: number; a3: number; edge_out: number; edge_in: number; tip_u: number; tip_z: number; rise: number }
@@ -75,6 +87,23 @@ function screwList(): Fastener[] {
 
 /** Alege șurubul, adâncimea crestăturii și poziția pentru eforturile date */
 export async function sizeSeat(s: SeatState, actions: Action[]): Promise<SeatSpec> {
+  const first = await sizeScrews(s, actions);
+  if (s.spec.anchor) return first;
+  // dacă șuruburile nu duc singure și ridicarea din vânt, cea mai mică plăcuță-ancoră care ajută
+  const check = (spec: SeatSpec) => analyzeSeat({ ...s, spec }, actions);
+  const r = await check(first);
+  if (r.max_utilization <= 1 || !r.cases.some((c) => c.fv < -1e-6)) return first;
+  let best = { spec: first, u: r.max_utilization };
+  for (const anchor of SEAT_ANCHORS) {
+    const spec = await sizeScrews({ ...s, spec: { ...s.spec, anchor } }, actions);
+    const u = (await check(spec)).max_utilization;
+    if (u < best.u - 0.02) best = { spec, u };
+    if (u <= 1) break;
+  }
+  return best.spec;
+}
+
+async function sizeScrews(s: SeatState, actions: Action[]): Promise<SeatSpec> {
   const list = screwList();
   const spec = await invoke<SeatSpec>("size_seat", { input: seatInput(s, actions), fasteners: list });
   const f = spec.fastener;
@@ -143,7 +172,7 @@ export function raiseRafters(spec: StructureSpec, groups: SeatGroup[]): number {
 export function seatText(s: SeatSpec): string {
   const width = s.position === "ridge" ? s.purlin.b / 2 : s.purlin.b;
   const depth = Math.round(Math.min(s.depth, width * Math.sin((s.slope_deg * Math.PI) / 180)));
-  return `${depth ? `crestătură ${depth} mm` : "fără crestătură"} · ${s.count} × ${s.fastener.eta_screw?.split(" · ")[0] ?? `șurub Ø${s.fastener.d}`} × ${s.fastener.length}${s.fastener.predrilled ? ", cu gaură pregătită" : ""}`;
+  return `${depth ? `crestătură ${depth} mm` : "fără crestătură"} · ${s.count} × ${s.fastener.eta_screw?.split(" · ")[0] ?? `șurub Ø${s.fastener.d}`} × ${s.fastener.length}${s.fastener.predrilled ? ", cu gaură pregătită" : ""}${s.anchor ? ` · 2 plăcuțe-ancoră ${s.anchor.model}` : ""}`;
 }
 
 export function newSeat(name: string): JointState {

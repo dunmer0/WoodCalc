@@ -215,7 +215,8 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
     let br = p.brace.max(0.0).min(h * 0.45).min(l / nbay as f64 * 0.45);
     let duo = p.roof == GarageRoof::Duopitch;
     let mut sections = vec![
-        group("Stâlpi", 150.0, 150.0, None),
+        // stâlpii și grinda transversală: cât să treacă prinderea lor la vântul pe o singură parte
+        group("Stâlpi", 200.0, 200.0, None),
         group(
             "Pane de streașină",
             120.0,
@@ -234,7 +235,7 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
     let (s_tie, s_king, s_ridge) = if duo {
         sections.push(group(
             "Grinzi transversale",
-            120.0,
+            140.0,
             200.0,
             Some(DeflectionCategory::RaftersAndPurlins),
         ));

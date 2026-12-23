@@ -105,7 +105,12 @@ async function oneJoint(js: JointState): Promise<{ hardware: Hardware[]; notes: 
   if (js.notch) return { hardware: [], notes: ["chertare: fără tije în calcul"] };
   if (js.seat) {
     const s = snap(js.seat.spec);
-    return { hardware: [fastenerHw(s.fastener, s.count, place)], notes: [`căprior chertat ${num(s.depth)} mm pe pană`] };
+    const a = s.anchor;
+    const plates: Hardware[] = a ? [
+      { kind: "connector", name: `Plăcuță-ancoră pană-căprior ${a.model}`, count: 2, place },
+      { kind: "fastener", name: "Cui cu profil Ø4×40", count: 2 * a.nails, place },
+    ] : [];
+    return { hardware: [fastenerHw(s.fastener, s.count, place), ...plates], notes: [`căprior chertat ${num(s.depth)} mm pe pană`] };
   }
   if (js.connector) {
     const c = js.connector.spec;

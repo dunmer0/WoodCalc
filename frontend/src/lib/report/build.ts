@@ -605,6 +605,7 @@ async function seatSection(p: Project, js: JointState): Promise<Section> {
     ["Rezemarea", `${SEAT_POSITIONS.find((x) => x.id === sp.position)!.label} · ${g.depth >= 0.5 ? `crestătură t = ${f2(g.depth, 0)} mm` : "fără crestătură"}, lungimea de rezemare s = ${f2(g.seat, 0)} mm`],
     ["Șuruburi", `${sp.count} × ${sp.fastener.eta_screw ?? "șurub pentru lemn"} Ø${sp.fastener.d} × ${f2(sp.fastener.length, 0)} mm${sp.fastener.predrilled ? ", cu gaură pregătită" : ""}, ${sp.tilt_deg ? `înclinate cu ${f2(sp.tilt_deg, 0)}° față de verticală` : "verticale"} · ${f2(g.l_rafter, 0)} mm în căprior, ${f2(g.l_purlin, 0)} mm în pană`],
   );
+  if (sp.anchor) s.data.push(["Plăcuțe-ancoră", `2 × ${sp.anchor.model} (${sp.anchor.length} mm, ${sp.anchor.nails} cuie cu profil 4×40 pe plăcuță), câte una pe fiecare față a căpriorului · ${sp.anchor.eta} · duc ridicarea din vânt, împingerea rămâne în șurub`]);
   s.figs.push({ kind: "seat", spec: sp, geometry: g });
   const row = (x: { fv: number; fh: number; fl: number }) => [f2(x.fv), f2(x.fh), f2(x.fl)];
   if (own) s.tables.push({ title: "Forțele căpriorului pe pană, caracteristice, pe acțiuni", head: ["Acțiune", "F_v [kN]", "F_h [kN]", "F_l [kN]"], rows: n.forces.slice(0, actions.length).map((f, i) => [actionName(actions, i), ...row(f)]) });
