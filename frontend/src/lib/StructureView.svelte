@@ -26,6 +26,9 @@
   import Diagram from "./Diagram.svelte";
   import { downloadCsv } from "./wallBase";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
+  import BackdropPanel from "./backdrop/BackdropPanel.svelte";
+  import { getGeo } from "./backdrop/store";
+  import type { BackdropItem } from "./backdrop/scene";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
@@ -573,7 +576,18 @@
     const sec = spec.bars[k].section;
     selection = spec.bars.map((b, q) => ({ b, q })).filter(({ b, q }) => b.section === sec && !hidden?.has(q)).map(({ q }) => ({ kind: "bar" as const, index: q }));
   }
-  let snaps = $state<Snaps>({ perp: true, par: true, ext: true });
+  let snaps = $state<Snaps>({ perp: true, par: true, ext: true, bg: true });
+
+  // ---- fundalul de la arhitect: geometria celor vizibile, din memorie sau de pe disc ----
+  let backItems = $state.raw<BackdropItem[]>([]);
+  $effect(() => {
+    const list = $state.snapshot(st?.backdrops ?? []).filter((b) => b.visible);
+    let live = true;
+    void Promise.all(list.map(async (b) => ({ b, geo: await getGeo(b.data) }))).then((r) => {
+      if (live) backItems = r.filter((x): x is BackdropItem => x.geo !== null);
+    });
+    return () => { live = false; };
+  });
 
   // ---- verificarea modelului ----
   let checkOpen = $state(false);
@@ -1161,6 +1175,7 @@
             <label class="inline"><input type="checkbox" bind:checked={snaps.perp} /> perpendicular pe o bară</label>
             <label class="inline"><input type="checkbox" bind:checked={snaps.par} /> paralel cu o bară</label>
             <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
+            {#if st?.backdrops?.length}<label class="inline"><input type="checkbox" bind:checked={snaps.bg} /> liniile din fundal</label>{/if}
           </div>
         </details>
         <button class="small outline" onclick={() => (cutsOpen = true)} title="Bucățile de debitat, cu lungimile reale și unghiurile tăieturilor">Listă de debitare</button>
@@ -1200,7 +1215,7 @@
       {#if filterOpen}<BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (filterOpen = false)} />{/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model" class:with-table={ui.table3d} style:--table-h="{ui.tableH}px">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -1217,6 +1232,7 @@
               </div>
               <p class="muted">Valori despărțite cu spațiu, de ex. „0 3 6”. Stâlpii se pun pe intersecții, de la nivelul de jos la cel de sus.</p>
             {/if}
+            {#if st}<BackdropPanel {st} {frame} levels={grid?.levels ?? [0]} onlevels={(z) => setGrid("levels", z.join(" "))} />{/if}
             <h3>Nod nou</h3>
             <div class="xyz">
               <label><span>x [m]</span><input type="number" step="0.05" bind:value={newNode.x} /></label>
