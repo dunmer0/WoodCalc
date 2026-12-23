@@ -166,11 +166,13 @@ pub fn takeoff(m: &ExportModel) -> Takeoff {
     let wood: Vec<WoodRow> = wood.into_values().collect();
     let mut sections: BTreeMap<(String, i64, i64), SectionTotal> = BTreeMap::new();
     for r in &wood {
-        let k = (r.material.clone(), r.b.round() as i64, r.h.round() as i64);
+        // aceeași cherestea, oricum ar fi pusă: 50×100 = 100×50
+        let (b, h) = (r.b.min(r.h), r.b.max(r.h));
+        let k = (r.material.clone(), b.round() as i64, h.round() as i64);
         let t = sections.entry(k).or_insert_with(|| SectionTotal {
             material: r.material.clone(),
-            b: r.b,
-            h: r.h,
+            b,
+            h,
             count: 0,
             length: 0.0,
             volume: 0.0,

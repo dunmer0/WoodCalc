@@ -37,15 +37,16 @@ export type Entity =
 export interface ViewSpec { title: string; sources: string[]; u: V3; v: V3; cut?: number | null; dims?: boolean }
 export interface SheetGroup { title: string; views: ViewSpec[]; table: boolean }
 export type Paper = "A4" | "A3" | "A2" | "A1";
-export interface SheetsRequest { model: ExportModel; groups: SheetGroup[]; paper: Paper; scale: number | null }
-export interface Sheet { title: string; number: number; w: number; h: number; scale: number; entities: Entity[] }
+export interface SheetsRequest { model: ExportModel; groups: SheetGroup[]; paper: Paper; scale: number | null; details: Detail[] }
+export interface Sheet { title: string; number: number; w: number; h: number; scale: number; details: boolean; entities: Entity[] }
+/** Detaliu în mm pe hârtie, la scara 1:`real` */
 export interface Detail { title: string; w: number; h: number; real: number; entities: Entity[] }
 export type IfcSchema = "IFC4" | "IFC2X3";
 
 export const exportTakeoff = (model: ExportModel) => invoke<Takeoff>("export_takeoff", { model });
 export const exportXlsx = (model: ExportModel) => invoke<number[]>("export_xlsx", { model });
 export const exportSheets = (request: SheetsRequest) => invoke<Sheet[]>("export_sheets", { request });
-export const exportDxf = (request: SheetsRequest, details: Detail[]) => invoke<string>("export_dxf", { request, details });
+export const exportDxf = (request: SheetsRequest) => invoke<string>("export_dxf", { request });
 export const exportIfc = (model: ExportModel, schema: IfcSchema) => {
   const now = new Date();
   return invoke<string>("export_ifc", { model, schema, stamp: now.toISOString().slice(0, 19), epoch: Math.floor(now.getTime() / 1000) });

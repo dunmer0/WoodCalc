@@ -306,12 +306,9 @@ fn export_sheets(
 }
 
 #[tauri::command]
-fn export_dxf(
-    request: woodcalc_core::drawing::sheet::SheetsRequest,
-    details: Vec<woodcalc_core::drawing::dxf::Detail>,
-) -> String {
+fn export_dxf(request: woodcalc_core::drawing::sheet::SheetsRequest) -> String {
     let sheets = woodcalc_core::drawing::sheet::sheets(&request);
-    woodcalc_core::drawing::dxf::dxf(&sheets, &details)
+    woodcalc_core::drawing::dxf::dxf(&sheets, &request.details)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

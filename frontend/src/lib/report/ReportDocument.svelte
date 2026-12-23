@@ -13,8 +13,8 @@
   import StructureDrawing from "../StructureDrawing.svelte";
   import NmChart from "../NmChart.svelte";
   import type { Project } from "../project.svelte";
-  import { EXPOSURES, TERRAINS, durationLabel, fmtNum, pct, utilClass, type MaterialEntry } from "../types";
-  import { KIND_LABELS, actionKindLabel, type Fig, type Section } from "./build";
+  import { EXPOSURES, TERRAINS, durationLabel, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "../types";
+  import { KIND_LABELS, actionKindLabel, type Block, type Fig, type Section } from "./build";
   import CheckGroupView from "./CheckGroupView.svelte";
   import { symHtml } from "./formulas";
   import JointBlock from "./JointBlock.svelte";
@@ -33,7 +33,11 @@
   const mats = $derived(materials.filter((m) => used.includes(m.id)));
 
   // numerotarea capitolelor
-  const offset = $derived((o.general ? 1 : 0) + (o.summary ? 1 : 0));
+  const images = $derived((o.images ?? []).filter((i) => i.on));
+  const imagesAt = $derived((o.general ? 1 : 0) + (o.summary ? 1 : 0) + 1);
+  const offset = $derived(imagesAt - (images.length ? 0 : 1));
+  /** Verificarea cu utilizarea cea mai mare dintr-un bloc, cu ipoteza ei */
+  const worst = (b: Block) => b.groups.flatMap((g) => g.checks.map((c) => ({ c, g: g.title }))).reduce<{ c: CheckResult; g: string } | null>((m, x) => (!m || x.c.utilization > m.c.utilization ? x : m), null);
   const total = (a: { parts: { projected: number }[] }) => a.parts.reduce((x, p) => x + p.projected, 0);
   const maxUtil = $derived(sections.reduce((m, s) => Math.max(m, s.util), 0));
   const failing = $derived(sections.filter((s) => s.util > 1 + 1e-9 || s.error));
@@ -145,13 +149,33 @@
     </section>
   {/if}
 
+  {#if images.length}
+    <section class="chapter">
+      <h2>{imagesAt}. Vederi 3D</h2>
+      {#each images as im, i (im.id)}
+        <figure class="fig shot3d"><img src={im.src} alt={im.caption} /><figcaption>Fig. {i + 1}{im.caption ? ` · ${im.caption}` : ""}</figcaption></figure>
+      {/each}
+    </section>
+  {/if}
+
   {#each sections as s, si}
     {@const n = offset + si + 1}
-    <section class="chapter element">
+    <section class="chapter" class:element={level !== "brief"}>
       <h2>{n}. {s.title}</h2>
       <p class="subtitle">{KIND_LABELS[s.kind]} · {@html symHtml(s.subtitle)}{#if !s.error} · utilizare maximă <span class={utilClass(s.util)}>{pct(s.util)}</span>{/if}</p>
       {#if s.error}
         <p class="bad">Elementul nu a putut fi calculat: {s.error}</p>
+      {:else if level === "brief"}
+        <table class="rt brief">
+          <thead><tr><th>Piesa</th><th>Secțiune</th><th>Verificarea determinantă</th><th class="num">Utilizare</th></tr></thead>
+          <tbody>
+            {#each s.blocks as b}
+              {@const w = worst(b)}
+              <tr><td>{b.title}</td><td>{@html symHtml(b.info ?? "")}</td><td>{#if w}{@html symHtml(w.c.title)} <span class="muted">({w.c.reference}{w.g ? `; ${w.g.replace(/ · (N|F) = .*/, "")}` : ""})</span>{/if}</td><td class="num {utilClass(b.util)}">{pct(b.util)}</td></tr>
+            {/each}
+            {#if o.joints}{#each s.joints as j}<tr><td>{j.title}</td><td>{j.report.title}</td><td>{j.report.governing !== null ? j.report.cases[j.report.governing].name : ""}</td><td class="num {utilClass(j.report.max_utilization)}">{pct(j.report.max_utilization)}</td></tr>{/each}{/if}
+          </tbody>
+        </table>
       {:else}
         <h3>{n}.1 Date de intrare</h3>
         <table class="kv"><tbody>{#each s.data as [k, v]}<tr><th>{k}</th><td>{@html symHtml(v)}</td></tr>{/each}</tbody></table>

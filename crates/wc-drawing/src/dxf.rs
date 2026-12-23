@@ -11,13 +11,14 @@ use wc_common::geom::P2;
 use crate::sheet::Sheet;
 use crate::{Entity, Layer};
 
-/// Un detaliu (schiță de îmbinare) desenat separat, la mărimea lui reală.
+/// Un detaliu de îmbinare, în mm pe hârtie la scara 1:`real`. În DXF se desenează o singură dată,
+/// la mărimea reală (foile cu detalii, fiecare la altă scară, nu intră).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Detail {
     pub title: String,
     pub w: f64,
     pub h: f64,
-    /// mm reali pe unitatea desenului
+    /// Scara (mm reali pe un mm de desen)
     pub real: f64,
     pub entities: Vec<Entity>,
 }
@@ -174,7 +175,7 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail]) -> String {
     w.g(2, "ENTITIES");
     let mut x = 0.0;
     let mut row = 0.0f64;
-    for s in sheets {
+    for s in sheets.iter().filter(|s| !s.details) {
         for e in &s.entities {
             w.entity(&e.placed(s.scale, [x, 0.0]));
         }
@@ -191,7 +192,7 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail]) -> String {
         }
         w.entity(&Entity::Text {
             p: [x, y + d.h * k * 1.04],
-            h: 16.0 * k,
+            h: 3.5 * k,
             s: d.title.clone(),
             anchor: 0.0,
             angle: 0.0,
@@ -224,6 +225,7 @@ mod tests {
             w: 420.0,
             h: 297.0,
             scale: 50.0,
+            details: false,
             entities: vec![t],
         };
         let d = dxf(&[s], &[]);

@@ -254,10 +254,9 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
         }
         "export_dxf" => {
             let i: woodcalc_core::drawing::sheet::SheetsRequest = arg(args, "request")?;
-            let d: Vec<woodcalc_core::drawing::dxf::Detail> = arg(args, "details")?;
             to(serde_json::to_value(woodcalc_core::drawing::dxf::dxf(
                 &woodcalc_core::drawing::sheet::sheets(&i),
-                &d,
+                &i.details,
             )))
         }
         _ => Err(format!("comandă necunoscută: {cmd}")),

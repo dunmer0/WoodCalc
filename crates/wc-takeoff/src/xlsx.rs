@@ -121,10 +121,14 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
     ws.write_with_format(1, 7, waste.max(0.0), &st.d2)?;
     let first = r + 1;
     let k = 1.0 + waste.max(0.0) / 100.0;
+    // piesele cu secțiunea b×h și cele puse pe lat (h×b), dacă nu e pătrată
     let sumif = |col: &str, row: u32| {
-        format!(
-            "=SUMIFS(Debitare!${col}$5:${col}${last},Debitare!$C$5:$C${last},A{row},Debitare!$D$5:$D${last},B{row},Debitare!$E$5:$E${last},C{row})"
-        )
+        let one = |b: &str, h: &str| {
+            format!(
+                "SUMIFS(Debitare!${col}$5:${col}${last},Debitare!$C$5:$C${last},A{row},Debitare!$D$5:$D${last},{b}{row},Debitare!$E$5:$E${last},{h}{row})"
+            )
+        };
+        format!("={}+IF(B{row}=C{row},0,{})", one("B", "C"), one("C", "B"))
     };
     for s in &t.sections {
         let row = r + 1;

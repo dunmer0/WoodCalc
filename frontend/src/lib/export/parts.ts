@@ -74,7 +74,8 @@ export function addOverhang(parts: Part[], s: StructureSpec, overhang: number) {
     const diag = Math.min(Math.abs(p.x[0]), Math.abs(p.x[1])) / hx;
     const d = overhang / Math.max(Math.sqrt(1 - diag * diag), 0.5) / hx;
     const move = scale(p.x, start ? -d : d);
-    p.cuts = p.cuts.map((c) => (norm(sub(c.q, end)) < 0.6 * p.length ? { n: c.n, q: add(c.q, move) } : c));
+    const atEnd = (q: V3) => dot(sub(q, p.o), p.x) < p.length / 2 === start;
+    p.cuts = p.cuts.map((c) => (atEnd(c.q) ? { n: c.n, q: add(c.q, move) } : c));
     if (start) p.o = add(p.o, move);
     p.length += d;
     n++;

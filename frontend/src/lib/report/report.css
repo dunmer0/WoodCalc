@@ -72,9 +72,12 @@
 .report-doc .signatures th, .report-doc .signatures td { border: 0.5pt solid #555; height: 12mm; vertical-align: middle; }
 .report-doc .gen { text-align: center; font-size: 8pt; margin-top: 6px; }
 
+.report-doc .shot3d { break-inside: avoid; }
+.report-doc .shot3d img { display: block; margin: 0 auto; max-width: 100%; max-height: 110mm; border: 0.5pt solid #c8c8c8; }
+
 @media print {
   html, body { background: #fff !important; }
-  body > *:not(#app), #app > *:not(.app), .app > *:not(.report-overlay), .report-overlay > *:not(.report-paper-wrap), .report-paper-wrap > *:not(.report-paper) { display: none !important; }
+  body > *:not(#app), #app > *:not(.app), .app > *:not(.report-overlay, .export-overlay), .report-overlay > *:not(.report-paper-wrap), .report-paper-wrap > *:not(.report-paper) { display: none !important; }
   .report-overlay, .report-paper-wrap, .report-paper { position: static !important; display: block !important; overflow: visible !important; height: auto !important; width: auto !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; background: #fff !important; inset: auto !important; }
   .app { display: block !important; min-height: 0 !important; }
   .report-doc .check, .report-doc tr { break-inside: avoid; }
