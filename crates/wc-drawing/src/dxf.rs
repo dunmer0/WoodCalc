@@ -23,6 +23,46 @@ pub struct Detail {
     pub entities: Vec<Entity>,
 }
 
+/// Sigla ca rastru mic: R12 nu are imagini, așa că se desenează din dreptunghiuri pline.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bitmap {
+    pub w: usize,
+    pub h: usize,
+    /// Culoarea AutoCAD (1–255) a fiecărui pixel, pe rânduri de sus în jos; 0 = transparent
+    pub px: Vec<u8>,
+}
+
+impl Bitmap {
+    /// Dreptunghiurile de aceeași culoare: (x0, x1, rândul de sus, rândul de după cel de jos, culoarea)
+    fn rects(&self) -> Vec<(usize, usize, usize, usize, u8)> {
+        let mut done = Vec::new();
+        let mut open: Vec<(usize, usize, usize, usize, u8)> = Vec::new();
+        for (y, r) in self.px.chunks_exact(self.w.max(1)).take(self.h).enumerate() {
+            let mut next = Vec::new();
+            let mut x = 0;
+            for run in r.chunk_by(|a, b| a == b) {
+                let (x0, c) = (x, run[0]);
+                x += run.len();
+                if c == 0 {
+                    continue;
+                }
+                // continuă dreptunghiul de deasupra dacă are aceeași lățime și culoare
+                let from = open
+                    .iter()
+                    .position(|o| (o.0, o.1, o.4) == (x0, x, c))
+                    .map_or(y, |i| open.swap_remove(i).2);
+                next.push((x0, x, from, y + 1, c));
+            }
+            done.append(&mut open);
+            open = next;
+        }
+        done.append(&mut open);
+        done
+    }
+}
+
+const LOGO: &str = "WC_SIGLA";
+
 /// Textul în ANSI 1250, un caracter = un octet; ce nu există se înlocuiește cu ceva citibil.
 fn ansi(s: &str) -> String {
     let mut o = String::new();
@@ -53,7 +93,7 @@ fn ansi(s: &str) -> String {
     o
 }
 
-struct Writer(String);
+struct Writer(String, Option<P2>);
 
 impl Writer {
     fn g(&mut self, code: i32, v: impl std::fmt::Display) {
@@ -71,6 +111,24 @@ impl Writer {
                 self.g(8, l.name());
                 self.pt(10, *a);
                 self.pt(11, *b);
+            }
+            Entity::Logo { p, w, h, l } => {
+                let Some(size) = self.1 else { return };
+                // întreagă și centrată în locul ei
+                let k = (w / size[0]).min(h / size[1]);
+                self.g(0, "INSERT");
+                self.g(8, l.name());
+                self.g(2, LOGO);
+                self.pt(
+                    10,
+                    [
+                        p[0] + (w - size[0] * k) / 2.0,
+                        p[1] + (h - size[1] * k) / 2.0,
+                    ],
+                );
+                for c in [41, 42, 43] {
+                    self.g(c, format!("{k:.6}"));
+                }
             }
             Entity::Circle { c, r, l } => {
                 self.g(0, "CIRCLE");
@@ -113,8 +171,14 @@ impl Writer {
 }
 
 /// DXF-ul complet. Fiecare caracter din rezultat este un octet (0–255) al fișierului.
-pub fn dxf(sheets: &[Sheet], details: &[Detail]) -> String {
-    let mut w = Writer(String::new());
+pub fn dxf(sheets: &[Sheet], details: &[Detail], logo: Option<&Bitmap>) -> String {
+    let logo = logo.filter(|b| {
+        b.w * b.h > 0
+            && sheets
+                .iter()
+                .any(|s| s.entities.iter().any(|e| matches!(e, Entity::Logo { .. })))
+    });
+    let mut w = Writer(String::new(), logo.map(|b| [b.w as f64, b.h as f64]));
     w.g(0, "SECTION");
     w.g(2, "HEADER");
     w.g(9, "$ACADVER");
@@ -171,6 +235,30 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail]) -> String {
     w.g(4, "");
     w.g(0, "ENDTAB");
     w.g(0, "ENDSEC");
+    if let Some(b) = logo {
+        w.g(0, "SECTION");
+        w.g(2, "BLOCKS");
+        w.g(0, "BLOCK");
+        w.g(8, "0");
+        w.g(2, LOGO);
+        w.g(70, 0);
+        w.pt(10, [0.0; 2]);
+        w.g(3, LOGO);
+        for (x0, x1, y0, y1, c) in b.rects() {
+            let (x0, x1) = (x0 as f64, x1 as f64);
+            let (y0, y1) = ((b.h - y1) as f64, (b.h - y0) as f64);
+            w.g(0, "SOLID");
+            w.g(8, Layer::Cartus.name());
+            w.g(62, c);
+            w.pt(10, [x0, y0]);
+            w.pt(11, [x1, y0]);
+            w.pt(12, [x0, y1]);
+            w.pt(13, [x1, y1]);
+        }
+        w.g(0, "ENDBLK");
+        w.g(8, "0");
+        w.g(0, "ENDSEC");
+    }
     w.g(0, "SECTION");
     w.g(2, "ENTITIES");
     let mut x = 0.0;
@@ -210,6 +298,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn logo_pixels_become_few_rectangles() {
+        let b = Bitmap {
+            w: 3,
+            h: 3,
+            px: vec![5, 5, 0, 5, 5, 1, 0, 0, 1],
+        };
+        let mut r = b.rects();
+        r.sort();
+        assert_eq!(r, vec![(0, 2, 0, 2, 5), (2, 3, 1, 3, 1)]);
+    }
+
+    #[test]
     fn text_is_single_byte() {
         let t = Entity::Text {
             p: [1.0, 2.0],
@@ -228,7 +328,7 @@ mod tests {
             details: false,
             entities: vec![t],
         };
-        let d = dxf(&[s], &[]);
+        let d = dxf(&[s], &[], None);
         assert!(d.chars().all(|c| (c as u32) < 256));
         assert!(d.contains("\u{aa}arpant\u{e3} %%c12 - \u{fe}igl\u{e3} 2 ?"));
         assert!(d.contains("50.0000\r\n20\r\n100.0000"));

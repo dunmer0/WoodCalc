@@ -6,8 +6,11 @@
   import { fmtNum } from "../types";
   import { countOf, collect, exportModel, type Collected } from "./collect";
   import { jointDetails } from "./details";
+  import { logoBitmap } from "./logo";
   import SheetView from "./SheetView.svelte";
   import { sheetGroups } from "./sheets";
+  import TitleBlockDialog from "./TitleBlockDialog.svelte";
+  import { settings } from "../report/settings.svelte";
   import { defaultExportOptions, exportDxf, exportIfc, exportSheets, exportTakeoff, exportXlsx, type Detail, type HardwareKind, type IfcSchema, type Paper, type Sheet, type SheetsRequest, type SourceKind, type Takeoff } from "./types";
 
   const KINDS: Record<SourceKind, string> = { structure: "Structuri 3D", roof: "Șarpante", truss: "Ferme", wall: "Pereți", floor: "Planșee", beam: "Grinzi și căpriori", joint: "Îmbinări" };
@@ -22,6 +25,7 @@
   let busy = $state(false);
   let error = $state("");
   let saved = $state("");
+  let titleOpen = $state(false);
 
   const o = $derived(store.project.export);
   const snap = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -51,7 +55,7 @@
   let gen = 0;
   $effect(() => {
     if (!store.exportOpen || !o || !all.length) return;
-    const opt = snap(o), t = tab;
+    const opt = snap(o), t = tab, block = snap(settings.value.title_block), logo = settings.value.logo;
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const my = ++gen;
@@ -63,7 +67,7 @@
           if (my === gen) takeoff = r;
         } else {
           const dets = opt.details ? await loadDetails(all.filter((s) => countOf(s, opt) > 0)) : [];
-          const req: SheetsRequest = { model, groups: sheetGroups(all, (s) => countOf(s, opt), opt), paper: opt.paper, scale: opt.scale, details: dets };
+          const req: SheetsRequest = { model, groups: sheetGroups(all, (s) => countOf(s, opt), opt), paper: opt.paper, scale: opt.scale, details: dets, title_block: block, logo: await logoBitmap(logo) };
           const r = await exportSheets(req);
           if (my === gen) { request = req; sheets = r; }
         }
@@ -137,7 +141,7 @@
   const pieces = $derived(wood.reduce((a, s) => a + s.parts.length * countOf(s, o!), 0));
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && store.exportOpen) store.exportOpen = false; }} />
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && store.exportOpen && !titleOpen) store.exportOpen = false; }} />
 <svelte:head>
   {#if store.exportOpen}{@html `<style id="export-page">${pageCss}</style>`}{/if}
 </svelte:head>
@@ -164,6 +168,7 @@
         <label class="inline"><input type="checkbox" bind:checked={o.table} /> Tabelul pieselor</label>
         <label class="inline"><input type="checkbox" bind:checked={o.axo} /> Axonometrii</label>
         <label class="inline"><input type="checkbox" bind:checked={o.details} /> Detalii de îmbinare</label>
+        <button class="outline" onclick={() => (titleOpen = true)}>Cartușul și sigla…</button>
         <div class="actions">
           <button class="dark" disabled={busy || !sheets.length} onclick={printPdf}>Tipărește / PDF</button>
           <button class="outline" disabled={busy || !sheets.length} onclick={saveDxf}>Salvează DXF</button>
@@ -245,6 +250,7 @@
         </div>
       {/if}
     </main>
+    <TitleBlockDialog bind:open={titleOpen} paper={o.paper} />
   </div>
 {/if}
 
@@ -283,7 +289,7 @@
   .paper { background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / .15); }
 
   @media print {
-    :global(body > *:not(#app)), :global(#app > *:not(.app)), :global(.app:has(> .export-overlay) > *:not(.export-overlay)), aside, .export-main > :not(.export-print) { display: none !important; }
+    :global(body > *:not(#app)), :global(#app > *:not(.app)), :global(.app:has(> .export-overlay) > *:not(.export-overlay)), .export-overlay > :global(dialog), aside, .export-main > :not(.export-print) { display: none !important; }
     :global(html), :global(body) { background: #fff !important; margin: 0 !important; }
     :global(.app:has(> .export-overlay)) { display: block !important; min-height: 0 !important; }
     .export-overlay, .export-main, .export-print { position: static !important; display: block !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; max-width: none !important; background: #fff !important; }

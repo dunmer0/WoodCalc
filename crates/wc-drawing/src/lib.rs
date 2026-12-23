@@ -2,12 +2,14 @@
 //!
 //! 1. [`solid`]: piesele ca poliedre convexe, tăiate la capete și de planul de secțiune;
 //! 2. [`view`]: proiecția ortogonală, cu liniile ascunse eliminate exact, cotele și mărcile;
-//! 3. [`sheet`]: alegerea scării, așezarea vederilor pe formate, cartușul, tabelul de piese;
-//! 4. [`dxf`]: aceleași planșe în DXF, cu geometria la mărimea reală în mm.
+//! 3. [`sheet`]: alegerea scării, așezarea vederilor pe formate, tabelul de piese;
+//! 4. [`title`]: chenarul și cartușul;
+//! 5. [`dxf`]: aceleași planșe în DXF, cu geometria la mărimea reală în mm.
 
 pub mod dxf;
 pub mod sheet;
 pub mod solid;
+pub mod title;
 pub mod view;
 
 use serde::{Deserialize, Serialize};
@@ -71,6 +73,13 @@ pub enum Entity {
         angle: f64,
         l: Layer,
     },
+    /// Locul siglei: interfața pune imaginea din Setări, DXF-ul blocul ei
+    Logo {
+        p: P2,
+        w: f64,
+        h: f64,
+        l: Layer,
+    },
 }
 
 impl Entity {
@@ -89,6 +98,11 @@ impl Entity {
             }
             Self::Text { p, h, .. } => {
                 *p = m(*p);
+                *h *= k;
+            }
+            Self::Logo { p, w, h, .. } => {
+                *p = m(*p);
+                *w *= k;
                 *h *= k;
             }
         }

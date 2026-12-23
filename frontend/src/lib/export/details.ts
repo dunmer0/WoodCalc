@@ -53,6 +53,7 @@ function extent(e: Entity[]): [P2, P2] {
   for (const q of e) {
     if (q.t === "line") { add(...q.a); add(...q.b); }
     else if (q.t === "circle") { add(q.c[0] - q.r, q.c[1] - q.r); add(q.c[0] + q.r, q.c[1] + q.r); }
+    else if (q.t === "logo") { add(...q.p); add(q.p[0] + q.w, q.p[1] + q.h); }
     else if (q.angle === 90) { const w = q.s.length * q.h * 0.62; add(q.p[0] - q.h, q.p[1] - w * q.anchor); add(q.p[0], q.p[1] + w * (1 - q.anchor)); }
     else { const w = q.s.length * q.h * 0.62; add(q.p[0] - w * q.anchor, q.p[1]); add(q.p[0] + w * (1 - q.anchor), q.p[1] + q.h); }
   }

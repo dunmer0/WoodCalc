@@ -2,9 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 use wc_common::geom::P2;
-use wc_takeoff::{takeoff::Marks, ExportModel, Info};
+use wc_takeoff::{takeoff::Marks, ExportModel};
 
+use crate::dxf::Bitmap;
 use crate::dxf::Detail;
+use crate::title::{frame, TitleBlock};
 use crate::view::{build, View, ViewSpec};
 use crate::{text_width, Entity, Layer};
 
@@ -51,6 +53,12 @@ pub struct SheetsRequest {
     /// Detaliile de îmbinare, așezate pe foile de la sfârșit
     #[serde(default)]
     pub details: Vec<Detail>,
+    /// Cartușul ales de utilizator; `None` = cel obișnuit
+    #[serde(default)]
+    pub title_block: Option<TitleBlock>,
+    /// Sigla firmei, pentru DXF (interfața desenează imaginea)
+    #[serde(default)]
+    pub logo: Option<Bitmap>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,10 +79,6 @@ pub struct Sheet {
 pub const SCALES: [f64; 10] = [
     5.0, 10.0, 20.0, 25.0, 50.0, 75.0, 100.0, 200.0, 500.0, 1000.0,
 ];
-const LEFT: f64 = 20.0;
-const EDGE: f64 = 7.0;
-const TB_H: f64 = 32.0;
-const TB_W: f64 = 180.0;
 
 /// Așază dreptunghiurile pe rânduri; întoarce pentru fiecare (foaia, colțul din stânga jos).
 fn pack(sizes: &[P2], area: P2) -> Option<Vec<(usize, P2)>> {
@@ -106,8 +110,12 @@ fn pack(sizes: &[P2], area: P2) -> Option<Vec<(usize, P2)>> {
 pub fn sheets(req: &SheetsRequest) -> Vec<Sheet> {
     let marks = Marks::new(&req.model);
     let [w, h] = req.paper.size();
-    let area = [w - LEFT - EDGE - 6.0, h - 2.0 * EDGE - TB_H - 6.0];
-    let org = [LEFT + 3.0, EDGE + TB_H + 3.0];
+    let default = TitleBlock::usual(req.logo.is_some());
+    let tb = req.title_block.as_ref().unwrap_or(&default);
+    let (left, edge) = (tb.left(), tb.edge());
+    let strip = tb.size([w, h])[1];
+    let area = [w - left - edge - 6.0, h - 2.0 * edge - strip - 6.0];
+    let org = [left + 3.0, edge + strip + 3.0];
     let mut out: Vec<Sheet> = Vec::new();
     for g in &req.groups {
         let views: Vec<View> = g
@@ -182,7 +190,7 @@ pub fn sheets(req: &SheetsRequest) -> Vec<Sheet> {
     let n = out.len();
     for (i, s) in out.iter_mut().enumerate() {
         s.number = i + 1;
-        let mut e = title_block(&req.model.info, s, n);
+        let mut e = frame(tb, &req.model.info, s, n);
         e.append(&mut s.entities);
         s.entities = e;
     }
@@ -397,94 +405,6 @@ fn free_corner(used: &[(P2, P2)], size: P2, area: P2) -> Option<P2> {
         .find(|&[x, y]| free(x, y))
 }
 
-/// Chenarul și cartușul
-pub fn title_block(info: &Info, s: &Sheet, total: usize) -> Vec<Entity> {
-    let mut e = Vec::new();
-    let mut line = |a: P2, b: P2| {
-        e.push(Entity::Line {
-            a,
-            b,
-            l: Layer::Cartus,
-        })
-    };
-    let (x0, y0, x1, y1) = (LEFT, EDGE, s.w - EDGE, s.h - EDGE);
-    line([x0, y0], [x1, y0]);
-    line([x1, y0], [x1, y1]);
-    line([x1, y1], [x0, y1]);
-    line([x0, y1], [x0, y0]);
-    let bx = x1 - TB_W;
-    let r = |i: f64| y0 + TB_H * i / 4.0;
-    line([bx, y0], [bx, r(4.0)]);
-    line([bx, r(4.0)], [x1, r(4.0)]);
-    for i in 1..4 {
-        line([bx, r(i as f64)], [x1, r(i as f64)]);
-    }
-    let c1 = bx + 110.0;
-    let c2 = c1 + 35.0;
-    line([c1, y0], [c1, r(3.0)]);
-    line([c2, y0], [c2, r(2.0)]);
-    let scale = if s.details {
-        "indicată".into()
-    } else if s.scale > 1.0 {
-        format!("1:{:.0}", s.scale)
-    } else {
-        "–".into()
-    };
-    let project = if info.number.is_empty() {
-        info.project.clone()
-    } else {
-        format!("{} · nr. {}", info.project, info.number)
-    };
-    let cells: [(f64, f64, f64, &str, String); 9] = [
-        (bx, 3.0, TB_W, "Firma", info.company.clone()),
-        (bx, 2.0, 110.0, "Obiectiv", project),
-        (
-            bx,
-            1.0,
-            110.0,
-            "Beneficiar / amplasament",
-            join(&[&info.beneficiary, &info.location]),
-        ),
-        (bx, 0.0, 110.0, "Planșa", s.title.clone()),
-        (c1, 2.0, 70.0, "Proiectat", info.engineer.clone()),
-        (c1, 1.0, 35.0, "Verificat", info.checker.clone()),
-        (c2, 1.0, 35.0, "Data", info.date.clone()),
-        (c1, 0.0, 35.0, "Faza / scara", join(&[&info.phase, &scale])),
-        (
-            c2,
-            0.0,
-            35.0,
-            "Planșa nr.",
-            format!("{} / {total}", s.number),
-        ),
-    ];
-    for (x, row, w, label, val) in &cells {
-        let y = r(*row);
-        let txt = |p: P2, h: f64, s: String| Entity::Text {
-            p,
-            h,
-            s,
-            anchor: 0.0,
-            angle: 0.0,
-            l: Layer::Cartus,
-        };
-        e.push(txt([x + 1.2, y + 5.6], 1.6, label.to_string()));
-        let h = 3.0f64.min(3.0 * (w - 2.4) / text_width(val, 3.0).max(1e-6));
-        if !val.is_empty() {
-            e.push(txt([x + 1.2, y + 1.5], h, val.clone()));
-        }
-    }
-    e
-}
-
-fn join(v: &[&String]) -> String {
-    v.iter()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.as_str())
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +457,8 @@ mod tests {
             paper: Paper::A3,
             scale: None,
             details: Vec::new(),
+            title_block: None,
+            logo: None,
         }
     }
 

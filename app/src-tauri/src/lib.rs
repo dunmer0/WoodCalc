@@ -342,10 +342,21 @@ fn export_sheets(
     woodcalc_core::drawing::sheet::sheets(&request)
 }
 
+/// Cartușul planșelor, desenat pentru editor
+#[tauri::command]
+fn title_block_preview(
+    block: Option<woodcalc_core::drawing::title::TitleBlock>,
+    info: woodcalc_core::takeoff::Info,
+    paper: woodcalc_core::drawing::sheet::Paper,
+    logo: bool,
+) -> woodcalc_core::drawing::title::Preview {
+    woodcalc_core::drawing::title::preview(block.as_ref(), &info, paper.size(), logo)
+}
+
 #[tauri::command]
 fn export_dxf(request: woodcalc_core::drawing::sheet::SheetsRequest) -> String {
     let sheets = woodcalc_core::drawing::sheet::sheets(&request);
-    woodcalc_core::drawing::dxf::dxf(&sheets, &request.details)
+    woodcalc_core::drawing::dxf::dxf(&sheets, &request.details, request.logo.as_ref())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -408,6 +419,7 @@ pub fn run() {
             export_xlsx,
             export_ifc,
             export_sheets,
+            title_block_preview,
             export_dxf
         ])
         .run(tauri::generate_context!())

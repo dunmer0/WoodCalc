@@ -228,7 +228,7 @@ export function exportInfo(p: Project): Info {
   const i = p.info, c = settings.value;
   return {
     project: i.title || p.name, number: i.number, beneficiary: i.beneficiary, location: i.location, phase: i.phase,
-    company: c.company, engineer: c.engineer ? [c.engineer_title, c.engineer].filter(Boolean).join(" ") : "", checker: c.checker,
+    company: c.company, address: c.address, registration: c.registration, contact: c.contact, engineer: c.engineer ? [c.engineer_title, c.engineer].filter(Boolean).join(" ") : "", checker: c.checker,
     date: i.date ? new Date(i.date).toLocaleDateString("ro-RO") : "",
   };
 }

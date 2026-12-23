@@ -1,5 +1,6 @@
 <script lang="ts">
   // O planșă ca SVG în mm (previzualizare și tipărire), din aceleași entități ca DXF-ul.
+  import { settings } from "../report/settings.svelte";
   import type { Layer, Sheet } from "./types";
 
   let { sheet }: { sheet: Sheet } = $props();
@@ -18,7 +19,8 @@
   {#each paths as p}<path d={p.d} fill="none" stroke={STYLE[p.l][0]} stroke-width={STYLE[p.l][1]} stroke-linecap="round" />{/each}
   {#each sheet.entities as e}
     {#if e.t === "circle"}<circle cx={e.c[0]} cy={sheet.h - e.c[1]} r={e.r} fill="none" stroke={STYLE[e.l][0]} stroke-width={STYLE[e.l][1]} />
-    {:else if e.t === "text"}<text x={e.p[0]} y={sheet.h - e.p[1]} font-size={e.h * 1.35} fill={STYLE[e.l][0]} text-anchor={anchor(e.anchor)} transform={e.angle ? `rotate(${-e.angle} ${e.p[0]} ${sheet.h - e.p[1]})` : undefined}>{e.s}</text>{/if}
+    {:else if e.t === "text"}<text x={e.p[0]} y={sheet.h - e.p[1]} font-size={e.h * 1.35} fill={STYLE[e.l][0]} text-anchor={anchor(e.anchor)} transform={e.angle ? `rotate(${-e.angle} ${e.p[0]} ${sheet.h - e.p[1]})` : undefined}>{e.s}</text>
+    {:else if e.t === "logo" && settings.value.logo}<image href={settings.value.logo} x={e.p[0]} y={sheet.h - e.p[1] - e.h} width={e.w} height={e.h} preserveAspectRatio="xMidYMid meet" />{/if}
   {/each}
 </svg>
 

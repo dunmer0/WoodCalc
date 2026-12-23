@@ -178,15 +178,6 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 &t,
             )?))
         }
-        "analyze_structure3d" => {
-            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_garage" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
-        )),
         "structure3d_terrace" => to(serde_json::to_value(
             woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
         )),
@@ -195,9 +186,6 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
         )),
         "structure3d_mansard" => to(serde_json::to_value(
             woodcalc_core::structure3d_library::mansard(&arg(args, "params")?)?,
-        )),
-        "structure3d_gazebo" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
         )),
         "structure3d_from_roof" => {
             let r: PurlinRoofInput = arg(args, "roof")?;
@@ -278,11 +266,25 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 &i,
             )))
         }
+        "title_block_preview" => {
+            let b: Option<woodcalc_core::drawing::title::TitleBlock> = arg(args, "block")?;
+            let i: woodcalc_core::takeoff::Info = arg(args, "info")?;
+            let p: woodcalc_core::drawing::sheet::Paper = arg(args, "paper")?;
+            to(serde_json::to_value(
+                woodcalc_core::drawing::title::preview(
+                    b.as_ref(),
+                    &i,
+                    p.size(),
+                    arg(args, "logo")?,
+                ),
+            ))
+        }
         "export_dxf" => {
             let i: woodcalc_core::drawing::sheet::SheetsRequest = arg(args, "request")?;
             to(serde_json::to_value(woodcalc_core::drawing::dxf::dxf(
                 &woodcalc_core::drawing::sheet::sheets(&i),
                 &i.details,
+                i.logo.as_ref(),
             )))
         }
         _ => Err(format!("comandă necunoscută: {cmd}")),

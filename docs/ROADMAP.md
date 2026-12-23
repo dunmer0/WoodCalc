@@ -216,7 +216,8 @@ ale fiecărui perete (verificările rămân cele din etapele 6 / 6b).
 
 - [x] Extras de materiale („Extras și planșe”): piese pe secțiuni și lungimi de debitare, m³, plăci, tije și conectori,
       în Excel cu formule (crate `wc-takeoff`); bucățile fiecărui element se aleg în fereastră
-- [x] Planșe în PDF și DXF (crate `wc-drawing`): plan, elevații, vederi, axonometrii, liste de piese, detalii de îmbinare
+- [x] Planșe în PDF și DXF (crate `wc-drawing`): plan, elevații, vederi, axonometrii, liste de piese, detalii de îmbinare;
+      cartușul și marginile se fac de utilizator (rânduri, celule, câmpuri), cu sigla din Setări
 - [x] Export IFC4 / IFC2x3 (crate `wc-ifc`): piesele de lemn, cu marcă, secțiune și clasă, pe niveluri
 - [x] Breviar „Scurt” (un tabel pe element) și imagini 3D alese din vederile aplicației
 - [ ] Feronerie și plăci în IFC
