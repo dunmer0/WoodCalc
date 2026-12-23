@@ -18,7 +18,7 @@
 
 use crate::structure3d_elements::{elements, spans, Demand, Element};
 use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
-use crate::structure3d_spaced::{self as spaced, PieceSpacing};
+use crate::structure3d_spaced::{self as spaced, PieceJoining, PieceSpacing};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use crate::structure3d_walls::{self as walls, StructWall, WallReaction};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use wc_common::geom::{add3, cross3, dot3, inside, norm3, scale3, seg_dist, sub3,
 use wc_common::units::{kn, knm, m};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
-use wc_ec5::{check_member, check_spaced, DesignForces, MemberDesign, MemberReport, Stability};
+use wc_ec5::{check_built_up, check_member, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_frame3d::second_order::{Cache, SecondOrder};
 use wc_frame3d::{
     BarLoad, BarPoint, CaseResult, Dir, EndSprings, LoadCase, Model, Node, NodeLoad, Station,
@@ -49,13 +49,17 @@ pub struct SectionGroup {
     /// Categoria pentru limita săgeții (NB Tabel 7.3); `None` = fără verificarea săgeții
     #[serde(default)]
     pub sls: Option<DeflectionCategory>,
-    /// Piese alăturate (lipite pe fețele b, legate între ele): secțiunea de calcul e n·b × h;
-    /// rigiditatea la torsiune e suma pieselor
+    /// Piese pe direcția lui b: distanțate (`spacing`), alăturate și prinse cu tije (`joined`) sau,
+    /// fără niciuna din ele, lipite pe fețe (secțiunea de calcul e n·b × h). Rigiditatea la torsiune
+    /// e suma pieselor
     #[serde(default = "one_piece")]
     pub pieces: usize,
     /// Piesele stau la distanță, cu fururi între ele (EC5 Anexa C.3); `None` = alăturate
     #[serde(default)]
     pub spacing: Option<PieceSpacing>,
+    /// Piesele alăturate sunt prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2); `None` = lipite
+    #[serde(default)]
+    pub joined: Option<PieceJoining>,
 }
 
 fn one_piece() -> usize {
@@ -69,14 +73,20 @@ impl SectionGroup {
             .as_ref()
             .filter(|s| self.pieces > 1 && s.gap > 0.0)
     }
+    /// Tijele dintre piesele alăturate, dacă sunt cel puțin două, nedistanțate
+    pub fn joined(&self) -> Option<&PieceJoining> {
+        self.joined
+            .as_ref()
+            .filter(|_| self.pieces > 1 && self.spaced().is_none())
+    }
     /// Lățimea totală pe direcția lui b [mm], cu distanțele dintre piese
     pub fn overall_b(&self) -> f64 {
         let n = self.pieces.max(1) as f64;
         n * wc_common::units::in_mm(self.member.section.b)
             + self.spaced().map_or(0.0, |s| (n - 1.0) * s.gap)
     }
-    /// Piesa de calcul: n piese alăturate = o secțiune n·b × h (la piesele distanțate, doar pentru
-    /// arie, greutate și direcția lui h)
+    /// Piesa de calcul: n piese alăturate = o secțiune n·b × h (la piesele distanțate sau prinse
+    /// mecanic, doar pentru arie, greutate și direcția lui h)
     pub fn design(&self) -> MemberDesign {
         let mut md = self.member.clone();
         md.section.b *= self.pieces.max(1) as f64;
@@ -617,27 +627,29 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
         segments: inp.segments.unwrap_or(8).clamp(2, 40),
         panels: panels::shear_panels(&panels::prepare(inp), false),
     };
-    // piesele distanțate: I_tot pe direcția distanței și lunecarea fururilor ca deformație din
-    // forfecare. η de scurtă durată, ca E_mean; fluajul intră separat (k_def)
-    if inp.sections.iter().any(|g| g.spaced().is_some())
-        && inp
-            .bars
-            .iter()
-            .all(|b| b.i < inp.nodes.len() && b.j < inp.nodes.len())
+    set_built_up(inp, &mut model, false);
+    Ok(model)
+}
+
+/// Pune rigiditatea barelor din mai multe piese pe direcția în care se înșiră ele.
+fn set_built_up(inp: &Structure3dInput, model: &mut Model, ultimate: bool) {
+    let n = inp.nodes.len();
+    if inp
+        .sections
+        .iter()
+        .all(|g| spaced::column(g, 1e3).is_none())
+        || inp.bars.iter().any(|b| b.i >= n || b.j >= n)
     {
-        for (b, c) in spaced::columns(inp, &elements_of(inp, &model))
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(c) = c {
-                let bar = &mut model.bars[b];
-                bar.iz = c.i_tot();
-                bar.shear_y =
-                    c.shear_stiffness(bar.e, wc_common::LoadDuration::MediumTerm) / 1000.0;
-            }
+        return;
+    }
+    for (b, c) in spaced::columns(inp, &elements_of(inp, model))
+        .into_iter()
+        .enumerate()
+    {
+        if let Some((c, l)) = c {
+            spaced::set_stiffness(&mut model.bars[b], &c, l, ultimate);
         }
     }
-    Ok(model)
 }
 
 fn elements_of(inp: &Structure3dInput, model: &Model) -> Vec<Element> {
@@ -1206,7 +1218,7 @@ pub fn analyze_structure3d(
         let mut packs = vec![0.0; inp.bars.len()];
         for e in elements_of(inp, &model) {
             let l = e.length() * 1e3;
-            if let Some(c) = spaced::column(&inp.sections[inp.bars[e.bars[0]].section], l) {
+            if let Some(c) = spaced::spaced_column(&inp.sections[inp.bars[e.bars[0]].section], l) {
                 for &b in &e.bars {
                     packs[b] = spaced::pack_weight(&c, l);
                 }
@@ -1334,11 +1346,12 @@ pub fn analyze_structure3d(
             .bars
             .iter()
             .any(|b| b.tension_only || b.compression_only);
-    // îmbinări semi-rigide: la SLU lunecarea Ku = 2/3·Kser (EC5 2.2.2), la SLS Kser
+    // îmbinări semi-rigide și piese prinse cu tije: la SLU lunecarea Ku = 2/3·Kser (EC5 2.2.2), la SLS Kser
     let semi = inp
         .bars
         .iter()
-        .any(|b| has_springs(&b.end_i) || has_springs(&b.end_j));
+        .any(|b| has_springs(&b.end_i) || has_springs(&b.end_j))
+        || inp.sections.iter().any(|g| g.joined().is_some());
     let plates = panels::prepare(inp);
     for p in &plates {
         if let Some(why) = &p.idle {
@@ -1351,7 +1364,9 @@ pub fn analyze_structure3d(
     let held = panels::held_bars(inp, &plates);
     let semi = semi || plates.iter().any(|p| p.idle.is_none());
     let model_u = if semi {
-        uls_model(&model, &plates)
+        let mut u = uls_model(&model, &plates);
+        set_built_up(inp, &mut u, true);
+        u
     } else {
         model.clone()
     };
@@ -1603,36 +1618,39 @@ pub fn analyze_structure3d(
             wc_common::units::in_mm3(sec.w_z()),
         );
         let group = &inp.sections[inp.bars[b].section];
-        let col = columns[b].as_ref();
-        // piesele distanțate se verifică pornind de la o piesă
+        let col = columns[b].as_ref().map(|c| &c.0);
+        // barele din mai multe piese se verifică pornind de la o piesă
         let one = MemberDesign {
             section: group.member.section,
             ..md.clone()
         };
-        let check = |f: &DesignForces, dur: wc_common::LoadDuration| match (col, group.spaced()) {
-            (Some(c), Some(s)) => {
-                let mut r = check_spaced(&one, c, f, dur);
-                let t = c.pack_force(&one, f, dur).t_pack;
-                r.checks.extend(spaced::fastener_checks(s, c, &one, t, dur));
-                r.max_utilization = r.checks.iter().map(|k| k.utilization).fold(0.0, f64::max);
-                r.ok = r.max_utilization <= 1.0 + 1e-9;
-                r
-            }
-            _ => check_member(&md, f, dur),
+        let check = |f: &DesignForces, dur: wc_common::LoadDuration| {
+            let Some(c) = col else {
+                return check_member(&md, f, dur);
+            };
+            let mut r = check_built_up(&one, c, f, dur);
+            r.checks
+                .extend(spaced::connection_checks(group, c, &one, f, dur));
+            r.max_utilization = r.checks.iter().map(|k| k.utilization).fold(0.0, f64::max);
+            r.ok = r.max_utilization <= 1.0 + 1e-9;
+            r
         };
+        let lz = md.stability.l_ef_z.map_or(0.0, wc_common::units::in_mm);
+        // doar pentru alegerea stațiilor, deci o singură durată
+        const ANY: wc_common::LoadDuration = wc_common::LoadDuration::ShortTerm;
         let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
         // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim, T maxim
         let sigma = |s: &Station| {
             let z = match col {
-                Some(c) => c.bending_stress(s.mz * 1e6, s.vy * 1e3),
+                Some(c) => c.bending_stress(s.mz * 1e6, s.vy * 1e3, lz, ANY),
                 None => s.mz.abs() / wz * 1e6,
             };
             s.n.abs() * 1e3 / a_ + s.my.abs() / wy * 1e6 + z
         };
-        // întinderea medie din piesa de margine a unui stâlp distanțat: crește când N scade
+        // întinderea medie din piesa de margine a unei bare din mai multe piese: crește când N scade
         let pull = |s: &Station| {
             col.map_or(0.0, |c| {
-                (s.n * 1e3 / a_ + c.outer_stress(s.mz * 1e6)).max(0.0)
+                (s.n * 1e3 / a_ + c.outer_stress(s.mz * 1e6, lz, ANY)).max(0.0)
             })
         };
         let mut cands: Vec<(f64, usize, usize, Station)> = Vec::new();

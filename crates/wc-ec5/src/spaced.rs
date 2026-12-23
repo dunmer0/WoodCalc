@@ -20,7 +20,9 @@
 //!
 //! Unități: N, mm, N/mm².
 
-use crate::uls::{buckling_at, DesignForces, DesignStrengths, MemberDesign};
+use crate::builtup::outer_piece_check;
+use crate::joined::design_shear;
+use crate::uls::{DesignForces, DesignStrengths, MemberDesign};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 use wc_common::units::{in_kn, in_knm, in_mm, in_n_mm2};
@@ -160,19 +162,8 @@ impl SpacedColumn {
         f: &DesignForces,
         duration: LoadDuration,
     ) -> PackForce {
-        let fc = (-in_kn(f.n)).max(0.0) * 1e3;
-        let p = m.material.props();
         let l = m.stability.effective(m.section.h).l_ef_z.map_or(0.0, in_mm);
-        let lam = self.lambda_ef(l, duration);
-        let kc = buckling_at(m.material.kind(), p.f_c0_k, p.e0_05, lam).k_c;
-        let v_d = fc / kc
-            * if lam < 30.0 {
-                1.0 / 120.0
-            } else if lam < 60.0 {
-                lam / 3600.0
-            } else {
-                1.0 / 60.0
-            };
+        let v_d = design_shear(m, f, self.lambda_ef(l, duration));
         let v_y = in_kn(f.v_y).abs() * 1e3;
         let t_d = (v_d + v_y) * self.l1 / self.a1();
         PackForce {
@@ -235,51 +226,16 @@ impl SpacedColumn {
     ) -> Vec<CheckResult> {
         let mut out = Vec::new();
         let (mz, vy) = (in_knm(f.m_z).abs() * 1e6, in_kn(f.v_y).abs() * 1e3);
-        let sn = in_kn(f.n) * 1e3 / self.area();
-        let (fc, ft) = (in_n_mm2(d.f_c0_d), in_n_mm2(d.f_t0_d));
         if mz > 1.0 || vy > 1e-3 {
-            let sm = self.outer_stress(mz);
-            let own = mz * self.t / 2.0 / self.i_tot() + self.local_stress(vy);
-            let wy = self.n as f64 * self.t * self.h * self.h / 6.0;
-            let ry = in_knm(f.m_y).abs() * 1e6 / wy / in_n_mm2(d.f_m_y_d);
-            let rz = own / in_n_mm2(d.f_m_z_d);
-            let km = coef::K_M_RECT;
-            // ramura comprimată: flambaj în planul lui h pe toată lungimea, între fururi pe ℓ₁
-            let p = m.material.props();
-            let kc = |l: f64, dim: f64| {
-                let lam = 12f64.sqrt() * l / dim;
-                buckling_at(m.material.kind(), p.f_c0_k, p.e0_05, lam).k_c
-            };
-            let len = |x: Option<wc_common::units::Length>| x.map_or(0.0, in_mm);
-            let kc_y = kc(len(m.stability.l_ef_y), self.h);
-            let kc_1 = kc(self.l1.min(len(m.stability.l_ef_z)), self.t);
-            let comp = (sm - sn).max(0.0);
-            let tens = (sm + sn).max(0.0);
-            let uc = (comp / (kc_y * fc) + ry + km * rz).max(comp / (kc_1 * fc) + km * ry + rz);
-            let ut = tens / ft + (ry + km * rz).max(km * ry + rz);
-            let mut vals = vec![
-                v("σN,d", sn, "N/mm²"),
-                v("σMz,d", sm, "N/mm²"),
-                v("σm,z,d", own, "N/mm²"),
-            ];
-            if uc >= ut {
-                vals.extend([
-                    v("kc,y", kc_y, "-"),
-                    v("kc,1", kc_1, "-"),
-                    v("fc,0,d", fc, "N/mm²"),
-                ]);
-            } else {
-                vals.push(v("ft,0,d", ft, "N/mm²"));
-            }
-            out.push(CheckResult::new(
-                if uc >= ut {
-                    "EC5 6.3.2 (6.23)/(6.24) pe o piesă"
-                } else {
-                    "EC5 6.2.3 (6.17)/(6.18) pe o piesă"
-                },
+            out.push(outer_piece_check(
+                m,
+                f,
+                d,
+                self.n,
+                self.outer_stress(mz),
+                mz * self.t / 2.0 / self.i_tot() + self.local_stress(vy),
+                self.l1,
                 "Piesa cea mai solicitată din Mz și Vy",
-                uc.max(ut),
-                vals,
             ));
         }
         let q = self.pack_force(m, f, duration);

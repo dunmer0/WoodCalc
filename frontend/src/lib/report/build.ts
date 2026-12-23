@@ -1,7 +1,7 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
-import { analyzeNode } from "../nodes";
+import { analyzeNode, memberSize } from "../nodes";
 import { plateText } from "../plateSetup";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { analyzeAssembly } from "../assembly";
@@ -15,7 +15,7 @@ import {
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
 import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
-import { analyzeStructure3d, barName, groupLabel, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeStructure3d, barName, groupLabel, joinedOf, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
@@ -527,6 +527,14 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
       return [g.name, String(q.gap), `${q.gap}×${g.member.section.h}, L = ${q.pack}`, f2(q.step), q.joint === "glued" || !pf ? "lipite" : `${pf.rows}×${pf.per_row} ${FASTENER_KINDS.find((k) => k.id === pf.fastener.kind)?.label.toLowerCase()} Ø${pf.fastener.d}${pf.fastener.length ? `×${pf.fastener.length}` : ""}${q.joint === "bolted" ? ", cu conectori" : ""}`];
     }),
   });
+  const joined = spec.sections.filter((g) => joinedOf(g));
+  if (joined.length) s.tables.push({
+    title: "Piese alăturate prinse cu tije (EC5 Anexa C.2 și Anexa B)", head: ["Secțiunea", "Piese", "Tija", "Rânduri pe fiecare plan", "Pasul în lungul barei [mm]"],
+    rows: joined.map((g) => {
+      const { fastener: f, rows, step } = joinedOf(g)!;
+      return [g.name, `${g.pieces}×${g.member.section.b}×${g.member.section.h}`, `${FASTENER_KINDS.find((k) => k.id === f.kind)?.label} Ø${f.d}${f.length ? `×${f.length}` : ""}`, String(rows), f2(step, 0)];
+    }),
+  });
   s.tables.push({
     title: "Reazeme", head: ["Nod", "x / y / z [m]", "Tip"],
     rows: spec.supports.map((su) => { const n = spec.nodes[su.node]; return [String(su.node + 1), `${f2(n.x)} / ${f2(n.y)} / ${f2(n.z)}`, supportText(su)]; }),
@@ -701,7 +709,7 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   s.subtitle = `${spec.members.length} piese · ${r.bolts.length} tije${spec.plate ? ` · ${plateText(spec.plate)}` : ""}`;
   for (const m of spec.members) {
     const g = m.group;
-    s.data.push([m.name, `${m.material} ${m.b}×${m.h} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? (spec.plate?.perforated && g.link.kind === "plate" ? ` · ${r.bolts.filter((b) => b.member === spec.members.indexOf(m)).length} tije Ø${g.fastener.d}×${g.fastener.length} pe față, în găurile plăcuței` : ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`) : ""}`]);
+    s.data.push([m.name, `${m.material} ${memberSize(m)} mm · ${m.angle_deg}°${m.continuous ? " · continuă" : ""}${g ? (spec.plate?.perforated && g.link.kind === "plate" ? ` · ${r.bolts.filter((b) => b.member === spec.members.indexOf(m)).length} tije Ø${g.fastener.d}×${g.fastener.length} pe față, în găurile plăcuței` : ` · ${g.rows}×${g.per_row} tije Ø${g.fastener.d}, a1 = ${g.a1}, a2 = ${g.a2}, a3 = ${g.a3} mm`) : ""}`]);
   }
   if (spec.plate) s.data.push(["Placa", `${plateText(spec.plate)} · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : r.perforated ? `centrul la (${f2(r.perforated.cx, 0)}; ${f2(r.perforated.cy, 0)}) mm de nod, lungimea la ${f2(r.perforated.angle_deg, 0)}°` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
   s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);

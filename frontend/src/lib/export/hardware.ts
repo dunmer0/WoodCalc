@@ -1,11 +1,11 @@
 // Feroneria pentru extras: tije cu nume de comandă, plăci, conectori și ancore, din îmbinările
 // calculate (ale proiectului, ale șarpantelor și ale fermelor).
-import { analyzeNode, type FastenerGroup, type NodeSpec, type P2 } from "../nodes";
+import { analyzeNode, overallB, timberGrip, type FastenerGroup, type NodeSpec, type P2 } from "../nodes";
 import type { JointState } from "../project.svelte";
 import { analyzeShoe, type Anchors } from "../shoe";
 import { fmtNum, type Fastener, type JointSpec, type RoofAnalysis, type RoofJointResult, type RoofSpec, type TrussAnalysis, type TrussSpec } from "../types";
-import { packs } from "../cuts";
-import { groupB, spacedOf, type StructureSpec } from "../structure3d";
+import { joiningCount, packs } from "../cuts";
+import { groupB, joinedOf, spacedOf, type StructureSpec } from "../structure3d";
 import type { Hardware } from "./types";
 import { snap } from "../util";
 
@@ -39,7 +39,7 @@ function grip(s: JointSpec): number {
   }
 }
 
-/** Tijele fururilor dintre piesele distanțate: cuiele din ambele părți, buloanele prin toate piesele */
+/** Tijele din barele compuse. La fururile pieselor distanțate: cuiele din ambele părți, buloanele prin toate piesele */
 export function packHardware(s: StructureSpec): Hardware[] {
   const out: Hardware[] = [];
   const all = packs(s);
@@ -51,6 +51,11 @@ export function packHardware(s: StructureSpec): Hardware[] {
     const count = long ? (each * list.length) / ((g.pieces ?? 2) - 1) : 2 * each * list.length;
     out.push(fastenerHw(pf.fastener, count, `fururile: ${g.name}`, long ? groupB(g) : undefined));
   });
+  // piesele alăturate: buloanele trec prin tot, cuiele și șuruburile se bat pe fiecare plan
+  for (const [k, n] of joiningCount(s)) {
+    const g = s.sections[k], f = joinedOf(g)!.fastener, long = f.kind === "bolt" || f.kind === "dowel";
+    out.push(fastenerHw(f, long ? n : n * ((g.pieces ?? 2) - 1), `piesele alăturate: ${g.name}`, long ? groupB(g) : undefined));
+  }
   return out;
 }
 
@@ -87,7 +92,7 @@ async function nodeHw(spec: NodeSpec, place: string): Promise<Hardware[]> {
   for (const m of spec.members) for (const g of [m.group, ...(m.extra_groups ?? [])]) {
     if (!g) continue;
     const pos = g.plate_position ?? plate?.position;
-    const t = g.link.kind === "timber" ? m.b + (spec.members[g.link.target]?.b ?? 0) * (g.link.double ? 2 : 1) : m.b + (plate?.t ?? 0) * (pos === "outer_both" ? 2 : 1);
+    const t = g.link.kind === "timber" ? timberGrip(m, spec.members[g.link.target], g.link) : overallB(m) + (plate?.t ?? 0) * (pos === "outer_both" ? 2 : 1);
     out.push(fastenerHw(g.fastener, perFace(g, plate?.position), place, t));
   }
   if (plate) {

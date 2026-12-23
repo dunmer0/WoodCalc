@@ -11,9 +11,10 @@
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
   import PlateSection from "./PlateSection.svelte";
+  import PiecesSection from "./PiecesSection.svelte";
   import PlateSetup from "./PlateSetup.svelte";
   import { applySetup, fixProblem, PLATE_FIXES, plateText, setupOf } from "./plateSetup";
-  import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
+  import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeMember, type NodeReport, type P2 } from "./nodes";
   import { seismicSite, select, store, type JointState, type Project } from "./project.svelte";
   import { structureNode, type Node3dKind, type StructureState } from "./structure3d";
   import { JointPlanner, nodeList } from "./structureJoints";
@@ -172,6 +173,10 @@
     for (const o of ns!.others ?? []) for (const row of o.forces) row.splice(i, 1);
     for (const c of ns!.direct) c.forces.splice(i, 1);
   }
+  function setPieces(m: NodeMember, n: number) {
+    m.pieces = Math.min(4, Math.max(1, Math.round(n || 1)));
+    m.gap = m.pieces > 1 ? m.gap || m.b : 0;
+  }
   function linkValue(l: Link): string {
     return l.kind === "plate" ? "plate" : `${l.target}:${l.double ? (l.center ? "dc" : "d") : "s"}`;
   }
@@ -299,6 +304,7 @@
       <figcaption class="muted small">{use3d ? "Schema nodului în plan (datele de intrare). " : ""}Nodul în plan: originea (cercul roșu) e intersecția axelor; fiecare piesă pornește din nod pe direcția unghiului ei. Tijele sunt colorate după utilizare în ipoteza afișată; piesa hașurată este reazemul.</figcaption>
       <NodeDrawing spec={ns.spec} {report} {result} />
       <PlateSection spec={ns.spec} />
+      <PiecesSection spec={ns.spec} />
       {#if report && report.cases.length && !use3d}
         <div class="grid">
           <label><span>Ipoteza afișată</span>
@@ -417,7 +423,11 @@
           <div class="grid">
             <label><span>Nume</span><input bind:value={m.name} /></label>
             <label><span>Material</span><select bind:value={m.material}>{#each materials as mt}<option value={mt.id}>{mt.name}</option>{/each}</select></label>
-            <label><span>Grosime b [mm]</span><input type="number" min="1" bind:value={m.b} /></label>
+            <label><span>Grosime b{(m.pieces ?? 1) > 1 ? ", o piesă" : ""} [mm]</span><input type="number" min="1" bind:value={m.b} /></label>
+            <label title="Piese distanțate, cu gol între ele"><span>Piese</span><input type="number" min="1" max="4" step="1" value={m.pieces ?? 1} onchange={(e) => setPieces(m, Number(e.currentTarget.value))} /></label>
+            {#if (m.pieces ?? 1) > 1}
+              <label><span>Golul dintre piese [mm]</span><input type="number" min="1" step="5" bind:value={m.gap} /></label>
+            {/if}
             <label><span>Înălțime h [mm]</span><input type="number" min="1" bind:value={m.h} /></label>
             <label><span>Unghiul axei [°]</span><input type="number" step="1" bind:value={m.angle_deg} /></label>
             <label class="inline" title="Piesa trece prin nod (talpă continuă)"><input type="checkbox" bind:checked={m.continuous} /> Continuă prin nod</label>

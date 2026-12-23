@@ -38,7 +38,21 @@ export interface NodeMember {
   group: FastenerGroup | null;
   extra_groups?: FastenerGroup[];
   end_cut_deg?: number;
+  /** Piese distanțate: numărul lor și golul dintre ele [mm]; `b` e grosimea unei piese */
+  pieces?: number;
+  gap?: number;
 }
+export const isSplit = (m: NodeMember | undefined) => (m?.pieces ?? 1) > 1 && (m?.gap ?? 0) > 0;
+/** Grosimea peste toate piesele și golurile dintre ele [mm] */
+export const overallB = (m: NodeMember) => { const n = Math.max(1, m.pieces ?? 1); return n * m.b + (n - 1) * (m.gap ?? 0); };
+/** „60×200”, „2×60×200, gol 80” */
+export const memberSize = (m: NodeMember) => `${(m.pieces ?? 1) > 1 ? `${m.pieces}×` : ""}${m.b}×${m.h}${isSplit(m) ? `, gol ${m.gap}` : ""}`;
+/** Piesele pe grosime, față de mijlocul nodului [mm] */
+export const strips = (m: NodeMember): [number, number][] =>
+  Array.from({ length: Math.max(1, m.pieces ?? 1) }, (_, k) => { const z = -overallB(m) / 2 + k * (m.b + (m.gap ?? 0)); return [z, z + m.b]; });
+/** Lemnul străbătut de o tijă care trece prin piesa m și prin cea de care se prinde [mm] */
+export const timberGrip = (m: NodeMember, t: NodeMember | undefined, l: { double: boolean }) =>
+  !t ? overallB(m) : l.double && (isSplit(m) || isSplit(t)) ? Math.max(overallB(m), overallB(t)) : m.b + t.b * (l.double ? 2 : 1);
 export interface NodeSpec {
   members: NodeMember[]; plate: NodePlate | null; bearing: number; service_class: ServiceClass; plastic: boolean; slip_limit: number;
   /** Grinda stă pe stâlpul `post`: apăsarea trece prin contact, nu prin tije */

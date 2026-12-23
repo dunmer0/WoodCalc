@@ -16,3 +16,7 @@ pub fn slip() -> f64 {
 pub fn perforated_hole() -> f64 {
     5.0
 }
+
+pub(crate) fn one_piece() -> usize {
+    1
+}
