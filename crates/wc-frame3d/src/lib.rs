@@ -118,6 +118,12 @@ pub struct Bar {
     /// (`solve_tension_only`) iese din lucru când ar fi comprimată
     #[serde(default)]
     pub tension_only: bool,
+    /// Excentricitatea capetelor [m], în coordonate globale: axa barei pornește din
+    /// nod + e, legată de nod printr-un braț rigid (de ex. căprior așezat pe pană)
+    #[serde(default)]
+    pub ecc_i: Option<V3>,
+    #[serde(default)]
+    pub ecc_j: Option<V3>,
 }
 
 /// Legătura elastică a unui capăt de bară, pe gradele de libertate locale: `None` = rigidă,
@@ -330,8 +336,64 @@ impl std::error::Error for FrameError {}
 /// Axele locale ale barei (rândurile: x, y, z locale în coordonate globale).
 pub fn bar_axes(model: &Model, b: usize) -> Option<[[f64; 3]; 3]> {
     let bar = &model.bars[b];
-    let (pi, pj) = (model.nodes.get(bar.i)?.v(), model.nodes.get(bar.j)?.v());
+    model.nodes.get(bar.i)?;
+    model.nodes.get(bar.j)?;
+    let (pi, pj) = bar_ends(model, b);
     Some(axes(pi, pj, bar.roll_deg))
+}
+
+/// Capetele axei barei (nodurile + excentricitățile)
+pub fn bar_ends(model: &Model, b: usize) -> (V3, V3) {
+    let bar = &model.bars[b];
+    let add = |p: V3, e: Option<V3>| e.map_or(p, |e| [p[0] + e[0], p[1] + e[1], p[2] + e[2]]);
+    (
+        add(model.nodes[bar.i].v(), bar.ecc_i),
+        add(model.nodes[bar.j].v(), bar.ecc_j),
+    )
+}
+
+/// Brațul rigid nod → capăt: u_capăt = u_nod + θ_nod × e, θ_capăt = θ_nod.
+/// Matricea 12×12 care duce deplasările nodurilor în deplasările capetelor segmentului.
+fn arm_matrix(ea: Option<V3>, eb: Option<V3>) -> Option<M12> {
+    if ea.is_none() && eb.is_none() {
+        return None;
+    }
+    let mut t = [[0.0; 12]; 12];
+    for (k, row) in t.iter_mut().enumerate() {
+        row[k] = 1.0;
+    }
+    for (off, e) in [(0, ea), (6, eb)] {
+        let Some(e) = e else { continue };
+        // θ × e = A·θ
+        let a = [[0.0, e[2], -e[1]], [-e[2], 0.0, e[0]], [e[1], -e[0], 0.0]];
+        for r in 0..3 {
+            for c in 0..3 {
+                t[off + r][off + 3 + c] = a[r][c];
+            }
+        }
+    }
+    Some(t)
+}
+fn mat_t_k_t(t: &M12, k: &M12) -> M12 {
+    let mut kt = [[0.0; 12]; 12];
+    for r in 0..12 {
+        for c in 0..12 {
+            kt[r][c] = (0..12).map(|q| k[r][q] * t[q][c]).sum();
+        }
+    }
+    let mut o = [[0.0; 12]; 12];
+    for r in 0..12 {
+        for c in 0..12 {
+            o[r][c] = (0..12).map(|q| t[q][r] * kt[q][c]).sum();
+        }
+    }
+    o
+}
+fn mul_t(t: &M12, v: &V12) -> V12 {
+    std::array::from_fn(|r| (0..12).map(|q| t[r][q] * v[q]).sum())
+}
+fn mul_tt(t: &M12, v: &V12) -> V12 {
+    std::array::from_fn(|r| (0..12).map(|q| t[q][r] * v[q]).sum())
 }
 
 pub fn axes(pi: V3, pj: V3, roll_deg: f64) -> [[f64; 3]; 3] {
@@ -360,8 +422,8 @@ pub fn axes(pi: V3, pj: V3, roll_deg: f64) -> [[f64; 3]; 3] {
 }
 
 pub fn bar_length(model: &Model, b: usize) -> f64 {
-    let bar = &model.bars[b];
-    norm3(sub3(model.nodes[bar.j].v(), model.nodes[bar.i].v()))
+    let (pi, pj) = bar_ends(model, b);
+    norm3(sub3(pj, pi))
 }
 
 fn props(b: &Bar) -> Props {
@@ -402,6 +464,8 @@ struct Segment {
     x1: f64,
     /// Arcurile capetelor segmentului (grad de libertate 0…11, rigiditate; 0 = eliberat)
     springs: Vec<(usize, f64)>,
+    /// Brațele rigide ale capetelor (bară excentrică): deplasări noduri → capete
+    arm: Option<M12>,
 }
 
 /// Rezolvă modelul pentru toate cazurile de încărcare (o singură factorizare), liniar: barele
@@ -580,8 +644,8 @@ fn solve_inner(
         if clean.len() < 2 {
             clean = vec![0.0, l];
         }
-        let pi = model.nodes[bar.i].v();
-        let dirv = scale3(sub3(model.nodes[bar.j].v(), pi), 1.0 / l);
+        let (pi, pj) = bar_ends(model, b);
+        let dirv = scale3(sub3(pj, pi), 1.0 / l);
         let mut ids = vec![bar.i];
         for &x in &clean[1..clean.len() - 1] {
             ids.push(mesh_pos.len());
@@ -618,6 +682,10 @@ fn solve_inner(
                 x0: clean[k],
                 x1: clean[k + 1],
                 springs,
+                arm: arm_matrix(
+                    if k == 0 { bar.ecc_i } else { None },
+                    if k == ns - 1 { bar.ecc_j } else { None },
+                ),
             });
         }
         bar_segs.push(first..segments.len());
@@ -678,7 +746,10 @@ fn solve_inner(
     for s in &segments {
         let kl = element::local_stiffness(&props(&model.bars[s.bar]), s.x1 - s.x0);
         let (kc, _) = element::condense_springs(&kl, &[0.0; 12], &s.springs);
-        let kg = element::stiffness_global(&axes_v[s.bar], &kc);
+        let mut kg = element::stiffness_global(&axes_v[s.bar], &kc);
+        if let Some(t) = &s.arm {
+            kg = mat_t_k_t(t, &kg);
+        }
         let es = seg_eqs(&eq, s);
         for a in 0..12 {
             let Some(ea) = es[a] else { continue };
@@ -778,7 +849,10 @@ fn solve_inner(
         let mut kcond: Vec<M12> = Vec::with_capacity(segments.len());
         for (si, s) in segments.iter().enumerate() {
             let (kc, p) = element::condense_springs(&kloc[si], &pseg[si], &s.springs);
-            let pg = element::to_global(&axes_v[s.bar], &p);
+            let mut pg = element::to_global(&axes_v[s.bar], &p);
+            if let Some(t) = &s.arm {
+                pg = mul_tt(t, &pg);
+            }
             let es = seg_eqs(&eq, s);
             for a in 0..12 {
                 if let Some(e) = es[a] {
@@ -805,22 +879,37 @@ fn solve_inner(
         let mut bars_out: Vec<BarResult> = Vec::with_capacity(model.bars.len());
         for (b, bar) in model.bars.iter().enumerate() {
             let r = &axes_v[b];
-            let di = disp(bar.i);
-            let dj = disp(bar.j);
+            // deplasările capetelor axei (prin brațele rigide)
+            let end_disp = |n: usize, e: Option<V3>| -> [f64; 6] {
+                let d = disp(n);
+                let Some(e) = e else { return d };
+                let th = [d[3], d[4], d[5]];
+                let c = cross3(th, e);
+                [d[0] + c[0], d[1] + c[1], d[2] + c[2], d[3], d[4], d[5]]
+            };
+            let di = end_disp(bar.i, bar.ecc_i);
+            let dj = end_disp(bar.j, bar.ecc_j);
             let ui = [di[0], di[1], di[2]];
             let uj = [dj[0], dj[1], dj[2]];
             let l = lengths[b];
             let mut st = Vec::new();
             for si in bar_segs[b].clone() {
                 let s = &segments[si];
-                let (da, db) = (disp(s.na), disp(s.nb));
                 let mut ug = [0.0; 12];
-                ug[..6].copy_from_slice(&da);
-                ug[6..].copy_from_slice(&db);
+                ug[..6].copy_from_slice(&disp(s.na));
+                ug[6..].copy_from_slice(&disp(s.nb));
+                if let Some(t) = &s.arm {
+                    ug = mul_t(t, &ug);
+                }
+                let da: [f64; 6] = std::array::from_fn(|q| ug[q]);
+                let db: [f64; 6] = std::array::from_fn(|q| ug[6 + q]);
                 let ul = element::to_local(r, &ug);
                 let kf = element::mul(&kcond[si], &ul);
                 let f: V12 = std::array::from_fn(|q| kf[q] - pcond[si][q]);
-                let fg = element::to_global(r, &f);
+                let mut fg = element::to_global(r, &f);
+                if let Some(t) = &s.arm {
+                    fg = mul_tt(t, &fg);
+                }
                 for q in 0..6 {
                     if s.na < nn {
                         reac[s.na][q] += fg[q];

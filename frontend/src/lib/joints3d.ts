@@ -1,0 +1,119 @@
+// Îmbinările din nodurile structurii 3D, pentru desen: plăcile (după poziția lor: în fantă, pe o
+// față, pe ambele fețe), tijele (cuie, șuruburi, buloane) și culoarea după utilizare.
+import type { JointState } from "./project.svelte";
+import type { NodeMember, NodeSpec } from "./nodes";
+import type { StructureSpec, V3 } from "./structure3d";
+import { add, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
+
+export interface JointGlyph {
+  node: number; joint: number; name: string; util: number | null;
+  kind: "plates" | "fasteners" | "notch" | "other";
+  /** Plăcile: conturul în spațiu (deja deplasat pe fața lui) și grosimea [m] */
+  plates: { outline: V3[]; t: number }[];
+  /** Tijele: centrul capului, axa, diametrul și lungimea [m] */
+  pins: { p: V3; axis: V3; d: number; len: number }[];
+  normal: V3;
+}
+
+/** Axele planului: u orizontală dacă se poate, w = n × u (ca în calculul nodului) */
+function basis(n: V3): [V3, V3] {
+  const u: V3 = Math.abs(n[2]) > 0.999 ? [1, 0, 0] : unit(cross([0, 0, 1], n));
+  return [u, cross(n, u)];
+}
+function orient(n: V3): V3 {
+  if (Math.abs(n[2]) > 0.999) return [0, 0, 1];
+  const [, w] = basis(n);
+  return w[2] < 0 ? scale(n, -1) : n;
+}
+/** Planul nodului: cel dat sau cel cu cele mai multe bare */
+function nodePlane(s: StructureSpec, n: number, given: V3 | null): V3 | null {
+  if (given && norm(given) > 1e-9) return orient(unit(given));
+  const p = nodeV(s.nodes[n]);
+  const ds = s.bars.filter((b) => b.i === n || b.j === n).map((b) => unit(sub(nodeV(s.nodes[b.i === n ? b.j : b.i]), p)));
+  let best: V3 | null = null, cnt = 0;
+  for (let a = 0; a < ds.length; a++)
+    for (let c = a + 1; c < ds.length; c++) {
+      const x = cross(ds[a], ds[c]);
+      if (norm(x) < 0.05) continue;
+      const nn = unit(x);
+      const k = ds.filter((d) => Math.abs(dot(d, nn)) < 0.035).length;
+      if (k > cnt) { cnt = k; best = orient(nn); }
+    }
+  return best;
+}
+
+function hull(pts: [number, number][]): [number, number][] {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: [number, number][] = [], up: [number, number][] = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of [...p].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return [...lo.slice(0, -1), ...up.slice(0, -1)];
+}
+
+/** Lungimea pe piesă acoperită de tije [mm], de la nod */
+const reach = (m: NodeMember) => {
+  const g = m.group;
+  if (!g) return 120;
+  return g.a3 + Math.max(0, g.rows - 1) * g.a1 + g.a1 * 0.6;
+};
+
+function glyphsOfNode(sp: NodeSpec, o: V3, u: V3, w: V3, n: V3) {
+  const plates: { outline: V3[]; t: number }[] = [];
+  const pins: { p: V3; axis: V3; d: number; len: number }[] = [];
+  const at = (x: number, y: number): V3 => add(o, add(scale(u, x / 1000), scale(w, y / 1000)));
+  const thick = Math.max(...sp.members.map((m) => m.b), 40);
+  if (sp.plate) {
+    let ol: [number, number][] = sp.plate.outline.map((q) => [q[0], q[1]]);
+    if (ol.length < 3) {
+      const pts: [number, number][] = [];
+      for (const m of sp.members) {
+        const a = (m.angle_deg * Math.PI) / 180, d = [Math.cos(a), Math.sin(a)], q = [-d[1], d[0]];
+        const L = reach(m), hw = m.h / 2;
+        for (const s of m.continuous ? [-L, L] : [0, L]) for (const t of [-hw, hw]) pts.push([d[0] * s + q[0] * t, d[1] * s + q[1] * t]);
+      }
+      ol = hull(pts);
+    }
+    const t = sp.plate.t / 1000;
+    const faces = sp.plate.position === "slot" ? [0] : sp.plate.position === "outer_one" ? [1] : [1, -1];
+    for (const f of faces) {
+      const off = scale(n, f * (thick / 2000 + t / 2));
+      plates.push({ outline: ol.map(([x, y]) => add(at(x, y), off)), t });
+    }
+  }
+  for (const m of sp.members) {
+    for (const g of [m.group, ...(m.extra_groups ?? [])]) {
+      if (!g) continue;
+      const a = (m.angle_deg * Math.PI) / 180, d = [Math.cos(a), Math.sin(a)], q = [-d[1], d[0]];
+      const rows = Math.max(1, g.rows), per = Math.max(1, g.per_row);
+      for (let r = 0; r < rows; r++) {
+        const s = m.continuous ? g.offset + (r - (rows - 1) / 2) * g.a1 : g.a3 + r * g.a1;
+        for (let c = 0; c < per; c++) {
+          const tt = (c - (per - 1) / 2) * g.a2;
+          pins.push({ p: at(d[0] * s + q[0] * tt, d[1] * s + q[1] * tt), axis: n, d: g.fastener.d / 1000, len: Math.max(g.fastener.length, thick) / 1000 });
+        }
+      }
+    }
+  }
+  return { plates, pins };
+}
+
+export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId: string): JointGlyph[] {
+  const out: JointGlyph[] = [];
+  joints.forEach((j, idx) => {
+    const f = j.from3d;
+    if (!f || f.structure !== structureId || !s.nodes[f.node]) return;
+    const n = nodePlane(s, f.node, f.normal);
+    const g: JointGlyph = { node: f.node, joint: idx, name: j.name, util: j.lastUtil, kind: j.notch ? "notch" : "other", plates: [], pins: [], normal: n ?? [0, 0, 1] };
+    if (j.node && n) {
+      const [u, w] = basis(n);
+      const r = glyphsOfNode(j.node.spec, nodeV(s.nodes[f.node]), u, w, n);
+      g.plates = r.plates;
+      g.pins = r.pins;
+      g.kind = r.plates.length ? "plates" : "fasteners";
+    }
+    out.push(g);
+  });
+  return out;
+}

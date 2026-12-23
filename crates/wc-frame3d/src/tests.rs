@@ -24,6 +24,8 @@ fn bar(i: usize, j: usize) -> Bar {
         end_i: EndSprings::default(),
         end_j: EndSprings::default(),
         tension_only: false,
+        ecc_i: None,
+        ecc_j: None,
     }
 }
 
@@ -473,4 +475,107 @@ fn tension_only_braces_take_one_direction() {
         nmean(&r.result, 3)
     );
     assert!(nmean(&r.result, 4).abs() < 1e-3);
+}
+
+/// Bara excentrică (brațe rigide la capete) = același model desenat cu bare de legătură de la
+/// noduri la axa barei, la limita legăturilor infinit rigide (extrapolare din două rigidități).
+#[test]
+fn eccentric_bar_matches_explicit_rigid_links() {
+    let e = [0.0, 0.05, 0.1];
+    let l = 1.5;
+    let fixed = Support {
+        node: 0,
+        ux: true,
+        uy: true,
+        uz: true,
+        rx: true,
+        ry: true,
+        rz: true,
+    };
+    let load = LoadCase {
+        node_loads: vec![NodeLoad {
+            node: 1,
+            f: [10.0, 1.0, -2.0, 0.0, 0.0, 0.0],
+        }],
+        bar_loads: vec![BarLoad {
+            bar: 0,
+            q1: -1.0,
+            q2: -1.0,
+            a: 0.0,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        }],
+        ..Default::default()
+    };
+    let mut b = bar(0, 1);
+    b.ecc_i = Some(e);
+    b.ecc_j = Some(e);
+    let m1 = Model {
+        nodes: vec![n(0.0, 0.0, 0.0), n(l, 0.0, 0.0)],
+        bars: vec![b],
+        supports: vec![fixed],
+        segments: 8,
+    };
+    let r1 = &solve(&m1, std::slice::from_ref(&load)).unwrap()[0];
+    let linked = |k: f64| {
+        let stiff = |i, j| Bar {
+            e: 11000.0 * k,
+            g: 690.0 * k,
+            ..bar(i, j)
+        };
+        let m2 = Model {
+            nodes: vec![
+                n(0.0, 0.0, 0.0),
+                n(l, 0.0, 0.0),
+                n(e[0], e[1], e[2]),
+                n(l + e[0], e[1], e[2]),
+            ],
+            bars: vec![bar(2, 3), stiff(0, 2), stiff(3, 1)],
+            supports: vec![fixed],
+            segments: 8,
+        };
+        solve(&m2, std::slice::from_ref(&load)).unwrap().remove(0)
+    };
+    // r(k) ≈ r∞ + c/k
+    let (ra, rb) = (linked(100.0), linked(200.0));
+    let ext = |a: f64, b: f64| 2.0 * b - a;
+    for k in 0..6 {
+        let c = ext(ra.displacements[1][k], rb.displacements[1][k]);
+        let a = r1.displacements[1][k];
+        assert!(
+            (a - c).abs() < 2e-3 * c.abs().max(1e-2),
+            "dof {k}: {a} vs {c}"
+        );
+        let c = ext(ra.reactions[0].f[k], rb.reactions[0].f[k]);
+        let a = r1.reactions[0].f[k];
+        assert!(
+            (a - c).abs() < 1e-3 * c.abs().max(1.0),
+            "reacțiunea {k}: {a} vs {c}"
+        );
+    }
+    let s1 = &r1.bars[0].stations;
+    for (q, a) in s1.iter().enumerate() {
+        let (sa, sb) = (&ra.bars[0].stations[q], &rb.bars[0].stations[q]);
+        let my = ext(sa.my, sb.my);
+        let mz = ext(sa.mz, sb.mz);
+        assert!(
+            (a.my - my).abs() < 2e-3 * my.abs().max(1.0),
+            "My {} vs {my}",
+            a.my
+        );
+        assert!(
+            (a.mz - mz).abs() < 2e-3 * mz.abs().max(1.0),
+            "Mz {} vs {mz}",
+            a.mz
+        );
+        assert!(
+            (a.n - sb.n).abs() < 1e-3 * sb.n.abs().max(1.0),
+            "N {} vs {}",
+            a.n,
+            sb.n
+        );
+    }
+    // momentul din excentricitate: forța axială de 10 kN la 0,1 m
+    assert!(s1.iter().any(|s| s.my.abs() > 0.5));
 }
