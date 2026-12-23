@@ -6,7 +6,7 @@ import { criticalCases, type ForceSet, type MemberForces, type NodeCase, type No
 import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "./plateSetup";
 import { newJoint, seismicSite, type JointState, type Project } from "./project.svelte";
 import { analyzeSeat, sizeSeat, structureSeats, type SeatGroup, type SeatLoads, type SeatReport, type SeatState } from "./seat";
-import { dot, structureInput, type Node3dKind, type StructureSpec, type StructureState, type V3, withoutViews } from "./structure3d";
+import { dot, groupB, structureInput, type Node3dKind, type StructureSpec, type StructureState, type V3, withoutViews } from "./structure3d";
 
 /** Un nod al structurii, în planul îmbinării; `turn` = cât se rotesc piesele îmbinării aici [°] */
 export interface JointPlace { node: number; normal: V3; turn: number;
@@ -58,7 +58,12 @@ export const SEAT = "seat";
 /** Datele din care ies eforturile nodurilor, ca amprentă scurtă */
 export function structureStamp(st: StructureState, p: Project): string {
   const { name: _n, template: _t, source: _s, wall_links: _w, ...model } = st.spec;
-  const text = JSON.stringify([model, p.actions, p.snow, p.wind, ...(p.seismic?.enabled ? [p.seismic.site] : [])], withoutViews);
+  // îmbinările vechi luau secțiunile rotite și stâlpii văzuți pe lat ca și cum ar sta pe cant: cer recalculare
+  const laid = st.spec.bars.some((b) => {
+    const g = st.spec.sections[b.section], i = st.spec.nodes[b.i], j = st.spec.nodes[b.j];
+    return g && i && j && groupB(g) !== g.member.section.h && (b.roll_deg !== 0 || Math.hypot(i.x - j.x, i.y - j.y) < 0.05 * Math.abs(i.z - j.z));
+  });
+  const text = JSON.stringify([model, p.actions, p.snow, p.wind, ...(p.seismic?.enabled ? [p.seismic.site] : []), ...(laid ? ["lay"] : [])], withoutViews);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return `${text.length}-${h.toString(36)}`;

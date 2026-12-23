@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
+use wc_ec5::MemberDesign;
 use wc_frame3d::CaseResult;
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition, PostRest};
 
@@ -112,8 +113,7 @@ fn basis(nrm: V3) -> (V3, V3) {
 
 /// Forța și momentul cu care bara acționează asupra nodului, în axele globale.
 pub(crate) fn end_force(inp: &Structure3dInput, case: &CaseResult, x: &Incident) -> (V3, V3) {
-    let b = &inp.bars[x.bar];
-    let r = wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
+    let r = section_axes(inp, x.bar);
     let st = &case.bars[x.bar].stations;
     let Some(s) = (if x.at_i { st.first() } else { st.last() }) else {
         return ([0.0; 3], [0.0; 3]);
@@ -329,24 +329,73 @@ fn post_rest(
     Some((post, loads))
 }
 
-/// Bara din piese distanțate, văzută din planul cu normala `nrm`: golul e pe grosimea nodului
-/// (piesele una în spatele alteia)?
-fn gap_across(inp: &Structure3dInput, bar: usize, nrm: V3) -> bool {
-    let b = &inp.bars[bar];
-    let ax = wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
-    dot3(ax[1], nrm).abs() > 0.9
+/// Cum stă secțiunea unei bare într-un plan care îi conține axa, cu tot cu rotirea ei.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Lay {
+    /// Pe lat: h e pe grosimea planului (o străpung tijele), iar b în plan
+    pub flat: bool,
+    /// Cât e rotită față de poziția paralelă cu planul cea mai apropiată [°], cel mult 45
+    pub skew: f64,
 }
 
-/// Piesa din nod, cu bucățile și golul ei dacă bara e din piese distanțate (`gap` = golul se vede pe
-/// grosimea nodului)
-fn member_of(name: &str, g: &SectionGroup, gap: bool, angle: f64) -> NodeMember {
-    match g.spaced().filter(|_| gap) {
+impl Lay {
+    /// Piesa cu b pe grosimea planului și h în plan
+    pub fn turn(self, mut md: MemberDesign) -> MemberDesign {
+        if self.flat {
+            std::mem::swap(&mut md.section.b, &mut md.section.h);
+        }
+        md
+    }
+
+    /// Avertismentul pentru secțiunea care nu e paralelă cu planul
+    pub fn note(self, name: &str, plane: &str) -> Option<String> {
+        (self.skew > 2.0).then(|| {
+            format!(
+                "{name}: secțiunea e rotită cu {:.0}° față de {plane}; îmbinarea o ia ca și cum ar fi paralelă cu el, în poziția cea mai apropiată.",
+                self.skew
+            )
+        })
+    }
+}
+
+fn section_axes(inp: &Structure3dInput, bar: usize) -> [V3; 3] {
+    let b = &inp.bars[bar];
+    wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg)
+}
+
+/// Secțiunea barei văzută din planul cu normala `nrm`.
+pub(crate) fn lay(inp: &Structure3dInput, bar: usize, nrm: V3) -> Lay {
+    let ax = section_axes(inp, bar);
+    let a = dot3(ax[2], nrm)
+        .abs()
+        .atan2(dot3(ax[1], nrm).abs())
+        .to_degrees();
+    Lay {
+        flat: a > 45.01,
+        skew: a.min(90.0 - a),
+    }
+}
+
+/// Două bare coliniare din aceeași grupă au secțiunile suprapuse (pot fi o singură piesă)?
+pub(crate) fn same_lay(inp: &Structure3dInput, a: usize, b: usize) -> bool {
+    let c = dot3(section_axes(inp, a)[1], section_axes(inp, b)[1]).abs();
+    let square = inp.sections.get(inp.bars[a].section).is_some_and(|g| {
+        let s = &g.member.section;
+        g.pieces < 2 && s.b == s.h
+    });
+    c > 0.996 || (square && c < 0.09)
+}
+
+/// Piesa din nod, cu bucățile și golul ei dacă bara e din piese distanțate (golul se vede pe
+/// grosimea nodului); altfel cu secțiunea așa cum stă în planul lui
+fn member_of(name: &str, g: &SectionGroup, lay: Lay, angle: f64) -> NodeMember {
+    match g.spaced().filter(|_| !lay.flat) {
         Some(s) => NodeMember {
             pieces: g.pieces,
             gap: s.gap,
             ..member(name, &g.member, angle, None)
         },
-        None => member(name, &g.design(), angle, None),
+        None => member(name, &lay.turn(g.design()), angle, None),
     }
 }
 
@@ -471,10 +520,12 @@ fn node_in_plane(
                 && !inc[c].hinged
                 && inp.bars[inc[c].bar].section == ba.section
                 && dot3(inc[a].d, inc[c].d) < -0.999
+                && same_lay(inp, inc[a].bar, inc[c].bar)
         });
         let g = inp.sections.get(ba.section).ok_or("secțiune lipsă")?;
-        let gap = gap_across(inp, inc[a].bar, plane.normal);
-        if g.spaced().is_some() && !gap {
+        let lay = lay(inp, inc[a].bar, plane.normal);
+        notes.extend(lay.note(&bar_name(inp, inc[a].bar), "planul nodului"));
+        if g.spaced().is_some() && lay.flat {
             notes.push(format!(
                 "{}: în planul acesta golul dintre piese e pe înălțimea nodului, nu pe grosime, iar piesele intră ca și cum ar fi alăturate.",
                 bar_name(inp, inc[a].bar)
@@ -490,7 +541,7 @@ fn node_in_plane(
                         bar_name(inp, inc[c].bar)
                     ),
                     g,
-                    gap,
+                    lay,
                     ang(inc[a].d),
                 );
                 m.continuous = true;
@@ -498,7 +549,7 @@ fn node_in_plane(
                 parts.push(vec![a, c]);
             }
             None => {
-                members.push(member_of(&bar_name(inp, inc[a].bar), g, gap, ang(inc[a].d)));
+                members.push(member_of(&bar_name(inp, inc[a].bar), g, lay, ang(inc[a].d)));
                 parts.push(vec![a]);
             }
         }
