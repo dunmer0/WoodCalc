@@ -95,7 +95,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Fermă de mansardă (cameră între montanți, clește / grindă de tavan, talpa inferioară încovoiată de planșeu)
 - [x] Ferme desenate în interfață: noduri și bare (cu mouse-ul sau în tabel), roluri, prinderi automate / articulate / rigide pe fiecare capăt; orice tip parametric poate fi folosit ca șablon
 - [x] Oricâte reazeme pe ferma desenată (fix / simplu în orice nod), reacțiunile pe fiecare reazem
-- [ ] Șabloane pentru ferme cu o apă (mono) și cu talpă inferioară ridicată (foarfecă); se pot desena deja
+- [x] Fermă foarfecă (tălpi inferioare încrucișate, tavan înclinat, pop central)
+- [ ] Șablon pentru ferme cu o apă (mono); se pot desena deja
 - [ ] Ferma încărcată din pane (forțe concentrate în noduri din calculul penei)
 
 ## Etapa 5 – îmbinări (EC5 cap. 8)
@@ -250,3 +251,12 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) pe fiecare combinație SLU și factorul critic α_cr (`wc-frame3d::second_order`)
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
+
+## Etapa 11 – dimensionare, variante și șabloane
+
+- [x] Alegerea automată a secțiunilor sub un prag de utilizare, din liste de dimensiuni editabile (crate `wc-sizing`,
+      `woodcalc-core::sizing`): elemente simple, șarpante, ferme, pereți, planșee, structuri 3D; îmbinările se raportează separat
+- [x] Comparație de variante: interax × clasă de lemn × secțiuni (automate sau scrise de mână), cu utilizarea, m³ și m³/m²
+- [x] Șabloane 3D noi: terasă, carport cu o apă, mansardă cu pante frânte (`structure3d_library`)
+- [x] Șabloanele utilizatorului, pe calculator, cu export / import
+- [ ] Dimensionarea îmbinărilor odată cu secțiunile

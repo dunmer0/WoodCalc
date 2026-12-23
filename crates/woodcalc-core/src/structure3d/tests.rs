@@ -19,6 +19,7 @@ fn tpl_actions() -> TemplateActions {
     TemplateActions {
         dead: Some(0),
         snow: Some(1),
+        imposed: None,
         wind: vec![(2, 0.3), (3, -0.6)],
     }
 }

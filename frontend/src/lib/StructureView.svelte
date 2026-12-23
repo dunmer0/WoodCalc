@@ -8,6 +8,7 @@
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
+  import TemplateForm from "./TemplateForm.svelte";
   import EndJoint from "./EndJoint.svelte";
   import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
@@ -22,11 +23,11 @@
   import { jointGlyphs } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
-  import { seismicSite, store, select as openView } from "./project.svelte";
+  import { imposedAction, seismicSite, store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
     addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
-    type V3, type XForm, barStations, climateDefaults, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    type V3, type XForm, barStations, climateDefaults, climateKind, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -603,6 +604,7 @@
     if (!spec) return;
     tplBusy = true;
     try {
+      if (spec.template.kind === "terrace") imposedAction(p);
       await applyTemplate(spec, $state.snapshot(p.actions));
       selection = [];
       error = "";
@@ -1380,43 +1382,8 @@
     {:else}
       <DataLayout sections={dataSections}>
         <DataSection id="s3-tpl" n={1} title="Șablon sau import DXF">
-          <div role="group" class="segmented small-seg">
-            <button class:active={spec.template.kind === "garage"} onclick={() => (spec.template.kind = "garage")}>Garaj / copertină</button>
-            <button class:active={spec.template.kind === "gazebo"} onclick={() => (spec.template.kind = "gazebo")}>Foișor</button>
-            <button class:active={spec.template.kind === "free"} onclick={() => (spec.template.kind = "free")}>Model liber</button>
-          </div>
-          {#if spec.template.kind === "garage"}
-            {@const g = spec.template.garage}
-            <div class="grid">
-              <label><span>Lungime (X) [m]</span><input type="number" step="0.1" bind:value={g.length} /></label>
-              <label><span>Lățime (Y) [m]</span><input type="number" step="0.1" bind:value={g.width} /></label>
-              <label><span>Înălțime stâlpi [m]</span><input type="number" step="0.1" bind:value={g.height} /></label>
-              <label><span>Acoperiș</span><select bind:value={g.roof}><option value="duopitch">două ape (coama pe X)</option><option value="monopitch">o apă (urcă pe Y)</option></select></label>
-              <label><span>Pantă [°]</span><input type="number" step="1" bind:value={g.slope_deg} /></label>
-              <label><span>Distanța max. între stâlpi [m]</span><input type="number" step="0.1" bind:value={g.post_spacing} /></label>
-              <label><span>Interax căpriori [m]</span><input type="number" step="0.05" bind:value={g.rafter_spacing} /></label>
-              <label><span>Contrafișe, pe latură [m]</span><input type="number" step="0.05" bind:value={g.brace} /></label>
-              <label><span>Învelitoare [kN/m²]</span><input type="number" step="0.05" bind:value={g.roof_dead} /></label>
-            </div>
-          {:else if spec.template.kind === "free"}
-            <p class="muted small">Modelul se desenează în „Model 3D”: alege planul de lucru (un nivel sau un ax), apoi „Desenează bare” și click din punct în punct. Axele și nivelurile de mai jos dau grila pe care se prind punctele.</p>
-          {:else}
-            {@const g = spec.template.gazebo}
-            <div class="grid">
-              <label><span>Laturi</span><input type="number" step="1" min="3" max="16" bind:value={g.sides} /></label>
-              <label><span>Raza (la stâlpi) [m]</span><input type="number" step="0.1" bind:value={g.radius} /></label>
-              <label><span>Înălțime stâlpi [m]</span><input type="number" step="0.1" bind:value={g.height} /></label>
-              <label><span>Panta fețelor [°]</span><input type="number" step="1" bind:value={g.slope_deg} /></label>
-              <label><span>Contrafișe, pe latură [m]</span><input type="number" step="0.05" bind:value={g.brace} /></label>
-              <label><span>Învelitoare [kN/m²]</span><input type="number" step="0.05" bind:value={g.roof_dead} /></label>
-            </div>
-          {/if}
+          <TemplateForm bind:template={spec.template} onkind={(from, to) => { if (spec!.wind_zones && climateKind(from) !== climateKind(to)) Object.assign(spec!, climateDefaults(climateKind(to))); }} />
           {#if spec.template.kind !== "free"}
-          <div class="grid">
-            <label><span>c_p vânt la presiune</span><input type="number" step="0.1" bind:value={spec.template.cp_pressure} /></label>
-            <label><span>c_p vânt la suctiune</span><input type="number" step="0.1" bind:value={spec.template.cp_suction} /></label>
-          </div>
-          <Hint>Șablonul pune învelitoarea pe prima acțiune permanentă, zăpada din proiect pe prima acțiune de zăpadă și vântul pe acțiunile de vânt (W+ cu c_p la presiune, W− la suctiune). c_p sunt valori nete orientative pentru copertine (SR EN 1991-1-4, 7.3); verifică-le pentru cazul tău.</Hint>
           <button class="dark small" onclick={regenerate} disabled={tplBusy}>{spec.bars.length ? "Generează din nou din șablon" : "Generează din șablon"}</button>
           {/if}
           <h3 class="sub">Import din DXF</h3>
