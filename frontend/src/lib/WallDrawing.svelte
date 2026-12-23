@@ -1,7 +1,7 @@
 <script lang="ts">
   // Elevația peretelui: tălpi, montanți, goluri cu buiandrugi, plăcile diafragmei, colorate după utilizare.
   import { pct, utilClass, type WallAnalysis, type WallSpec } from "./types";
-  import { inOpening, studPositions } from "./wallGeometry";
+  import { bracedPanels, inOpening, panelEnds, studPositions } from "./wallGeometry";
 
   let { wall, analysis, onselect }: { wall: WallSpec; analysis: WallAnalysis | null; onselect?: (key: string) => void } = $props();
 
@@ -39,14 +39,7 @@
   const rails = $derived(levels(wall.nogging_spacing, false));
   const links = $derived(dbl && wall.face_links ? levels(wall.face_links.spacing ?? wall.nogging_spacing ?? wall.height / 3, true) : []);
   const linkU = $derived(analysis?.members.find((m) => m.name === "Șipcile dintre fețe")?.max_utilization ?? null);
-  // panourile contravântuite: jumătate la capătul din stânga, restul la cel din dreapta
-  const braced = $derived.by<number[]>(() => {
-    const br = wall.racking.enabled ? wall.racking.bracing : null;
-    if (!br || !analysis?.bracing) return [];
-    const n = Math.max(1, br.panels), b = br.panel_width;
-    const left = Math.ceil(n / 2);
-    return [...Array(n).keys()].map((i) => (i < left ? i * b : wall.length - (i - left + 1) * b));
-  });
+  const braced = $derived(bracedPanels(wall, analysis));
   // ancorele tălpii inferioare (la distanța dată, de la capete) și ancorajele la răsturnare
   const jointU = (name: string) => analysis?.joints.find((j) => j.name === name)?.report.max_utilization ?? null;
   const anchors = $derived.by<number[]>(() => {
@@ -59,15 +52,7 @@
   });
   // ancorele care preiau forța orizontală: sub panourile contravântuite (cu diagonale), altfel toate
   const anchorActive = (x: number) => !braced.length || braced.some((x0) => x >= x0 - 1e-6 && x <= x0 + (wall.racking.bracing?.panel_width ?? 0) + 1e-6);
-  const holdDowns = $derived.by<number[]>(() => {
-    if (!wall.racking.enabled || !analysis) return [];
-    const br = wall.racking.bracing;
-    if (br && braced.length) {
-      if (br.whole_wall && wall.length > br.panel_width) return [0, wall.length];
-      return braced.flatMap((x0) => [x0, x0 + br.panel_width]);
-    }
-    return analysis.racking ? analysis.racking.segments.flatMap((g) => [g.x1, g.x2]) : [];
-  });
+  const holdDowns = $derived(panelEnds(wall, analysis));
   const anchorLabel = $derived(`${wall.racking.anchor.kind === "bolt" ? "M" : "Ø"}${wall.racking.anchor.d}`);
 </script>
 

@@ -40,7 +40,7 @@ export function wallGroups(analysis: WallAnalysis, key: string): { title: string
   if (k === "j") {
     const r = analysis.joints[i].report;
     const g = r.governing !== null ? r.cases[r.governing] : null;
-    return [{ title: `${analysis.joints[i].name} · alcătuire`, checks: r.geometry }, { title: g ? `SLU · ${g.name}` : "SLU", checks: g?.checks ?? [] }];
+    return [{ title: `${analysis.joints[i].name} · alcătuire`, checks: r.geometry }, { title: `${analysis.joints[i].name} · SLU${g ? ` · ${g.name}` : ""}`, checks: g?.checks ?? [] }];
   }
   return [{ title: "Reguli de alcătuire", checks: analysis.rules }];
 }
