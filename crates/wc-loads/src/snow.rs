@@ -124,6 +124,82 @@ pub fn mu2(alpha_deg: f64) -> f64 {
     }
 }
 
+/// Greutatea specifică a zăpezii la aglomerarea lângă obstacole [kN/m³] (CR 1-1-3 5.5, 6.1)
+pub const SNOW_WEIGHT_DRIFT: f64 = 2.0;
+
+/// Ce stă lângă acoperișul mai jos.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SnowObstacle {
+    /// Construcție mai înaltă (CR 1-1-3 5.5): lățimea ei b1 [m] și panta acoperișului ei spre
+    /// acoperișul mai jos [°]
+    Building { b1: f64, slope_deg: f64 },
+    /// Parapet, atic, coș sau alt obstacol (CR 1-1-3 6.1)
+    Parapet,
+}
+
+/// Aglomerarea de lângă un obstacol: μ scade liniar de la `mu2` (la obstacol) la 0,8 la distanța
+/// `l_s`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SnowDrift {
+    pub mu_s: f64,
+    pub mu_w: f64,
+    pub mu2: f64,
+    pub l_s: f64,
+}
+
+impl SnowDrift {
+    /// μ la distanța x de obstacol (0,8 dincolo de l_s)
+    pub fn mu_at(&self, x: f64) -> f64 {
+        let t = (1.0 - x.max(0.0) / self.l_s).max(0.0);
+        0.8 + (self.mu2 - 0.8) * t
+    }
+}
+
+/// Aglomerarea pe un acoperiș lângă o construcție mai înaltă cu `h` [m] (CR 1-1-3/2012 5.5) sau
+/// lângă un parapet înalt de `h` (6.1). `b2` = lățimea acoperișului mai jos, perpendicular pe
+/// obstacol [m].
+///
+/// - l_s = 2h, 5 m ≤ l_s ≤ 15 m;
+/// - construcție: μ2 = μs + μw, μw = (b1 + b2)/(2h) ≤ γh/sk, 0,8 ≤ μw ≤ 4,0;
+///   μs = 0 la panta de sus ≤ 15° (sau cu parazăpezi); altfel cel mai mare dintre 50% din μ1 al acoperișului de sus (CR
+///   5.5(5)) și vârful triunghiului cu jumătate din zăpada apei de sus împrăștiată pe l_s
+///   (SR EN 1991-1-3 5.3.6), apa de sus având jumătate din b1;
+/// - parapet: μ2 = γh/sk, 0,8 ≤ μ2 ≤ 2,0.
+pub fn snow_drift(site: &SnowSite, h: f64, b2: f64, obstacle: SnowObstacle) -> SnowDrift {
+    let h = h.max(0.01);
+    let l_s = (2.0 * h).clamp(5.0, 15.0);
+    let cap = SNOW_WEIGHT_DRIFT * h / site.s_k.max(1e-6);
+    match obstacle {
+        SnowObstacle::Building { b1, slope_deg } => {
+            let mu_w = ((b1.max(0.0) + b2.max(0.0)) / (2.0 * h))
+                .min(cap)
+                .clamp(0.8, 4.0);
+            let mu_s = if slope_deg.abs() <= 15.0 || site.snow_guards {
+                0.0
+            } else {
+                let m = mu1(slope_deg, false);
+                (0.5 * m).max(2.0 * 0.5 * m * (0.5 * b1.max(0.0)) / l_s)
+            };
+            SnowDrift {
+                mu_s,
+                mu_w,
+                mu2: mu_s + mu_w,
+                l_s,
+            }
+        }
+        SnowObstacle::Parapet => {
+            let mu_w = cap.clamp(0.8, 2.0);
+            SnowDrift {
+                mu_s: 0.0,
+                mu_w,
+                mu2: mu_w,
+                l_s,
+            }
+        }
+    }
+}
+
 /// Forma acoperișului.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -269,6 +345,30 @@ mod tests {
             ..site()
         };
         close(s.roof_load(0.8), 2.112);
+    }
+
+    #[test]
+    fn drift_next_to_taller_building() {
+        // exemplu publicat (Dlubal, SR EN 1991-1-3 5.3.6): b1 = 10, b2 = 5, h = 3, sk = 0,85:
+        // μw = 2,5, μs = 0,67 (panta > 15°), l_s = 6 m
+        let st = SnowSite { s_k: 0.85, ..site() };
+        let b = |slope_deg| SnowObstacle::Building { b1: 10.0, slope_deg };
+        let d = snow_drift(&st, 3.0, 5.0, b(30.0));
+        close(d.mu_w, 2.5);
+        assert!((d.mu_s - 0.8 * 5.0 / 6.0).abs() < 1e-12, "{}", d.mu_s);
+        close(d.l_s, 6.0);
+        close(d.mu_at(0.0), d.mu2);
+        close(d.mu_at(6.0), 0.8);
+        close(d.mu_at(3.0), 0.5 * (d.mu2 + 0.8));
+        // fără alunecare la pante mici; limitele lui μw și l_s
+        close(snow_drift(&st, 3.0, 5.0, b(10.0)).mu_s, 0.0);
+        let lo = snow_drift(&site(), 0.5, 5.0, b(0.0)); // γh/sk = 0,5 → 0,8
+        close(lo.mu2, 0.8);
+        close(lo.l_s, 5.0);
+        close(snow_drift(&site(), 10.0, 200.0, b(0.0)).mu_w, 4.0);
+        // parapet: γh/sk = 1 la h = 1 m, sk = 2; cel mult 2
+        close(snow_drift(&site(), 1.0, 5.0, SnowObstacle::Parapet).mu2, 1.0);
+        close(snow_drift(&site(), 5.0, 5.0, SnowObstacle::Parapet).mu2, 2.0);
     }
 
     #[test]

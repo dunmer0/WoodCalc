@@ -315,6 +315,191 @@ const MONO_180: [[Cpe; 3]; 6] = [
     ],
 ];
 
+/// Tabel 4.3b, o pantă, θ = 90°: [unghi][F sus, F jos, G, H, I], doar suctiune
+const MONO_90: [[Cpe; 5]; 6] = [
+    [
+        c(-2.1, 0.0, -2.6, 0.0),
+        c(-2.1, 0.0, -2.4, 0.0),
+        c(-1.8, 0.0, -2.0, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+    [
+        c(-2.4, 0.0, -2.9, 0.0),
+        c(-1.6, 0.0, -2.4, 0.0),
+        c(-1.9, 0.0, -2.5, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-2.1, 0.0, -2.9, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-1.5, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.5, 0.0, -2.4, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+    ],
+];
+
+/// Unghiurile negative (dolie la mijloc) din Tabel 4.4: −5°, −15°, −30°, −45°
+const NEG_ANGLES: [f64; 4] = [5.0, 15.0, 30.0, 45.0];
+
+/// Tabel 4.4a, unghiuri negative, θ = 0°: [unghi][F, G, H, I, J]
+const TROUGH_0: [[Cpe; 5]; 4] = [
+    [
+        c(-2.3, 0.0, -2.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.6, 0.2, -0.6, 0.2),
+        c(-0.6, 0.2, -0.6, 0.2),
+    ],
+    [
+        c(-2.5, 0.0, -2.8, 0.0),
+        c(-1.3, 0.0, -2.0, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+        c(-0.5, 0.0, -0.5, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.1, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.5, 0.0),
+        c(-0.8, 0.0, -0.8, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.8, 0.0, -1.4, 0.0),
+    ],
+    [
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.6, 0.0, -0.6, 0.0),
+        c(-0.8, 0.0, -0.8, 0.0),
+        c(-0.7, 0.0, -0.7, 0.0),
+        c(-1.0, 0.0, -1.5, 0.0),
+    ],
+];
+
+/// Tabel 4.4b, unghiuri negative, θ = 90°: [unghi][F, G, H, I]
+const TROUGH_90: [[Cpe; 4]; 4] = [
+    [
+        c(-1.8, 0.0, -2.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.7, 0.0, -1.2, 0.0),
+        c(-0.6, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.9, 0.0, -2.5, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+        c(-0.8, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.5, 0.0, -2.1, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+    ],
+    [
+        c(-1.4, 0.0, -2.0, 0.0),
+        c(-1.2, 0.0, -2.0, 0.0),
+        c(-1.0, 0.0, -1.3, 0.0),
+        c(-0.9, 0.0, -1.2, 0.0),
+    ],
+];
+
+/// Tabelul (și direcția vântului) din care se ia cpe, pentru calculul pe o direcție de vânt dată.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CpeTable {
+    /// Tabel 4.2 (α < 5°)
+    Flat,
+    /// Tabel 4.3a: vântul spre streașina de jos / de sus
+    Mono0,
+    Mono180,
+    /// Tabel 4.3b: vânt în lungul streșinii
+    Mono90,
+    /// Tabel 4.4a / 4.4b, coamă la mijloc
+    Duo0,
+    Duo90,
+    /// Tabel 4.4a / 4.4b, unghi negativ (dolie la mijloc)
+    Trough0,
+    Trough90,
+    /// Tabel 4.5
+    Hipped,
+}
+
+/// Zona, cu F de la streașina de sus deosebit de F de la streașina de jos (doar în Tabel 4.3b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TableZone {
+    Zone(ZoneId),
+    FUp,
+}
+
+/// Indicele zonei F … N (ca `RoofZone`)
+pub type ZoneId = u8;
+
+impl TableZone {
+    pub fn of(z: RoofZone) -> Self {
+        TableZone::Zone(zone_index(z) as ZoneId)
+    }
+}
+
+/// cpe din tabelul dat, pentru o singură direcție de vânt. Zona care nu există în tabel ia
+/// zona curentă (H sau I).
+pub fn table_cpe(table: CpeTable, zone: TableZone, alpha_deg: f64, area: f64) -> ExternalPressure {
+    let zi = match zone {
+        TableZone::Zone(z) => z as usize,
+        TableZone::FUp => 0,
+    };
+    let a = alpha_deg.abs();
+    let neg = |at: &dyn Fn(usize) -> Cpe| {
+        let a = a.clamp(NEG_ANGLES[0], NEG_ANGLES[3]);
+        let k = NEG_ANGLES.windows(2).position(|w| a <= w[1]).unwrap_or(2);
+        let t = (a - NEG_ANGLES[k]) / (NEG_ANGLES[k + 1] - NEG_ANGLES[k]);
+        let (lo, hi) = (at(k), at(k + 1));
+        std::array::from_fn(|i| lo[i] + t * (hi[i] - lo[i]))
+    };
+    let v: Cpe = match table {
+        CpeTable::Flat => FLAT[zi.min(3)],
+        CpeTable::Mono0 => interp(a, |k| DUO_0[k][zi.min(2)]),
+        CpeTable::Mono180 => interp(a, |k| MONO_180[k][zi.min(2)]),
+        CpeTable::Mono90 => {
+            let col = if zone == TableZone::FUp {
+                0
+            } else {
+                zi.min(3) + 1
+            };
+            interp(a, |k| MONO_90[k][col])
+        }
+        CpeTable::Duo0 => interp(a, |k| DUO_0[k][zi.min(4)]),
+        CpeTable::Duo90 => interp(a, |k| DUO_90[k][zi.min(3)]),
+        CpeTable::Trough0 => neg(&|k| TROUGH_0[k][zi.min(4)]),
+        CpeTable::Trough90 => neg(&|k| TROUGH_90[k][zi.min(3)]),
+        CpeTable::Hipped => interp(a, |k| HIP[k][zi.min(8)]),
+    };
+    ExternalPressure {
+        cpe_neg: for_area(v[0], v[2], area),
+        cpe_pos: for_area(v[1], v[3], area),
+    }
+}
+
 /// Acoperiș terasă (α < 5°), muchii ascuțite, Tabel 4.2: F, G, H, I (J → I)
 const FLAT: [Cpe; 4] = [
     c(-1.8, 0.0, -2.5, 0.0),
@@ -622,6 +807,31 @@ pub fn roof_wind_zones(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_direction_tables() {
+        use RoofZone::*;
+        let c = |t, z, a| table_cpe(t, TableZone::of(z), a, 10.0);
+        // Tabel 4.3a: o pantă la 15°, θ = 0° și 180° separat
+        assert_eq!(c(CpeTable::Mono0, H, 15.0).cpe_pos, 0.2);
+        assert_eq!(c(CpeTable::Mono180, F, 15.0).cpe_neg, -2.5);
+        // Tabel 4.3b: F sus / F jos
+        assert_eq!(
+            table_cpe(CpeTable::Mono90, TableZone::FUp, 15.0, 10.0).cpe_neg,
+            -2.4
+        );
+        assert_eq!(c(CpeTable::Mono90, F, 15.0).cpe_neg, -1.6);
+        assert_eq!(c(CpeTable::Mono90, I, 30.0).cpe_neg, -0.8);
+        // Tabel 4.4, unghi negativ
+        assert!((c(CpeTable::Trough0, J, 22.5).cpe_neg + 0.75).abs() < 1e-12);
+        assert_eq!(c(CpeTable::Trough90, F, 15.0).cpe_neg, -1.9);
+        // aceleași valori ca funcțiile pe înfășurătoare
+        assert_eq!(
+            c(CpeTable::Duo0, J, 20.0),
+            roof_cpe(WindRoof::Duopitch, J, 20.0, 10.0).unwrap()
+        );
+        assert_eq!(c(CpeTable::Hipped, L, 30.0), hipped_cpe(L, 30.0, 10.0));
+    }
 
     #[test]
     fn duopitch_90_table() {
