@@ -7,12 +7,17 @@
   import TemplatesDialog from "./TemplatesDialog.svelte";
   import { templatesUi } from "./userTemplates.svelte";
 
+  /** `short`: butoanele fără puncte de suspensie, pentru panoul îngust din Model 3D */
+  let { short = false }: { short?: boolean } = $props();
   const p = $derived(store.project);
   const design = $derived(designAt(p, store.view.kind, store.view.index));
-  const blocked = $derived(design ? sizingBlocked(design) : null);
+  const no = $derived(design ? sizingBlocked(design) : null);
 
   let sizing = $state(false);
   let variants = $state(false);
+  export function open(what: "sizing" | "variants") { if (what === "sizing") sizing = true; else variants = true; }
+  /** De ce nu se poate dimensiona acum; null = se poate */
+  export const blocked = () => no;
   // starea de dinaintea ultimei aplicări, pentru anulare
   let undo = $state.raw<{ before: Design; what: string } | null>(null);
   const canUndo = $derived(undo && design && undo.before.state.id === design.state.id);
@@ -34,9 +39,9 @@
     {#if canUndo}
       <button class="link small" onclick={restore}>Anulează {undo!.what}</button>
     {/if}
-    <button class="outline small" disabled={!!blocked} title={blocked ?? "Alege cea mai mică secțiune care trece sub un prag de utilizare"} onclick={() => (sizing = true)}>Dimensionează…</button>
-    <button class="outline small" disabled={!!blocked} title={blocked ?? "Același element cu alt interax, altă secțiune sau altă clasă de lemn, cu m³ și utilizarea alături"} onclick={() => (variants = true)}>Variante…</button>
-    <button class="outline small" title="Păstrează elementul ca punct de pornire, pentru orice proiect" onclick={() => (templatesUi.save = true)}>Salvează ca șablon…</button>
+    <button class="outline small" disabled={!!no} title={no ?? "Alege cea mai mică secțiune care trece sub un prag de utilizare"} onclick={() => (sizing = true)}>Dimensionează{short ? "" : "…"}</button>
+    <button class="outline small" disabled={!!no} title={no ?? "Același element cu alt interax, altă secțiune sau altă clasă de lemn, cu m³ și utilizarea alături"} onclick={() => (variants = true)}>Variante{short ? "" : "…"}</button>
+    <button class="outline small" title="Păstrează elementul ca punct de pornire, pentru orice proiect" onclick={() => (templatesUi.save = true)}>{short ? "Șablon" : "Salvează ca șablon…"}</button>
   </span>
   {#if sizing}<SizingDialog bind:open={sizing} {design} onapply={() => remember("dimensionarea")} />{/if}
   {#if variants}<VariantsDialog bind:open={variants} {design} onapply={() => remember("varianta aplicată")} />{/if}

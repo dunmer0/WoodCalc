@@ -114,7 +114,7 @@ label.narrow { max-width: 260px; }
 input, select { padding: 6px 8px; border: 1px solid #c5ccd4; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ink); background: #fff; min-height: 32px; }
 table.input input { width: 6.5rem; }
 fieldset > button, .form-stack button:not(.small):not(.link) { margin-top: 8px; }
-button:not(.small):not(.link):not(.tree-item):not(.dashed):not(.outline):not(.dark):not(.ghost) { background: var(--blue); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; }
+button:not(.small):not(.link):not(.tree-item):not(.dashed):not(.outline):not(.dark):not(.ghost):not(.bare) { background: var(--blue); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; }
 .segmented button:not(.active), .tabs button { background: #fff !important; color: var(--muted) !important; }
 .segmented button.active { background: var(--blue) !important; color: #fff !important; }
 .tabs button { background: none !important; border-radius: 0 !important; }
@@ -141,3 +141,18 @@ h4 { margin: 12px 0 4px; font-size: 13px; }
 body.has-expanded::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); z-index: 99; }
 .empty-start { max-width: 620px; margin: 40px auto; text-align: center; }
 .empty-start h1 { font-size: 22px; }
+
+/* Modelarea 3D: modelul ocupă toată fereastra, fără derularea paginii */
+.app.modeling { height: 100vh; overflow: hidden; }
+.app.modeling .topbar { gap: 8px; padding: 6px 12px; }
+.app.modeling .panes { position: relative; flex-wrap: nowrap; min-height: 0; }
+
+/* Explicația comenzilor din Model 3D (model/tip.ts) */
+.cmd-tip { position: fixed; z-index: 100; display: none; max-width: 260px; background: var(--ink); color: #fff; border-radius: 8px; padding: 8px 11px; font-size: 12.5px; line-height: 1.4; pointer-events: none; }
+.cmd-tip > :first-child { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; }
+.cmd-tip kbd { font: 12px "JetBrains Mono", ui-monospace, monospace; color: #b9d4f3; }
+.cmd-tip > :not(:first-child) { color: #d6dde4; }
+
+/* în modelare, Ctrl+A și trasul cu mouse-ul nu selectează textul interfeței */
+.app.modeling { user-select: none; }
+.app.modeling .props { user-select: text; }
