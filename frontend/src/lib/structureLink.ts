@@ -4,15 +4,15 @@
 import { invoke } from "./invoke";
 import { structureFromBuilding, trussStructure } from "./buildingStructure";
 import type { Project } from "./project.svelte";
-import { analyzeStructure3d, applyWallLinks, newStructure, structureFromRoof, type StructureSource, type StructureSpec, type StructureState } from "./structure3d";
+import { analyzeStructure3d, applyWallLinks, newStructure, structureFromRoof, withoutViews, type StructureSource, type StructureSpec, type StructureState } from "./structure3d";
 import type { TrussLayout } from "./types";
 import { projectActions, snap } from "./util";
 
 const actionsOf = projectActions;
 
-/** Modelul (fără nume, legături cu pereții și sursă), pentru a ști dacă a fost editat. */
+/** Modelul (fără nume, legături cu pereții, vederi salvate și sursă), pentru a ști dacă a fost editat. */
 export const modelKey = (s: StructureSpec) =>
-  JSON.stringify([s.nodes, s.bars, s.sections, s.supports, s.surfaces, s.bar_loads, s.node_loads, s.self_weight]);
+  JSON.stringify([s.nodes, s.bars, s.sections, s.supports, s.surfaces, s.bar_loads, s.node_loads, s.self_weight], withoutViews);
 
 /** Datele sursei de care depinde modelul generat. */
 export function inputKey(p: Project, src: { kind: "roof" | "truss"; id: string; building: boolean }): string | null {

@@ -8,7 +8,7 @@
   import { barShape } from "./cuts";
   import type { JointGlyph } from "./joints3d";
   import { saveUi, ui } from "./ui.svelte";
-  import { add, barAxes, eccOffset, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
+  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
@@ -1195,6 +1195,23 @@
     if (!quiet) onview?.(k);
   }
 
+  /** Camera de acum, pentru vederile salvate */
+  export function getView(): CameraView {
+    const a = (v: THREE.Vector3): V3 => [v.x, v.y, v.z];
+    return { kind: curView, pos: a(camera.position), target: a(controls.target), h: orthoH, zoom: camera.zoom };
+  }
+  export function setView(v: CameraView) {
+    if (!renderer) return;
+    preset(v.kind);
+    if (is2d) { orthoH = v.h; frustum(); }
+    camera.zoom = v.zoom;
+    camera.position.copy(v3(v.pos));
+    controls.target.copy(v3(v.target));
+    camera.updateProjectionMatrix();
+    controls.update();
+    render();
+  }
+
   function hit(e: MouseEvent): THREE.Object3D | null {
     if (!renderer) return null;
     setRay(e);
@@ -1594,7 +1611,7 @@
 </div>
 
 <style>
-  .view { position: relative; height: calc(100vh - 300px); min-height: 420px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #f7f9fb; }
+  .view { position: relative; height: var(--view-h, calc(100vh - 300px)); min-height: var(--view-min, 420px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #f7f9fb; }
   .view :global(canvas) { display: block; }
   .tip { position: absolute; pointer-events: none; background: rgba(28, 33, 39, .9); color: #fff; padding: 3px 7px; border-radius: 4px; white-space: nowrap; z-index: 2; }
   .axl { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font: 600 11px/1 ui-sans-serif, system-ui, sans-serif; color: #1d4f8c; z-index: 1; }

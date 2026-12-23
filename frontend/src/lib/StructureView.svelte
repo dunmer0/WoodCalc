@@ -15,6 +15,13 @@
   import NodeJoint3D from "./NodeJoint3D.svelte";
   import StructureJoints from "./StructureJoints.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
+  import BarFilterPanel from "./BarFilterPanel.svelte";
+  import BuildFromTable from "./BuildFromTable.svelte";
+  import BulkEdit from "./BulkEdit.svelte";
+  import Resizer from "./Resizer.svelte";
+  import StructureTable from "./StructureTable.svelte";
+  import { barTable, DIRS, nodeTable, type TableKind } from "./structureTable";
+  import { saveUi, ui } from "./ui.svelte";
   import Modal from "./Modal.svelte";
   import Diagram from "./Diagram.svelte";
   import { downloadCsv } from "./wallBase";
@@ -30,7 +37,8 @@
   import {
     addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
     type V3, type XForm, barStations, climateDefaults, climateKind, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
-    type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
+    barLength, setBarSense, setSupportPreset, supportAt, supportPreset, withoutViews,
+    type BarSense, type SBar, type SSupport, type Structure3dAnalysis, type SupportPreset, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
@@ -70,7 +78,7 @@
   let lastKey = "";
   $effect(() => {
     if (!spec) return;
-    const key = JSON.stringify([spec, p.actions, p.snow, p.wind, p.seismic]);
+    const key = JSON.stringify([spec, p.actions, p.snow, p.wind, p.seismic], withoutViews);
     if (key === lastKey) return;
     if (!spec.bars.length && !spec.nodes.length && spec.template.kind !== "free") {
       // structură nouă: se generează din șablon
@@ -236,6 +244,7 @@
   let loadActionPick = $state(0);
   let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
+  let filterOpen = $state(false);
   let cutsOpen = $state(false);
   /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
   /** Plăcile și tijele la locul lor, din calculul nodului */
@@ -274,9 +283,13 @@
     shownLoads = a;
   }
   function onKey(e: KeyboardEvent) {
-    if (tab !== "model") return;
     const t = e.target as HTMLElement;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+    if (tab === "data" && (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) redo(); else undo();
+    }
+    if (tab !== "model") return;
     if (e.key === "Escape" && menu) { menu = null; return; }
     if (e.key === "Escape") {
       // comanda începută (primul nod dat): se anulează și rămâi în unealtă; altfel înapoi la Selectează
@@ -755,34 +768,14 @@
     const n = splitBar(spec!, selBar, Math.min(Math.max(splitAt, 0.01), 0.99));
     selection = [{ kind: "node", index: n }];
   }
-  function supportOf(n: number): SSupport | undefined {
-    return spec!.supports.find((s) => s.node === n);
-  }
-  type SupportPreset = "free" | "pinned" | "fixed" | "roller" | "custom";
-  function presetOf(n: number): SupportPreset {
-    const s = supportOf(n);
-    if (!s) return "free";
-    const d = [s.ux, s.uy, s.uz, s.rx, s.ry, s.rz].map(Number).join("");
-    return d === "111000" ? "pinned" : d === "111111" ? "fixed" : d === "001000" ? "roller" : d === "000000" ? "free" : "custom";
-  }
+  const supportOf = (n: number) => supportAt(spec!, n);
+  const presetOf = (n: number) => supportPreset(spec!, n);
+  const setPreset = (n: number, k: SupportPreset) => setSupportPreset(spec!, n, k);
   /** Rigiditatea reazemului pe gradul q (gol = rigid) */
   function setSupportK(s: SSupport, q: number, v: string) {
     const k = s.k ? [...s.k] : [null, null, null, null, null, null];
     k[q] = v === "" ? null : Math.max(0, Number(v));
     s.k = k.some((x) => x !== null) ? k : undefined;
-  }
-  /** O bară lucrează în ambele sensuri, doar întinsă sau doar comprimată */
-  function setSense(b: SBar, v: string) {
-    b.tension_only = v === "tension";
-    b.compression_only = v === "compression";
-  }
-  function setPreset(n: number, k: SupportPreset) {
-    spec!.supports = spec!.supports.filter((s) => s.node !== n);
-    const t = (ux: boolean, uy: boolean, uz: boolean, r: boolean): SSupport => ({ node: n, ux, uy, uz, rx: r, ry: r, rz: r });
-    if (k === "pinned") spec!.supports.push(t(true, true, true, false));
-    if (k === "fixed") spec!.supports.push(t(true, true, true, true));
-    if (k === "roller") spec!.supports.push(t(false, false, true, false));
-    if (k === "custom") spec!.supports.push(t(true, true, true, false));
   }
   const DOFS = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
   const barsAt = (n: number) => spec!.bars.map((b, k) => (b.i === n || b.j === n ? k : -1)).filter((k) => k >= 0);
@@ -825,14 +818,50 @@
     toolMsg = mode === "axis" ? "Barele stau pe axa nodurilor." : n ? `Am aliniat ${n} ${n === 1 ? "bară" : "bare"}.` : "Nu am găsit bare pe care să se reazeme la capete.";
   }
   const setEcc = (b: SBar, key: "y" | "z", v: number) => { b.ecc = { y: b.ecc?.y ?? 0, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false, [key]: v || 0 }; };
-  const len = (b: SBar) => Math.hypot(...sub(nodeV(spec!.nodes[b.j]), nodeV(spec!.nodes[b.i])));
 
   // ---- încărcări ----
   const actionName = (i: number) => p.actions[i]?.name ?? "?";
-  const DIRS: { id: Dir; label: string }[] = [
-    { id: "z", label: "Z global (− = în jos)" }, { id: "x", label: "X global" }, { id: "y", label: "Y global" },
-    { id: "local_z", label: "z local (pe h)" }, { id: "local_y", label: "y local (pe b)" }, { id: "local_x", label: "x local (axial)" },
-  ];
+  // ---- tabelul (lângă model și în „Date”) ----
+  const materialIds = $derived(materials.map((m) => m.id));
+  const picks = (kind: "bar" | "node", rows: number[]): Pick[] => rows.map((index) => ({ kind, index }));
+  let buildOpen = $state(false);
+
+  // ---- vederi salvate ----
+  let viewName = $state("");
+  let viewsEl = $state<HTMLDetailsElement | null>(null);
+  function saveView() {
+    if (!spec || !frame) return;
+    const name = viewName.trim() || `Vederea ${(spec.views?.length ?? 0) + 1}`;
+    // același nume = vederea se rescrie
+    const old = spec.views?.find((v) => v.name === name);
+    const id = old?.id ?? crypto.randomUUID();
+    const v = { id, name, cam: frame.getView(), surfaces: showSurfaces };
+    if (old) Object.assign(old, v);
+    else spec.views = [...(spec.views ?? []), v];
+    tagHidden(id, hidden);
+    viewName = "";
+    toolMsg = `Am ${old ? "actualizat" : "salvat"} vederea „${name}”${hidden ? `, cu ${hidden.size} bare ascunse` : ""}.`;
+  }
+  /** Barele ascunse în vedere poartă id-ul ei, ca să rămână ascunse și după mutări sau împărțiri */
+  function tagHidden(id: string, bars: Set<number> | null) {
+    spec!.bars.forEach((b, k) => {
+      const rest = (b.hid ?? []).filter((x) => x !== id);
+      const next = bars?.has(k) ? [...rest, id] : rest;
+      if (next.length) b.hid = next; else if (b.hid) delete b.hid;
+    });
+  }
+  function openSavedView(id: string) {
+    const v = spec?.views?.find((x) => x.id === id);
+    if (!v) return;
+    hiddenBars = spec!.bars.filter((b) => b.hid?.includes(id));
+    showSurfaces = v.surfaces;
+    frame?.setView($state.snapshot(v.cam) as typeof v.cam);
+    viewsEl?.removeAttribute("open");
+  }
+  function dropView(id: string) {
+    tagHidden(id, null);
+    spec!.views = spec!.views!.filter((x) => x.id !== id);
+  }
 
   const dataSections = $derived([
     { id: "s3-tpl", label: "Șablon / DXF" },
@@ -862,6 +891,10 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+{#snippet table(kinds: TableKind[] | undefined, height: number, bulk = false)}
+  <StructureTable spec={spec!} {analysis} actions={p.actions} materials={materialIds} {kinds} {selBars} {selNodes} {height} {bulk} onundo={undo} onselect={(kind, rows) => (selection = picks(kind, rows))} />
+{/snippet}
 
 {#if st && spec}
   <main class="center">
@@ -1132,7 +1165,19 @@
         </details>
         <button class="small outline" onclick={() => (cutsOpen = true)} title="Bucățile de debitat, cu lungimile reale și unghiurile tăieturilor">Listă de debitare</button>
         <button class="small {issueErrors ? 'dark' : 'outline'}" onclick={() => (checkOpen = !checkOpen)} title="Noduri nelegate, bare suprapuse, zone instabile">Verifică modelul{issues.length ? ` (${issueErrors ? `${issueErrors} erori` : issues.length})` : " ✓"}</button>
+        <button class="small {filterOpen ? 'dark' : 'outline'}" aria-expanded={filterOpen} onclick={() => (filterOpen = !filterOpen)} title="Alege barele după secțiune, direcție, lungime, utilizare…">Selectează după…</button>
+        <button class="small {ui.table3d ? 'dark' : 'outline'}" aria-pressed={ui.table3d} onclick={() => { ui.table3d = !ui.table3d; saveUi(); }} title="Nodurile, barele și încărcările ca tabel, sub model">Tabel</button>
+        <button class="small outline" onclick={() => (buildOpen = true)} title="Construiește structura dintr-o listă de noduri și bare copiată din Excel">Din Excel…</button>
         <span class="spacer"></span>
+        <details class="snaps small" bind:this={viewsEl}>
+          <summary title="Camera și barele ascunse, salvate cu un nume">Vederi{spec.views?.length ? ` (${spec.views.length})` : ""}</summary>
+          <div class="pop views">
+            {#each spec.views ?? [] as v (v.id)}
+              <div class="vrow"><button class="ghost small" onclick={() => openSavedView(v.id)}>{v.name}</button><button class="ghost small" aria-label="Șterge vederea {v.name}" onclick={() => dropView(v.id)}>✕</button></div>
+            {:else}<span class="muted">Nicio vedere salvată. Rotește modelul, ascunde ce nu vrei să vezi și salvează vederea.</span>{/each}
+            <div class="vrow"><input bind:value={viewName} placeholder="de ex. Cadru ax 2" aria-label="Numele vederii" onkeydown={(e) => { if (e.key === "Enter") saveView(); }} /><button class="outline small" onclick={saveView}>Salvează</button></div>
+          </div>
+        </details>
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
         <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
         <button class="small outline" onclick={isolatePlane} title="Arată doar barele din planul de lucru: un cadru (x = / y =) sau un nivel (z =)">Doar planul</button>
@@ -1152,8 +1197,9 @@
           {/each}
         </div>
       {/if}
+      {#if filterOpen}<BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (filterOpen = false)} />{/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
-      <div class="model">
+      <div class="model" class:with-table={ui.table3d} style:--table-h="{ui.tableH}px">
         <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
@@ -1226,9 +1272,13 @@
             <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
             <label class="inline"><input type="checkbox" bind:checked={newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
             <button class="dark small" onclick={connect}>Leagă cu o bară</button>
+            <h3>Amândouă nodurile</h3>
+            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
             <button class="outline small" onclick={surfaceFromNodes} disabled>Suprafață (cel puțin 3 noduri)</button>
           {:else if selNodes.length >= 3 && selNodes.length === selection.length}
             <h3>{selNodes.length} noduri selectate</h3>
+            <p class="muted">Ce schimbi aici se scrie în toate; un câmp gol pe care scrie „diferite” rămâne cum e.</p>
+            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
             <p class="muted">Ordinea de selecție dă conturul suprafeței.</p>
             <button class="dark small" onclick={surfaceFromNodes}>Suprafață de încărcare din noduri</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodurile</button>
@@ -1237,13 +1287,13 @@
             {@const b = spec.bars[k]}
             <h3>{barName(spec, k)}</h3>
             <label><span>Nume</span><input bind:value={b.name} placeholder="Bara {k + 1}" /></label>
-            <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(len(b))} m</p>
+            <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(barLength(spec, b))} m</p>
             <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
             <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
             <EndJoint bar={b} end="i" node={b.i + 1} />
             <EndJoint bar={b} end="j" node={b.j + 1} />
             <label><span>Lucrează</span>
-              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setSense(b, e.currentTarget.value)}>
+              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setBarSense(b, e.currentTarget.value as BarSense)}>
                 <option value="both">la întindere și compresiune</option><option value="tension">doar la întindere (tirant)</option><option value="compression">doar la compresiune (șpraiț, contact)</option>
               </select>
             </label>
@@ -1260,7 +1310,7 @@
                 <div class="loadrow">
                   <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
                   <input class="num" type="number" step="0.1" bind:value={l.q1} aria-label="q [kN/m]" /><span class="muted">kN/m pe</span>
-                  <select bind:value={l.dir} aria-label="Direcția">{#each DIRS as d}<option value={d.id}>{d.label}</option>{/each}</select>
+                  <select bind:value={l.dir} aria-label="Direcția">{#each DIRS as d}<option value={d.id}>{d.long}</option>{/each}</select>
                   <button class="ghost small" aria-label="Șterge încărcarea" onclick={() => spec.bar_loads.splice(li, 1)}>✕</button>
                 </div>
               {/if}
@@ -1274,16 +1324,9 @@
             <button class="outline small danger" onclick={deleteSelected}>Șterge bara</button>
           {:else if selBars.length > 1 && selBars.length === selection.length}
             <h3>{selBars.length} bare selectate</h3>
-            <label><span>Secțiune pentru toate</span>
-              <select onchange={(e) => { const v = Number(e.currentTarget.value); for (const k of selBars) spec.bars[k].section = v; }}>
-                <option value="" selected disabled>alege…</option>
-                {#each spec.sections as g, q}<option value={q}>{g.name}</option>{/each}
-              </select>
-            </label>
-            <div class="row">
-              <button class="outline small" onclick={() => { for (const k of selBars) { spec.bars[k].hinge_i = true; spec.bars[k].hinge_j = true; } }}>Articulate la capete</button>
-              <button class="outline small" onclick={() => { for (const k of selBars) { spec.bars[k].hinge_i = false; spec.bars[k].hinge_j = false; } }}>Continue</button>
-            </div>
+            <p class="muted">Ce schimbi aici se scrie în toate; „diferite” = barele au valori diferite și rămân așa.</p>
+            <BulkEdit model={barTable(spec, analysis, materialIds)} rows={selBars} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
+            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
             <button class="outline small danger" onclick={deleteSelected}>Șterge barele</button>
           {:else if selSurface !== null && selection.length === 1}
             {@const f = spec.surfaces[selSurface]}
@@ -1421,6 +1464,9 @@
           </div>
         {/if}
       </div>
+      {#if ui.table3d}
+        <div class="table-pane"><Resizer pane="tableH" label="Înălțimea tabelului" />{@render table(undefined, ui.tableH)}</div>
+      {/if}
     {:else}
       <DataLayout sections={dataSections}>
         <DataSection id="s3-tpl" n={1} title="Șablon sau import DXF">
@@ -1430,6 +1476,8 @@
           {/if}
           <h3 class="sub">Import din DXF</h3>
           <DxfImport {spec} surfaceLoads={defaultSurfaceLoads} onimported={() => { selection = []; }} />
+          <h3 class="sub">Listă de noduri și bare din Excel</h3>
+          <button class="outline small" onclick={() => (buildOpen = true)}>Construiește din Excel…</button>
           <h3 class="sub">Axe și niveluri (grila de desenare)</h3>
           {#if grid}
             <div class="grid">
@@ -1446,45 +1494,11 @@
         </DataSection>
 
         <DataSection id="s3-nodes" n={3} title="Noduri și reazeme">
-          <details>
-            <summary>{spec.nodes.length} noduri, {spec.supports.length} reazeme</summary>
-            <table class="small">
-              <thead><tr><th>Nod</th><th>x [m]</th><th>y [m]</th><th>z [m]</th><th>Reazem</th></tr></thead>
-              <tbody>
-                {#each spec.nodes as n, k}
-                  <tr>
-                    <td><button class="link" onclick={() => { selection = [{ kind: "node", index: k }]; tab = "model"; }}>{k + 1}</button></td>
-                    <td><input class="num" type="number" step="0.05" bind:value={n.x} /></td>
-                    <td><input class="num" type="number" step="0.05" bind:value={n.y} /></td>
-                    <td><input class="num" type="number" step="0.05" bind:value={n.z} /></td>
-                    <td><select value={presetOf(k)} onchange={(e) => setPreset(k, e.currentTarget.value as SupportPreset)}><option value="free">—</option><option value="pinned">articulat</option><option value="fixed">încastrat</option><option value="roller">simplu (Z)</option><option value="custom">pe grade…</option></select></td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </details>
+          {@render table(["nodes"], 300, true)}
         </DataSection>
 
         <DataSection id="s3-bars" n={4} title="Bare">
-          <details>
-            <summary>{spec.bars.length} bare</summary>
-            <table class="small">
-              <thead><tr><th>Bara</th><th>Noduri</th><th>L [m]</th><th>Secțiune</th><th>Art. i</th><th>Art. j</th><th>β y / z</th></tr></thead>
-              <tbody>
-                {#each spec.bars as b, k}
-                  <tr>
-                    <td><button class="link" onclick={() => { selection = [{ kind: "bar", index: k }]; tab = "model"; }}>{barName(spec, k)}</button></td>
-                    <td class="mono">{b.i + 1} → {b.j + 1}</td>
-                    <td class="mono">{fmtNum(len(b))}</td>
-                    <td><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name}</option>{/each}</select></td>
-                    <td><input type="checkbox" bind:checked={b.hinge_i} aria-label="articulată la i" /></td>
-                    <td><input type="checkbox" bind:checked={b.hinge_j} aria-label="articulată la j" /></td>
-                    <td><input class="num" type="number" step="0.1" bind:value={b.beta_y} /> <input class="num" type="number" step="0.1" bind:value={b.beta_z} /></td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </details>
+          {@render table(["bars"], 340, true)}
           <Hint>Barele coliniare legate rigid se verifică împreună, ca o singură piesă. Lungimea de flambaj = β × distanța dintre nodurile în care piesa e ținută lateral (β = 1 implicit); la fel deversarea și săgeata. Un nod ține piesa doar dacă restul structurii e destul de rigid acolo (EC5 9.2.5.2).</Hint>
         </DataSection>
 
@@ -1505,38 +1519,7 @@
         </DataSection>
 
         <DataSection id="s3-loads" n={6} title="Încărcări pe bare și noduri">
-          <table class="small">
-            <thead><tr><th>Acțiune</th><th>Bara</th><th>q₁ / q₂ [kN/m]</th><th>de la / până la [m]</th><th>Direcție</th><th>Proiecție</th><th></th></tr></thead>
-            <tbody>
-              {#each spec.bar_loads as l, k}
-                <tr>
-                  <td><select bind:value={l.action}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></td>
-                  <td><select bind:value={l.bar}>{#each spec.bars as _, q}<option value={q}>{barName(spec, q)}</option>{/each}</select></td>
-                  <td><input class="num" type="number" step="0.1" bind:value={l.q1} /> <input class="num" type="number" step="0.1" value={l.q2 ?? ""} placeholder="= q₁" onchange={(e) => (l.q2 = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></td>
-                  <td><input class="num" type="number" step="0.1" bind:value={l.a} /> <input class="num" type="number" step="0.1" value={l.b ?? ""} placeholder="capăt" onchange={(e) => (l.b = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></td>
-                  <td><select bind:value={l.dir}>{#each DIRS as d}<option value={d.id}>{d.label}</option>{/each}</select></td>
-                  <td><input type="checkbox" bind:checked={l.projected} /></td>
-                  <td><button class="ghost small" onclick={() => spec.bar_loads.splice(k, 1)} aria-label="Șterge">✕</button></td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <button class="outline small" onclick={() => spec.bar_loads.push({ action: 0, bar: selBar ?? 0, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })} disabled={!spec.bars.length}>+ Încărcare pe bară</button>
-          <table class="small">
-            <thead><tr><th>Acțiune</th><th>Nod</th><th>Fx / Fy / Fz [kN]</th><th>Mx / My / Mz [kNm]</th><th></th></tr></thead>
-            <tbody>
-              {#each spec.node_loads as l, k}
-                <tr>
-                  <td><select bind:value={l.action}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></td>
-                  <td><input class="num" type="number" min="1" value={l.node + 1} onchange={(e) => (l.node = Math.max(0, Math.min(spec.nodes.length - 1, Number(e.currentTarget.value) - 1)))} /></td>
-                  <td>{#each [0, 1, 2] as q}<input class="num" type="number" step="0.1" bind:value={l.f[q]} /> {/each}</td>
-                  <td>{#each [3, 4, 5] as q}<input class="num" type="number" step="0.1" bind:value={l.f[q]} /> {/each}</td>
-                  <td><button class="ghost small" onclick={() => spec.node_loads.splice(k, 1)} aria-label="Șterge">✕</button></td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <button class="outline small" onclick={() => spec.node_loads.push({ action: 0, node: selNodes[0] ?? 0, f: [0, 0, -1, 0, 0, 0] })} disabled={!spec.nodes.length}>+ Forță în nod</button>
+          {@render table(["bar_loads", "node_loads"], 240, true)}
           <Hint>Valorile sunt caracteristice, pe acțiunile proiectului; combinațiile CR 0 se fac automat. Forța în jos pe Z se dă negativă.</Hint>
         </DataSection>
 
@@ -1570,6 +1553,7 @@
       <button class="outline small" onclick={cutsCsv}>Exportă CSV</button>
     </Modal>
   {/if}
+  {#if spec && buildOpen}<Modal bind:open={buildOpen} title="Structura dintr-o listă din Excel" width={1080}><BuildFromTable {spec} materials={materialIds} ondone={(m) => { buildOpen = false; tab = "model"; selection = []; hiddenBars = []; toolMsg = m; }} /></Modal>{/if}
   {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}
 {/if}
 
@@ -1603,6 +1587,12 @@
   .snaps .pop { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 4px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; width: 260px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
   .chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 12px; background: #e6f0fb; color: #1d4f8c; }
   .toolbar select { min-height: 0; padding: 3px 6px; }
+  .snaps .pop.views { left: auto; right: 0; }
+  .vrow { display: flex; gap: 4px; align-items: center; }
+  .vrow > :first-child { flex: 1; min-width: 0; text-align: left; min-height: 0; }
+  .vrow button.ghost:hover { color: var(--blue) !important; }
+  .model.with-table { --view-h: calc(100vh - 380px - var(--table-h)); --view-min: 360px; }
+  .table-pane { position: relative; padding-top: 6px; }
   .spacer { flex: 1; }
   .loadrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .loadrow select { max-width: 150px; }
@@ -1610,7 +1600,7 @@
   .tf > :global(*) { margin-top: 6px; }
   h3.sub { font-size: 13px; margin: 10px 0 0; }
   .model { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; align-items: start; }
-  .props { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 300px); overflow: auto; }
+  .props { display: flex; flex-direction: column; gap: 8px; max-height: max(var(--view-min, 420px), var(--view-h, calc(100vh - 300px))); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .bar-detail { padding: 10px 12px; margin-top: 8px; }

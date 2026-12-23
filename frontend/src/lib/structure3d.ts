@@ -33,6 +33,8 @@ export interface SBar {
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
   grp?: string; inst?: number;
+  /** Vederile salvate (id) în care bara e ascunsă */
+  hid?: string[];
 }
 export interface BarEcc { y: number; z: number; calc: boolean }
 /** Translații [kN/mm], rotiri [kNm/rad] */
@@ -94,6 +96,8 @@ export interface StructureSpec {
   source?: StructureSource;
   /** Cotele permanente puse cu „Măsoară” */
   dims?: { a: V3; b: V3 }[];
+  /** Vederi salvate: camera și barele ascunse (`SBar.hid`) */
+  views?: SavedView[];
   /** Grupuri repetate: cadre identice care se modifică împreună */
   groups?: RepGroup[];
   /** Vântul pe zone; null = c_p-ul de pe suprafețe (ales), lipsă = model mai vechi, la fel */
@@ -140,6 +144,12 @@ export interface StructureSource {
   /** Sursa s-a schimbat, dar 3D-ul e editat: se așteaptă alegerea (regenerare sau dezlegare) */
   pending?: boolean;
 }
+
+/** Camera desenului 3D: poziția, centrul rotirii și, în vederile 2D, jumătatea înălțimii și mărirea */
+export interface CameraView { kind: "iso" | "top" | "front" | "side"; pos: V3; target: V3; h: number; zoom: number }
+export interface SavedView { id: string; name: string; cam: CameraView; surfaces: boolean }
+/** Pentru `JSON.stringify`: modelul fără vederile salvate, care nu schimbă calculul */
+export const withoutViews = (k: string, v: unknown) => (k === "views" || k === "hid" ? undefined : v);
 
 export interface WallLink { node: number; wall: string; x: number; studs: number }
 export interface Grid { xs: number[]; ys: number[]; levels: number[] }
@@ -347,6 +357,42 @@ export function combined(a: Structure3dAnalysis, factors: number[], bar: number)
   });
 }
 
+// ---------- reazeme și capete de bare ----------
+export type SupportPreset = "free" | "pinned" | "fixed" | "roller" | "custom";
+export const supportAt = (s: StructureSpec, n: number): SSupport | undefined => s.supports.find((x) => x.node === n);
+export function supportPreset(s: StructureSpec, n: number): SupportPreset {
+  const x = supportAt(s, n);
+  if (!x) return "free";
+  const d = [x.ux, x.uy, x.uz, x.rx, x.ry, x.rz].map(Number).join("");
+  return d === "111000" ? "pinned" : d === "111111" ? "fixed" : d === "001000" ? "roller" : d === "000000" ? "free" : "custom";
+}
+export function setSupportPreset(s: StructureSpec, n: number, k: SupportPreset) {
+  s.supports = s.supports.filter((x) => x.node !== n);
+  const t = (ux: boolean, uy: boolean, uz: boolean, r: boolean): SSupport => ({ node: n, ux, uy, uz, rx: r, ry: r, rz: r });
+  if (k === "pinned" || k === "custom") s.supports.push(t(true, true, true, false));
+  if (k === "fixed") s.supports.push(t(true, true, true, true));
+  if (k === "roller") s.supports.push(t(false, false, true, false));
+}
+
+export type EndMode = "rigid" | "hinge" | "semi";
+export const endMode = (b: SBar, end: "i" | "j"): EndMode =>
+  b[`hinge_${end}`] ? "hinge" : Object.values(b[`end_${end}`] ?? {}).some((v) => v !== null && v !== undefined) ? "semi" : "rigid";
+/** Schimbă legătura capătului; lunecarea axială rămâne la articulat și semi-rigid */
+export function setEndMode(b: SBar, end: "i" | "j", m: EndMode) {
+  const ux = b[`end_${end}`]?.ux ?? null;
+  b[`hinge_${end}`] = m === "hinge";
+  b[`end_${end}`] = m === "rigid" ? {} : m === "hinge" ? { ux } : { ry: 100, rz: 100, ux };
+}
+
+/** O bară lucrează în ambele sensuri, doar întinsă sau doar comprimată */
+export type BarSense = "both" | "tension" | "compression";
+export const barSense = (b: SBar): BarSense => (b.tension_only ? "tension" : b.compression_only ? "compression" : "both");
+export function setBarSense(b: SBar, v: BarSense) {
+  b.tension_only = v === "tension";
+  b.compression_only = v === "compression";
+}
+export const barLength = (s: StructureSpec, b: SBar) => norm(sub(nodeV(s.nodes[b.j]), nodeV(s.nodes[b.i])));
+
 /** Șterge nodul `k` (și barele, reazemele, încărcările lui), renumerotând restul. */
 export function removeNode(s: StructureSpec, k: number) {
   const dead = new Set(s.bars.map((b, i) => (b.i === k || b.j === k ? i : -1)).filter((i) => i >= 0));
@@ -356,6 +402,7 @@ export function removeNode(s: StructureSpec, k: number) {
   for (const b of s.bars) { b.i = fix(b.i); b.j = fix(b.j); }
   s.supports = s.supports.filter((x) => x.node !== k).map((x) => ({ ...x, node: fix(x.node) }));
   s.node_loads = s.node_loads.filter((x) => x.node !== k).map((x) => ({ ...x, node: fix(x.node) }));
+  if (s.wall_links) s.wall_links = s.wall_links.filter((x) => x.node !== k).map((x) => ({ ...x, node: fix(x.node) }));
   s.surfaces = s.surfaces.filter((f) => !f.nodes.includes(k)).map((f) => ({ ...f, nodes: f.nodes.map(fix) }));
 }
 
@@ -706,6 +753,9 @@ export const sectionByName = (s: StructureSpec, name: string, fallback = 0) => {
   return k >= 0 ? k : Math.min(fallback, s.sections.length - 1);
 };
 
+/** Punctul t (0…1) de pe o bară cu pătratul lungimii L2 e la mai mult de 1 mm de capetele ei */
+const interior = (t: number, L2: number) => { const L = Math.sqrt(L2); return t * L > TOL && (1 - t) * L > TOL; };
+
 /**
  * Adaugă bara `proto` legată de restul structurii: barele existente pe care le atinge sau le
  * încrucișează (în toleranța de 1 mm) se împart într-un nod comun, iar bara nouă se împarte la toate
@@ -727,7 +777,7 @@ export function addBarConnected(s: StructureSpec, proto: SBar): number[] {
       const r = sub(q, pa);
       const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det;
       const u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
-      if (t < -1e-9 || t > 1 + 1e-9 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      if (t < -1e-9 || t > 1 + 1e-9 || !interior(u, a22)) continue;
       if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) < TOL) hit = { k, u };
     }
     if (!hit) break;
@@ -775,7 +825,8 @@ export function connectAll(s: StructureSpec) {
       if (a11 < 1e-9 || a22 < 1e-9 || det < 1e-9 * a11 * a22) continue;
       const r = sub(q, pa);
       const t = (dot(r, d1) * a22 - dot(r, d2) * a12) / det, u = (dot(r, d1) * a12 - dot(r, d2) * a11) / det;
-      if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) continue;
+      // la mai puțin de 1 mm de un capăt e nod pe bară (vezi onBar): nodul rotunjit nu se împarte la nesfârșit
+      if (!interior(t, a11) || !interior(u, a22)) continue;
       if (norm(sub(add(pa, scale(d1, t)), add(q, scale(d2, u)))) >= TOL) continue;
       splitBar(s, k, t); // nodul nou stă pe bara o: se împarte la pasul ei
       crossed = true;
