@@ -13,8 +13,13 @@
     return [u, z * Math.cos(el) - d * Math.sin(el)];
   };
   const pts = $derived(spec.nodes.map((n) => proj(n.x, n.y, n.z)));
+  // pereții și panourile PAECO: contururi subțiri în spatele barelor
+  const shell = $derived([
+    ...(spec.walls ?? []).map((w) => [[...w.a, w.z], [...w.b, w.z], [...w.b, w.z + w.height], [...w.a, w.z + w.height]]),
+    ...(spec.decks ?? []).map((d) => [[...d.a, d.z], [d.b[0], d.a[1], d.z], [...d.b, d.z], [d.a[0], d.b[1], d.z]]),
+  ].map((f) => f.map(([x, y, z]) => proj(x, y, z))));
   const box = $derived.by(() => {
-    const us = pts.map((p) => p[0]), vs = pts.map((p) => p[1]);
+    const all = [...pts, ...shell.flat()], us = all.map((p) => p[0]), vs = all.map((p) => p[1]);
     const u0 = Math.min(...us, 0), u1 = Math.max(...us, 1), v0 = Math.min(...vs, 0), v1 = Math.max(...vs, 1);
     const k = Math.min((W - 2 * PAD) / Math.max(u1 - u0, 1e-6), (H - 2 * PAD) / Math.max(v1 - v0, 1e-6));
     return { u0, v1, k, ox: (W - k * (u1 - u0)) / 2, oy: (H - k * (v1 - v0)) / 2 };
@@ -48,6 +53,7 @@
 </script>
 
 <svg viewBox="0 0 {W} {H}" class="sd" role="img" aria-label="Vedere axonometrică a structurii">
+  {#each shell as f}<polygon points={f.map((q) => `${X(q)},${Y(q)}`).join(" ")} class="shell" />{/each}
   {#each spec.bars as b, k}
     {@const pi = pts[b.i]}
     {@const pj = pts[b.j]}
@@ -77,6 +83,7 @@
 
 <style>
   .sd { width: 100%; height: auto; background: #fff; }
+  .shell { fill: #b08d57; fill-opacity: 0.1; stroke: #9a8766; stroke-width: 1; stroke-linejoin: round; }
   .bar { stroke: #555; stroke-width: 2.2; stroke-linecap: round; }
   .bar.tens { stroke-dasharray: 6 3; }
   .bar.u-ok { stroke: #2e7d4f; } .bar.u-warn { stroke: #b7791f; } .bar.u-bad { stroke: #c0392b; }

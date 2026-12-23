@@ -4,6 +4,7 @@
   // fiecare bară, diagrame și deformată în 3D.
   import { tick, untrack } from "svelte";
   import ChecksPanel from "./ChecksPanel.svelte";
+  import { wallGroups, wallRows, worstRow } from "./wallResults";
   import Crumb from "./Crumb.svelte";
   import DataLayout from "./DataLayout.svelte";
   import DataSection from "./DataSection.svelte";
@@ -35,16 +36,20 @@
   import { cutList } from "./cuts";
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
+  import StructureShell from "./StructureShell.svelte";
+  import { shellItems, type ShellMode } from "./shellMesh";
+  import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
+  import { counted } from "./util";
   import Hint from "./Hint.svelte";
   import { imposedAction, seismicSite, store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
     addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
-    type V3, type XForm, barStations, climateDefaults, climateKind, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    type V3, type XForm, barStations, climateDefaults, climateKind, connectAll, reactionsCsv, nodeOnStructure, sectionByName, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     barLength, setBarSense, setSupportPreset, supportAt, supportPreset, withoutViews,
-    type BarSense, type SBar, type SSupport, type Structure3dAnalysis, type SupportPreset, type SurfaceLoad,
+    type BarSense, type SBar, type SDeck, type SSupport, type SWall, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type SurfaceLoad,
   } from "./structure3d";
-  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
+  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "./types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -82,15 +87,17 @@
   let lastKey = "";
   $effect(() => {
     if (!spec) return;
-    const key = JSON.stringify([spec, p.actions, p.snow, p.wind, p.seismic], withoutViews);
+    const own = { ...spec, bar_loads: spec.bar_loads.filter((l) => !l.auto) };
+    const key = JSON.stringify([own, p.actions, p.snow, p.wind, p.seismic], withoutViews) + shellKey(p, st);
     if (key === lastKey) return;
-    if (!spec.bars.length && !spec.nodes.length && spec.template.kind !== "free") {
+    if (!spec.bars.length && !spec.nodes.length && !hasShell(spec) && spec.template.kind !== "free") {
       // structură nouă: se generează din șablon
       if (!tplBusy) untrack(() => generate());
       return;
     }
-    if (!spec.bars.length) {
-      untrack(() => { rawAnalysis = null; error = ""; if (st) st.lastUtil = null; });
+    if (!spec.bars.length && !hasShell(spec)) {
+      calcSeq++;
+      untrack(() => { rawAnalysis = null; shellCalc = null; error = ""; if (st) st.lastUtil = null; });
       lastKey = key;
       return;
     }
@@ -99,7 +106,7 @@
   });
   $effect(() => {
     store.view.index;
-    untrack(() => { rawAnalysis = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; });
+    untrack(() => { rawAnalysis = null; shellCalc = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; });
   });
 
   // ---- anulare / refacere: instantanee ale modelului, după fiecare modificare ----
@@ -107,13 +114,21 @@
   let hpos = $state(-1);
   let applying = false;
   let htimer: ReturnType<typeof setTimeout> | undefined;
+  /** Modelul și golurile pereților lui; fără încărcările puse de panouri, care se refac la calcul */
+  const snapshot = (s: StructureSpec) => JSON.stringify({
+    spec: { ...s, bar_loads: s.bar_loads.filter((l) => !l.auto) },
+    openings: Object.fromEntries((s.walls ?? []).map((w) => [w.wall, wallState(p, w)?.wall.openings ?? []])),
+  });
   $effect(() => {
     if (!spec) return;
-    const j = JSON.stringify(spec);
+    snapshot(spec);
     untrack(() => {
       if (applying) { applying = false; return; }
       clearTimeout(htimer);
       htimer = setTimeout(() => {
+        if (!spec) return;
+        if (spec.walls?.length) splitOnWalls(spec);
+        const j = snapshot(spec);
         if (hist[hpos] === j) return;
         const h = hist.slice(0, hpos + 1);
         h.push(j);
@@ -137,7 +152,10 @@
     clearTimeout(htimer);
     hpos = k;
     applying = true;
-    Object.assign(st.spec, JSON.parse(hist[k]));
+    const h = JSON.parse(hist[k]) as { spec: StructureSpec; openings: Record<string, WallOpening[]> };
+    Object.assign(st.spec, { walls: undefined, decks: undefined }, h.spec);
+    syncShell(p, st);
+    for (const [id, v] of Object.entries(h.openings)) { const w = p.walls.find((x) => x.id === id); if (w && JSON.stringify(w.wall.openings) !== JSON.stringify(v)) w.wall.openings = v; }
     selection = [];
   }
   const undo = () => restore(hpos - 1);
@@ -154,7 +172,27 @@
   const levels = $derived(grid?.levels ?? [0]);
   const postBase = $derived(postBaseSet ?? levels[0]);
   const postTop = $derived(postTopSet ?? (levels[levels.length - 1] > postBase + 0.1 ? levels[levels.length - 1] : round(postBase + 2.6, 3)));
-  const plane = $derived<WorkPlane>(tool === "post" ? { kind: "z", value: postBase } : tool === "beam" ? { kind: "z", value: postTop } : { kind: planeKind, value: planeValue });
+  // panourile: implicit pe talpa celui mai înalt perete
+  let deckZSet = $state<number | null>(null);
+  const deckZ = $derived(deckZSet ?? (spec?.walls?.length ? Math.max(...spec.walls.map(wallTop)) : postTop));
+  const plane = $derived<WorkPlane>(tool === "post" ? { kind: "z", value: postBase } : tool === "wall" ? { kind: "z", value: postBase } : tool === "deck" ? { kind: "z", value: deckZ } : tool === "beam" ? { kind: "z", value: postTop } : { kind: planeKind, value: planeValue });
+  // pereți și panouri PAECO
+  let shellCalc = $state.raw<ShellCalc | null>(null);
+  let shellMode = $state<ShellMode>("solid");
+  let wallKind = $state<SWall["kind"]>("paeco");
+  let deckKind = $state<"panel" | "joists" | "roof">("panel");
+  const shell = $derived(spec ? shellItems(p, spec) : []);
+  function onWallDraw(a: V3, b: V3) {
+    if (!st) return;
+    if (postTop <= postBase + 0.3) { error = "Vârful peretelui trebuie să fie mai sus decât baza."; return; }
+    if (addWall(p, st, wallKind, [a[0], a[1]], [b[0], b[1]], postBase, postTop - postBase)) selection = [{ kind: "wall", index: spec!.walls!.length - 1 }];
+  }
+  function onDeckDraw(a: V3, b: V3) {
+    if (!st) return;
+    const kind: SDeck["kind"] = deckKind === "roof" ? "roof" : "floor";
+    if (addDeck(p, st, kind, [a[0], a[1]], [b[0], b[1]], a[2], deckKind === "panel")) selection = [{ kind: "deck", index: spec!.decks!.length - 1 }];
+    else toolMsg = "Panoul are nevoie de două colțuri opuse, la cel puțin 0,3 m pe fiecare direcție.";
+  }
   let postSectionSet = $state<number | null>(null);
   let beamSectionSet = $state<number | null>(null);
   let braceSectionSet = $state<number | null>(null);
@@ -308,13 +346,13 @@
     else if (e.key === "Delete" && selection.length) deleteSelected();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
+      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
       if (e.key === "Enter" && tool === "roof") { frame?.finishSurface(); return; }
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
       if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure"; else if (k === "x") tool = "opening";
-      else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
+      else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load"; else if (k === "v") tool = "wall"; else if (k === "j") tool = "deck";
     }
   }
 
@@ -349,11 +387,20 @@
     toolMsg = "Copiile formează un grup repetat: modifici una și se schimbă toate.";
     selection = r.map((b) => ({ kind: "bar" as const, index: spec!.bars.indexOf(b) })).filter((x) => x.index >= 0);
   }
+  /** Pereții și panourile selectate, transformate odată cu barele; întoarce selecția lor nouă */
+  function xfShell(f: (p: V3) => V3, copy: boolean, count: number): Pick[] {
+    if (!st || !(selWalls.length || selDecks.length)) return [];
+    const r = transformShell(p, st, selWalls, selDecks, f, copy, count);
+    if (r.skipped) toolMsg = `${r.skipped} pereți sau panouri au rămas pe loc: trebuie să stea vertical, respectiv pe axele X și Y.`;
+    return [...r.walls.map((index) => ({ kind: "wall" as const, index })), ...r.decks.map((index) => ({ kind: "deck" as const, index }))];
+  }
   function runXf(f: (p: V3) => V3, copy: boolean, count: number, link: { section: number; hinged: boolean } | null) {
+    const moved = xfShell(f, copy, count);
+    if (!selNodes.length && !selBars.length) { selection = moved; return; }
     if (copy && tf.group) { groupCopy(f, count); return; }
     if (!copy) moveInstances(spec!, movedBars(), affineOf(f));
     const added = transformSelection(spec!, selNodes, selBars, f, { copy, count, link });
-    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+    selection = [...added.map((k) => ({ kind: "bar" as const, index: k })), ...moved];
   }
   function applyTransform() {
     if (!spec) return;
@@ -369,20 +416,23 @@
     if (!spec) return;
     const f = xformFn(x);
     const copy = x.op === "copy" || (x.op === "mirror" && tf.mirrorCopy) || (x.op === "rotate" && tf.rotCopy);
-    if (!copy) {
+    const shellSel = xfShell(f, copy, x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count)));
+    if (!selNodes.length && !selBars.length) {
+      selection = shellSel;
+    } else if (!copy) {
       // după mutare barele se regăsesc după poziție (nodurile se pot uni, barele se pot împărți)
       const segs = selBars.map((k) => { const b = spec.bars[k]; return [f(nodeV(spec.nodes[b.i])), f(nodeV(spec.nodes[b.j]))] as [V3, V3]; });
       const nodesTo = selNodes.map((n) => f(nodeV(spec.nodes[n])));
       moveInstances(spec, movedBars(), affineOf(f));
       transformSelection(spec, selNodes, selBars, f, { copy: false, count: 1 });
       const nodes = nodesTo.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0);
-      selection = [...barsAtPositions(spec, segs).map((k) => ({ kind: "bar" as const, index: k })), ...nodes.map((k) => ({ kind: "node" as const, index: k }))];
+      selection = [...barsAtPositions(spec, segs).map((k) => ({ kind: "bar" as const, index: k })), ...nodes.map((k) => ({ kind: "node" as const, index: k })), ...shellSel];
     } else {
       const count = x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count));
       if (tf.group) { groupCopy(f, count); error = ""; tool = "select"; return; }
       const link = x.op === "copy" && tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
       const added = transformSelection(spec, selNodes, selBars, f, { copy: true, count, link });
-      selection = added.map((k) => ({ kind: "bar" as const, index: k }));
+      selection = [...added.map((k) => ({ kind: "bar" as const, index: k })), ...shellSel];
     }
     error = "";
     tool = "select";
@@ -639,24 +689,26 @@
   });
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
 
+  let calcSeq = 0;
   async function recalc(key: string) {
     lastKey = key;
-    const cur = st!;
+    const cur = st!, my = ++calcSeq;
     busy = true;
     try {
-      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeStructure3d($state.snapshot(cur.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p));
-      rawAnalysis = r;
+      const r = await analyzeShell(p, cur, () => my === calcSeq);
+      if (!r) return;
+      rawAnalysis = r.analysis;
+      shellCalc = r;
       error = "";
-      cur.lastUtil = r.max_utilization;
-      applyWallLinks(p.walls, cur.id, cur.spec, r);
-      if (combo !== null && combo >= r.combos.length) combo = null;
+      if (combo !== null && combo >= (r.analysis?.combos.length ?? 0)) combo = null;
     } catch (e) {
+      if (my !== calcSeq) return;
       rawAnalysis = null;
+      shellCalc = null;
       error = String(e);
       cur.lastUtil = null;
     } finally {
-      busy = false;
+      if (my === calcSeq) busy = false;
     }
   }
 
@@ -699,7 +751,20 @@
     return u;
   };
 
+  // peretele ales; fără selecție, cel mai solicitat, dacă depășește barele
+  const shownWall = $derived.by(() => {
+    const walls = spec?.walls ?? [];
+    if (selection.length) return selection.length === 1 && selection[0].kind === "wall" ? walls[selection[0].index] : null;
+    const util = (w: SWall) => wallState(p, w)?.lastUtil ?? 0;
+    const w = walls.reduce<SWall | null>((a, b) => (!a || util(b) > util(a) ? b : a), null);
+    return w && util(w) > (analysis?.max_utilization ?? 0) ? w : null;
+  });
   const groups = $derived.by<{ title: string; checks: CheckResult[] }[]>(() => {
+    if (shownWall) {
+      void wallState(p, shownWall)?.lastUtil;
+      const a = wallAnalysisOf(shownWall.id), k = a && worstRow(wallRows(a))?.key;
+      return a && k ? wallGroups(a, k).filter((g) => g.checks.length).map((g, i) => (i ? g : { ...g, title: `${shownWall.name} · ${g.title}` })) : [];
+    }
     if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return [];
     const b = analysis.bars[shownBar];
     const f = b.forces;
@@ -714,8 +779,15 @@
   });
 
   // dublu click: bara → calculul ei (Rezultate, diagramele barei), nodul → îmbinarea lui
+  /** Pagina de calcul a peretelui sau a panoului */
+  function openShell(x: Pick) {
+    const w = x.kind === "wall" ? spec?.walls?.[x.index] : undefined, d = x.kind === "deck" ? spec?.decks?.[x.index] : undefined;
+    if (w) openView("wall", p.walls.findIndex((q) => q.id === w.wall));
+    else if (d) openView(d.kind, (d.kind === "floor" ? p.floors : p.roofs).findIndex((q) => q.id === d.ref));
+  }
   async function openPick(x: Pick) {
     selection = [x];
+    if (x.kind === "wall" || x.kind === "deck") { openShell(x); return; }
     if (x.kind === "surface") return;
     tab = "results";
     await tick();
@@ -767,6 +839,8 @@
   }
   const selNodes = $derived(selection.filter((s) => s.kind === "node").map((s) => s.index));
   const selBars = $derived(selection.filter((s) => s.kind === "bar").map((s) => s.index));
+  const selWalls = $derived(selection.filter((s) => s.kind === "wall").map((s) => s.index));
+  const selDecks = $derived(selection.filter((s) => s.kind === "deck").map((s) => s.index));
   const selSurface = $derived(selection.find((s) => s.kind === "surface")?.index ?? null);
 
   let newNode = $state({ x: 0, y: 0, z: 0 });
@@ -792,7 +866,8 @@
     selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
   function deleteSelected() {
-    if (!spec) return;
+    if (!spec || !st) return;
+    removeShell(p, st, selWalls, selDecks);
     if (selBars.length) removeBars(spec, new Set(selBars));
     for (const n of [...selNodes].sort((a, b) => b - a)) removeNode(spec, n);
     if (selSurface !== null) spec.surfaces.splice(selSurface, 1);
@@ -940,7 +1015,7 @@
     <Crumb />
     <div class="title-row">
       <input class="title-input h1" aria-label="Numele structurii" bind:value={spec.name} />
-      <span class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{analysis ? ` · greutate proprie ${fmtNum(analysis.self_weight)} kN` : ""}{busy ? " · se calculează…" : ""}</span>
+      <span class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{spec.walls?.length ? ` · ${counted(spec.walls.length, "perete", "pereți")}` : ""}{spec.decks?.length ? ` · ${counted(spec.decks.length, "panou", "panouri")}` : ""}{analysis ? ` · greutate proprie ${fmtNum(analysis.self_weight)} kN` : ""}{busy ? " · se calculează…" : ""}</span>
     </div>
     {#if spec.source}
       {@const src = spec.source}
@@ -964,6 +1039,7 @@
       <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
     </div>
     {#if error}<p class="bad">{error}</p>{/if}
+    {#if shellCalc?.warnings.length}<ul class="warn small">{#each shellCalc.warnings as w}<li>{w}</li>{/each}</ul>{/if}
     {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
     {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
 
@@ -993,7 +1069,25 @@
           </label>
         {/if}
       </div>
-      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {showValues} onpick={pick} ondblpick={openPick} />
+      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {shell} {shellMode} {showValues} onpick={pick} ondblpick={openPick} />
+      {#if hasShell(spec)}
+        <details open>
+          <summary>Pereții și panourile</summary>
+          <table class="small">
+            <thead><tr><th>Element</th><th>Tip</th><th>Dimensiuni [m]</th><th>Util.</th></tr></thead>
+            <tbody>
+              {#each spec.walls ?? [] as w, k (w.id)}
+                {@const u = wallState(p, w)?.lastUtil}
+                <tr class:sel={selWalls.includes(k)}><td><button class="link" onclick={() => openShell({ kind: "wall", index: k })}>{w.name}</button></td><td>{WALL_KINDS.find((q) => q.id === w.kind)?.label}</td><td class="mono">{fmtNum(wallLen(w))} × {fmtNum(w.height)}</td><td class="mono {u == null ? 'bad' : utilClass(u)}">{u == null ? shellCalc?.errors[w.id] ?? "—" : pct(u)}</td></tr>
+              {/each}
+              {#each spec.decks ?? [] as d, k (d.id)}
+                {@const u = deckState(p, d)?.lastUtil}
+                <tr class:sel={selDecks.includes(k)}><td><button class="link" onclick={() => openShell({ kind: "deck", index: k })}>{d.name}</button></td><td>{DECK_KINDS.find((q) => q.id === d.kind)?.label}</td><td class="mono">{fmtNum(d.b[0] - d.a[0])} × {fmtNum(d.b[1] - d.a[1])}</td><td class="mono {u == null ? 'bad' : utilClass(u)}">{u == null ? shellCalc?.errors[d.id] ?? "—" : pct(u)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </details>
+      {/if}
       {#if selNodes.length === 1 && selection.length === 1}
         <div class="panel small nodebox" id="node-detail"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
       {/if}
@@ -1102,6 +1196,10 @@
           <button class:active={tool === "fill"} aria-pressed={tool === "fill"} title="Bare la interax între două bare (U)" onclick={() => (tool = "fill")}>Umple</button>
           <button class:active={tool === "roof"} aria-pressed={tool === "roof"} title="Șarpantă pe un contur: căpriori, coame, pane (A)" onclick={() => (tool = "roof")}>Acoperiș</button>
         </div>
+        <div role="group" aria-label="Pereți și panouri" class="segmented">
+          <button class:active={tool === "wall"} aria-pressed={tool === "wall"} title="Perete PAECO, timberframe sau de compartimentare (V)" onclick={() => (tool = "wall")}>Perete</button>
+          <button class:active={tool === "deck"} aria-pressed={tool === "deck"} title="Planșeu sau acoperiș din panouri PAECO (J)" onclick={() => (tool = "deck")}>Panou</button>
+        </div>
         <div role="group" aria-label="Transformă selecția" class="segmented">
           <button class:active={tool === "move"} aria-pressed={tool === "move"} title="Mută selecția: punct de bază → destinație (M)" onclick={() => (tool = "move")}>Mută</button>
           <button class:active={tool === "copy"} aria-pressed={tool === "copy"} title="Copiază selecția: punct de bază → destinație (D)" onclick={() => (tool = "copy")}>Copiază</button>
@@ -1112,7 +1210,16 @@
           <button class:active={tool === "measure"} aria-pressed={tool === "measure"} title="Măsoară distanța dintre două puncte; poate lăsa o cotă în model (Q)" onclick={() => (tool = "measure")}>Măsoară</button>
           <button class:active={tool === "trim"} aria-pressed={tool === "trim"} title="Taie bare la o bară (K)" onclick={() => (tool = "trim")}>Taie</button>
         </div>
-        {#if tool === "post" || tool === "beam"}
+        {#if tool === "wall"}
+          <label class="inline small">Tip <select bind:value={wallKind}>{#each WALL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+          <label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>
+          <label class="inline small">Vârf <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+        {:else if tool === "deck"}
+          <label class="inline small">Tip <select bind:value={deckKind}><option value="panel">planșeu din panouri PAECO</option><option value="joists">planșeu din dulapi</option><option value="roof">acoperiș din panouri PAECO</option></select></label>
+          <label class="inline small">Cota de reazem <input class="num" type="number" step="0.1" list="sv-levels" value={deckZ} onchange={(e) => (deckZSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+        {:else if tool === "post" || tool === "beam"}
           {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
           <label class="inline small">{tool === "post" ? "Vârf" : "Nivel"} <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
           <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
@@ -1189,7 +1296,7 @@
           <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
         {/if}
-        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch"}
+        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall"}
           <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
         {/if}
         {#if tool === "load"}
@@ -1201,7 +1308,7 @@
             {#each analysis?.actions ?? p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
           </select>
         </label>
-        {#if tool === "bar" || tool === "node" || tool === "post" || tool === "beam"}
+        {#if tool === "bar" || tool === "node" || tool === "post" || tool === "beam" || tool === "wall" || tool === "deck"}
           <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
         {/if}
         <details class="snaps small">
@@ -1232,6 +1339,7 @@
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
         <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
         <button class="small outline" onclick={isolatePlane} title="Arată doar barele din planul de lucru: un cadru (x = / y =) sau un nivel (z =)">Doar planul</button>
+        {#if hasShell(spec)}<label class="inline small">Pereți <select bind:value={shellMode}><option value="solid">plini</option><option value="glass">transparenți</option><option value="off">ascunși</option></select></label>{/if}
         {#if hidden}<button class="small dark" onclick={showAll} title="Arată tot (Shift+H)">Arată tot ({hidden.size} ascunse)</button>{/if}
         <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
@@ -1251,7 +1359,7 @@
       {#if filterOpen}<BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (filterOpen = false)} />{/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model" class:with-table={ui.table3d} style:--table-h="{ui.tableH}px">
-        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -1276,6 +1384,9 @@
               <label><span>z [m]</span><input type="number" step="0.05" bind:value={newNode.z} /></label>
             </div>
             <button class="outline small" onclick={addNode}>Adaugă nodul</button>
+          {:else if st && selection.length === 1 && (selection[0].kind === "wall" || selection[0].kind === "deck")}
+            {@const x = selection[0]}
+            <StructureShell {st} kind={x.kind as "wall" | "deck"} index={x.index} {analysis} error={shellCalc?.errors[(x.kind === "wall" ? spec.walls?.[x.index] : spec.decks?.[x.index])?.id ?? ""]} onopen={() => openShell(x)} ondelete={deleteSelected} />
           {:else if selNodes.length === 1 && selection.length === 1}
             {@const n = selNodes[0]}
             <h3>Nodul {n + 1}</h3>
@@ -1434,9 +1545,9 @@
               </div>
             </div>
           {/each}
-          {#if selNodes.length || selBars.length}
+          {#if selection.length && selSurface === null}
             <details class="tf" open={selBars.length > 1 || selNodes.length > 2}>
-              <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare)</summary>
+              <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare{selWalls.length ? `, ${counted(selWalls.length, "perete", "pereți")}` : ""}{selDecks.length ? `, ${counted(selDecks.length, "panou", "panouri")}` : ""})</summary>
               <div role="group" class="segmented small-seg">
                 <button class:active={tf.op === "move"} onclick={() => (tf.op = "move")}>Mută</button>
                 <button class:active={tf.op === "copy"} onclick={() => (tf.op = "copy")}>Copiază</button>
@@ -1497,6 +1608,9 @@
               <button role="menuitem" class="ghost" onclick={() => menuDo(() => onBraceNode(pk.index))}>Contrafișe în nod</button>
             {:else if pk?.kind === "surface"}
               <strong>Suprafața „{spec.surfaces[pk.index]?.name}”</strong>
+            {:else if pk?.kind === "wall" || pk?.kind === "deck"}
+              <strong>{pk.kind === "wall" ? spec.walls?.[pk.index]?.name : spec.decks?.[pk.index]?.name}</strong>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openShell(pk))}>Deschide calculul complet</button>
             {/if}
             {#if pk && pk.kind !== "surface"}
               <hr />
@@ -1504,9 +1618,11 @@
               <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "copy"))}>Copiază…</button>
               <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "rotate"))}>Rotește…</button>
               <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "mirror"))}>Oglindește…</button>
+              {#if pk.kind === "bar" || pk.kind === "node"}
               <hr />
               <button role="menuitem" class="ghost" onclick={() => menuDo(hideSel)}>Ascunde</button>
               <button role="menuitem" class="ghost" onclick={() => menuDo(isolateSel)}>Izolează</button>
+              {/if}
             {/if}
             {#if pk}
               <button role="menuitem" class="ghost danger" onclick={() => menuDo(deleteSelected)}>Șterge{selection.length > 1 ? ` (${selection.length})` : ""}</button>

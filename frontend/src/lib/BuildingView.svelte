@@ -8,7 +8,8 @@
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
-  import { defaultVierendeel, seismicSite, select as openView, store } from "./project.svelte";
+  import OpeningsEditor from "./OpeningsEditor.svelte";
+  import { seismicSite, select as openView, store } from "./project.svelte";
   import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
   import Building3D, { type Pick } from "./Building3D.svelte";
@@ -744,30 +745,7 @@
     {#if under.length}<p class="small">Stă pe: {under.map((w) => wsOf(w!)?.wall.name).join(", ")}</p>{/if}
     <p class="muted small">Grosime {fmtNum(thickness(selWs) * 1000, 0)} mm · direcția pentru seism: {selWs.seismic?.dir ?? "oblic (nu se atribuie)"}</p>
 
-    <div class="group-title">Goluri</div>
-    {#each selWs.wall.openings as o, i}
-      <div class="opening">
-        <div class="grid3">
-          <label class="field"><span>x [m]</span><input type="number" step="0.05" bind:value={o.x} /></label>
-          <label class="field"><span>lățime [m]</span><input type="number" step="0.05" bind:value={o.width} /></label>
-          <label class="field"><span>sus [m]</span><input type="number" step="0.05" bind:value={o.height} title="de la talpa inferioară la buiandrug" /></label>
-        </div>
-        <div class="row">
-          <label class="field"><span>parapet [m] (0 = ușă)</span><input type="number" step="0.05" min="0" value={o.sill ?? 0} oninput={(e) => (o.sill = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0))} /></label>
-          <span class="muted small">{(o.sill ?? 0) > 0 ? "fereastră" : "ușă"} · lumina {fmtNum(o.height - (o.sill ?? 0))} m</span>
-        </div>
-        <div class="row">
-          <select aria-label="Buiandrug" value={o.vierendeel ? "v" : "beam"} onchange={(e) => { o.vierendeel = (e.currentTarget as HTMLSelectElement).value === "v" ? defaultVierendeel(Math.max(level.height - o.height - 0.1, 0.3)) : null; }}>
-            <option value="beam">buiandrug grindă</option>
-            <option value="v">rând de module (Vierendeel)</option>
-          </select>
-          <button class="ghost small" aria-label="Șterge golul" onclick={() => selWs.wall.openings.splice(i, 1)}>✕</button>
-        </div>
-      </div>
-    {:else}
-      <p class="muted small">Fără goluri. Unealta „Gol” pune unul cu click pe perete.</p>
-    {/each}
-    <button class="dashed small add-level" onclick={() => { const L = wallLength(selected); const wd = Math.min(0.9, Math.max(L - 0.2, 0.1)); selWs.wall.openings.push({ x: Math.round((L - wd) / 2 * 100) / 100, width: wd, height: Math.min(2.1, level.height - 0.1), king_studs: 1, jack_studs: 1, vierendeel: null }); }}>+ Gol</button>
+    <OpeningsEditor wall={selWs.wall} hint="Unealta „Gol” pune unul cu click pe perete." />
 
     <div class="actions">
       <button class="dark" onclick={openWall}>Deschide calculul complet</button>
@@ -1026,7 +1004,6 @@
   .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .opening { border: 1px solid var(--line); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
   .row { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
-  .row select { flex: 1; padding: 4px; border: 1px solid var(--line); border-radius: 5px; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; }
   table.base { width: 100%; border-collapse: collapse; }

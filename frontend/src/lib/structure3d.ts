@@ -110,8 +110,31 @@ export interface Surface { name: string; nodes: number[]; carriers: number[] | n
 export interface PanelBracing { panel: SheathingPanel; sides: number; spacing: number; sheet_b: number; sheet_h: number; rib_spacing: number }
 /** Rezultatul plăcii: rigiditatea (Gt)ef și fluxul de forfecare în kN/m; `idle` = de ce nu lucrează */
 export interface PanelResult { surface: number; idle: string | null; gt: number; v_ed: number; v_rd: number; combo: number; per_action: number[]; checks: CheckResult[]; utilization: number }
-export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean }
+export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean;
+  /** Pusă de panoul sau peretele (id-ul din `decks` / `walls`) care reazemă pe bară; se reface la fiecare calcul */
+  auto?: string }
 export interface SNodeLoad { action: number; node: number; f: [number, number, number, number, number, number] }
+
+/** Perete desenat în model: axa a–b în plan, baza la cota `z`. `wall` = peretele de calcul (WallState.id) */
+export interface SWall {
+  id: string; name: string; kind: "paeco" | "partition" | "tf"; wall: string;
+  a: [number, number]; b: [number, number]; z: number; height: number; thickness: number;
+  /** preia forțe orizontale în planul lui; din peretele de calcul */
+  racking: boolean;
+  /** capătul de sus e ținut ⟂ pe perete (planșeu, acoperiș, pereți transversali) */
+  hold_out: boolean;
+  /** aria de fațadă pentru vântul din planul peretelui, împărțită automat */
+  facade: boolean;
+}
+/** Planșeu sau acoperiș din panouri PAECO în dreptunghiul a–b, rezemat la cota `z`; `ref` = FloorState.id / RoofState.id */
+export interface SDeck {
+  id: string; name: string; kind: "floor" | "roof"; ref: string;
+  a: [number, number]; b: [number, number]; z: number;
+  /** deschiderea pe X (la acoperiș: coama pe Y) */
+  span_x: boolean;
+}
+/** Ce primește un perete de la structură (forțe caracteristice pe acțiunile proiectului) */
+export interface WallReaction { nodes: { node: number; x: number; values: number[] }[]; h: number[]; h_seismic: number; out: number }
 
 export type TemplateKind = "garage" | "gazebo" | "terrace" | "carport" | "mansard" | "free";
 export interface GarageParams {
@@ -140,6 +163,9 @@ export interface StructureSpec {
   };
   /** Reazemele care stau pe pereți din proiect: reacțiunea verticală devine forță concentrată pe perete */
   wall_links?: WallLink[];
+  /** Pereții și panourile PAECO desenate lângă bare */
+  walls?: SWall[];
+  decks?: SDeck[];
   /** Legătura cu șarpanta / ferma din care s-a făcut (se actualizează cu ea) */
   source?: StructureSource;
   /** Cotele permanente puse cu „Măsoară” */
@@ -257,6 +283,8 @@ export interface Structure3dAnalysis {
   /** Stâlpii cu un capăt care se poate deplasa lateral (dir 0 = X, 1 = Y) și β-ul necesar */
   sway_posts?: { element: number; dir: number; strong: boolean; alpha: number; beta: number }[];
   panels?: PanelResult[];
+  /** Forțele date pereților din model, în ordinea din `walls` */
+  walls?: WallReaction[];
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) => ({
@@ -551,7 +579,12 @@ const uniq = (v: number[]) => [...new Set(v.map((x) => round(x, 3)))].sort((a, b
 /** Grila de desenare: cea dată sau coordonatele distincte ale nodurilor. */
 export function gridOf(s: StructureSpec): Grid {
   if (s.grid) return s.grid;
-  const g = { xs: uniq(s.nodes.map((n) => n.x)), ys: uniq(s.nodes.map((n) => n.y)), levels: uniq(s.nodes.map((n) => n.z)) };
+  const w = s.walls ?? [];
+  const g = {
+    xs: uniq([...s.nodes.map((n) => n.x), ...w.flatMap((x) => [x.a[0], x.b[0]])]),
+    ys: uniq([...s.nodes.map((n) => n.y), ...w.flatMap((x) => [x.a[1], x.b[1]])]),
+    levels: uniq([...s.nodes.map((n) => n.z), ...w.flatMap((x) => [x.z, x.z + x.height])]),
+  };
   const cap = (v: number[]) => (v.length > 12 ? [v[0], v[v.length - 1]] : v);
   return { xs: cap(g.xs.length ? g.xs : [0]), ys: cap(g.ys.length ? g.ys : [0]), levels: cap(g.levels.length ? g.levels : [0]) };
 }
@@ -925,8 +958,9 @@ export function connectAll(s: StructureSpec) {
  * Pune reacțiunile verticale ale reazemelor legate de pereți ca forțe concentrate pe pereți (pe
  * acțiuni, caracteristice; pozitiv = apasă). Forțele vechi ale structurii se înlocuiesc.
  */
-export function applyWallLinks(walls: { id: string; wall: { point_loads?: { name: string; x: number; studs: number; values: { action: number; value: number }[]; structure3d?: string }[] } }[], structureId: string, spec: StructureSpec, a: Structure3dAnalysis) {
+export function applyWallLinks(walls: { id: string; structure?: string; wall: { point_loads?: { name: string; x: number; studs: number; values: { action: number; value: number }[]; structure3d?: string }[] } }[], structureId: string, spec: StructureSpec, a: Structure3dAnalysis) {
   for (const ws of walls) {
+    if (ws.structure === structureId) continue; // peretele desenat în structură își ia forțele în structureShell
     const keep = (ws.wall.point_loads ?? []).filter((l) => l.structure3d !== structureId);
     const mine = (spec.wall_links ?? []).filter((l) => l.wall === ws.id).flatMap((l) => {
       const r = a.reactions.find((x) => x.node === l.node);

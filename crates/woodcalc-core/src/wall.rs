@@ -159,6 +159,10 @@ pub struct WallPointLoad {
     pub studs: usize,
     /// Forța pe acțiuni [kN], caracteristică
     pub values: Vec<WallActionValue>,
+    /// Peretele de jos primește forța în punctul ei (în `point_loads` al lui): nu se mai pune și în
+    /// încărcarea uniformă de la baza acestui perete
+    #[serde(default)]
+    pub carried: bool,
 }
 
 /// Rigla de bordaj prinsă cu șuruburi de montanți, pe care reazemă grinzile planșeului.
@@ -356,6 +360,10 @@ pub struct WallRacking {
     /// acțiunile AE+ / AE− (combinația seismică CR 0)
     #[serde(default)]
     pub seismic_force: f64,
+    /// Forța din vânt primită la partea de sus de la structura 3D [kN]; lucrează odată cu vântul pe
+    /// fațadă (`forces` pe o acțiune de vânt ar fi un caz separat, exclusiv)
+    #[serde(default)]
+    pub wind_force: f64,
     /// Ancorele tălpii inferioare (bulon / tijă filetată în fundație) și distanța dintre ele [m]
     pub anchor: Fastener,
     pub anchor_spacing: f64,
@@ -751,6 +759,21 @@ fn source_loads(src: &WallSource, wall_length: f64) -> Result<SourceLoads, WallE
     }
 }
 
+/// Reacțiunile șarpantei pe un metru de streașină, stânga și dreapta: (acțiunea, q [kN/m]).
+pub(crate) fn roof_eaves(roof: &PurlinRoofInput) -> Result<[Vec<(Action, f64)>; 2], WallError> {
+    let side = |side: WallSide| {
+        let sl = source_loads(
+            &WallSource::Roof {
+                roof: Box::new(roof.clone()),
+                side,
+            },
+            1.0,
+        )?;
+        Ok(sl.actions.into_iter().zip(sl.q).collect())
+    };
+    Ok([side(WallSide::Left)?, side(WallSide::Right)?])
+}
+
 /// Greutatea proprie a peretelui uniformizată pe lungime [kN/m]: umplutura, montanții tuturor
 /// fețelor, tălpile.
 pub fn self_weight_line(wall: &WallInput) -> f64 {
@@ -768,7 +791,8 @@ pub fn self_weight_line(wall: &WallInput) -> f64 {
 
 /// Încărcarea liniară verticală de la baza unui perete, pe acțiuni [kN/m]: tot ce e pe talpa lui
 /// superioară plus greutatea proprie (umplutura, montanții tuturor fețelor, tălpile), uniformizată
-/// pe lungime. Întoarce și analiza peretelui (acțiunile și forța orizontală din planul lui).
+/// pe lungime (și forțele concentrate, dacă nu coboară punctual, `carried`). Întoarce și analiza
+/// peretelui (acțiunile și forța orizontală din planul lui).
 pub fn base_loads(wall: &WallInput) -> Result<(WallAnalysis, Vec<f64>), WallError> {
     let r = analyze_wall(wall).map_err(|e| WallError::Source(e.to_string()))?;
     let g_self = self_weight_line(wall);
@@ -777,7 +801,16 @@ pub fn base_loads(wall: &WallInput) -> Result<(WallAnalysis, Vec<f64>), WallErro
         .loads
         .iter()
         .enumerate()
-        .map(|(k, l)| l.q_top + if Some(k) == g { g_self } else { 0.0 })
+        .map(|(k, l)| {
+            let points: f64 = wall
+                .point_loads
+                .iter()
+                .zip(&r.base.points)
+                .filter(|(p, _)| !p.carried)
+                .filter_map(|(_, b)| b.values.get(k))
+                .sum();
+            l.q_top + points / wall.length + if Some(k) == g { g_self } else { 0.0 }
+        })
         .collect();
     Ok((r, q))
 }
@@ -1114,6 +1147,27 @@ pub fn effective_spacing(inp: &WallInput) -> f64 {
     }
 }
 
+/// Încărcarea uniformă care dă pe grinda simplu rezemată cel puțin momentul maxim și reacțiunea
+/// cea mai mare din forțele concentrate (x, P).
+fn equivalent_udl(points: &[(f64, f64)], span: f64) -> f64 {
+    let total: f64 = points.iter().map(|p| p.1).sum();
+    let right: f64 = points.iter().map(|(x, p)| p * x / span).sum();
+    let left = total - right;
+    let moment = points
+        .iter()
+        .map(|(x, _)| {
+            let m = points
+                .iter()
+                .filter(|q| q.0 < *x)
+                .map(|(y, p)| p * (x - y))
+                .sum::<f64>();
+            (left * x - m).abs()
+        })
+        .fold(0.0, f64::max);
+    let q = (8.0 * moment / (span * span)).max(2.0 * left.abs().max(right.abs()) / span);
+    q * if total < 0.0 { -1.0 } else { 1.0 }
+}
+
 pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     let h = inp.height;
     let s = effective_spacing(inp);
@@ -1356,7 +1410,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         }
         let p = inp.wind.as_ref().map(facade_pressure).unwrap_or(0.0);
         // vântul pe fațada acestui nivel + forța din planul peretelui de sus
-        let force = p * inp.racking.facade_area + src_wind_h;
+        let force = p * inp.racking.facade_area + src_wind_h + inp.racking.wind_force.abs();
         if force > 0.0 {
             actions.push(Action::new("W ∥ perete", ActionKind::Wind).in_group(&wind_group));
             loads.push(WallActionLoad {
@@ -1414,6 +1468,22 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             for v in &pl.values {
                 if let Some(b) = remap(v.action) {
                     p[b] += v.value;
+                }
+            }
+            // vântul de pe structură lucrează odată cu cel de pe perete (cazurile adăugate mai sus)
+            let down = pl
+                .values
+                .iter()
+                .filter(|v| {
+                    inp.actions
+                        .get(v.action)
+                        .is_some_and(|a| a.kind == ActionKind::Wind)
+                })
+                .map(|v| v.value)
+                .fold(0.0, f64::max);
+            for (b, &i) in used.iter().enumerate() {
+                if i >= inp.actions.len() && actions[b].kind == ActionKind::Wind {
+                    p[b] += down;
                 }
             }
             p
@@ -1655,7 +1725,18 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
     ];
 
     // ---------------- forțe concentrate (reazemele grinzilor) ----------------
+    let over = |o: &WallOpening, x: f64| x > o.x - 0.05 && x < o.x + o.width + 0.05;
     for (pl, p) in inp.point_loads.iter().zip(&point_values) {
+        if let Some(k) = inp.openings.iter().position(|o| over(o, pl.x)) {
+            notes.push(format!(
+                "{} (x = {:.2} m) cade deasupra golului {}: forța intră în calculul \
+                 buiandrugului, nu pe montanți.",
+                pl.name,
+                pl.x,
+                k + 1
+            ));
+            continue;
+        }
         let n = pl.studs.max(1);
         // forța pe o față (la cadrul dublu se împarte pe fețe ca restul încărcării de sus)
         let n_pt: Vec<f64> = (0..na).map(|a| p[a] * share + n_top[a]).collect();
@@ -1697,17 +1778,6 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             name: format!("Talpă inferioară sub {}", pl.name),
             result: check_post_on_sill(bp, on_plate, &actions, &n_b, false),
         });
-        if inp
-            .openings
-            .iter()
-            .any(|o| pl.x > o.x - 0.05 && pl.x < o.x + o.width + 0.05)
-        {
-            notes.push(format!(
-                "{} cade în dreptul unui gol: forța ajunge pe buiandrug, nu pe montanți; mută \
-                 reazemul sau verifică buiandrugul cu forța concentrată.",
-                pl.name
-            ));
-        }
     }
 
     // ---------------- golurile ----------------
@@ -1725,9 +1795,18 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
         let bearing_len = in_m(st.section.b) * o.jack_studs.max(1) as f64;
         let span = o.width + bearing_len;
         let above = (h - o.height - in_m(lt.section.h)).max(0.0);
+        let points: Vec<(f64, &Vec<f64>)> = inp
+            .point_loads
+            .iter()
+            .zip(&point_values)
+            .filter(|(p, _)| over(o, p.x))
+            .map(|(p, v)| ((p.x - o.x + bearing_len / 2.0).clamp(0.0, span), v))
+            .collect();
         let q: Vec<f64> = (0..na)
             .map(|a| {
+                let p: Vec<(f64, f64)> = points.iter().map(|(x, v)| (*x, v[a] * share)).collect();
                 loads[a].q_top * share
+                    + equivalent_udl(&p, span)
                     + loads[a].q_face
                     + if a == g_idx {
                         inp.dead_load * above / faces_n + lt_w
@@ -2900,6 +2979,7 @@ mod tests {
                 facade_area: 0.0,
                 forces: vec![],
                 seismic_force: 0.0,
+                wind_force: 0.0,
                 anchor: Fastener::bolt(12.0, 400.0),
                 anchor_spacing: 1.0,
                 hold_down: Fastener::new(FastenerKind::NailRing, 4.0, 60.0, 600.0),
@@ -3687,6 +3767,7 @@ mod tests {
             name: "reazemul grinzii G1".into(),
             x: 2.0,
             studs: 2,
+            carried: false,
             values: vec![WallActionValue {
                 action: 0,
                 value: 20.0,
@@ -3991,6 +4072,97 @@ mod tests {
     }
 
     #[test]
+    fn point_loads_reach_the_wall_below_once() {
+        let mut up = wall();
+        let g = |q: &[f64]| q[0];
+        let q0 = g(&base_loads(&up).unwrap().1);
+        up.point_loads = vec![WallPointLoad {
+            name: "Grindă".into(),
+            x: 1.0,
+            studs: 2,
+            carried: false,
+            values: vec![WallActionValue {
+                action: 0,
+                value: 6.0,
+            }],
+        }];
+        let q1 = g(&base_loads(&up).unwrap().1);
+        assert!((q1 - q0 - 6.0 / up.length).abs() < 1e-9);
+        up.point_loads[0].carried = true;
+        assert!((g(&base_loads(&up).unwrap().1) - q0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn structure_wind_acts_together_with_the_facade() {
+        let mut w = wall();
+        w.racking.facade_area = 10.0;
+        w.racking.enabled = true;
+        w.wind = Some(WindSite {
+            q_b: 0.5,
+            terrain: TerrainCategory::III,
+            z_e: 6.0,
+            importance: ImportanceClass::III,
+            internal_pressure: true,
+            building: None,
+        });
+        let h = |w: &WallInput| {
+            let r = analyze_wall(w).unwrap();
+            r.loads.iter().map(|l| l.h).fold(0.0, f64::max)
+        };
+        let h0 = h(&w);
+        assert!(h0 > 0.0);
+        w.racking.wind_force = 4.0;
+        assert!((h(&w) - h0 - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn equivalent_udl_covers_moment_and_shear() {
+        // o forță la mijloc: 2P/L; două la treimi: M = P·L/3 → 8/3·P/L
+        assert!((equivalent_udl(&[(1.0, 3.0)], 2.0) - 3.0).abs() < 1e-9);
+        assert!((equivalent_udl(&[(1.0, 3.0), (2.0, 3.0)], 3.0) - 8.0 / 3.0).abs() < 1e-9);
+        // lângă reazem hotărăște tăierea
+        assert!((equivalent_udl(&[(0.1, 4.0)], 2.0) - 2.0 * 3.8 / 2.0).abs() < 1e-9);
+        assert_eq!(equivalent_udl(&[], 2.0), 0.0);
+        assert!(equivalent_udl(&[(1.0, -3.0)], 2.0) < 0.0);
+    }
+
+    #[test]
+    fn point_load_over_an_opening_goes_to_the_lintel() {
+        let mut w = wall();
+        w.openings = vec![WallOpening {
+            x: 2.0,
+            width: 1.0,
+            height: 2.0,
+            king_studs: 1,
+            jack_studs: 1,
+            sill: 0.0,
+            vierendeel: None,
+        }];
+        let before = analyze_wall(&w).unwrap();
+        let o = w.openings[0].clone();
+        let at = |x: f64| WallPointLoad {
+            name: "Căprior".into(),
+            x,
+            studs: 1,
+            carried: false,
+            values: vec![WallActionValue {
+                action: 0,
+                value: 5.0,
+            }],
+        };
+        w.point_loads = vec![at(o.x + o.width / 2.0)];
+        let r = analyze_wall(&w).unwrap();
+        let (q0, q1) = (&before.lintels[0].q_per_action, &r.lintels[0].q_per_action);
+        assert!((q1[0] - q0[0] - 2.0 * 5.0 / r.lintels[0].span).abs() < 1e-9);
+        assert!(r.members.iter().all(|m| !m.name.contains("Căprior")));
+        // alături de gol, buiandrugul rămâne neschimbat
+        w.point_loads = vec![at(o.x + o.width + 0.6)];
+        let r = analyze_wall(&w).unwrap();
+        assert_eq!(&r.lintels[0].q_per_action, q0);
+        assert!(r.members.iter().any(|m| m.name.contains("Căprior")));
+    }
+
+    #[test]
     fn base_reactions_hand_calc() {
         let mut w = wall();
         w.length = 2.5;
@@ -4070,6 +4242,7 @@ mod tests {
             name: "reazemul grinzii".into(),
             x: 1.0,
             studs: 2,
+            carried: false,
             values: vec![WallActionValue {
                 action: 2,
                 value: 20.0,

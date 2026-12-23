@@ -11,9 +11,12 @@ import { projectActions, snap } from "./util";
 
 const actionsOf = projectActions;
 
+/** Încărcările pe bare, fără cele puse de panourile și pereții de pe ele */
+const ownLoads = (s: StructureSpec) => s.bar_loads.filter((l) => !l.auto);
+
 /** Modelul (fără nume, legături cu pereții, vederi salvate și sursă), pentru a ști dacă a fost editat. */
 export const modelKey = (s: StructureSpec) =>
-  JSON.stringify([s.nodes, s.bars, s.sections, s.supports, s.surfaces, s.bar_loads, s.node_loads, s.self_weight], withoutViews);
+  JSON.stringify([s.nodes, s.bars, s.sections, s.supports, s.surfaces, ownLoads(s), s.node_loads, s.self_weight], withoutViews);
 
 /** Datele sursei de care depinde modelul generat. */
 export function inputKey(p: Project, src: { kind: "roof" | "truss"; id: string; building: boolean }): string | null {
@@ -33,7 +36,7 @@ export function setSource(p: Project, st: StructureState, kind: "roof" | "truss"
   const s = st.spec;
   s.source = {
     ...src, inputKey: inputKey(p, src) ?? "", modelKey: modelKey(s),
-    counts: { nodes: s.nodes.length, bars: s.bars.length, loads: s.bar_loads.length + s.node_loads.length, supports: s.supports.length },
+    counts: { nodes: s.nodes.length, bars: s.bars.length, loads: ownLoads(s).length + s.node_loads.length, supports: s.supports.length },
   };
 }
 
@@ -89,7 +92,7 @@ export function editsText(st: StructureState): string {
   const diff = (now: number, was: number, what: string) => { if (now !== was) parts.push(`${what}: ${now} acum, ${was} generate`); };
   diff(s.bars.length, c.bars, "bare");
   diff(s.nodes.length, c.nodes, "noduri");
-  diff(s.bar_loads.length + s.node_loads.length, c.loads, "încărcări pe bare / în noduri");
+  diff(ownLoads(s).length + s.node_loads.length, c.loads, "încărcări pe bare / în noduri");
   diff(s.supports.length, c.supports, "reazeme");
   const holes = s.surfaces.reduce((n, f) => n + (f.openings?.length ?? 0), 0);
   if (holes) parts.push(`${holes} goluri (se pun din nou)`);

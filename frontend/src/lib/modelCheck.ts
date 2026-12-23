@@ -3,6 +3,8 @@
 // calcul. Fiecare problemă arată spre nodul sau bara ei și unele au o reparare automată.
 import { add, connectAll, dot, mergeNodes, nodeV, norm, removeBars, removeNode, round, scale, sub, type StructureSpec, type V3 } from "./structure3d";
 
+import { onWall } from "./structureShell";
+
 export type IssueLevel = "error" | "warn" | "info";
 export interface ModelIssue {
   level: IssueLevel;
@@ -41,10 +43,12 @@ export function checkModel(s: StructureSpec, mechanism: string | null = null): M
   s.bars.forEach((b) => { deg[b.i]++; deg[b.j]++; });
   const inSurface = new Set(s.surfaces.flatMap((f) => f.nodes));
   const sup = new Set(s.supports.map((x) => x.node));
+  // nodurile de pe talpa unui perete reazemă pe el
+  for (const w of s.walls ?? []) P.forEach((q, n) => { if (onWall(w, q) !== null) sup.add(n); });
   const name = (k: number) => s.bars[k].name || `Bara ${k + 1}`;
 
   if (!s.bars.length) return out;
-  if (!s.supports.length) out.push({ level: "error", text: "Modelul nu are niciun reazem.", nodes: [], bars: [], at: null });
+  if (!sup.size) out.push({ level: "error", text: "Modelul nu are niciun reazem.", nodes: [], bars: [], at: null });
 
   if (mechanism) {
     const mn = /nodul (\d+)/.exec(mechanism), mb = /bara (\d+)/.exec(mechanism);

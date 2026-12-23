@@ -592,7 +592,8 @@ export const PERFORATED_PLATES: { model: string; width: number; length: number; 
 // ---------------- Pereți timberframe (etapa 6) ----------------
 export type PanelKind = "osb3" | "plywood";
 export type WallZone = "A" | "B" | "C" | "D" | "E";
-export interface WallActionValue { action: number; value: number }
+/** `structure3d` = valoare pusă de structura 3D în care e desenat peretele */
+export interface WallActionValue { action: number; value: number; structure3d?: boolean }
 /** `height` = de la talpa inferioară la buiandrug; `sill` = parapetul (0 sau lipsă = ușă) */
 export interface WallOpening { x: number; width: number; height: number; sill?: number; king_studs: number; jack_studs: number; vierendeel?: VierendeelSpec | null }
 export type VierendeelJoint = { kind: "rigid" } | { kind: "pinned" } | { kind: "screwed" } | { kind: "spring"; k_r: number };
@@ -632,7 +633,9 @@ export type RackingMethod = "A" | "B";
 export interface WallRacking {
   enabled: boolean; method?: RackingMethod; facade_area: number; forces: WallActionValue[];
   /** forța seismică de calcul la partea de sus, din seismul global [kN] */
-  seismic_force?: number; anchor: Fastener; anchor_spacing: number;
+  seismic_force?: number;
+  /** forța orizontală din vânt adusă de structura 3D de pe perete [kN] */
+  wind_force?: number; anchor: Fastener; anchor_spacing: number;
   hold_down: Fastener; hold_down_count: number; hold_down_plate_t: number;
   /** contravântuire cu diagonale în locul plăcilor */
   bracing?: WallBracing | null;
@@ -660,7 +663,7 @@ export interface WallSpec {
   openings: WallOpening[]; racking: WallRacking; lintel_sls: DeflectionCategory;
   top_plate_layers?: number; loads_over_studs?: boolean;
   /** forțe concentrate pe talpa superioară (reazemele grinzilor din plan) */
-  point_loads?: { name: string; x: number; studs: number; values: WallActionValue[]; /** grinda din plan care o produce */ plan_beam?: string; /** reazemul unei structuri 3D (id-ul ei) */ structure3d?: string }[];
+  point_loads?: { name: string; x: number; studs: number; values: WallActionValue[]; /** grinda din plan care o produce */ plan_beam?: string; /** reazemul unei structuri 3D (id-ul ei) */ structure3d?: string; /** forța coboară ca forță concentrată și pe peretele de dedesubt */ carried?: boolean }[];
   frame?: WallFrame;
   /** cadru dublu: șipcile care leagă fețele (null = fețe independente) */
   face_links?: FaceLinks | null;

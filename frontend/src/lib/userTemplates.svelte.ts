@@ -63,6 +63,7 @@ export function renameDesign(d: Design, name: string) {
 function detached(source: Design): Design {
   const d = copyDesign(source);
   d.state.lastUtil = null;
+  if ("structure" in d.state) delete d.state.structure;
   if (d.kind === "wall") {
     d.state.source = null;
     d.state.floor = null;
@@ -74,6 +75,10 @@ function detached(source: Design): Design {
   } else if (d.kind === "structure") {
     delete d.state.spec.source;
     delete d.state.spec.wall_links;
+    // pereții și panourile sunt elemente separate ale proiectului: în șablon rămân doar barele
+    delete d.state.spec.walls;
+    delete d.state.spec.decks;
+    d.state.spec.bar_loads = d.state.spec.bar_loads.filter((l) => !l.auto);
   }
   return d;
 }
@@ -82,7 +87,7 @@ function detached(source: Design): Design {
 export function hasLinks(d: Design): boolean {
   if (d.kind === "wall") return !!(d.state.source || d.state.floor || d.state.floors?.length || d.state.wall.point_loads?.some((l) => l.structure3d || l.plan_beam));
   if (d.kind === "floor") return !!(d.state.posts || d.state.walls_on?.length);
-  if (d.kind === "structure") return !!(d.state.spec.source || d.state.spec.wall_links?.length);
+  if (d.kind === "structure") return !!(d.state.spec.source || d.state.spec.wall_links?.length || d.state.spec.walls?.length || d.state.spec.decks?.length);
   return false;
 }
 

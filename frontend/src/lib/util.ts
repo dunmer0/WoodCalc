@@ -36,6 +36,8 @@ export function parseNum(text: string): number | null {
 /** Text fără diacritice, majuscule și spații duble, pentru comparat nume scrise de mână. */
 export const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
+/** „1 perete”, „3 pereți”, „24 de pereți” */
+export const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${n % 100 === 0 || n % 100 > 19 ? "de " : ""}${many}`);
 /** Punctul p e în poligonul `poly` (în plan) */
 export function inside(poly: [number, number][], p: [number, number]): boolean {
   let r = false;

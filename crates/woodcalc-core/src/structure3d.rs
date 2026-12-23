@@ -20,6 +20,7 @@ use crate::structure3d_elements::{elements, spans, Demand, Element};
 use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
 use crate::structure3d_spaced::{self as spaced, PieceSpacing};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
+use crate::structure3d_walls::{self as walls, StructWall, WallReaction};
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, Combination};
 use wc_common::geom::{add3, cross3, dot3, inside, norm3, scale3, seg_dist, sub3, unit3, V3};
@@ -330,6 +331,9 @@ pub struct Structure3dInput {
     /// Calcul de ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) la SLU
     #[serde(default)]
     pub second_order: bool,
+    /// Pereții pe care reazemă barele
+    #[serde(default)]
+    pub walls: Vec<StructWall>,
 }
 
 /// Cum s-a împărțit o suprafață.
@@ -463,6 +467,9 @@ pub struct Structure3dAnalysis {
     /// Plăcile care contravântuiesc structura
     #[serde(default)]
     pub panels: Vec<PanelResult>,
+    /// Forțele date pereților, în ordinea din date
+    #[serde(default)]
+    pub walls: Vec<WallReaction>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1174,11 +1181,14 @@ pub fn analyze_structure3d(
     if inp.bars.is_empty() {
         return Err(Structure3dError::Empty);
     }
+    let own_supports = inp.supports.len();
+    let coupled = walls::with_supports(inp);
+    let inp = coupled.as_ref();
     let model = frame_model(inp)?;
     let na = inp.actions.len();
     let mut cases: Vec<LoadCase> = vec![LoadCase::default(); na];
     let mut drawn: Vec<Vec<DrawnLoad>> = vec![Vec::new(); na];
-    let mut warnings = Vec::new();
+    let mut warnings = walls::warnings(inp);
     let lengths: Vec<f64> = (0..inp.bars.len())
         .map(|b| {
             let bar = &inp.bars[b];
@@ -1849,7 +1859,7 @@ pub fn analyze_structure3d(
         .fold(max_utilization, f64::max);
 
     // reacțiuni
-    let reactions = inp
+    let mut reactions: Vec<ReactionEnvelope> = inp
         .supports
         .iter()
         .enumerate()
@@ -1882,6 +1892,10 @@ pub fn analyze_structure3d(
             }
         })
         .collect();
+    let wall_reactions = walls::reactions(inp, &actions, &base, &results, &reactions);
+    warnings.extend(walls::loose(inp, &wall_reactions));
+    // reazemele adăugate de pereți se văd la pereți, nu în lista celor desenate
+    reactions.truncate(own_supports);
 
     let snow_drifts = climate::drift_info(inp);
     let results = if actions.len() > na {
@@ -1910,6 +1924,7 @@ pub fn analyze_structure3d(
         combo_lifted,
         sway_posts: sway,
         panels: plate_results,
+        walls: wall_reactions,
     })
 }
 

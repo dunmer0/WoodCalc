@@ -261,6 +261,9 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Goluri care taie barele, cu juguri de bordaj, bare scurte laterale și margini dublate (`openingFrame.ts`)
 - [x] Streașină la acoperișurile în patru ape, cu dolii și pe contur trecute în 3D (`structure3d_faces::eave_tips`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
+- [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d_walls`):
+      elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
+- [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
 - [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4), piese alăturate prinse mecanic (C.2; acum se calculează ca una lipită)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie

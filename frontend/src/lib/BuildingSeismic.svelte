@@ -8,6 +8,8 @@
   import { fmtNum, type Action, type BuildingSeismic, type MassSource, type SeismicWallIn } from "./types";
 
   const p = $derived(store.project);
+  // pereții și panourile desenate într-o structură 3D își primesc forța seismică de acolo
+  const own = <T extends { structure?: string }>(v: T[]) => v.filter((x) => !x.structure);
   let result: BuildingSeismic | null = $state(null);
   let error = $state("");
   let busy = $state(false);
@@ -31,7 +33,7 @@
     try {
       const actions = actionsOf();
       const masses: MassSource[] = [];
-      for (const rs of p.roofs) {
+      for (const rs of own(p.roofs)) {
         const roof = snap(rs.roof);
         if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
         const a = await analyzeRoof(roof, actions, snap(p.snow), snap(p.wind), null);
@@ -48,7 +50,7 @@
         }
         masses.push({ name: `Șarpantă: ${roof.name}`, actions: acts, vertical, count: rs.seismic_count ?? 0 });
       }
-      for (const fs of p.floors) {
+      for (const fs of own(p.floors)) {
         const a = await analyzeFloor({ ...floorInput(p, fs), posts: null }); // popii intră deja în masa șarpantei
         masses.push({
           name: `Planșeu: ${fs.floor.name}`,
@@ -57,7 +59,7 @@
           count: fs.seismic_width ?? 0,
         });
       }
-      for (const ws of p.walls) {
+      for (const ws of own(p.walls)) {
         const w = ws.wall;
         masses.push({
           name: `Perete: ${w.name}${wallFactor(ws) < 1 ? " (jumătatea de sus)" : ""}`,
@@ -66,7 +68,7 @@
           count: 1,
         });
       }
-      const walls: SeismicWallIn[] = p.walls
+      const walls: SeismicWallIn[] = own(p.walls)
         .filter((ws) => ws.seismic?.dir)
         .map((ws) => ({ name: ws.wall.name, direction: ws.seismic!.dir!, weight: ws.seismic!.weight ?? solidLength(ws.wall) }));
       // înălțimea din planul clădirii, dacă nu e dată de mână
@@ -84,7 +86,7 @@
 
   function apply() {
     if (!result) return;
-    for (const ws of p.walls) {
+    for (const ws of own(p.walls)) {
       const r = result.walls.find((w) => w.name === ws.wall.name && w.direction === ws.seismic?.dir);
       ws.wall.racking.seismic_force = r ? Math.round(r.force * 100) / 100 : 0;
     }
@@ -106,10 +108,10 @@
     <table>
       <thead><tr><th>Element</th><th>Cantitate</th></tr></thead>
       <tbody>
-        {#each p.roofs as rs (rs.id)}
+        {#each own(p.roofs) as rs (rs.id)}
           <tr><td>Șarpantă: {rs.roof.name}</td><td><label class="inline">nr. căpriori / module <input type="number" min="0" step="1" value={rs.seismic_count ?? ""} onchange={(e) => (rs.seismic_count = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label></td></tr>
         {/each}
-        {#each p.floors as fs (fs.id)}
+        {#each own(p.floors) as fs (fs.id)}
           <tr><td>Planșeu: {fs.floor.name}</td><td><label class="inline">lățime [m] <input type="number" min="0" step="0.1" value={fs.seismic_width ?? ""} onchange={(e) => (fs.seismic_width = e.currentTarget.value === "" ? null : Number(e.currentTarget.value))} /></label></td></tr>
         {/each}
       </tbody>
@@ -118,7 +120,7 @@
     <table>
       <thead><tr><th>Perete</th><th>L [m]</th><th>Direcție</th><th>Pondere (gol = lungimea plină)</th></tr></thead>
       <tbody>
-        {#each p.walls as ws (ws.id)}
+        {#each own(p.walls) as ws (ws.id)}
           <tr>
             <td>{ws.wall.name}</td><td>{fmtNum(ws.wall.length)}</td>
             <td>
