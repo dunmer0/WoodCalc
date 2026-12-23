@@ -173,6 +173,9 @@ export async function setSpacing(p: Project, d: Design, v: number) {
   }
 }
 
+/** Limita verificării 3D, de știut când secțiunile coboară la minimum. */
+export const POST_NOTE = "La flambaj, capul stâlpilor e considerat ținut lateral. Dacă structura se poate legăna (contrafișe scurte, fără perete), mărește β la stâlpi înainte de dimensionare.";
+
 // ---------- volumul ----------
 export const VOLUME_UNIT = { total: "m³", piece: "m³ pe bucată", strip: "m³ pe 1 m lățime" } as const;
 export const perArea = (s: DesignSummary) => (s.volume !== null && s.area ? s.volume / s.area : null);

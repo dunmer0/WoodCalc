@@ -6,7 +6,7 @@
   import Hint from "./Hint.svelte";
   import { listMaterials } from "./api";
   import { store } from "./project.svelte";
-  import { applyVariant, designKey, designModel, designName, designSummary, followsTemplate, loadPrefs, parseList, parseSection, perArea, runVariant, savePrefs, sectionsOf, spacingOf, VOLUME_UNIT, type Design, type DesignSummary, type Variant } from "./sizing";
+  import { applyVariant, designKey, designModel, designName, designSummary, followsTemplate, loadPrefs, parseList, parseSection, perArea, POST_NOTE, runVariant, savePrefs, sectionsOf, spacingOf, VOLUME_UNIT, type Design, type DesignSummary, type Variant } from "./sizing";
   import { fmtNum, pct, utilClass, type MaterialEntry } from "./types";
 
   let { open = $bindable(), design, onapply }: { open: boolean; design: Design; onapply: () => void } = $props();
@@ -24,6 +24,8 @@
   let error = $state("");
   let progress = $state<{ done: number; all: number } | null>(null);
   let stop = false;
+  /** „0,625”, „0,9” */
+  const short = (x: number) => x.toLocaleString("ro-RO", { maximumFractionDigits: 3 });
   let old = $state(false);
 
   const spacing = $derived(spacingOf(design));
@@ -34,7 +36,7 @@
   untrack(async () => {
     try {
       const sp = spacingOf(design);
-      spacings = sp === null ? "" : fmtNum(sp).replace(/,?0+$/, "");
+      spacings = sp === null ? "" : short(sp);
       materials = await listMaterials();
       now = await designSummary(designModel(p, design));
       canSpace = design.kind === "structure" ? await followsTemplate(p, design.state) : sp !== null;
@@ -148,7 +150,8 @@
     </div>
     <div class="row">
       <label class="inline"><input type="checkbox" bind:checked={auto} /> alege secțiunile, cu utilizarea maximă</label>
-      <input class="target" type="number" min="10" max="100" step="5" aria-label="Utilizare maximă [%]" disabled={!auto} value={Math.round(prefs.target * 100)} onchange={(e) => { prefs.target = Math.min(1, Math.max(0.1, Number(e.currentTarget.value) / 100 || 0.85)); e.currentTarget.value = String(Math.round(prefs.target * 100)); }} /> %
+      <input class="target" type="number" min="10" max="100" step="5" aria-label="Utilizare maximă [%]" disabled={!auto} value={Math.round(prefs.target * 100)} onchange={(e) => { prefs.target = Math.min(1, Math.max(0.1, Number(e.currentTarget.value) / 100 || 0.85)); e.currentTarget.value = String(Math.round(prefs.target * 100)); }} />
+      <span class="unit">%</span>
       <label class="inline"><input type="checkbox" bind:checked={sameWidth} disabled={!auto} /> aceeași lățime b la toate piesele</label>
       <span class="grow"></span>
       {#if progress}
@@ -162,6 +165,7 @@
     {#if now && !canSpace}
       <p class="muted small">{design.kind === "structure" ? "Interaxul se poate varia doar la structurile făcute din șablon și neschimbate după aceea (garaj, carport, terasă, mansardă). Aici poți compara clase și secțiuni." : "Elementul nu are un interax uniform; poți compara clase și secțiuni."}</p>
     {/if}
+    {#if design.kind === "structure"}<p class="muted small">{POST_NOTE}</p>{/if}
     {#if error}<p class="bad" role="alert">{error}</p>{/if}
     {#if old}<p class="warn">Elementul sau încărcările s-au schimbat de la ultima comparație. <button class="link small" disabled={!!progress} onclick={() => compute([...rows])}>Recalculează variantele</button></p>{/if}
 
@@ -177,7 +181,7 @@
           </thead>
           <tbody>
             <tr class="current">
-              <td>Acum</td>{#if spacing !== null}<td class="mono">{fmtNum(spacing)}</td>{/if}
+              <td>Acum</td>{#if spacing !== null}<td class="mono">{short(spacing)}</td>{/if}
               <td class="mono">{[...new Set(now.slots.map((s) => s.material))].join(", ")}</td>
               {#each now.slots as s}<td class="mono">{s.b}×{s.h} <span class={utilClass(s.utilization)}>{pct(s.utilization)}</span></td>{/each}
               <td class="mono {utilClass(now.members_utilization)}">{pct(now.members_utilization)}</td>
@@ -190,7 +194,7 @@
               {@const s = v.summary}
               <tr class:best={best === v.id}>
                 <td>V{k + 1}{#if best === v.id}<span class="tag">cel mai puțin lemn</span>{/if}</td>
-                {#if spacing !== null}<td class="mono">{fmtNum(v.spacing ?? spacing)}</td>{/if}
+                {#if spacing !== null}<td class="mono">{short(v.spacing ?? spacing)}</td>{/if}
                 <td class="mono">{v.material ?? [...new Set(now.slots.map((x) => x.material))].join(", ")}</td>
                 {#each now.slots as slot}
                   {@const c = s?.slots.find((x) => x.key === slot.key)}
@@ -232,6 +236,7 @@
   .classes { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 34px; }
   .classes select { width: auto; }
   .target { width: 70px; }
+  .unit { align-self: center; margin-left: -8px; }
   .grow { flex: 1; }
   .scroll { overflow-x: auto; }
   .variants { border-collapse: collapse; width: 100%; }

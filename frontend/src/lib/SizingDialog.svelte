@@ -5,7 +5,7 @@
   import SizeLists from "./SizeLists.svelte";
   import Hint from "./Hint.svelte";
   import { store } from "./project.svelte";
-  import { designModel, designName, designSummary, loadPrefs, savePrefs, sectionsOf, setSections, SIZE_MODES, sizeDesign, VOLUME_UNIT, type Design, type DesignSummary, type SizingResult, type SlotRule } from "./sizing";
+  import { designModel, designName, designSummary, loadPrefs, POST_NOTE, savePrefs, sectionsOf, setSections, SIZE_MODES, sizeDesign, VOLUME_UNIT, type Design, type DesignSummary, type SizingResult, type SlotRule } from "./sizing";
   import { fmtNum, pct, utilClass } from "./types";
 
   let { open = $bindable(), design, onapply }: { open: boolean; design: Design; onapply: () => void } = $props();
@@ -117,6 +117,7 @@
       {#if design.kind === "structure" && design.state.spec.source}<p class="warn">Structura e legată de o șarpantă sau fermă. După aplicare contează ca modificată în 3D și nu se mai reface singură.</p>{/if}
       {#if !changed && !result.failed.length}<p class="ok">Secțiunile de acum sunt deja cele mai mici din listă care trec.</p>{/if}
     {/if}
+    {#if design.kind === "structure"}<p class="muted small">{POST_NOTE}</p>{/if}
     <Hint>Fiecare încercare rulează calculul complet (SLU, SLS, vibrații unde e cazul). Criteriul e aria secțiunii, piesă cu piesă; h/b cel mult 5. Îmbinările se verifică, dar nu se dimensionează. La piesele de tip talpă (culcate) și la panourile PAECO secțiunea rămâne neschimbată, dacă nu alegi altceva.</Hint>
   </div>
   <div class="actions">

@@ -42,6 +42,12 @@
   const TEMPLATE_KINDS: Record<Group, DesignKind[]> = { simple: ["element"], roof: ["roof", "truss"], walls: ["wall", "floor"], space: ["structure"], joints: [] };
   const saved = (g: Group) => templates.list.filter((t) => TEMPLATE_KINDS[g].includes(t.kind));
 
+  /** Meniul care ar ieși din fereastră se urcă atât cât să încapă. */
+  function fit(node: HTMLElement) {
+    const over = node.getBoundingClientRect().bottom - window.innerHeight + 8;
+    if (over > 0) node.style.transform = `translateY(-${over}px)`;
+  }
+
   const ADD: Record<Group, AddItem[]> = {
     simple: [
       { label: "Căprior", hint: "grindă înclinată, încărcări pe proiecție", add: () => push("element", p.elements, newRafter(`Căprior C${p.elements.length + 1}`)) },
@@ -163,7 +169,7 @@
       </button>
       <button class="outline add" aria-label="Adaugă în {g.title}" aria-expanded={menu === g.id} aria-haspopup="menu" onclick={() => (menu = menu === g.id ? null : g.id)}>+</button>
       {#if menu === g.id}
-        <div class="add-menu" role="menu" aria-label="Adaugă în {g.title}">
+        <div class="add-menu" use:fit role="menu" aria-label="Adaugă în {g.title}">
           {#each ADD[g.id] as a}
             <button class="tree-item" role="menuitem" onclick={a.add}>
               <span>{a.label}</span>

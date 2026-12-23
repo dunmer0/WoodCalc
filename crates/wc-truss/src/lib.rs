@@ -357,13 +357,13 @@ fn even_panels(n: usize, min: usize) -> Result<(), TrussError> {
 pub fn layout(t: &TrussType) -> Result<TrussLayout, TrussError> {
     match *t {
         TrussType::Roof {
-            web,
+            web: RoofWeb::Scissor,
             span,
             slope_deg,
             overhang,
             bottom_slope_deg,
             ..
-        } if web == RoofWeb::Scissor => scissor(span, slope_deg, overhang, bottom_slope_deg),
+        } => scissor(span, slope_deg, overhang, bottom_slope_deg),
         TrussType::Roof {
             web,
             span,
