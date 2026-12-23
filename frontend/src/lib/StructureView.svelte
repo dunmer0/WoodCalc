@@ -638,12 +638,12 @@
     const b = analysis.bars[shownBar];
     const f = b.forces;
     const out = [{
-      title: `${barName(spec, shownBar)} · SLU · ${analysis.combos[b.combo]?.name ?? ""} · x = ${fmtNum(b.x)} m · N = ${fmtNum(f.n)} kN, My = ${fmtNum(f.m_y)}, Mz = ${fmtNum(f.m_z)} kNm`,
+      title: `${barName(spec, shownBar)} · SLU · ${analysis.combos[b.combo]?.name ?? ""} · x = ${fmtNum(b.x)} m · N = ${fmtNum(f.n)} kN, My = ${fmtNum(f.m_y)}, Mz = ${fmtNum(f.m_z)} kNm · flambaj Ly = ${fmtNum(b.l_y)} m, Lz = ${fmtNum(b.l_z)} m${b.l_ltb === null ? "" : `, deversare ${fmtNum(b.l_ltb)} m`}${(analysis.elements[b.element]?.bars.length ?? 1) > 1 ? ` (piesă continuă din ${analysis.elements[b.element].bars.length} bare)` : ""}`,
       checks: b.report.checks,
     }];
     const slack = analysis.combo_slack?.[b.combo] ?? [];
     if (slack.length) out[0].title += ` · ieșite din lucru în această combinație: ${slack.map((k) => barName(spec, k)).join(", ")}`;
-    if (b.sls.length) out.push({ title: `SLS · săgeata ${b.cantilever ? "consolei" : "față de coarda barei"} · x = ${fmtNum(b.sls_x)} m`, checks: b.sls.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: [^)]*\)/, "") })) });
+    if (b.sls.length) out.push({ title: `SLS · săgeata ${b.cantilever ? "consolei" : `pe deschiderea de ${fmtNum(b.sls_span)} m`} · x = ${fmtNum(b.sls_x)} m`, checks: b.sls.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: [^)]*\)/, "") })) });
     return out;
   });
 
@@ -1183,8 +1183,9 @@
             <label class="inline"><input type="checkbox" bind:checked={b.tension_only} /> doar întinsă (tirant / contravântuire: iese din lucru la compresiune)</label>
             <div class="xyz">
               <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
-              <label title="Lungimea de flambaj / L pentru flambajul în planul lui h"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
-              <label title="Lungimea de flambaj / L pentru flambajul în planul lui b"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
+              <label title="Factorul lungimii de flambaj în planul lui h, față de distanța dintre reazemele laterale ale piesei"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
+              <label title="Factorul lungimii de flambaj în planul lui b, față de distanța dintre reazemele laterale ale piesei"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
+              <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
             <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
@@ -1461,7 +1462,7 @@
               </tbody>
             </table>
           </details>
-          <Hint>Lungimea de flambaj = β × lungimea barei între noduri (β = 1 implicit). La deversare se ia lungimea barei, dacă nu e legată lateral continuu.</Hint>
+          <Hint>Barele coliniare legate rigid se verifică împreună, ca o singură piesă. Lungimea de flambaj = β × distanța dintre nodurile în care piesa e ținută lateral (β = 1 implicit); la fel deversarea și săgeata. Un nod ține piesa doar dacă restul structurii e destul de rigid acolo (EC5 9.2.5.2).</Hint>
         </DataSection>
 
         <DataSection id="s3-surf" n={5} title="Suprafețe de încărcare">

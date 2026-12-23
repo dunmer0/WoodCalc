@@ -49,8 +49,8 @@ struct Seg {
     hinge_b: bool,
     /// Apa (pentru căpriori: purtătorii suprafeței)
     face: Option<usize>,
-    /// β_z (căpriori ținuți de șipci)
-    beta_z: Option<f64>,
+    /// Interaxul șipcilor care țin căpriorul lateral [m]; 0 = astereală continuă
+    restraint_z: Option<f64>,
 }
 
 fn sub(a: P3, b: P3) -> P3 {
@@ -329,7 +329,7 @@ pub fn from_generated(
             hinge_a: false,
             hinge_b: false,
             face: None,
-            beta_z: None,
+            restraint_z: None,
         });
         // capetele pe pereți (z = 0) sau coama pe fronton
         for p in [l.a, l.b] {
@@ -366,7 +366,6 @@ pub fn from_generated(
         let t = [e[0] / lw, e[1] / lw];
         let n = [-t[1], t[0]]; // spre interior (contur în sens trigonometric)
         let tan = f.slope_deg.to_radians().tan();
-        let cos = f.slope_deg.to_radians().cos();
         let poly: Vec<[f64; 2]> = f.polygon.iter().map(|p| [p[0], p[1]]).collect();
         let along = |q: [f64; 2]| (q[0] - a[0]) * t[0] + (q[1] - a[1]) * t[1];
         let inward = |q: [f64; 2]| (q[0] - a[0]) * n[0] + (q[1] - a[1]) * n[1];
@@ -420,7 +419,7 @@ pub fn from_generated(
                     hinge_a: !on_wall,
                     hinge_b: true,
                     face: Some(fi),
-                    beta_z: Some(lb_b.map_or(0.0, |x| (x * cos / (d1 - d0)).min(1.0))),
+                    restraint_z: Some(lb_b.unwrap_or(0.0)),
                 });
                 if on_wall {
                     supports_at.push(p(0.0));
@@ -468,7 +467,7 @@ pub fn from_generated(
                     hinge_a: false,
                     hinge_b: false,
                     face: None,
-                    beta_z: None,
+                    restraint_z: None,
                 });
                 posts.push([p[0], p[1], z]);
                 for s in inner_stations(len, fs) {
@@ -517,7 +516,7 @@ pub fn from_generated(
             hinge_a: true,
             hinge_b: true,
             face: None,
-            beta_z: None,
+            restraint_z: None,
         });
         supports_at.push(base);
     }
@@ -602,8 +601,8 @@ pub fn from_generated(
                 s.hinge_a && w == 0,
                 s.hinge_b && w == parts - 1,
             );
-            if let Some(bz) = s.beta_z {
-                b.bars[k].beta_z = bz;
+            if s.restraint_z.is_some() {
+                b.bars[k].restraint_z = s.restraint_z;
             }
             if let Some(f) = s.face {
                 face_bars[f].push(k);

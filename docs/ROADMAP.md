@@ -238,3 +238,10 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Analiză modală: f₁ și modurile sub 40 Hz din modelul de placă ortotropă, perioada T₁ a clădirii (C_t·H^(3/4) și 2π√(m/K))
 - [x] Newton în loc de iterația secantă la lunecarea tijelor din nod (tangenta tijelor plafonate + căutare liniară, secanta rămâne rezervă); contactul și betonul sunt deja set activ; plasticitatea plăcii rămâne secantă (tangenta perfect plastică e singulară)
 - [x] Teste de convergență în norma energetică pentru elementele finite (CST oțel și lemn ortotrop: ordinul 1; DKT: ordinul 1 în energie, 2 la săgeată)
+
+## Etapa 10 – modelare 3D, după comparația cu SCIA, AxisVM și FEM-Design
+
+- [x] Elemente continue: barele coliniare legate rigid se verifică împreună; flambajul, deversarea și săgeata între nodurile ținute lateral (EC5 9.2.5.2), nu între toate nodurile (`structure3d_elements`)
+- [ ] Reazeme elastice și reazeme care nu țin la smulgere, bare doar comprimate
+- [ ] Goluri și încărcări parțiale pe suprafețe, forțe concentrate pe suprafețe
+- [ ] Panouri OSB în 3D (rigiditate în plan, contravântuire)
