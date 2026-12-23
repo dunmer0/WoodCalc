@@ -514,7 +514,7 @@ fn eccentric_bar_matches_explicit_rigid_links() {
     let m1 = Model {
         nodes: vec![n(0.0, 0.0, 0.0), n(l, 0.0, 0.0)],
         bars: vec![b],
-        supports: vec![fixed.clone()],
+        supports: vec![fixed],
         segments: 8,
     };
     let r1 = &solve(&m1, std::slice::from_ref(&load)).unwrap()[0];
@@ -532,7 +532,7 @@ fn eccentric_bar_matches_explicit_rigid_links() {
                 n(l + e[0], e[1], e[2]),
             ],
             bars: vec![bar(2, 3), stiff(0, 2), stiff(3, 1)],
-            supports: vec![fixed.clone()],
+            supports: vec![fixed],
             segments: 8,
         };
         solve(&m2, std::slice::from_ref(&load)).unwrap().remove(0)
