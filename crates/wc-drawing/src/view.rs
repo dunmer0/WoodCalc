@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_common::geom::{cross3, dot3, unit3, P2, V3};
-use wc_takeoff::{takeoff::Marks, ExportModel, Part};
+use wc_takeoff::{takeoff::Marks, ExportModel, Part, Source};
 
 use crate::solid::Solid;
 use crate::{text_width, Entity, Layer};
@@ -34,13 +34,19 @@ pub struct View {
     pub lines: Vec<[P2; 2]>,
     /// Marca, mijlocul piesei vizibile, unghiul piesei în vedere [°] și lungimea ei vizibilă
     pub labels: Vec<(String, P2, f64, f64)>,
+    /// Numele surselor (pereții, în plan): mijlocul și unghiul [°]
+    pub names: Vec<(String, P2, f64)>,
     pub size: P2,
     /// Pozițiile cotate, pe orizontală și pe verticală [mm]
     pub xs: Vec<f64>,
     pub ys: Vec<f64>,
 }
 
+/// Înălțimea numelor de pereți pe plan [mm]
+const NAME: f64 = 3.5;
+
 struct Item<'a> {
+    source: &'a Source,
     part: &'a Part,
     solid: Solid,
     /// Conturul în plan: min și max pe u, v, și maximul pe w
@@ -57,8 +63,8 @@ pub fn build(m: &ExportModel, marks: &Marks, spec: &ViewSpec) -> View {
         .sources
         .iter()
         .filter(|s| spec.sources.contains(&s.id))
-        .flat_map(|s| &s.parts)
-        .filter_map(|part| {
+        .flat_map(|s| s.parts.iter().map(move |p| (s, p)))
+        .filter_map(|(source, part)| {
             let mut solid = Solid::from_part(part);
             if let Some(c) = spec.cut {
                 solid = solid.clip(w, c);
@@ -76,6 +82,7 @@ pub fn build(m: &ExportModel, marks: &Marks, spec: &ViewSpec) -> View {
                 w1 = w1.max(dot3(p, w));
             }
             Some(Item {
+                source,
                 part,
                 solid,
                 lo,
@@ -95,6 +102,7 @@ pub fn build(m: &ExportModel, marks: &Marks, spec: &ViewSpec) -> View {
             title: spec.title.clone(),
             lines: vec![],
             labels: vec![],
+            names: vec![],
             size: [0.0; 2],
             xs: vec![],
             ys: vec![],
@@ -160,6 +168,33 @@ pub fn build(m: &ExportModel, marks: &Marks, spec: &ViewSpec) -> View {
         }
     }
 
+    // în secțiune (planul), numele fiecărei surse la mijlocul ei
+    let mut names = Vec::new();
+    if spec.cut.is_some() {
+        for g in items.chunk_by(|a, b| std::ptr::eq(a.source, b.source)) {
+            let mid = |k: usize| {
+                let a = g.iter().map(|i| i.lo[k]).fold(f64::MAX, f64::min);
+                let b = g.iter().map(|i| i.hi[k]).fold(f64::MIN, f64::max);
+                ((a + b) / 2.0 - lo[k]) * 1000.0
+            };
+            let along = |p: &Part| dot3(p.x, u).hypot(dot3(p.x, v)) * p.length;
+            let long = g
+                .iter()
+                .map(|i| i.part)
+                .max_by(|a, b| along(a).total_cmp(&along(b)))
+                .expect("grupa are piese");
+            let mut a = dot3(long.x, v).atan2(dot3(long.x, u)).to_degrees();
+            if a > 90.0 + 1e-6 {
+                a -= 180.0;
+            } else if a <= -90.0 + 1e-6 {
+                a += 180.0;
+            }
+            // „Parter · P1” → „P1”: nivelul e în titlul planșei
+            let name = g[0].source.name.rsplit(" · ").next().unwrap_or_default();
+            names.push((name.to_string(), [mid(0), mid(1)], a));
+        }
+    }
+
     // cotele: axele pieselor paralele cu cealaltă direcție sau văzute din capăt
     let axis_positions = |k: usize| {
         let (d, other) = if k == 0 { (u, v) } else { (v, u) };
@@ -184,6 +219,7 @@ pub fn build(m: &ExportModel, marks: &Marks, spec: &ViewSpec) -> View {
         title: spec.title.clone(),
         lines,
         labels,
+        names,
         size: [(hi[0] - lo[0]) * 1000.0, (hi[1] - lo[1]) * 1000.0],
         xs,
         ys,
@@ -285,6 +321,23 @@ impl View {
                 }
                 dims(&mut out, k, &[(0.0, end, format!("{end:.0}"))], s, o, 14.0);
             }
+        }
+        // numele stă lângă perete, spre interiorul planului
+        for (name, q, ang) in &self.names {
+            let r = ang.to_radians();
+            let n = [-r.sin(), r.cos()];
+            let inside = (self.size[0] / 2.0 - q[0]) * n[0] + (self.size[1] / 2.0 - q[1]) * n[1];
+            // rândul se scrie de la linia de bază în sus
+            let off = if inside < -1.0 { -4.0 - NAME } else { 4.0 };
+            let c = p(*q);
+            out.push(Entity::Text {
+                p: [c[0] + n[0] * off, c[1] + n[1] * off],
+                h: NAME,
+                s: name.clone(),
+                anchor: 0.5,
+                angle: *ang,
+                l: Layer::Texte,
+            });
         }
         // mărcile: fără suprapuneri, dar fiecare marcă măcar o dată dacă încape
         let mut placed: Vec<[f64; 4]> = Vec::new();

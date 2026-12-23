@@ -181,7 +181,7 @@
           <div class="kind"><span>{KINDS[k]}</span><span><button class="link small" onclick={() => setAll(k, true)}>toate</button> <button class="link small" onclick={() => setAll(k, false)}>niciunul</button></span></div>
           {#each all.filter((s) => s.kind === k) as s (s.id)}
             <label class="src" class:off={countOf(s, o) === 0}>
-              <span>{s.name}{#if s.storey && !s.name.includes(s.storey)}<small> · {s.storey}</small>{/if}{#if s.error}<small class="bad"> · {s.error}</small>{/if}</span>
+              <span>{s.name}{#if s.storey && !s.name.includes(s.storey)}{" "}<small>· {s.storey}</small>{/if}{#if s.error}{" "}<small class="bad">· {s.error}</small>{/if}</span>
               <input type="number" min="0" step="1" disabled={!!s.error} value={countOf(s, o)} onchange={(e) => setCount(s, e.currentTarget.valueAsNumber)} aria-label="Bucăți: {s.name}" />
             </label>
           {/each}

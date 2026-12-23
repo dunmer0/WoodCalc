@@ -213,7 +213,7 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
 
     if !t.panels.is_empty() {
         let ws = wb.add_worksheet().set_name("Plăci")?;
-        let mut r = header(
+        let first = header(
             ws,
             &st,
             "Plăci (diafragme, podini)",
@@ -225,7 +225,7 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
                 ("Unde", 50.0),
             ],
         )?;
-        for p in &t.panels {
+        for (r, p) in (first..).zip(&t.panels) {
             let row = r + 1;
             ws.write_with_format(r, 0, &p.name, &st.text)?;
             ws.write_with_format(r, 1, p.area, &st.d2)?;
@@ -236,13 +236,12 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
                 &st.d2,
             )?;
             ws.write_with_format(r, 3, p.places.join(", "), &st.wrap)?;
-            r += 1;
         }
     }
 
     if !t.hardware.is_empty() {
         let ws = wb.add_worksheet().set_name("Feronerie")?;
-        let mut r = header(
+        let first = header(
             ws,
             &st,
             "Feronerie: conectori, plăci, tije, ancore",
@@ -256,7 +255,7 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
                 ("Unde", 54.0),
             ],
         )?;
-        for h in &t.hardware {
+        for (r, h) in (first..).zip(&t.hardware) {
             let row = r + 1;
             ws.write_with_format(r, 0, h.kind.label(), &st.text)?;
             ws.write_with_format(r, 1, &h.name, &st.wrap)?;
@@ -277,7 +276,6 @@ fn build(info: &Info, t: &Takeoff, waste: f64) -> Result<Vec<u8>, XlsxError> {
                 }
             }
             ws.write_with_format(r, 5, h.places.join(", "), &st.wrap)?;
-            r += 1;
         }
     }
 

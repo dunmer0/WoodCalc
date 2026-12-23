@@ -579,10 +579,7 @@ mod tests {
         assert_eq!(free_corner(&used, [180.0, 90.0], area), Some([0.0, 92.0]));
         assert_eq!(free_corner(&used, [180.0, 95.0], area), None);
         // lângă vederea de jos, sub cea lată de sus
-        let used = [
-            ([0.0, 150.0], [380.0, 90.0]),
-            ([0.0, 20.0], [100.0, 120.0]),
-        ];
+        let used = [([0.0, 150.0], [380.0, 90.0]), ([0.0, 20.0], [100.0, 120.0])];
         assert_eq!(
             free_corner(&used, [200.0, 80.0], area),
             Some([108.0, 142.0])

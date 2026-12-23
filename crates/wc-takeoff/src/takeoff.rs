@@ -79,7 +79,7 @@ fn key(p: &Part) -> Key {
     )
 }
 
-/// Mărcile pieselor: piesele identice din tot proiectul au aceeași marcă.
+/// Mărcile pieselor (L1, L2… de la lemn; P1 e nume de perete): piesele identice din tot proiectul au aceeași marcă.
 pub struct Marks(BTreeMap<Key, usize>);
 
 impl Marks {
@@ -97,7 +97,7 @@ impl Marks {
     pub fn of(&self, p: &Part) -> String {
         self.0
             .get(&key(p))
-            .map_or(String::new(), |i| format!("P{i}"))
+            .map_or(String::new(), |i| format!("L{i}"))
     }
 }
 
@@ -119,7 +119,9 @@ pub fn takeoff(m: &ExportModel) -> Takeoff {
     let marks = Marks::new(m);
     let mut wood: BTreeMap<Key, WoodRow> = BTreeMap::new();
     let mut panels: BTreeMap<String, PanelRow> = BTreeMap::new();
-    let mut hw: BTreeMap<(HardwareKind, String), (f64, Option<f64>, Vec<String>)> = BTreeMap::new();
+    // bucăți, masa unei bucăți, locurile
+    type Hw = (f64, Option<f64>, Vec<String>);
+    let mut hw: BTreeMap<(HardwareKind, String), Hw> = BTreeMap::new();
     let mut notes = Vec::new();
     for s in m.sources.iter().filter(|s| s.count > 0) {
         for p in &s.parts {
@@ -265,7 +267,7 @@ pub(crate) mod tests {
         let t = takeoff(&sample());
         // 3,996 m se debitează ca 4,00 m: 2·2 + 1 = 5 grinzi
         assert_eq!(t.wood.len(), 2);
-        assert_eq!((t.wood[0].count, t.wood[0].mark.as_str()), (5, "P1"));
+        assert_eq!((t.wood[0].count, t.wood[0].mark.as_str()), (5, "L1"));
         assert_eq!(t.wood[0].places, vec!["A", "B"]);
         assert_eq!(t.sections.len(), 1);
         let v = 0.02 * (5.0 * 4.0 + 2.5);
