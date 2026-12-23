@@ -3,7 +3,7 @@
   // de nod, și ține tabelul lor (nodurile acoperite, alcătuirea, utilizarea).
   import { select, store, type JointState } from "./project.svelte";
   import type { StructureState } from "./structure3d";
-  import { JointPlanner, jointsOf, nodeList, PLATE_OPTIONS, SEAT, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
+  import { JointPlanner, letRaftersSlip, jointsOf, nodeList, PLATE_OPTIONS, SEAT, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
   import { raiseRafters, seatText } from "./seat";
   import { passes } from "./plateSetup";
   import { pct, utilClass } from "./types";
@@ -32,6 +32,7 @@
     stop = false;
     progress = "Caut nodurile identice…";
     try {
+      const slip = await letRaftersSlip(st.spec, planner, plain(store.project).joints);
       let pl = planner();
       const seats = await pl.seats();
       // căpriorii se desenează pe pană, nu prin ea; axele de calcul nu se mută
@@ -90,6 +91,7 @@
       message = [
         made ? `${made === 1 ? "O îmbinare nouă" : `${made} îmbinări noi`}.` : "",
         redone ? `${redone === 1 ? "O îmbinare recalculată" : `${redone} îmbinări recalculate`} la eforturile de acum, cu tijele păstrate.` : "",
+        slip ? `${slip} căpriori stau pe pană în șuruburi care lunecă puțin sub împingere, iar coama o duc popa și grinda transversală. Lunecarea e pusă în model, la capătul de jos al căpriorilor, deci verifică din nou utilizarea structurii.` : "",
         raised ? `${raised} căpriori s-au ridicat în desen la locul lor, pe pane; axele de calcul au rămas în noduri.` : "",
         gone.length ? `Nu mai au noduri în structură: ${gone.map((j) => j.name).join("; ")}.` : "",
         stop ? "Oprit înainte de final." : "",
@@ -184,7 +186,6 @@
       <button class="link" disabled={!!progress} onclick={removeAll}>Șterge îmbinările create aici</button>
     </p>
   {/if}
-  {#if covers.some((j) => j.seat)}<p class="muted small">Căpriorii din dreptul cadrelor iau împingerea cadrului, de aceea rămân prinși cu plăci. Plăcile sunt calculate cu axele adunate în nod: dacă la execuție căpriorul stă mai sus, pe pană, ca în desen, prinderea trebuie verificată și cu distanța dintre axe.</p>{/if}
   {#if mine.length > covers.length}<p class="muted small">Îmbinările făcute de tine separat rămân ale tale: {mine.filter((j) => !j.from3d!.cover).map((j) => j.name).join("; ")}.</p>{/if}
 </section>
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
 use wc_frame3d::CaseResult;
-use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
+use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition, PostRest};
 
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
 use crate::seat::{on_purlin, OnPurlin};
@@ -210,7 +210,61 @@ pub fn node_from_structure(
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
     let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
-    node_in_plane(inp, &an, n, &plane, kind)
+    let seats = on_purlin(inp, &surface_carriers(inp), n);
+    // căpriorii așezați pe pană au îmbinarea lor, ca la „Creează toate îmbinările"
+    let joint = detail_planes(inp, n, &seats)
+        .into_iter()
+        .find(|p| norm3(cross3(p.normal, plane.normal)) < IN_PLANE);
+    let Some(mut joint) = joint.filter(|p| p.bars.len() < plane.bars.len()) else {
+        return node_in_plane(inp, &an, n, &plane, kind, &seats);
+    };
+    if dot3(joint.normal, plane.normal) < 0.0 {
+        joint = joint.flipped();
+    }
+    let mut out = node_in_plane(inp, &an, n, &joint, kind, &seats)?;
+    let off = plane.bars.iter().filter(|b| !joint.bars.contains(b));
+    let names: Vec<String> = off.map(|&b| bar_name(inp, b)).collect();
+    out.notes.push(format!(
+        "Fără {}: căpriorul stă pe pană, iar pana pe stâlp, fiecare cu îmbinarea lui.",
+        names.join(", ")
+    ));
+    Ok(out)
+}
+
+/// Stâlpul pe care stă grinda din plan (sau care stă pe ea) și barele care apasă pe suprafața lor
+/// de contact, cu tot cu căpriorii așezați pe grindă. Dacă în nod mai e o grindă, în alt plan, pe
+/// stâlp stă doar cea care poartă căpriorii; cealaltă rămâne prinsă lateral.
+fn post_rest(
+    all: &[Incident],
+    plane: &NodePlane,
+    parts: &[Vec<usize>],
+    inc: &[Incident],
+    seats: &OnPurlin,
+) -> Option<(usize, Vec<Incident>)> {
+    if plane.normal[2].abs() > 1e-3 || all.iter().filter(|x| x.d[2].abs() > 0.99).count() != 1 {
+        return None;
+    }
+    let flat = |x: &Incident| x.d[2].abs() < 0.02;
+    let post = (0..parts.len()).find(|&i| inc[parts[i][0]].d[2].abs() > 0.99)?;
+    let beams: Vec<&Incident> = inc.iter().filter(|x| flat(x)).collect();
+    let on = |x: &Incident| seats.all().any(|(_, bars)| bars.contains(&x.bar));
+    let carries = |x: &&Incident| seats.all().any(|(purlin, _)| *purlin == x.bar);
+    let other = all
+        .iter()
+        .any(|x| flat(x) && !plane.bars.contains(&x.bar) && !on(x));
+    if beams.is_empty() || (other && !beams.iter().any(carries)) {
+        return None;
+    }
+    let post_bar = &inc[parts[post][0]];
+    if post_bar.d[2] > 0.0 {
+        return Some((post, vec![post_bar.clone()]));
+    }
+    let loads = all
+        .iter()
+        .filter(|x| beams.iter().any(|b| b.bar == x.bar) || on(x))
+        .cloned()
+        .collect();
+    Some((post, loads))
 }
 
 /// Nodul `n` în planul dat, cu structura deja calculată.
@@ -220,6 +274,7 @@ fn node_in_plane(
     n: usize,
     plane: &NodePlane,
     kind: Node3dKind,
+    seats: &OnPurlin,
 ) -> Result<NodeFromModel, String> {
     let (u, w) = basis(plane.normal);
     let inc: Vec<Incident> = incident(inp, n)
@@ -362,6 +417,8 @@ fn node_in_plane(
     }
     clear_ends(&mut members, bearing);
 
+    let rest = post_rest(&incident(inp, n), plane, &parts, &inc, seats);
+
     // eforturile: forța și momentul cu care fiecare bară acționează asupra nodului, în planul lui
     let nrm = plane.normal;
     let mut oop_max: f64 = 0.0;
@@ -373,8 +430,17 @@ fn node_in_plane(
                 .iter()
                 .enumerate()
                 .map(|(mi, m)| {
+                    let p = match &rest {
+                        Some((post, down)) if *post == mi => {
+                            down.iter().map(|x| -end_force(inp, case, x).0[2]).sum()
+                        }
+                        _ => 0.0,
+                    };
                     if mi == bearing {
-                        return MemberForces::default();
+                        return MemberForces {
+                            p,
+                            ..Default::default()
+                        };
                     }
                     let mut fsum = [0.0; 3];
                     let mut msum = [0.0; 3];
@@ -392,6 +458,7 @@ fn node_in_plane(
                         n: dot3(fsum, e),
                         v: dot3(fsum, pe),
                         m: dot3(msum, nrm),
+                        p,
                     }
                 })
                 .collect()
@@ -445,6 +512,7 @@ fn node_in_plane(
                 service_class: sc,
                 plastic: true,
                 slip_limit: 10.0,
+                rest: rest.map(|(post, _)| PostRest { post, k_c90: 1.0 }),
             },
             actions: inp.actions.clone(),
             forces,
@@ -492,14 +560,18 @@ pub struct JointGroup {
 /// lor (`crate::seat`) și nu intră aici.
 fn detail_planes(inp: &Structure3dInput, n: usize, seated: &OnPurlin) -> Vec<NodePlane> {
     let mut planes = structure_node_planes(inp, n);
-    if !seated.alone.is_empty() || !seated.tied.is_empty() {
+    if seated.all().next().is_some() {
         let dirs: Vec<(usize, V3)> = incident(inp, n).iter().map(|x| (x.bar, x.d)).collect();
         let dir = |b: usize| dirs.iter().find(|x| x.0 == b).map(|x| x.1);
+        let upright = |b: usize| dir(b).is_some_and(|d| d[2].abs() > 0.99);
         planes.retain_mut(|p| {
-            let mut off = seated.alone.clone();
+            let mut off: Vec<usize> = seated.alone.iter().flat_map(|s| s.1.clone()).collect();
             for (purlin, bars) in &seated.tied {
                 if p.bars.contains(purlin) {
                     off.extend(bars);
+                } else if p.bars.iter().any(|b| bars.contains(b)) {
+                    // stau pe pană, iar pana pe stâlp
+                    off.extend(p.bars.iter().filter(|&&b| upright(b)));
                 }
             }
             p.bars.retain(|b| !off.contains(b));
@@ -615,10 +687,19 @@ fn canonical(j: &mut NodeFromModel) -> (String, f64) {
                     n: s * f.n,
                     v: s * f.v,
                     m: f.m,
+                    p: f.p,
                 }
             })
             .collect();
     }
+    if let Some(r) = &mut spec.rest {
+        r.post = order.iter().position(|o| o.2 == r.post).unwrap_or(0);
+    }
+    let on = if spec.rest.is_some() {
+        " pe stâlp"
+    } else {
+        ""
+    };
     // reazemul e acum primul
     spec.bearing = 0;
     for m in &mut spec.members {
@@ -628,7 +709,7 @@ fn canonical(j: &mut NodeFromModel) -> (String, f64) {
             }
         }
     }
-    (format!("{:?} {key}", spec.service_class), base)
+    (format!("{:?} {key}{on}", spec.service_class), base)
 }
 
 /// Toate îmbinările structurii, cu alcătuirea `kind`, grupate pe noduri identice. Nodurile unde
@@ -645,12 +726,13 @@ pub fn structure_joints(
     let mut bases: Vec<f64> = Vec::new();
     let carriers = surface_carriers(inp);
     for n in 0..inp.nodes.len() {
-        for plane in detail_planes(inp, n, &on_purlin(inp, &carriers, n)) {
+        let seats = on_purlin(inp, &carriers, n);
+        for plane in detail_planes(inp, n, &seats) {
             let vertical = plane.normal[2].abs() < 1e-3;
             // și din spate: nodurile simetrice sunt aceeași îmbinare
             let mut best: Option<(String, f64, NodePlane, NodeFromModel)> = None;
             for side in [plane.clone(), plane.flipped()] {
-                let Ok(mut j) = node_in_plane(inp, &an, n, &side, kind) else {
+                let Ok(mut j) = node_in_plane(inp, &an, n, &side, kind, &seats) else {
                     continue;
                 };
                 let (key, base) = canonical(&mut j);
@@ -693,6 +775,7 @@ pub fn structure_joints(
                         (a.n - b.n).abs() < SAME
                             && (a.v - b.v).abs() < SAME
                             && (a.m - b.m).abs() < SAME
+                            && (a.p - b.p).abs() < SAME
                     })
             };
             match g.loads.iter_mut().find(|l| same(l)) {

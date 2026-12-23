@@ -28,6 +28,7 @@ use crate::anchors::{check_group, GroupLoad};
 use crate::brittle::{block_shear, splitting};
 use crate::geometry::{area, inside, P2};
 use crate::node::{closest_pair, hole_steel, opposite_check};
+use crate::rest::{contact, Contact};
 use crate::shoe::{Anchors, Hole3, Plate3, PlateItem};
 use crate::solver::solve_dense;
 use crate::steel::{bearing_c, f_jd, fillet_rd, l_eff_row, t_stub, GAMMA_M0};
@@ -146,6 +147,9 @@ pub struct AssemblySpec {
     /// liberă (nod de fermă / șarpantă). Lipsă = piesa metalică e fixă sau stă pe ancore.
     #[serde(default)]
     pub support: Option<usize>,
+    /// Grinda care stă pe stâlp (din nod): apăsarea trece prin contact
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Contact>,
     /// Când se verifică distanțele minime ale tijelor (EC5 Tabel 8.2–8.6)
     #[serde(default)]
     pub spacing: SpacingCheck,
@@ -199,6 +203,9 @@ pub struct AsmForces {
     pub m: f64,
     #[serde(default)]
     pub mb: f64,
+    /// Apăsarea prin contact (vezi [`crate::MemberForces::p`]) [kN]
+    #[serde(default, skip_serializing_if = "crate::node::zero")]
+    pub p: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -592,7 +599,23 @@ fn plate_area(p: &AsmPlate) -> f64 {
 }
 
 /// Verifică piesa metalică pentru ipotezele date.
-pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
+pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
+    // ce trece prin contactul dintre grindă și stâlp nu mai trece prin tije
+    let relieved: Vec<AsmCase>;
+    let cases = match &sp.rest {
+        Some(q) => {
+            relieved = given
+                .iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    q.relieve_ends(&mut c.forces);
+                    c
+                })
+                .collect();
+            &relieved[..]
+        }
+        None => given,
+    };
     let mut notes: Vec<String> = Vec::new();
     let mut geometry: Vec<CheckResult> = Vec::new();
     let np = sp.plates.len();
@@ -1144,6 +1167,15 @@ pub fn check_assembly(sp: &AssemblySpec, cases: &[AsmCase]) -> AssemblyReport {
             shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
         }
     }
+    if let Some(q) = &sp.rest {
+        for (r, c) in out.iter_mut().zip(given) {
+            let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
+            if let Some(k) = q.check(p, sp.service_class, c.duration) {
+                r.utilization = r.utilization.max(k.utilization);
+                r.groups.push(("Contact".into(), vec![k]));
+            }
+        }
+    }
     let mut governing = None;
     let mut max_u = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
     for (i, r) in out.iter().enumerate() {
@@ -1353,6 +1385,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         fe: true,
         fe_timber: true,
         support: (ns.bearing < ns.members.len()).then_some(ns.bearing),
+        rest: contact(ns),
     })
 }
 
@@ -1370,6 +1403,7 @@ pub fn node_forces(ns: &crate::node::NodeSpec, f: &[crate::node::MemberForces]) 
                 vb: 0.0,
                 m: x.m - s0 * x.v / 1000.0,
                 mb: 0.0,
+                p: x.p,
             }
         })
         .collect()
@@ -1460,6 +1494,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
         }
     }
     AssemblySpec {
+        rest: None,
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
@@ -1503,6 +1538,7 @@ pub fn shoe_forces(f: &crate::shoe::ShoeForces) -> AsmForces {
         vb: -f.v_lat,
         m: f.m,
         mb: 0.0,
+        p: 0.0,
     }
 }
 
@@ -2896,6 +2932,7 @@ mod tests {
             weld_a: 5.0,
         };
         AssemblySpec {
+            rest: None,
             spacing: SpacingCheck::All,
             plate_plastic: true,
             plate_buckling: true,

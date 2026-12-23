@@ -41,8 +41,11 @@ export interface NodeMember {
 }
 export interface NodeSpec {
   members: NodeMember[]; plate: NodePlate | null; bearing: number; service_class: ServiceClass; plastic: boolean; slip_limit: number;
+  /** Grinda stă pe stâlpul `post`: apăsarea trece prin contact, nu prin tije */
+  rest?: { post: number; k_c90: number } | null;
 }
-export interface MemberForces { n: number; v: number; m: number }
+/** `p`, la stâlpul pe care stă grinda: apăsarea prin contact [kN] */
+export interface MemberForces { n: number; v: number; m: number; p?: number }
 export interface NodeCase { name: string; duration: LoadDuration; forces: MemberForces[] }
 
 export interface BoltInfo { member: number; p: P2; d: number }

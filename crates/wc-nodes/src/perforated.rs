@@ -435,6 +435,7 @@ mod tests {
             service_class: ServiceClass::SC2,
             plastic: true,
             slip_limit: 10.0,
+            rest: None,
         }
     }
 
@@ -508,6 +509,7 @@ mod tests {
                 n: 20.0,
                 v: 0.0,
                 m: 0.0,
+                p: 0.0,
             },
         ];
         let r = check_node(

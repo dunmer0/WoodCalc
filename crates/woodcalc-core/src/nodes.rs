@@ -61,6 +61,7 @@ pub fn node_cases_from_actions(
                     o.n += f * e.n;
                     o.v += f * e.v;
                     o.m += f * e.m;
+                    o.p += f * e.p;
                 }
             }
             NodeCase {
@@ -383,7 +384,10 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
                         (false, [b0, ..]) => n_of(*b0),
                         _ => 0.0,
                     };
-                    MemberForces { n, v: 0.0, m: 0.0 }
+                    MemberForces {
+                        n,
+                        ..Default::default()
+                    }
                 })
                 .collect()
         })
@@ -413,6 +417,7 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
                 service_class: sc,
                 plastic: true,
                 slip_limit: 10.0,
+                rest: None,
             },
             actions: an.actions.clone(),
             forces,
@@ -580,8 +585,7 @@ pub fn node_from_roof(inp: &PurlinRoofInput, id: &str) -> Result<NodeFromModel, 
                     } else {
                         axial.get(a).copied().unwrap_or(0.0)
                     },
-                    v: 0.0,
-                    m: 0.0,
+                    ..Default::default()
                 })
                 .collect()
         })
@@ -596,6 +600,7 @@ pub fn node_from_roof(inp: &PurlinRoofInput, id: &str) -> Result<NodeFromModel, 
                 service_class: sc,
                 plastic: true,
                 slip_limit: 10.0,
+                rest: None,
             },
             actions,
             forces,
@@ -883,6 +888,7 @@ fn assembly_cases(actions: &[Action], forces: &[Vec<AsmForces>], members: usize)
                     fm.vb += k * e.vb;
                     fm.m += k * e.m;
                     fm.mb += k * e.mb;
+                    fm.p += k * e.p;
                 }
             }
             AsmCase {

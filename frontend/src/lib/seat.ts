@@ -32,7 +32,9 @@ export interface SeatForces { fv: number; fh: number; fl: number; fh_mate: numbe
 export interface SeatCase extends SeatForces { name: string; duration: LoadDuration }
 export interface SeatGeometry { seat: number; depth: number; h_ef: number; l_rafter: number; l_purlin: number; a3: number; edge_out: number; edge_in: number; tip_u: number; tip_z: number; rise: number }
 export interface SeatCaseResult extends SeatForces { name: string; contact: number; lateral: number; axial: number; checks: CheckResult[]; max_utilization: number }
-export interface SeatReport { geometry: SeatGeometry; layout: CheckResult[]; cases: SeatCaseResult[]; governing: number | null; max_utilization: number; notes: string[] }
+export interface SeatReport { geometry: SeatGeometry; layout: CheckResult[]; cases: SeatCaseResult[]; governing: number | null; max_utilization: number;
+  /** Rigiditatea la lunecare a șuruburilor, Kser [kN/mm] */
+  k_ser: number; notes: string[] }
 export interface SeatForceSet { name: string; forces: SeatForces[] }
 export interface SeatState {
   spec: SeatSpec;
@@ -45,7 +47,7 @@ export interface SeatState {
   names?: [string, string];
   notes?: string[];
 }
-export interface SeatPlace { node: number; normal: V3; turn: number; bars: number[] }
+export interface SeatPlace { node: number; normal: V3; turn: number; bars: number[]; frame?: boolean }
 export interface SeatLoads { places: SeatPlace[]; forces: SeatForces[] }
 export interface SeatGroup { key: string; names: [string, string]; input: { spec: SeatSpec; actions: Action[]; forces: SeatForces[] }; loads: SeatLoads[]; notes: string[] }
 

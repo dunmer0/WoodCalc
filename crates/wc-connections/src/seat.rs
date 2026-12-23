@@ -25,6 +25,7 @@ use wc_materials::StrengthClass;
 
 use crate::fastener::{Fastener, FastenerKind};
 use crate::joint::{fastener_shear, JointMember, JointSpec, JointType};
+use crate::slip::k_ser;
 use crate::spacing::{k_ef, screw_spacing};
 use crate::step_joint::f_c_alpha;
 
@@ -171,6 +172,8 @@ pub struct SeatReport {
     pub cases: Vec<SeatCaseResult>,
     pub governing: Option<usize>,
     pub max_utilization: f64,
+    /// Rigiditatea la lunecare a tuturor șuruburilor, Kser (EC5 7.1) [kN/mm]
+    pub k_ser: f64,
     pub notes: Vec<String>,
 }
 
@@ -233,11 +236,11 @@ pub fn check_seat(s: &SeatSpec, cases: &[SeatCase]) -> SeatReport {
     // ---------------- alcătuirea ----------------
     let mut layout = vec![CheckResult::new(
         "regulă constructivă",
-        "Adâncimea crestăturii, cel mult un sfert din căprior",
-        g.depth / (s.rafter.h / 4.0),
+        "Adâncimea crestăturii, cel mult o treime din căprior",
+        g.depth / (s.rafter.h / 3.0),
         vec![
             v("t", g.depth, "mm"),
-            v("h/4", s.rafter.h / 4.0, "mm"),
+            v("h/3", s.rafter.h / 3.0, "mm"),
             v("s", g.seat, "mm"),
         ],
     )];
@@ -666,6 +669,8 @@ pub fn check_seat(s: &SeatSpec, cases: &[SeatCase]) -> SeatReport {
         cases: results,
         governing,
         max_utilization,
+        k_ser: s.count as f64 * k_ser(f, in_kg_m3(pr.rho_mean), Some(in_kg_m3(pp.rho_mean)))
+            / 1000.0,
         notes,
     }
 }
@@ -682,6 +687,7 @@ pub fn design_seat(base: &SeatSpec, cases: &[SeatCase], fasteners: &[Fastener]) 
                 base.rafter.h / 6.0,
                 base.rafter.h / 5.0,
                 base.rafter.h / 4.0,
+                base.rafter.h / 3.0,
             ] {
                 let mut s = SeatSpec {
                     fastener: *f,
@@ -702,8 +708,10 @@ pub fn design_seat(base: &SeatSpec, cases: &[SeatCase], fasteners: &[Fastener]) 
                     _ => [0.0, 0.5, 1.0],
                 };
                 for k in tilts {
-                    // în axa penei, la mijlocul rezemării, la mijlocul jumătății
-                    for u in [0.0, half - seat / 2.0, half / 2.0] {
+                    // în axa penei, cât mai departe de o margine sau de cealaltă (spre care împinge
+                    // căpriorul contează mai mult), la mijlocul rezemării, la mijlocul jumătății
+                    let far = (half - m.a4_c.ceil()).max(0.0);
+                    for u in [0.0, -far, far, half - seat / 2.0, half / 2.0] {
                         let good = here.as_ref().is_some_and(|h: &(f64, SeatSpec)| h.0 <= 1.0);
                         if good || u < half - seat - 1e-9 {
                             continue;
@@ -870,5 +878,22 @@ mod tests {
             let t = design_seat(&spec(SeatPosition::Eave), &cs, &[*l]);
             assert!(check_seat(&t, &cs).max_utilization > 1.0);
         }
+    }
+
+    #[test]
+    fn notch_is_at_most_a_third_of_the_rafter() {
+        let limit = |depth: f64| {
+            let r = check_seat(
+                &SeatSpec {
+                    depth,
+                    ..spec(SeatPosition::Over)
+                },
+                &[],
+            );
+            let c = r.layout.iter().find(|c| c.title.contains("o treime"));
+            c.unwrap().utilization
+        };
+        assert!((limit(40.0) - 40.0 / (160.0 / 3.0)).abs() < 1e-9);
+        assert!(limit(53.0) < 1.0 && limit(54.0) > 1.0);
     }
 }

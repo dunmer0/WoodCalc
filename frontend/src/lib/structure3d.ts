@@ -22,6 +22,8 @@ export interface SBar {
   restraint_z?: number | null;
   /** Îmbinări semi-rigide: arcurile capetelor (axe locale; null = rigid, 0 = eliberat) */
   end_i?: EndSprings; end_j?: EndSprings;
+  /** Capătul la care programul a pus lunecarea șuruburilor căpriorului așezat pe pană */
+  slip?: "i" | "j";
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
   /** Bară doar comprimată (iese din lucru când ar fi întinsă) */

@@ -31,6 +31,9 @@
   let asmNote = $state("");
   const want3d = $derived(!!ns && ns.engine3d !== false && !!ns.spec.plate);
 
+  /** Stâlpul pe care apasă grinda, când eforturile vin din structura 3D */
+  const contactPost = $derived(ns ? (ns.spec.rest?.post ?? [ns.forces, ...(ns.others ?? []).map((o) => o.forces)].flat().map((row) => row.findIndex((f) => f.p)).find((i) => i >= 0) ?? -1) : -1);
+
   // acțiunile: ale nodului (preluat din fermă / șarpantă) sau ale proiectului
   const actionList = $derived(ns?.actions ?? store.project.actions);
   // eforturile pe acțiuni urmăresc lista de acțiuni și piesele
@@ -158,6 +161,10 @@
         if (l.target === i) m.group!.link = { kind: "plate" };
         else if (l.target > i) l.target -= 1;
       }
+    }
+    if (s.rest) {
+      if (s.rest.post === i) s.rest = null;
+      else if (s.rest.post > i) s.rest.post -= 1;
     }
     if (s.bearing >= s.members.length) s.bearing = 0;
     else if (s.bearing > i) s.bearing -= 1;
@@ -358,6 +365,9 @@
                 <select value={ns.spacing ?? "all"} onchange={(e) => (ns!.spacing = e.currentTarget.value as typeof ns.spacing)}>{#each SPACING_CHECKS as o}<option value={o.id}>{o.label}</option>{/each}</select>
               </label>
             {/if}
+          {/if}
+          {#if contactPost >= 0}
+            <label class="inline" title="Apăsarea grinzii trece direct în stâlp, prin contact (EC5 6.1.5); tijele duc doar forța orizontală, momentul și ridicarea din vânt. Debifat = tijele duc tot."><input type="checkbox" checked={!!ns.spec.rest} onchange={(e) => (ns!.spec.rest = e.currentTarget.checked ? { post: contactPost, k_c90: 1 } : null)} /> Grinda stă pe stâlp</label>
           {/if}
           <label class="inline" title="Tijele cu mod de cedare ductil rămân la Fv,Rd și restul forței trece pe celelalte tije"><input type="checkbox" bind:checked={ns.spec.plastic} /> Redistribuire plastică între tije</label>
           {#if ns.spec.plastic}

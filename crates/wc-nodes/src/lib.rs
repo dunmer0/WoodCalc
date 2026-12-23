@@ -24,6 +24,7 @@ pub mod geometry;
 pub mod node;
 pub mod perforated;
 pub mod recovery;
+pub mod rest;
 pub mod shell;
 pub mod shoe;
 pub mod solver;
@@ -35,3 +36,4 @@ pub use node::{
     NodeSpec, PlatePosition,
 };
 pub use perforated::PerforatedPlate;
+pub use rest::{Contact, PostRest};

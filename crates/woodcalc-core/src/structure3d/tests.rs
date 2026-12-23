@@ -741,7 +741,7 @@ fn rafters_sit_on_the_purlins() {
     );
     inp.self_weight = false;
     let seats = structure_seats(&inp).unwrap();
-    // 5 perechi de căpriori, 3 în planul cadrelor (cu grindă și popă): rămân 2 perechi pe pane
+    // 5 perechi de căpriori; și cele 3 din dreptul stâlpilor stau tot pe pane
     let count = |p: SeatPosition| -> usize {
         seats
             .iter()
@@ -750,15 +750,26 @@ fn rafters_sit_on_the_purlins() {
             .map(|l| l.places.len())
             .sum()
     };
-    assert_eq!(count(SeatPosition::Eave), 4);
-    assert_eq!(count(SeatPosition::Ridge), 4);
-    // ce poartă cele două perechi ajunge pe pane: 2 × 1,5 m de acoperiș × 0,5 kN/m²
+    assert_eq!(count(SeatPosition::Eave), 10);
+    assert_eq!(count(SeatPosition::Ridge), 10);
+    // doar jos, în planul cadrelor cu popă, căpriorul trebuie să poată luneca
+    let frames = |p: SeatPosition| {
+        seats
+            .iter()
+            .filter(|g| g.input.spec.position == p)
+            .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+            .filter(|x| x.frame)
+            .count()
+    };
+    assert_eq!(frames(SeatPosition::Eave), 6);
+    assert_eq!(frames(SeatPosition::Ridge), 0);
+    // tot acoperișul ajunge pe pane prin reazeme: 6 m × 0,5 kN/m²
     let sum: f64 = seats
         .iter()
         .flat_map(|g| &g.loads)
         .map(|l| l.forces[0].fv * l.places.len() as f64)
         .sum();
-    let area = 2.0 * 1.5 * 3.5 / 25f64.to_radians().cos();
+    let area = 6.0 * 3.5 / 25f64.to_radians().cos();
     assert!(
         (sum - 0.5 * area).abs() < 0.02 * area,
         "{sum} / {}",
@@ -777,18 +788,44 @@ fn rafters_sit_on_the_purlins() {
         let toward = out[0] * (c[0] - a[0]) + out[1] * (c[1] - a[1]);
         assert_eq!(toward > 0.0, g.input.spec.position == SeatPosition::Ridge);
     }
-    // la nodurile de pe pane nu mai sunt plăcuțe în planul căpriorului; rămân doar planele verticale
-    let on: Vec<usize> = seats
+    // căpriorii pot luneca jos ca un șurub Ø8: popa duce coama, apăsată pe ea
+    let mut slip = inp.clone();
+    for p in seats
         .iter()
-        .flat_map(|g| g.loads.iter().flat_map(|l| l.places.iter().map(|p| p.node)))
-        .collect();
-    for g in structure_joints(&inp, Node3dKind::Plates).unwrap() {
-        assert!(g.vertical, "{}", g.key);
-        assert!(!g
-            .loads
-            .iter()
-            .any(|l| l.places.iter().any(|p| on.contains(&p.node))));
+        .filter(|g| g.input.spec.position == SeatPosition::Eave)
+        .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+    {
+        let b = &mut slip.bars[p.bars[0]];
+        if b.i == p.node {
+            b.end_i.ux = Some(3.0);
+        } else {
+            b.end_j.ux = Some(3.0);
+        }
     }
+    // niciun căprior nu mai e prins cu plăcuțe, iar panele stau pe stâlpi și pe popi prin contact
+    let groups = structure_joints(&slip, Node3dKind::Plates).unwrap();
+    let mut rests = 0;
+    for g in &groups {
+        assert!(g.vertical, "{}", g.key);
+        let s = &g.joint.input.spec;
+        assert!(s.members.iter().all(|m| !m.name.starts_with("Căprior")));
+        let Some(r) = s.rest else { continue };
+        assert!((s.members[r.post].angle_deg.abs() - 90.0).abs() < 1e-6);
+        for l in &g.loads {
+            let f = &l.forces[0];
+            // popa apasă pe grinda transversală; sus, contrafișele pot ridica puțin pana de pe ea
+            let tie = s.members.iter().any(|m| m.name.contains("transversală"));
+            assert!(
+                f[r.post].p > if tie { 0.0 } else { -1.0 },
+                "{} {f:?}",
+                g.key
+            );
+            assert!(f.iter().enumerate().all(|(i, x)| i == r.post || x.p == 0.0));
+            rests += l.places.len();
+        }
+    }
+    // 6 stâlpi, 3 popi pe grinda transversală și 3 sub coamă
+    assert_eq!(rests, 12);
     // toate reazemele grupului intră în calcul
     let g = &seats[0];
     let mut i = g.input.clone();

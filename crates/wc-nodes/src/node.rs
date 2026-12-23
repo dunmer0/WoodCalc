@@ -29,6 +29,7 @@ use crate::geometry::{
     add, chord_length, dir, dot, hull_with_margin, inside, norm, perp, ray_to_edge, scale, sub, P2,
 };
 use crate::perforated::{resolve, PerforatedInfo, PerforatedPlate, PITCH};
+use crate::rest::{contact, PostRest};
 use crate::solver::{solve, Load, Solution, Spring};
 
 /// γM0 pentru oțelul plăcii (SR EN 1993-1-1 6.1).
@@ -170,6 +171,9 @@ pub struct NodeSpec {
     /// Lunecarea ultimă admisă a unei tije plasticizate [mm]
     #[serde(default = "crate::defaults::slip")]
     pub slip_limit: f64,
+    /// Grinda stă pe stâlp: apăsarea trece prin contact, nu prin tije
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<PostRest>,
 }
 
 /// Eforturile pe o piesă, în originea nodului (kN, kNm).
@@ -181,6 +185,13 @@ pub struct MemberForces {
     pub v: f64,
     #[serde(default)]
     pub m: f64,
+    /// La stâlpul pe care stă grinda: apăsarea prin contact (> 0 = se apasă) [kN]
+    #[serde(default, skip_serializing_if = "zero")]
+    pub p: f64,
+}
+
+pub(crate) fn zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 /// O ipoteză de calcul: eforturile de calcul pe fiecare piesă (aceeași ordine ca `members`).
@@ -882,8 +893,13 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
     let mut out_cases = Vec::with_capacity(cases.len());
     let mut gov: Option<(usize, f64)> = None;
+    let rest = contact(spec);
     for c in cases {
-        let r = run_case(
+        let mut left = c.clone();
+        if let Some(q) = &rest {
+            q.relieve(&mut left.forces);
+        }
+        let mut r = run_case(
             spec,
             &members,
             &prepared,
@@ -893,9 +909,18 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             &outline,
             &bodies,
             bearing,
-            c,
+            &left,
             fe_plate.as_ref(),
         );
+        let press = rest.as_ref().and_then(|q| {
+            let p = c.forces.get(q.post)?.p;
+            Some((q.post, q.check(p, spec.service_class, c.duration)?))
+        });
+        if let Some((post, k)) = press {
+            r.utilization = r.utilization.max(k.utilization);
+            r.members[post].utilization = r.members[post].utilization.max(k.utilization);
+            r.members[post].checks.push(k);
+        }
         out_cases.push(r);
     }
     // ipoteza determinantă după capacitate (distanțele minime depind doar de unghiuri)
@@ -929,6 +954,9 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             "Lemn-lemn: distanțele minime și nef se verifică în piesa care poartă grupul; în piesa-țintă se verifică despicarea (8.1.4)."
                 .into(),
         );
+    }
+    if rest.is_some() {
+        notes.push("Grinda stă pe stâlp: apăsarea trece prin contact, iar tijele duc doar forța orizontală, momentul și ridicarea.".into());
     }
     if spec.plastic {
         notes.push(format!(
@@ -1079,6 +1107,7 @@ fn run_case(
         n: -dot(fb, ex) / 1000.0,
         v: -dot(fb, ny) / 1000.0,
         m: -mb / 1e6,
+        p: 0.0,
     };
 
     // ---------------- tijele ----------------
@@ -1640,6 +1669,7 @@ pub(crate) mod tests {
             service_class: ServiceClass::SC1,
             plastic: false,
             slip_limit: 10.0,
+            rest: None,
         }
     }
 
@@ -1647,7 +1677,13 @@ pub(crate) mod tests {
         NodeCase {
             name: "c".into(),
             duration: LoadDuration::ShortTerm,
-            forces: vec![MemberForces::default(), MemberForces { n, v: 0.0, m: 0.0 }],
+            forces: vec![
+                MemberForces::default(),
+                MemberForces {
+                    n,
+                    ..Default::default()
+                },
+            ],
         }
     }
 
@@ -1748,6 +1784,7 @@ pub(crate) mod tests {
             service_class: ServiceClass::SC2,
             plastic: true,
             slip_limit: 10.0,
+            rest: None,
         };
         let r = check_node(&s, &[case(-8.0)]);
         let c = &r.cases[0];

@@ -5,13 +5,15 @@ import { invoke } from "./invoke";
 import type { ForceSet, MemberForces, NodeFromModel, NodeSpec } from "./nodes";
 import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "./plateSetup";
 import { newJoint, type JointState, type Project } from "./project.svelte";
-import { analyzeSeat, sizeSeat, structureSeats, type SeatGroup, type SeatLoads, type SeatState } from "./seat";
-import { dot, structureInput, type Node3dKind, type StructureState, type V3 } from "./structure3d";
+import { analyzeSeat, sizeSeat, structureSeats, type SeatGroup, type SeatLoads, type SeatReport, type SeatState } from "./seat";
+import { dot, structureInput, type Node3dKind, type StructureSpec, type StructureState, type V3 } from "./structure3d";
 
 /** Un nod al structurii, în planul îmbinării; `turn` = cât se rotesc piesele îmbinării aici [°] */
 export interface JointPlace { node: number; normal: V3; turn: number;
   /** Căpriorul așezat pe pană: barele lui */
-  bars?: number[] }
+  bars?: number[];
+  /** Căprior din planul unui cadru cu popă: trebuie să poată luneca pe pană */
+  frame?: boolean }
 interface JointLoads { places: JointPlace[]; forces: MemberForces[][] }
 export interface JointGroup { key: string; vertical: boolean; joint: NodeFromModel; loads: JointLoads[] }
 
@@ -84,20 +86,112 @@ const setsOf = (loads: JointLoads[]): ForceSet[] =>
 const role = (name: string) => name.split(" / ")[0].replace(/\s+([A-Z]{0,2}\d+.*|·.*)$/, "").trim() || name;
 
 /** Mărește grupurile de tije până trec în calculul plan (plăcile custom și lemn pe lemn) */
-async function growFasteners(spec: NodeSpec, quick: (s: NodeSpec) => Promise<number>): Promise<NodeSpec> {
-  let best = spec, bestU = Infinity;
-  for (const more of [0, 1, 2, 4]) {
-    const s = structuredClone(spec);
-    const groups = s.plate ? plateGroups(s) : s.members.flatMap((m) => (m.group ? [m.group] : []));
-    for (const g of groups) g.per_row += more;
-    // la căutare placa e rigidă, ca să fie rapidă; verificarea finală e completă
-    if (s.plate) s.plate.fe = false;
-    const u = await quick(s).catch(() => Infinity);
-    if (u < bestU || more === 0) [best, bestU] = [s, u];
-    if (passes(u)) break;
+async function growFasteners(spec: NodeSpec, quick: (s: NodeSpec) => Promise<number>, full: (s: NodeSpec) => Promise<number>): Promise<{ spec: NodeSpec; utilization: number }> {
+  const seen: { s: NodeSpec; u: number }[] = [];
+  let best = { spec, utilization: Infinity }, checked = 0;
+  const complete = async (s: NodeSpec) => {
+    const c = structuredClone(s);
+    if (c.plate && spec.plate) c.plate.fe = spec.plate.fe;
+    const u = await full(c).catch(() => Infinity);
+    checked++;
+    if (u < best.utilization || checked === 1) best = { spec: c, utilization: u };
+  };
+  for (const row of [0, 1]) {
+    for (const more of [0, 1, 2, 4]) {
+      const s = structuredClone(spec);
+      const groups = s.plate ? plateGroups(s) : s.members.flatMap((m) => (m.group ? [m.group] : []));
+      for (const g of groups) {
+        g.per_row += more;
+        g.rows += row;
+        // două rânduri de buloane groase nu încap la distanța de margine
+        if (row && g.fastener.kind === "bolt") g.fastener.d = Math.min(g.fastener.d, 12);
+      }
+      // la căutare placa e rigidă, ca să fie rapidă; verificarea finală e completă
+      if (s.plate) s.plate.fe = false;
+      const u = await quick(s).catch(() => Infinity);
+      seen.push({ s, u });
+      if (!passes(u)) continue;
+      await complete(s);
+      if (passes(best.utilization) || checked >= 4) return best;
+    }
   }
-  if (best.plate && spec.plate) best.plate.fe = spec.plate.fe;
+  if (!checked) await complete(seen.reduce((a, b) => (b.u < a.u ? b : a)).s);
   return best;
+}
+
+/** Rigiditatea de la care pornește căutarea: Kser al unui singur șurub Ø8 [kN/mm] */
+const FIRST_SLIP = 3;
+/** Cât poate luneca un șurub care a ajuns la capacitate, fără să se rupă [mm]; EN 26891 merge până la 15 */
+const MAX_SLIP = 5;
+
+/** Capătul de jos al căpriorului așezat în nod; prelungirea liberă de sub pană nu contează */
+function lowerEnd(spec: StructureSpec, node: number, bars: number[]): { k: number; end: "i" | "j" } | null {
+  const other = (k: number) => (spec.bars[k].i === node ? spec.bars[k].j : spec.bars[k].i);
+  const up = [...bars].sort((a, b) => spec.nodes[other(b)].z - spec.nodes[other(a)].z);
+  const tail = up.slice(1);
+  if (tail.some((k) => spec.bars.filter((b) => b.i === other(k) || b.j === other(k)).length > 1)) return null;
+  return { k: up[0], end: spec.bars[up[0]].i === node ? "i" : "j" };
+}
+
+/**
+ * Căpriorul din planul unui cadru cu popă, dacă e prins rigid jos, ține el coama și împinge cu toată
+ * forța în pană. Așezat pe pană și prins cu șuruburi poate luneca, iar coama o duc popa și grinda
+ * transversală; la fel căpriorii de lângă el. Pune în model (`spec`, cel viu) lunecarea șuruburilor:
+ * cea a șuruburilor alese sau, dacă ele n-ar duce împingerea, una mai mare, ca la un șurub ajuns la
+ * capacitate, de cel mult `MAX_SLIP`. Lunecările puse de tine rămân. Întoarce câți căpriori lunecă.
+ */
+export async function letRaftersSlip(spec: StructureSpec, planner: () => JointPlanner, joints: JointState[]): Promise<number> {
+  const ends = new Set<number>();
+  /** Pe grup: rigiditatea cu care trece și cea cu care nu */
+  const tried = new Map<string, { pass?: number; fail?: number; now?: number; done?: boolean }>();
+  for (let pass = 0; pass < 7; pass++) {
+    const pl = planner();
+    const seats = (await pl.seats()).map((g) => ({ g, places: pl.openSeats(g).flatMap((l) => l.places) }));
+    if (!seats.some((s) => s.places.some((x) => x.frame))) break;
+    let changed = false;
+    for (const { g, places } of seats) {
+      if (!["eave", "over"].includes(g.input.spec.position) || g.input.spec.slope_deg < 1) continue;
+      const mine = places.flatMap((x) => lowerEnd(spec, x.node, x.bars) ?? []).filter(({ k, end }) => {
+        const b = spec.bars[k], ux = b[`end_${end}`]?.ux;
+        return b.slip === end || ux === null || ux === undefined;
+      });
+      const t = tried.get(g.key) ?? {};
+      tried.set(g.key, t);
+      if (!mine.length || t.done) continue;
+      const put = (ux: number) => {
+        for (const { k, end } of mine) {
+          const b = spec.bars[k];
+          (b[`end_${end}`] ??= {}).ux = Math.round(ux * 100) / 100;
+          b.slip = end;
+          ends.add(k);
+        }
+        t.now = ux;
+        changed = true;
+      };
+      if (t.now === undefined) {
+        put(spec.bars[mine[0].k][`end_${mine[0].end}`]?.ux ?? FIRST_SLIP);
+        continue;
+      }
+      const j = joints.find((x) => x.seat && x.from3d?.cover?.key === g.key) ?? pl.createSeat(g, 0);
+      const r = await pl.seatResult(g, j);
+      const fh = Math.max(0, ...r.cases.map((c) => Math.abs(c.fh)));
+      if (r.max_utilization <= 1) {
+        t.pass = t.now;
+        // șuruburile alese sunt mai rigide decât s-a presupus: încă o încercare cu rigiditatea lor
+        if (!t.fail && Math.abs(r.k_ser / t.now - 1) > 0.05) put(r.k_ser);
+        else t.done = true;
+      } else {
+        t.fail = t.now;
+        const softer = t.pass ?? t.now * 0.7;
+        // la starea limită ultimă rigiditatea e 2/3 din Kser (EC5 2.2.2)
+        const allowed = !!t.pass || fh / ((2 / 3) * softer) <= MAX_SLIP;
+        if (allowed) put(softer);
+        t.done = !!t.pass || !allowed;
+      }
+    }
+    if (!changed) break;
+  }
+  return ends.size;
 }
 
 export class JointPlanner {
@@ -150,6 +244,12 @@ export class JointPlanner {
     };
     j.lastUtil = r.max_utilization;
   }
+  /** Rezultatul reazemului: cu șuruburile îmbinării date sau, dacă n-are, cu cele potrivite acum */
+  async seatResult(g: SeatGroup, j: JointState): Promise<SeatReport> {
+    const c = structuredClone(j);
+    await this.writeSeat(g, this.openSeats(g), c, false);
+    return analyzeSeat(c.seat!, g.input.actions);
+  }
   createSeat(g: SeatGroup, n: number): JointState {
     const where = { eave: "", over: "", top: ", sus", ridge: ", la coamă" }[g.input.spec.position];
     return newJoint(`J${n} · ${role(g.names[0])} pe ${role(g.names[1]).toLowerCase()}${where} (${this.st.spec.name})`);
@@ -164,12 +264,11 @@ export class JointPlanner {
   async size(k: number, loads: JointLoads[], id: string): Promise<{ spec: NodeSpec; utilization: number; option: string }> {
     const opt = OPTIONS.find((o) => o.id === id)!;
     const g = (await this.groups(opt.kind))[k];
-    let spec = structuredClone(g.joint.input.spec);
+    const spec = structuredClone(g.joint.input.spec);
     const { quick, full } = this.utils(g, loads);
     if (opt.setup) applySetup(spec, opt.setup);
     if (spec.plate?.perforated) return { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec, option: id };
-    spec = await growFasteners(spec, quick);
-    return { spec, utilization: await full(spec).catch(() => Infinity), option: id };
+    return { ...(await growFasteners(spec, quick, full)), option: id };
   }
 
   /** Prima alcătuire care trece; dacă niciuna nu trece, cea mai puțin depășită */
