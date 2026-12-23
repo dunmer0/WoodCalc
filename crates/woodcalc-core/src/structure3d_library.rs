@@ -92,6 +92,9 @@ pub struct MansardParams {
 /// Sucțiunea pe fețele de sub vânt când vântul apasă fața din față (valoare orientativă).
 const LEEWARD_SUCTION: f64 = 0.5;
 
+/// Interaxul șipcilor care țin lateral căpriorii [m].
+const BATTENS: f64 = 0.4;
+
 const ROOF: Option<DeflectionCategory> = Some(DeflectionCategory::RaftersAndPurlins);
 
 /// Pozițiile unui șir cu pasul cel mult `step`, de la 0 la `l`.
@@ -256,6 +259,7 @@ pub fn terrace(p: &TerraceParams) -> Result<TemplateModel, String> {
         for bar in &mut f.b.bars[first..] {
             // pardoseala ține marginea comprimată
             bar.ltb_braced = true;
+            bar.restraint_z = Some(0.0);
         }
         if p.on_wall {
             f.supports
@@ -360,7 +364,11 @@ pub fn carport(p: &CarportParams) -> Result<TemplateModel, String> {
             .iter()
             .map(|&y| f.b.node(x, y, z(y)))
             .collect();
+        let first = f.b.bars.len();
         f.b.chain(&format!("Căprior {}", k + 1), &ids, 2, false);
+        for bar in &mut f.b.bars[first..] {
+            bar.restraint_z = Some(BATTENS);
+        }
         if p.on_wall {
             f.b.bars.last_mut().expect("căpriorul").hinge_j = true;
             f.supports
@@ -452,6 +460,9 @@ pub fn mansard(p: &MansardParams) -> Result<TemplateModel, String> {
                 true,
             );
             at_break[side] = nb;
+        }
+        for bar in f.b.bars.iter_mut().rev().take(4) {
+            bar.restraint_z = Some(BATTENS);
         }
         f.b.bar(
             format!("Clește {k}"),

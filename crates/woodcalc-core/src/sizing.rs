@@ -476,13 +476,11 @@ impl DesignModel {
             DesignModel::Structure(i) => {
                 let i: &Structure3dInput = i;
                 let r = analyze_structure3d(i).map_err(|e| e.to_string())?;
-                // barele se verifică între noduri; aici se adaugă verificarea pe elementul întreg
-                let whole = crate::structure3d_system::element_utilizations(i, &r);
                 let ids: Vec<usize> = keys.iter().filter_map(|k| k.parse().ok()).collect();
                 let of = |k: usize| (0..i.bars.len()).filter(move |&b| i.bars[b].section == k);
                 let util_of = |b: usize| {
                     let c = &r.bars[b];
-                    c.max_utilization.max(c.sls_utilization).max(whole[b])
+                    c.max_utilization.max(c.sls_utilization)
                 };
                 let area: f64 = r
                     .surfaces
