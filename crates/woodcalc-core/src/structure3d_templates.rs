@@ -16,7 +16,7 @@ use wc_ec5::{MemberDesign, Stability};
 use wc_frame3d::{Node, Support};
 use wc_materials::{RectSection, StrengthClass};
 
-use crate::structure3d::{SectionGroup, StructBar, Surface, SurfaceLoad};
+use crate::structure3d::{SectionGroup, StructBar, Surface, SurfaceLoad, ZonedLoad};
 
 /// Acțiunile proiectului pe care șablonul pune încărcările suprafețelor.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -140,6 +140,7 @@ impl Builder {
             end_i: Default::default(),
             end_j: Default::default(),
             tension_only: false,
+            compression_only: false,
             ecc: None,
         });
         self.bars.len() - 1
@@ -173,7 +174,7 @@ pub(crate) fn sorted_unique(mut v: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
     v
 }
 
-pub(crate) fn roof_loads(a: &TemplateActions, dead: f64) -> Vec<SurfaceLoad> {
+pub(crate) fn roof_loads(a: &TemplateActions, dead: f64) -> Vec<ZonedLoad> {
     let mut out = Vec::new();
     if let Some(g) = a.dead {
         if dead > 0.0 {
@@ -193,7 +194,7 @@ pub(crate) fn roof_loads(a: &TemplateActions, dead: f64) -> Vec<SurfaceLoad> {
     for &(w, cp) in &a.wind {
         out.push(SurfaceLoad::Wind { action: w, cp });
     }
-    out
+    out.into_iter().map(Into::into).collect()
 }
 
 /// Garaj / copertină pe stâlpi: două rânduri de stâlpi pe lungime, pane de streașină, căpriori,
@@ -395,11 +396,13 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
             nodes: vec![a0, a1, r1, r0],
             carriers: None,
             loads: loads.clone(),
+            openings: Vec::new(),
         });
         surfaces.push(Surface {
             name: "Apa B".into(),
             nodes: vec![b1, b0, r0, r1],
             carriers: None,
+            openings: Vec::new(),
             loads,
         });
     } else {
@@ -413,6 +416,7 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
             name: "Acoperiș".into(),
             nodes: vec![a0, a1, b1, b0],
             carriers: None,
+            openings: Vec::new(),
             loads,
         });
     }
@@ -523,6 +527,7 @@ pub fn gazebo(p: &GazeboParams) -> Result<TemplateModel, String> {
             nodes: vec![tops[k], tops[(k + 1) % n], apex],
             carriers: None,
             loads: loads.clone(),
+            openings: Vec::new(),
         })
         .collect();
     Ok(TemplateModel {

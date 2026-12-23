@@ -57,9 +57,21 @@ pub struct Support {
     pub ry: bool,
     #[serde(default)]
     pub rz: bool,
+    /// Rigiditățile reazemului elastic pe gradele blocate: translații [kN/mm], rotiri [kNm/rad];
+    /// `None` = rigid
+    #[serde(default)]
+    pub k: [Option<f64>; 6],
+    /// Reazem care doar apasă: nu ține la smulgere (în calculul neliniar, reacțiunea verticală
+    /// în jos îl scoate din lucru pe direcția Z)
+    #[serde(default)]
+    pub compression_only: bool,
 }
 
 impl Support {
+    /// Reazem din rigidități elastice pe gradul `q`? (0 sau negativ = liber)
+    fn spring(&self, q: usize) -> Option<f64> {
+        self.k[q].map(|k| if q < 3 { k.max(0.0) * 1e3 } else { k.max(0.0) })
+    }
     pub fn dofs(&self) -> [bool; 6] {
         [self.ux, self.uy, self.uz, self.rx, self.ry, self.rz]
     }
@@ -81,6 +93,7 @@ impl Support {
             rx: true,
             ry: true,
             rz: true,
+            ..Default::default()
         }
     }
 }
@@ -116,9 +129,12 @@ pub struct Bar {
     #[serde(default)]
     pub end_j: EndSprings,
     /// Bară doar întinsă (tirant, contravântuire din oțel sau lemn subțire): în calculul neliniar
-    /// (`solve_tension_only`) iese din lucru când ar fi comprimată
+    /// (`solve_unilateral`) iese din lucru când ar fi comprimată
     #[serde(default)]
     pub tension_only: bool,
+    /// Bară doar comprimată (șpraiț, contact): iese din lucru când ar fi întinsă
+    #[serde(default)]
+    pub compression_only: bool,
     /// Excentricitatea capetelor [m], în coordonate globale: axa barei pornește din
     /// nod + e, legată de nod printr-un braț rigid (de ex. căprior așezat pe pană)
     #[serde(default)]
@@ -472,7 +488,7 @@ struct Segment {
 /// Rezolvă modelul pentru toate cazurile de încărcare (o singură factorizare), liniar: barele
 /// doar întinse lucrează și la compresiune.
 pub fn solve(model: &Model, cases: &[LoadCase]) -> Result<Vec<CaseResult>, FrameError> {
-    solve_inner(model, cases, cases, &[])
+    solve_inner(model, cases, cases, &[], &[])
 }
 
 /// Rezultatul unui caz cu bare doar întinse.
@@ -481,79 +497,111 @@ pub struct NonlinearResult {
     pub result: CaseResult,
     /// Barele doar întinse ieșite din lucru (ar fi comprimate)
     pub slack: Vec<usize>,
+    /// Reazemele (indici în `Model::supports`) care se ridică: nu mai transmit forța verticală
+    pub lifted: Vec<usize>,
     pub iterations: usize,
     pub converged: bool,
 }
 
-/// Fiecare caz separat, cu barele doar întinse scoase din lucru când ar fi comprimate
-/// (iterații pe setul activ). Discretizarea e aceeași pentru toate cazurile din `mesh_cases`
-/// (stațiile barelor se pot combina între cazuri).
-pub fn solve_tension_only(
+/// Fiecare caz separat, cu barele care lucrează într-un singur sens (doar întinse / doar
+/// comprimate) scoase din lucru când ar fi solicitate invers (iterații pe setul activ). Cu
+/// `lift`, și reazemele care doar apasă se desprind când ar trage. Discretizarea e aceeași pentru
+/// toate cazurile din `mesh_cases` (stațiile barelor se pot combina între cazuri).
+pub fn solve_unilateral(
     model: &Model,
     cases: &[LoadCase],
     mesh_cases: &[LoadCase],
+    lift: bool,
 ) -> Result<Vec<NonlinearResult>, FrameError> {
     let nb = model.bars.len();
+    let ns = model.supports.len();
     let axes: Vec<[[f64; 3]; 3]> = (0..nb)
         .map(|b| bar_axes(model, b).unwrap_or([[1.0, 0.0, 0.0]; 3]))
         .collect();
+    // legăturile unilaterale: barele 0…nb, apoi reazemele; semnul forței admise
+    let sign: Vec<Option<f64>> = model
+        .bars
+        .iter()
+        .map(|b| match (b.tension_only, b.compression_only) {
+            (true, false) => Some(1.0),
+            (false, true) => Some(-1.0),
+            _ => None,
+        })
+        .chain(
+            model
+                .supports
+                .iter()
+                .map(|s| (lift && s.compression_only && s.uz).then_some(1.0)),
+        )
+        .collect();
     let mut out = Vec::with_capacity(cases.len());
     for c in cases {
-        let mut inactive = vec![false; nb];
+        let mut inactive = vec![false; nb + ns];
         let mut it = 0;
         let mut converged = false;
-        // (starea, bara) încercate la reactivare: o bară care s-a reactivat și apoi a ieșit
+        // (starea, legătura) încercate la reactivare: una care s-a reactivat și apoi a ieșit
         // iar din lucru în aceeași stare nu se mai reactivează (altfel setul oscilează)
         let mut tried: std::collections::HashSet<(Vec<bool>, usize)> = Default::default();
         let mut last_react: Option<(Vec<bool>, usize)> = None;
-        let res = loop {
+        let mut res = loop {
             it += 1;
-            let r = solve_inner(model, std::slice::from_ref(c), mesh_cases, &inactive)?.remove(0);
-            // 1. barele active comprimate ies din lucru (toate odată)
-            let compressed: Vec<usize> = model
-                .bars
-                .iter()
-                .enumerate()
-                .filter(|(b, bar)| bar.tension_only && !inactive[*b])
-                .filter(|(b, _)| {
-                    let st = &r.bars[*b].stations;
-                    st.iter().map(|s| s.n).sum::<f64>() / (st.len().max(1) as f64) < -1e-6
+            let r = solve_inner(
+                model,
+                std::slice::from_ref(c),
+                mesh_cases,
+                &inactive[..nb],
+                &inactive[nb..],
+            )?
+            .remove(0);
+            // 1. legăturile active solicitate invers ies din lucru (toate odată)
+            let wrong: Vec<usize> = (0..nb + ns)
+                .filter(|&e| !inactive[e])
+                .filter(|&e| {
+                    let Some(sg) = sign[e] else { return false };
+                    let f = if e < nb {
+                        let st = &r.bars[e].stations;
+                        st.iter().map(|s| s.n).sum::<f64>() / (st.len().max(1) as f64)
+                    } else {
+                        r.reactions[e - nb].f[2]
+                    };
+                    sg * f < -1e-6
                 })
-                .map(|(b, _)| b)
                 .collect();
-            if !compressed.is_empty() {
-                if let Some((state, b)) = last_react.take() {
-                    if compressed.contains(&b) {
-                        tried.insert((state, b));
+            if !wrong.is_empty() {
+                if let Some((state, e)) = last_react.take() {
+                    if wrong.contains(&e) {
+                        tried.insert((state, e));
                     }
                 }
-                for b in compressed {
-                    inactive[b] = true;
+                for e in wrong {
+                    inactive[e] = true;
                 }
             } else {
-                // 2. cea mai alungită bară ieșită din lucru revine (una pe iterație)
+                // 2. cea mai deformată legătură ieșită din lucru revine (una pe iterație)
                 let mut best: Option<(usize, f64)> = None;
-                for (b, bar) in model
-                    .bars
-                    .iter()
-                    .enumerate()
-                    .filter(|(b, bar)| bar.tension_only && inactive[*b])
-                {
-                    let (di, dj) = (r.displacements[bar.i], r.displacements[bar.j]);
-                    let el: f64 = (0..3).map(|q| (dj[q] - di[q]) * axes[b][0][q]).sum();
-                    // prag: alungirea specifică 10⁻⁶ (sub ea e zgomot numeric)
-                    let strain = el / (bar_length(model, b) * 1e3);
+                for e in (0..nb + ns).filter(|&e| inactive[e]) {
+                    let sg = sign[e].unwrap_or(1.0);
+                    let strain = if e < nb {
+                        let bar = &model.bars[e];
+                        let (di, dj) = (r.displacements[bar.i], r.displacements[bar.j]);
+                        let el: f64 = (0..3).map(|q| (dj[q] - di[q]) * axes[e][0][q]).sum();
+                        sg * el / (bar_length(model, e) * 1e3)
+                    } else {
+                        // nodul coboară la loc pe reazem (față de 1 m)
+                        -r.displacements[model.supports[e - nb].node][2] * 1e-3
+                    };
+                    // prag: deformația specifică 10⁻⁶ (sub ea e zgomot numeric)
                     if strain > 1e-6
-                        && !tried.contains(&(inactive.clone(), b))
+                        && !tried.contains(&(inactive.clone(), e))
                         && best.is_none_or(|x| strain > x.1)
                     {
-                        best = Some((b, strain));
+                        best = Some((e, strain));
                     }
                 }
                 match best {
-                    Some((b, _)) => {
-                        last_react = Some((inactive.clone(), b));
-                        inactive[b] = false;
+                    Some((e, _)) => {
+                        last_react = Some((inactive.clone(), e));
+                        inactive[e] = false;
                     }
                     None => {
                         converged = true;
@@ -565,9 +613,15 @@ pub fn solve_tension_only(
                 break r;
             }
         };
+        let lifted: Vec<usize> = (0..ns).filter(|&s| inactive[nb + s]).collect();
+        for &s in &lifted {
+            // forța din arcul foarte moale (LIFT_K) rămâne doar ca să închidă echilibrul numeric
+            res.reactions[s].f[2] = 0.0;
+        }
         out.push(NonlinearResult {
             result: res,
             slack: (0..nb).filter(|&b| inactive[b]).collect(),
+            lifted,
             iterations: it,
             converged,
         });
@@ -580,6 +634,10 @@ fn soft_axial(bar: &Bar, l: f64) -> f64 {
     let p = props(bar);
     1e-6 * p.e * p.a / l
 }
+
+/// Arcul vertical al unui reazem desprins [kN/m]: mic față de structură, dar destul ca modelul să
+/// nu devină mecanism când se ridică tot.
+const LIFT_K: f64 = 1e-2;
 
 /// Modelul verificat și împărțit în elemente finite.
 struct Mesh {
@@ -772,6 +830,7 @@ fn solve_inner(
     cases: &[LoadCase],
     mesh_cases: &[LoadCase],
     inactive: &[bool],
+    lifted: &[bool],
 ) -> Result<Vec<CaseResult>, FrameError> {
     let nn = model.nodes.len();
     let Mesh {
@@ -796,10 +855,21 @@ fn solve_inner(
     }
     let order = rcm(&adj);
     let mut supported = vec![[false; 6]; nm];
-    for s in &model.supports {
+    // reazemul elastic: gradul rămâne liber, cu un arc pe diagonală
+    let mut sup_springs: Vec<(usize, usize, usize, f64)> = Vec::new(); // (reazem, nod, grad, k)
+    for (si, s) in model.supports.iter().enumerate() {
         let d = s.dofs();
         for k in 0..6 {
-            supported[s.node][k] |= d[k];
+            if !d[k] {
+                continue;
+            }
+            if k == 2 && lifted.get(si).copied().unwrap_or(false) {
+                sup_springs.push((si, s.node, k, LIFT_K));
+            } else if let Some(c) = s.spring(k) {
+                sup_springs.push((si, s.node, k, c));
+            } else {
+                supported[s.node][k] = true;
+            }
         }
     }
     // ecuațiile: noduri active (cu bare), grade de libertate nerezemate
@@ -853,6 +923,11 @@ fn solve_inner(
             }
         }
         kloc.push(kl);
+    }
+    for &(_, n, q, c) in &sup_springs {
+        if let Some(e) = eq[n][q] {
+            k.add(e, e, c);
+        }
     }
     // pivot nul: dacă modul liber e doar o rotire (nod în care toate barele sunt articulate),
     // gradul de libertate se blochează; dacă modul are și translații, e mecanism
@@ -1000,15 +1075,22 @@ fn solve_inner(
                 stations: st,
             });
         }
+        let mut spring_f = vec![[None; 6]; model.supports.len()];
+        for &(si, n, q, c) in &sup_springs {
+            spring_f[si][q] = Some(-c * disp(n)[q]);
+        }
         let reactions = model
             .supports
             .iter()
-            .map(|s| {
+            .zip(&spring_f)
+            .map(|(s, sf)| {
                 let d = s.dofs();
                 Reaction {
                     node: s.node,
                     f: std::array::from_fn(|q| {
-                        if d[q] {
+                        if let Some(f) = sf[q] {
+                            f
+                        } else if d[q] {
                             reac[s.node][q] - node_p[s.node][q]
                         } else {
                             0.0

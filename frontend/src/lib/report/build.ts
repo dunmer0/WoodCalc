@@ -434,8 +434,14 @@ async function trussSection(p: Project, ts: TrussState): Promise<Section> {
 
 const SUPPORT_DOF = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
 function supportText(su: StructureSpec["supports"][number]) {
-  const all = SUPPORT_DOF.every((d) => su[d]);
-  if (all) return "încastrare";
+  const extra = [
+    ...SUPPORT_DOF.flatMap((d, q) => (su[d] && su.k?.[q] != null ? [`k_{${d}} = ${f2(su.k[q]!)} ${q < 3 ? "kN/mm" : "kNm/rad"}`] : [])),
+    ...(su.compression_only && su.uz ? ["doar apasă (nu ține la smulgere)"] : []),
+  ];
+  return [supportKind(su), ...extra].join(" · ");
+}
+function supportKind(su: StructureSpec["supports"][number]) {
+  if (SUPPORT_DOF.every((d) => su[d])) return "încastrare";
   if (su.ux && su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "articulație";
   if (!su.ux && !su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "reazem simplu (doar vertical)";
   return `blocat: ${SUPPORT_DOF.filter((d) => su[d]).join(", ") || "nimic"}`;
@@ -477,6 +483,8 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
   );
   const tens = spec.bars.filter((b) => b.tension_only).length;
   if (tens) s.data.push(["Bare doar întinse", `${tens} (ies din lucru când ar fi comprimate; fiecare combinație SLU se calculează separat)`]);
+  const comp = spec.bars.filter((b) => b.compression_only).length;
+  if (comp) s.data.push(["Bare doar comprimate", `${comp} (ies din lucru când ar fi întinse; fiecare combinație SLU se calculează separat)`]);
   s.data.push(...climateData(spec, a));
   s.tables.push({
     title: "Secțiuni", head: ["Secțiunea", "Alcătuire", "Clasa de serviciu", "Săgeată", "Bare"],
@@ -490,6 +498,17 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     title: "Suprafețe de încărcare", head: ["Suprafața", "A [m²]", "Pantă", "Zăpadă [kN/m²]", "q_p [kN/m²]", "Bare purtătoare"],
     rows: a.surfaces.map((x, k) => [spec.surfaces[k]?.name ?? `S${k + 1}`, f2(x.area), `${f2(x.slope_deg, 1)}°`, x.snow !== null ? f2(x.snow) : "—", x.qp !== null ? f2(x.qp) : "—", x.carriers.map((c) => barName(spec, c)).join(", ") || "—"]),
   });
+  const parts = spec.surfaces.flatMap((f, k) => {
+    const name = f.name || `S${k + 1}`;
+    const at = (r: { x: number; y: number; w: number; h: number }) => `x = ${f2(r.x)}, y = ${f2(r.y)}, ${f2(r.w)} × ${f2(r.h)}`;
+    return [
+      ...(f.openings ?? []).map((o) => [name, `${o.name || "gol"}${o.glazed ? " (cu fereastră)" : ""}`, at(o), "—"]),
+      ...f.loads.flatMap((l) => l.type === "point"
+        ? [[name, `forță concentrată · ${actionName(actions, l.action)}`, `x = ${f2(l.x)}, y = ${f2(l.y)}`, `${f2(l.value)} kN`]]
+        : l.zone ? [[name, `zonă încărcată · ${actionName(actions, l.action)}`, at(l.zone), l.type === "area" || l.type === "normal" ? `${f2(l.value)} kN/m²` : l.type === "snow" ? `zăpadă × ${f2(l.factor)}` : `c_p = ${f2(l.cp)}`]] : []),
+    ];
+  });
+  if (parts.length) s.tables.push({ title: "Goluri și încărcări locale pe suprafețe", head: ["Suprafața", "Ce este", "Poziția, din colțul de jos [m]", "Valoarea"], rows: parts });
   s.figs.push({ kind: "structure", spec, a });
   const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));
   s.tables.push({

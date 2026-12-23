@@ -22,14 +22,14 @@
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::geom::{add3, dot3, norm3, scale3, sub3, V3};
-use wc_frame3d::{BarLoad, BarPoint, Dir, LoadCase, NodeLoad};
+use wc_frame3d::{BarLoad, Dir, LoadCase};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
 use wc_loads::wall_wind::{wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone, WindSite};
 
 use crate::structure3d::{
-    bars_in_surface, seg_dist, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
+    bars_in_surface, seg_dist, Cell, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
 };
 
 /// O latură a structurii, după axele globale.
@@ -233,9 +233,7 @@ fn run(faces: &[Face], group: usize, p: P, d: P, buf: &mut Vec<(f64, f64)>) -> (
             }
         }
         ts[..n].sort_by(f64::total_cmp);
-        for q in ts[..n].chunks_exact(2) {
-            buf.push((q[0], q[1]));
-        }
+        buf.extend((1..n).step_by(2).map(|i| (ts[i - 1], ts[i])));
     }
     buf.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut cur: Option<(f64, f64)> = None;
@@ -473,28 +471,10 @@ pub(crate) fn extend(
                 );
             g.case
                 .bar_points
-                .extend(
-                    inp.point_loads
-                        .iter()
-                        .filter(|l| l.action == b)
-                        .map(|l| BarPoint {
-                            bar: l.bar,
-                            f: l.f,
-                            at: l.at,
-                            dir: l.dir,
-                        }),
-                );
+                .extend(cases[b].bar_points.iter().copied());
             g.case
                 .node_loads
-                .extend(
-                    inp.node_loads
-                        .iter()
-                        .filter(|l| l.action == b)
-                        .map(|l| NodeLoad {
-                            node: l.node,
-                            f: l.f,
-                        }),
-                );
+                .extend(cases[b].node_loads.iter().copied());
         }
         actions.push(g.action);
         base.push(g.base);
@@ -567,7 +547,7 @@ pub(crate) fn collapse_reactions(
         inp.surfaces
             .iter()
             .flat_map(|s| &s.loads)
-            .map(|l| match l {
+            .map(|l| match &l.load {
                 SurfaceLoad::Wind { action, cp } if *action == a => *cp,
                 _ => 0.0,
             })
@@ -623,7 +603,7 @@ fn base_actions(
     let mut v: Vec<usize> = inp
         .surfaces
         .iter()
-        .flat_map(|s| s.loads.iter().filter_map(pick))
+        .flat_map(|s| s.loads.iter().filter_map(|l| pick(&l.load)))
         .filter(|&a| a < inp.actions.len())
         .collect();
     v.sort_unstable();
@@ -779,15 +759,17 @@ struct Bucket<Z> {
 
 fn bucketize<Z: Copy + PartialEq>(
     tr: &Tributary,
-    mut zone: impl FnMut(&crate::structure3d::Cell) -> Z,
+    mut zone: impl FnMut(&Cell) -> Z,
 ) -> Vec<Bucket<Z>> {
     let mut slots: Vec<Vec<(Z, f64)>> = vec![Vec::new(); tr.carriers.len() * BINS];
     for c in &tr.cells {
         let z = zone(c);
         let s = &mut slots[c.k * BINS + c.bin];
+        // vântul nu apasă pe golurile fără fereastră
+        let a = c.a * (1.0 - c.open[1]);
         match s.iter_mut().find(|x| x.0 == z) {
-            Some(x) => x.1 += c.a,
-            None => s.push((z, c.a)),
+            Some(x) => x.1 += a,
+            None => s.push((z, a)),
         }
     }
     slots
@@ -877,7 +859,7 @@ pub(crate) fn wind_cases(
             inp.surfaces[f.si]
                 .loads
                 .iter()
-                .any(|l| matches!(l, SurfaceLoad::Wind { .. }))
+                .any(|l| matches!(l.load, SurfaceLoad::Wind { .. }))
         })
         .collect();
     if fs.iter().all(|f| f.tr.cells.is_empty()) {
@@ -940,7 +922,7 @@ type CanopySpot = (u8, [bool; 4]);
 type CanopyCp<'a> = &'a dyn Fn(usize, &CanopySpot) -> f64;
 
 impl WindCtx<'_> {
-    fn plan(&self, f: &Face, c: &crate::structure3d::Cell) -> P {
+    fn plan(&self, f: &Face, c: &Cell) -> P {
         let p = f.tr.pl.to3(c.p);
         [p[0], p[1]]
     }
@@ -1475,19 +1457,26 @@ pub(crate) fn snow_cases(
     let Some(&b0) = base.first() else {
         return Vec::new();
     };
-    let factor = |si: usize| -> f64 {
-        inp.surfaces[si]
+    // factorul zăpezii într-o celulă, cu golurile și zonele încărcărilor
+    let factor = |f: &Face, c: &Cell| -> f64 {
+        inp.surfaces[f.si]
             .loads
             .iter()
-            .map(|l| match l {
-                SurfaceLoad::Snow { factor, .. } => *factor,
+            .map(|l| match l.load {
+                SurfaceLoad::Snow { factor, .. } => factor * f.tr.weight(c, l),
                 _ => 0.0,
             })
             .sum()
     };
     let fs: Vec<Face> = faces(inp, trs)
         .into_iter()
-        .filter(|f| !f.wall && factor(f.si) != 0.0)
+        .filter(|f| {
+            !f.wall
+                && inp.surfaces[f.si]
+                    .loads
+                    .iter()
+                    .any(|l| matches!(l.load, SurfaceLoad::Snow { .. }))
+        })
         .collect();
     if fs.iter().all(|f| f.tr.cells.is_empty()) {
         return Vec::new();
@@ -1502,10 +1491,9 @@ pub(crate) fn snow_cases(
         let mut bl = Builder::new(&fs);
         for (fi, f) in fs.iter().enumerate() {
             let cos = f.tr.pl.n[2].abs();
-            let k = factor(f.si) * cos;
             for c in &f.tr.cells {
                 let p = f.tr.pl.to3(c.p);
-                let s = site.roof_load(mu(f, [p[0], p[1]])) * k;
+                let s = site.roof_load(mu(f, [p[0], p[1]])) * factor(f, c) * cos;
                 bl.add(fi, c.k, c.bin, [0.0, 0.0, -s * c.a]);
             }
         }
@@ -1614,7 +1602,7 @@ pub(crate) fn drift_info(inp: &Structure3dInput) -> Vec<SnowDrift> {
         .filter(|s| {
             s.loads
                 .iter()
-                .any(|l| matches!(l, SurfaceLoad::Snow { .. }))
+                .any(|l| matches!(l.load, SurfaceLoad::Snow { .. }))
         })
         .flat_map(|s| s.nodes.iter())
         .filter_map(|&n| inp.nodes.get(n))

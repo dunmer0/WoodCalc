@@ -26,18 +26,7 @@ fn roof(faces: &[[[f64; 3]; 4]]) -> Structure3dInput {
     }
     let ends: Vec<usize> = bars.iter().flat_map(|&(a, b)| [a, b]).collect();
     let mut inp = plain(80.0, 200.0, nodes, &bars);
-    inp.supports = ends
-        .into_iter()
-        .map(|n| Support {
-            node: n,
-            ux: true,
-            uy: true,
-            uz: true,
-            rx: true,
-            ry: true,
-            rz: true,
-        })
-        .collect();
+    inp.supports = ends.into_iter().map(|n| Support::fixed(n)).collect();
     inp.surfaces = outlines
         .into_iter()
         .enumerate()
@@ -45,7 +34,8 @@ fn roof(faces: &[[[f64; 3]; 4]]) -> Structure3dInput {
             name: format!("F{k}"),
             nodes,
             carriers: Some((5 * k..5 * k + 5).collect()),
-            loads: vec![
+            openings: vec![],
+            loads: [
                 SurfaceLoad::Snow {
                     action: 1,
                     factor: 1.0,
@@ -55,7 +45,9 @@ fn roof(faces: &[[[f64; 3]; 4]]) -> Structure3dInput {
                     action: 3,
                     cp: -0.6,
                 },
-            ],
+            ]
+            .map(ZonedLoad::from)
+            .to_vec(),
         })
         .collect();
     inp
@@ -341,15 +333,7 @@ fn second_order_in_checks() {
         &[(0, 1)],
     );
     inp.self_weight = false;
-    inp.supports = vec![Support {
-        node: 0,
-        ux: true,
-        uy: true,
-        uz: true,
-        rx: true,
-        ry: true,
-        rz: true,
-    }];
+    inp.supports = vec![Support::fixed(0)];
     inp.node_loads = vec![StructNodeLoad {
         action: 0,
         node: 1,
@@ -408,4 +392,38 @@ fn garage_with_everything() {
     let st = r.stability.unwrap();
     assert!(st.unstable.is_empty() && st.alpha_cr.unwrap() > 1.0);
     assert!(r.bars.iter().all(|b| b.max_utilization.is_finite()));
+}
+
+/// Golul fără fereastră nu ia vânt pe zone, cel cu fereastră da
+#[test]
+fn wind_zones_skip_openings() {
+    let run = |glazed: Option<bool>| {
+        let mut inp = duo(30.0);
+        inp.wind_zones = zones(WindKind::Enclosed { dominant: None });
+        if let Some(glazed) = glazed {
+            // în zona H a primei ape
+            inp.surfaces[0].openings = vec![Opening {
+                name: String::new(),
+                rect: Rect {
+                    x: 5.0,
+                    y: 2.0,
+                    w: 2.0,
+                    h: 2.0,
+                },
+                glazed,
+            }];
+        }
+        let r = analyze_structure3d(&inp).unwrap();
+        r.actions
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k > 3)
+            .map(|(_, a)| total(&r, &a.name))
+            .collect::<Vec<_>>()
+    };
+    let (full, glass, hole) = (run(None), run(Some(true)), run(Some(false)));
+    assert_eq!(full, glass);
+    assert!(!full.is_empty());
+    let moved = |a: &[f64; 3], b: &[f64; 3]| (0..3).any(|q| (a[q] - b[q]).abs() > 0.1);
+    assert!(full.iter().zip(&hole).any(|(a, b)| moved(a, b)));
 }
