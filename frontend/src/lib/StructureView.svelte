@@ -22,7 +22,7 @@
   import Resizer from "./Resizer.svelte";
   import StructureTable from "./StructureTable.svelte";
   import { barTable, DIRS, nodeTable, type TableKind } from "./structureTable";
-  import { saveUi, ui } from "./ui.svelte";
+  import { layout, saveUi, ui } from "./ui.svelte";
   import Modal from "./Modal.svelte";
   import Diagram from "./Diagram.svelte";
   import { downloadCsv } from "./wallBase";
@@ -42,6 +42,15 @@
   import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
   import { counted } from "./util";
   import Hint from "./Hint.svelte";
+  import CommandSearch from "./model/CommandSearch.svelte";
+  import { command, commandOfTool, toolOfKey } from "./model/commands";
+  import Icon from "./model/Icon.svelte";
+  import { portal } from "./model/portal";
+  import Section from "./model/Section.svelte";
+  import SelectionBar, { type SelAction } from "./model/SelectionBar.svelte";
+  import { tip } from "./model/tip";
+  import ToolRail from "./model/ToolRail.svelte";
+  import DesignTools from "./DesignTools.svelte";
   import { imposedAction, seismicSite, store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
@@ -107,7 +116,7 @@
   });
   $effect(() => {
     store.view.index;
-    untrack(() => { rawAnalysis = null; shellCalc = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; jointsOpen = false; });
+    untrack(() => { rawAnalysis = null; shellCalc = null; lastKey = ""; selection = []; combo = null; hist = []; hpos = -1; dock = null; });
   });
 
   // ---- anulare / refacere: instantanee ale modelului, după fiecare modificare ----
@@ -206,7 +215,6 @@
   let beamHinged = $state(true);
   let braceLen = $state(0.6);
   let lenText = $state("");
-  let linkMsg = $state("");
   let showValues = $state(false);
   let lenEl = $state<HTMLInputElement | null>(null);
   const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
@@ -288,7 +296,8 @@
   let loadActionPick = $state(0);
   let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
-  let filterOpen = $state(false);
+  /** Panoul deschis peste model, în stânga: observațiile, selecția după proprietăți, îmbinările sau vederile */
+  let dock = $state<"check" | "filter" | "joints" | "views" | null>(null);
   let cutsOpen = $state(false);
   /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
   /** Plăcile și tijele la locul lor, din calculul nodului */
@@ -334,7 +343,10 @@
       if (e.key.toLowerCase() === "y" || e.shiftKey) redo(); else undo();
     }
     if (tab !== "model") return;
+    if (e.key === "Escape" && layout.tree) { layout.tree = false; return; }
     if (e.key === "Escape" && menu) { menu = null; return; }
+    if (e.key === "Escape" && rail?.close()) return;
+    if ((e.key === " " && t?.tagName !== "BUTTON" && t?.tagName !== "SUMMARY") || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) { e.preventDefault(); search?.show(); return; }
     if (e.key === "Escape") {
       // comanda începută (primul nod dat): se anulează și rămâi în unealtă; altfel înapoi la Selectează
       const busy = frame?.cancelDraw() ?? false;
@@ -356,8 +368,8 @@
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
-      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim"; else if (k === "q") tool = "measure"; else if (k === "x") tool = "opening";
-      else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load"; else if (k === "v") tool = "wall"; else if (k === "j") tool = "deck";
+      const t = toolOfKey(k);
+      if (t) tool = t;
     }
   }
 
@@ -667,19 +679,17 @@
   });
 
   // ---- îmbinările, și din Model 3D ----
-  let jointsOpen = $state(false);
   let jointsPanel = $state<ReturnType<typeof StructureJoints> | null>(null);
   const jointCount = $derived(st ? p.joints.filter((j) => j.from3d?.structure === st.id && j.from3d.cover && (j.node || j.seat)).length : 0);
   const jointsBusy = $derived(!!st && !!runOf(st.id).progress);
   async function modelJoints() {
-    if (jointCount || jointsBusy) { jointsOpen = !jointsOpen; return; }
-    jointsOpen = true;
+    if (jointCount || jointsBusy) { dock = dock === "joints" ? null : "joints"; return; }
+    dock = "joints";
     await tick();
     void jointsPanel?.all();
   }
 
   // ---- verificarea modelului ----
-  let checkOpen = $state(false);
   const issues = $derived(spec && (tab as string) === "model" ? checkModel(spec, /mecanism/.test(error) ? error : null) : []);
   const issueErrors = $derived(issues.filter((x) => x.level === "error").length);
   function goIssue(x: ModelIssue) {
@@ -967,7 +977,6 @@
 
   // ---- vederi salvate ----
   let viewName = $state("");
-  let viewsEl = $state<HTMLDetailsElement | null>(null);
   function saveView() {
     if (!spec || !frame) return;
     const name = viewName.trim() || `Vederea ${(spec.views?.length ?? 0) + 1}`;
@@ -995,12 +1004,113 @@
     hiddenBars = spec!.bars.filter((b) => b.hid?.includes(id));
     showSurfaces = v.surfaces;
     frame?.setView($state.snapshot(v.cam) as typeof v.cam);
-    viewsEl?.removeAttribute("open");
+    dock = null;
   }
   function dropView(id: string) {
     tagHidden(id, null);
     spec!.views = spec!.views!.filter((x) => x.id !== id);
   }
+
+  // ---- interfața de modelare: modelul ocupă toată fereastra, comenzile stau în bara din stânga ----
+  let rail = $state<ReturnType<typeof ToolRail> | null>(null);
+  let search = $state<ReturnType<typeof CommandSearch> | null>(null);
+  let designTools = $state<ReturnType<typeof DesignTools> | null>(null);
+  let hint = $state("");
+  /** Mijlocul de sus al selecției pe ecran */
+  let anchor = $state<{ x: number; y: number } | null>(null);
+  let topH = $state(0);
+  $effect(() => {
+    layout.modeling = tab === "model" && !!spec;
+    return () => { layout.modeling = false; layout.tree = false; };
+  });
+  const cmd = $derived(commandOfTool(tool));
+  /** Uneltele care își iau planul de lucru din opțiunile lor (cotele stâlpului, nivelul grinzii…) */
+  const fixedPlane = $derived(tool === "post" || tool === "beam" || tool === "wall" || tool === "deck");
+  const notes = $derived([...(shellCalc?.warnings ?? []), ...(analysis?.warnings ?? [])]);
+  const active = $derived(new Set([cmd.id, ...(dock ? [dock] : []), ...(ui.tableOpen ? ["table"] : [])]));
+  const badges = $derived({
+    check: issues.length ? { text: String(issues.length), bad: issueErrors > 0 } : undefined,
+    joints: jointCount ? { text: String(jointCount) } : undefined,
+  });
+  /** Deschide o secțiune din panoul din dreapta și o aduce în vedere */
+  async function showSection(id: string) {
+    ui.sections[id] = true;
+    await tick();
+    document.getElementById(`sec-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  async function showData(id: string) {
+    tab = "data";
+    await tick();
+    document.getElementById(id)?.scrollIntoView({ block: "start" });
+  }
+  function linkAll() {
+    const n = spec!.bars.length;
+    connectAll(spec!);
+    toolMsg = spec!.bars.length > n ? `Am legat ${spec!.bars.length - n} intersecții.` : "Toate barele erau deja legate.";
+  }
+  const toggleDock = (d: NonNullable<typeof dock>) => (dock = dock === d ? null : d);
+  const actions: Record<string, () => void> = {
+    split: () => showSection("split"),
+    align: () => showSection("align"),
+    connect: linkAll,
+    hide: hideSel,
+    isolate: isolateSel,
+    plane: isolatePlane,
+    showall: showAll,
+    views: () => toggleDock("views"),
+    section: () => frame?.toggleCut(),
+    check: () => toggleDock("check"),
+    filter: () => toggleDock("filter"),
+    joints: modelJoints,
+    table: () => { ui.tableOpen = !ui.tableOpen; saveUi(); },
+    cuts: () => (cutsOpen = true),
+    sections: () => (sectionsOpen = true),
+    template: () => showData("s3-tpl"),
+    dxf: () => showData("s3-dxf"),
+    excel: () => (buildOpen = true),
+    backdrop: () => { selection = []; void showSection("backdrop"); },
+    climate: () => showData("s3-clim"),
+    sizing: () => designTools?.open("sizing"),
+    variants: () => designTools?.open("variants"),
+    undo,
+    redo,
+  };
+  function run(id: string) {
+    const c = command(id);
+    if (c.tool) tool = c.tool; else actions[id]?.();
+  }
+  /** De ce nu se poate folosi acum comanda; null = se poate */
+  function disabled(id: string): string | null {
+    if (id === "split") return selBars.length === 1 && selection.length === 1 ? null : "Selectează întâi o singură bară.";
+    if (id === "align") return selBars.length && selBars.length === selection.length ? null : "Selectează întâi una sau mai multe bare.";
+    if (id === "hide" || id === "isolate") return selection.length ? null : "Selectează întâi ce vrei să ascunzi sau să izolezi.";
+    if (id === "showall") return hidden ? null : "Nu e nimic ascuns.";
+    if (id === "undo") return hpos > 0 ? null : "Nu e nimic de anulat.";
+    if (id === "redo") return hpos < hist.length - 1 ? null : "Nu e nimic de refăcut.";
+    if (id === "joints") return analysis || jointCount ? null : "Îmbinările au nevoie de rezultatele calculului.";
+    if (id === "sizing" || id === "variants") return designTools?.blocked() ?? null;
+    return null;
+  }
+  const act = (id: string, over: Partial<Exclude<SelAction, "|">> = {}): SelAction => { const c = command(id); return { id, label: c.label, icon: c.icon, key: c.key, hint: c.hint, run: () => run(id), ...over }; };
+  /** Acțiunile de lângă selecție, după ce e selectat */
+  const selActions = $derived.by<SelAction[]>(() => {
+    if (!selection.length) return [];
+    const one = selection.length === 1 ? selection[0] : null;
+    const out: SelAction[] = [];
+    if (selNodes.length === 2 && selection.length === 2) out.push(act("bar", { label: "Leagă cu o bară", key: undefined, hint: "Bară nouă între cele două noduri; secțiunea se alege în dreapta", run: connect }), "|");
+    if (selNodes.length >= 3 && selNodes.length === selection.length) out.push(act("surface", { label: "Suprafață din noduri", key: undefined, hint: "Suprafață de încărcare pe conturul lor, în ordinea selecției", run: surfaceFromNodes }), "|");
+    if (one?.kind !== "surface") out.push(act("move"), act("copy"), act("rotate"), act("mirror"));
+    if (selBars.length && selBars.length === selection.length) {
+      out.push("|");
+      if (one) out.push(act("split", { label: "Împarte la mijloc", hint: "Pune un nod la mijlocul barei", run: () => { selection = [{ kind: "node", index: splitBar(spec!, one.index, 0.5) }]; } }));
+      out.push(act("align"));
+    }
+    if (one?.kind === "node") out.push("|", act("brace", { label: "Contrafișe în nod", key: undefined, run: () => onBraceNode(one.index) }), act("joints", { label: "Îmbinarea din nod", hint: "Deschide îmbinarea nodului", run: () => openPick(one) }));
+    if (selBars.length || selNodes.length) out.push("|", act("hide"), act("isolate"));
+    if (one && one.kind !== "node" && one.kind !== "surface") out.push("|", { id: "calc", label: "Deschide calculul", icon: "calc", hint: one.kind === "bar" ? "Diagramele și verificările barei; și cu dublu click" : "Pagina de calcul a elementului", run: () => (one.kind === "bar" ? openPick(one) : openShell(one)) });
+    if (!selection.some((q) => q.part)) out.push("|", { id: "delete", label: "Șterge", icon: "trash", key: "Delete", danger: true, run: deleteSelected });
+    return out;
+  });
 
   const dataSections = $derived([
     { id: "s3-tpl", label: "Șablon / DXF" },
@@ -1039,13 +1149,8 @@
   <StructureTable spec={spec!} {analysis} actions={p.actions} materials={materialIds} {kinds} {selBars} {selNodes} {height} {bulk} onundo={undo} onselect={(kind, rows) => (selection = picks(kind, rows))} />
 {/snippet}
 
-{#if st && spec}
-  <main class="center">
-    <Crumb />
-    <div class="title-row">
-      <input class="title-input h1" aria-label="Numele structurii" bind:value={spec.name} />
-      <span class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{spec.walls?.length ? ` · ${counted(spec.walls.length, "perete", "pereți")}` : ""}{spec.decks?.length ? ` · ${counted(spec.decks.length, "panou", "panouri")}` : ""}{analysis ? ` · greutate proprie ${fmtNum(analysis.self_weight)} kN` : ""}{busy ? " · se calculează…" : ""}</span>
-    </div>
+{#snippet sourceBar()}
+  {#if spec}
     {#if spec.source}
       {@const src = spec.source}
       {@const edited = modelKey(spec) !== src.modelKey}
@@ -1062,16 +1167,11 @@
         {#if linkError}<span class="bad">{linkError}</span>{/if}
       </div>
     {/if}
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "model"} class:active={tab === "model"} onclick={() => (tab = "model")}>Model 3D</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-    </div>
-    {#if error}<p class="bad">{error}</p>{/if}
-    {#if shellCalc?.warnings.length}<ul class="warn small">{#each shellCalc.warnings as w}<li>{w}</li>{/each}</ul>{/if}
-    {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
-    {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
+  {/if}
+{/snippet}
 
+{#snippet climateNote()}
+  {#if spec}
     {#if spec.wind_zones === undefined && spec.surfaces.some((f) => f.loads.some((l) => l.type === "wind"))}
       <div class="link-bar small pending">
         <p><strong>Vântul e luat cu un singur c_p pe suprafață</strong>, fără marginile și colțurile unde e mai puternic, iar zăpada doar uniform. Rezultatele pot fi prea bune.</p>
@@ -1079,6 +1179,534 @@
         <button class="small outline" onclick={() => { spec.wind_zones = null; }}>Lasă așa</button>
       </div>
     {/if}
+  {/if}
+{/snippet}
+
+{#snippet tabs()}
+    <div role="tablist" class="tabs">
+      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
+      <button role="tab" aria-selected={tab === "model"} class:active={tab === "model"} onclick={() => (tab = "model")}>Model 3D</button>
+      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
+    </div>
+{/snippet}
+
+{#snippet tools()}
+  <span class="vsep"></span>
+  <button class="ghost small ic" aria-label="Doar planul de lucru" use:tip={{ label: "Doar planul de lucru", hint: "Arată doar barele din cadrul sau nivelul ales jos", side: "top" }} onclick={isolatePlane}><Icon name="plane" size={18} /></button>
+  <button class="ghost small ic" class:lit={dock === "views"} aria-label="Vederi salvate" use:tip={{ label: "Vederi salvate", hint: command("views").hint, side: "top" }} onclick={() => toggleDock("views")}><Icon name="views" size={18} /></button>
+  {#if hidden}<button class="dark small" onclick={showAll} title="Arată tot (Shift+H)">Arată tot ({hidden.size})</button>{/if}
+{/snippet}
+
+{#if st && spec}
+  {#if tab === "model"}
+    <!-- mutată în bara de sus; învelișul rămâne pe loc, ca Svelte să poată șterge ramura -->
+    <div hidden>
+      <div class="mode-bar" use:portal={"#mode-slot"}>
+        <button class="ghost tree" aria-expanded={layout.tree} title="Lista de elemente a proiectului" onclick={() => (layout.tree = !layout.tree)}><Icon name="menu" size={18} />Elemente</button>
+        <input class="title-input name" aria-label="Numele structurii" title="Numele structurii" bind:value={spec.name} />
+        {@render tabs()}
+        <button class="ghost ic" aria-label="Anulează" disabled={hpos <= 0} use:tip={{ label: "Anulează", key: "Ctrl+Z" }} onclick={undo}><Icon name="undo" size={18} /></button>
+        <button class="ghost ic" aria-label="Reface" disabled={hpos >= hist.length - 1} use:tip={{ label: "Reface", key: "Ctrl+Y" }} onclick={redo}><Icon name="redo" size={18} /></button>
+        <CommandSearch bind:this={search} {disabled} onrun={run} />
+      </div>
+    </div>
+    <main class="modeler">
+      <div class="work">
+        <ToolRail bind:this={rail} {active} {disabled} {badges} onrun={run} />
+        <div class="stage">
+          <div class="vp">
+            <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} onhint={(t) => (hint = t)} onanchor={(a) => (anchor = a)} {tools}
+              loadAction={tool === "load" ? loadActionPick : shownLoads} />
+            {#if tool === "select" && anchor && selActions.length}<SelectionBar at={anchor} actions={selActions} minTop={topH ? topH + 20 : 8} />{/if}
+            <div class="over">
+              <div class="top" bind:clientHeight={topH}>
+                {#if tool !== "select"}
+                  <div class="opts panel">
+                    <span class="now"><Icon name={cmd.icon} size={18} />{cmd.label}</span>
+        {#if tool === "wall"}
+          <label class="inline small">Tip <select bind:value={wallKind}>{#each WALL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+          <label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>
+          <label class="inline small">Vârf <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+        {:else if tool === "deck"}
+          <label class="inline small">Tip <select bind:value={deckKind}><option value="panel">planșeu din panouri PAECO</option><option value="joists">planșeu din dulapi</option><option value="roof">acoperiș din panouri PAECO</option></select></label>
+          <label class="inline small">Cota de reazem <input class="num" type="number" step="0.1" list="sv-levels" value={deckZ} onchange={(e) => (deckZSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+        {:else if tool === "post" || tool === "beam"}
+          {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
+          <label class="inline small">{tool === "post" ? "Vârf" : "Nivel"} <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
+          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
+          {@const cur = tool === "post" ? postSection : beamSection}
+          <label class="inline small">Secțiune <select value={cur} onchange={(e) => { const v = Number(e.currentTarget.value); if (tool === "post") postSectionSet = v; else beamSectionSet = v; }}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
+          {#if tool === "post"}
+            <label class="inline small">Reazem la bază <select bind:value={postSupport}><option value="pinned">articulat</option><option value="fixed">încastrat</option><option value="free">niciunul</option></select></label>
+            <label class="inline small"><input type="checkbox" bind:checked={postHingeTop} /> articulat sus</label>
+          {:else}
+            <label class="inline small"><input type="checkbox" bind:checked={beamHinged} /> articulată în punctele apăsate</label>
+          {/if}
+        {:else if tool === "brace"}
+          <label class="inline small">Distanța pe stâlp și pe grindă <input class="num" type="number" step="0.05" min="0.1" bind:value={braceLen} /> m</label>
+          <label class="inline small">Secțiune <select value={braceSection} onchange={(e) => (braceSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+        {/if}
+        {#if tool === "copy"}
+          <label class="inline small">Copii <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
+          <label class="inline small" title="Modifici o copie și se schimbă toate"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>
+          {#if !tf.group}<label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>{/if}
+        {:else if tool === "rotate"}
+          <label class="inline small"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază</label>
+          {#if tf.rotCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
+          {#if tf.rotCopy}<label class="inline small">de <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /> ori</label>{/if}
+        {:else if tool === "mirror"}
+          <label class="inline small"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul</label>
+          {#if tf.mirrorCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
+        {:else if tool === "roof"}
+          <label class="inline small">Pantă <input class="num" type="number" step="1" min="5" max="75" bind:value={roofOpt.slope} />°</label>
+          <label class="inline small">Interax căpriori <input class="num" type="number" step="0.05" min="0.2" bind:value={roofOpt.spacing} /> m</label>
+          <label class="inline small">Căpriori <select value={roofOpt.rafter ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); roofOpt.rafter = v < 0 ? null : v; }}><option value={-1}>noi (100×180)</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.purlin} /> pană intermediară la</label>
+          {#if roofOpt.purlin}<input class="num" type="number" step="0.1" min="0.2" bind:value={roofOpt.purlinX} aria-label="Distanța în plan de la streașină la pană" /><span class="small">m de streașină</span>{/if}
+          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.ridge} /> pană de coamă</label>
+          <label class="inline small" title="Pe orizontală, în afara conturului; la frontoane nu iese">Streașină <input class="num" type="number" step="0.1" min="0" bind:value={roofOpt.overhang} /> m</label>
+          <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
+          <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
+          {#if roofBusy}<span class="muted small">se generează…</span>{/if}
+        {:else if tool === "opening"}
+          <label class="inline small"><input type="checkbox" bind:checked={holeGlazed} /> cu fereastră (zăpada și vântul rămân)</label>
+          <label class="inline small"><input type="checkbox" bind:checked={holeFrame} /> taie barele și pune bordaj</label>
+          {#if holeFrame}
+            <label class="inline small">Juguri <select value={holeSection ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); holeSection = v < 0 ? null : v; }}><option value={-1}>ca barele tăiate</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <label class="inline small"><input type="checkbox" bind:checked={holeSides} /> bare scurte pe laterale</label>
+            <label class="inline small"><input type="checkbox" bind:checked={holeDouble} /> dublează barele de pe margini</label>
+          {/if}
+        {:else if tool === "measure"}
+          <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
+        {:else if tool === "fill"}
+          <label class="inline small">Interax <input class="num" type="number" step="0.05" min="0.1" bind:value={fillSpacing} /> m</label>
+          {#if drawLike}
+            <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
+          {:else}
+            <label class="inline small">Secțiune <select value={fillSection} onchange={(e) => (fillSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <label class="inline small"><input type="checkbox" bind:checked={fillHinged} /> articulate la capete</label>
+          {/if}
+          <label class="inline small"><input type="checkbox" bind:checked={fillEnds} /> și la capete</label>
+        {/if}
+        {#if tool === "bar" && drawLike}
+          <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
+        {:else if tool === "bar"}
+          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
+          <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
+        {/if}
+        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall"}
+          <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
+        {/if}
+        {#if tool === "load"}
+          <label class="inline small">Acțiunea <select bind:value={loadActionPick}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></label>
+        {/if}
+                    <button class="ghost small" aria-label="Gata" title="Înapoi la selecție (Esc)" onclick={() => (tool = "select")}>✕</button>
+                  </div>
+                {/if}
+                {#if error}<p class="note err small">{error} <button class="ghost small" aria-label="Închide" onclick={() => (error = "")}>✕</button></p>{/if}
+                {#if toolMsg}<p class="note small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
+              </div>
+              {#if spec.source?.pending || linkError}<div class="card-note">{@render sourceBar()}</div>{/if}
+              {@render climateNote()}
+              {#if notes.length || analysis?.sway_posts?.length}
+                <details class="note small">
+                  <summary>{notes.length === 1 ? "Un avertisment din calcul" : `${notes.length} avertismente din calcul`}</summary>
+                  <ul>{#each notes as w}<li>{w}</li>{/each}</ul>
+                  {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
+                </details>
+              {/if}
+              {#if dock}
+                <div class="dock panel small" class:wide={dock === "joints" || dock === "filter"}>
+                  {#if dock !== "filter"}<div class="dock-head"><strong>{command(dock).label}</strong>{#if dock === "check"}<span class="muted">{issues.length ? `${issues.length} observații` : "nicio problemă găsită"}</span>{/if}<span class="spacer"></span><button class="ghost small" aria-label="Închide" onclick={() => (dock = null)}>✕</button></div>{/if}
+                  {#if dock === "check"}
+          {#each issues as x}
+            <div class="issue {x.level}">
+              <span class="dot"></span>
+              <button class="link" onclick={() => goIssue(x)} disabled={!x.at && !x.nodes.length && !x.bars.length}>{x.text}</button>
+              {#if x.fix}<button class="small outline" onclick={() => fixIssue(x)}>{x.fix.label}</button>{/if}
+            </div>
+          {/each}
+                  {:else if dock === "filter"}
+                    <BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (dock = null)} />
+                  {:else if dock === "joints" && st}
+                    <StructureJoints bind:this={jointsPanel} {st} />
+                  {:else if dock === "views"}
+                    <div class="views">
+            {#each spec.views ?? [] as v (v.id)}
+              <div class="vrow"><button class="ghost small" onclick={() => openSavedView(v.id)}>{v.name}</button><button class="ghost small" aria-label="Șterge vederea {v.name}" onclick={() => dropView(v.id)}>✕</button></div>
+            {:else}<span class="muted">Nicio vedere salvată. Rotește modelul, ascunde ce nu vrei să vezi și salvează vederea.</span>{/each}
+            <div class="vrow"><input bind:value={viewName} placeholder="de ex. Cadru ax 2" aria-label="Numele vederii" onkeydown={(e) => { if (e.key === "Enter") saveView(); }} /><button class="outline small" onclick={saveView}>Salvează</button></div>
+          </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          </div>
+          {#if ui.tableOpen}
+            <div class="table-pane"><Resizer pane="tableH" label="Înălțimea tabelului" />{@render table(undefined, ui.tableH)}</div>
+          {/if}
+        </div>
+        <aside class="props small" aria-label="Proprietăți" style:width="{ui.checksW}px">
+          <Resizer pane="checksW" label="Lățimea panoului de proprietăți" />
+          <div class="scroll">
+          {#if selection.length === 0}
+            <h3>Model</h3>
+            <p class="muted">Click pe un nod, o bară sau o suprafață. Shift + click adaugă la selecție: două noduri se pot lega cu o bară nouă, trei sau mai multe formează o suprafață de încărcare.</p>
+            <p class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{spec.walls?.length ? ` · ${counted(spec.walls.length, "perete", "pereți")}` : ""}{spec.decks?.length ? ` · ${counted(spec.decks.length, "panou", "panouri")}` : ""}{analysis ? ` · ${fmtNum(analysis.self_weight)} kN greutate proprie` : ""}</p>
+            {#if spec.source && !spec.source.pending}{@render sourceBar()}{/if}
+            {#if groups.length}<Section id="ec5-max" title="Verificări EC5" note={shownWall ? shownWall.name : analysis ? `maxim ${pct(analysis.max_utilization)}` : ""} open={false}><ChecksPanel {groups} embedded /></Section>{/if}
+            {#if grid}
+              <Section id="grid" title="Axe și niveluri">
+              <div class="xyz grid3">
+                <label><span>Axe X [m]</span><input value={fmtList(grid.xs)} onchange={(e) => setGrid("xs", e.currentTarget.value)} aria-label="Axe X" /></label>
+                <label><span>Axe Y [m]</span><input value={fmtList(grid.ys)} onchange={(e) => setGrid("ys", e.currentTarget.value)} aria-label="Axe Y" /></label>
+                <label><span>Niveluri [m]</span><input value={fmtList(grid.levels)} onchange={(e) => setGrid("levels", e.currentTarget.value)} aria-label="Niveluri" /></label>
+              </div>
+              <p class="muted">Valori despărțite cu spațiu, de ex. „0 3 6”. Stâlpii se pun pe intersecții, de la nivelul de jos la cel de sus.</p>
+              </Section>
+            {/if}
+            {#if st}<Section id="backdrop" title="Fundal DXF / IFC" open={!!st.backdrops?.length}><BackdropPanel {st} {frame} levels={grid?.levels ?? [0]} onlevels={(z) => setGrid("levels", z.join(" "))} /></Section>{/if}
+            <Section id="show" title="Afișare">
+              <label class="inline"><input type="checkbox" bind:checked={showSurfaces} /> arată suprafețele</label>
+              {@render wallMode()}
+            </Section>
+            <Section id="node-new" title="Nod la coordonate" open={false}>
+            <div class="xyz">
+              <label><span>x [m]</span><input type="number" step="0.05" bind:value={newNode.x} /></label>
+              <label><span>y [m]</span><input type="number" step="0.05" bind:value={newNode.y} /></label>
+              <label><span>z [m]</span><input type="number" step="0.05" bind:value={newNode.z} /></label>
+            </div>
+            <button class="outline small" onclick={addNode}>Adaugă nodul</button>
+            </Section>
+          {:else if st && selection.length === 1 && (selection[0].kind === "wall" || selection[0].kind === "deck")}
+            {@const x = selection[0]}
+            {#if openWall}
+              <WallPieces pieces={openWall.pieces} piece={openPiece} analysis={wallAnalysisOf(spec.walls?.[x.index]?.id ?? "")} onselect={pickPiece} />
+              <div class="cut"></div>
+            {:else if x.kind === "wall"}<p class="muted">Dublu click pe perete îi arată piesele și verificarea fiecăreia.</p>{/if}
+            <StructureShell {st} kind={x.kind as "wall" | "deck"} index={x.index} {analysis} error={shellCalc?.errors[(x.kind === "wall" ? spec.walls?.[x.index] : spec.decks?.[x.index])?.id ?? ""]} onopen={() => openShell(x)} ondelete={deleteSelected} />
+            {#if groups.length}<Section id="ec5" title="Verificări EC5"><ChecksPanel {groups} embedded /></Section>{/if}
+          {:else if selNodes.length === 1 && selection.length === 1}
+            {@const n = selNodes[0]}
+            <h3>Nodul {n + 1}</h3>
+            <div class="xyz">
+              <label><span>x [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].x} /></label>
+              <label><span>y [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].y} /></label>
+              <label><span>z [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].z} /></label>
+            </div>
+            <Section id="support" title="Reazem">
+            <label><span>Tipul</span>
+              <select value={presetOf(n)} onchange={(e) => setPreset(n, e.currentTarget.value as SupportPreset)}>
+                <option value="free">liber</option><option value="pinned">articulat (X, Y, Z blocate)</option><option value="fixed">încastrat</option><option value="roller">simplu rezemat (doar Z)</option><option value="custom">pe grade de libertate…</option>
+              </select>
+            </label>
+            {#if supportOf(n) && presetOf(n) === "custom"}
+              {@const s = supportOf(n)!}
+              <div class="dofs">{#each DOFS as d}<label class="inline"><input type="checkbox" bind:checked={s[d]} /> {d}</label>{/each}</div>
+            {/if}
+            {#if supportOf(n)}
+              {@const s = supportOf(n)!}
+              {#if s.uz}<label class="inline"><input type="checkbox" checked={!!s.compression_only} onchange={(e) => (s.compression_only = e.currentTarget.checked)} /> doar apasă (nu ține la smulgere)</label>{/if}
+              <details>
+                <summary>Reazem elastic{s.k?.some((x) => x != null) ? " · setat" : ""}</summary>
+                <div class="xyz">
+                  {#each DOFS as d, q}{#if s[d]}<label title="Rigiditatea reazemului pe acest grad; gol = rigid"><span>k {d} [{q < 3 ? "kN/mm" : "kNm/rad"}]</span><input type="number" min="0" step="any" placeholder="rigid" value={s.k?.[q] ?? ""} onchange={(e) => setSupportK(s, q, e.currentTarget.value)} /></label>{/if}{/each}
+                </div>
+              </details>
+              <Hint>„Doar apasă”: în fiecare combinație SLU reazemul se desprinde dacă ar trage în jos, iar aplicația spune unde e nevoie de ancoraj. Reacțiunile și săgețile pe acțiuni se calculează cu reazemul prins.</Hint>
+            {/if}
+            </Section>
+            <p class="muted">Bare în nod: {barsAt(n).map((k) => barName(spec, k)).join(", ") || "niciuna"}</p>
+            <Section id="node-loads" title="Forțe în nod" note={String(spec.node_loads.filter((l) => l.node === n).length || "")}>
+            {#each spec.node_loads as l, li}
+              {#if l.node === n}
+                <div class="loadrow">
+                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
+                  <span class="muted">F x/y/z [kN]</span>
+                  {#each [0, 1, 2] as q}<input class="num" type="number" step="0.1" bind:value={l.f[q]} />{/each}
+                  <button class="ghost small" aria-label="Șterge forța" onclick={() => spec.node_loads.splice(li, 1)}>✕</button>
+                </div>
+              {/if}
+            {/each}
+            <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
+            </Section>
+            {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if factors}{@const u = analysis.cases.reduce((a, c, i) => a.map((v, q) => v + (factors[i] ?? 0) * c.displacements[n][q]), [0, 0, 0])}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
+            <Section id="joint" title="Îmbinarea"><NodeJoint3D {spec} node={n} structureId={st?.id ?? ""} /></Section>
+            <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
+          {:else if selNodes.length === 2 && selection.length === 2}
+            <h3>Bară nouă între nodurile {selNodes[0] + 1} și {selNodes[1] + 1}</h3>
+            <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <label class="inline"><input type="checkbox" bind:checked={newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
+            <button class="dark small" onclick={connect}>Leagă cu o bară</button>
+            <h3>Amândouă nodurile</h3>
+            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
+            <button class="outline small" onclick={surfaceFromNodes} disabled>Suprafață (cel puțin 3 noduri)</button>
+          {:else if selNodes.length >= 3 && selNodes.length === selection.length}
+            <h3>{selNodes.length} noduri selectate</h3>
+            <p class="muted">Ce schimbi aici se scrie în toate; un câmp gol pe care scrie „diferite” rămâne cum e.</p>
+            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
+            <p class="muted">Ordinea de selecție dă conturul suprafeței.</p>
+            <button class="dark small" onclick={surfaceFromNodes}>Suprafață de încărcare din noduri</button>
+            <button class="outline small danger" onclick={deleteSelected}>Șterge nodurile</button>
+          {:else if selBars.length === 1 && selection.length === 1}
+            {@const k = selBars[0]}
+            {@const b = spec.bars[k]}
+            {@const r = analysis?.bars[k]}
+            <div class="who">
+              <h3>{barName(spec, k)}</h3>
+              {#if r}{@const u = Math.max(r.max_utilization, r.sls_utilization)}<strong class="mono {utilClass(u)}" title="Cea mai mare dintre SLU și SLS">{pct(u)}</strong>{/if}
+            </div>
+            <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(barLength(spec, b))} m</p>
+            {@const hole = openingOf(spec, b)}
+            {#if hole}<p class="muted">Face parte din bordajul golului „{hole.o.name}”. <button class="link" onclick={() => (selection = [{ kind: "surface", index: hole.si }])}>Deschide golul</button></p>{/if}
+            <Section id="sec" title="Secțiune">
+            <label><span>Nume</span><input bind:value={b.name} placeholder="Bara {k + 1}" /></label>
+            <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
+            <div class="xyz">
+              <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
+            </div>
+            </Section>
+            <Section id="ends" title="Capete">
+            <EndJoint bar={b} end="i" node={b.i + 1} />
+            <EndJoint bar={b} end="j" node={b.j + 1} />
+            <label><span>Lucrează</span>
+              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setBarSense(b, e.currentTarget.value as BarSense)}>
+                <option value="both">la întindere și compresiune</option><option value="tension">doar la întindere (tirant)</option><option value="compression">doar la compresiune (șpraiț, contact)</option>
+              </select>
+            </label>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare care lucrează într-un singur sens, fiecare combinație SLU se calculează separat (iterativ), iar barele solicitate invers ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
+            </Section>
+            {#if groups.length}<Section id="ec5" title="Verificări EC5"><ChecksPanel {groups} embedded /></Section>{/if}
+            <Section id="bar-loads" title="Încărcări pe bară" note={String(spec.bar_loads.filter((l) => l.bar === k).length || "")} open={false}>
+            {#each spec.bar_loads as l, li}
+              {#if l.bar === k}
+                <div class="loadrow">
+                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
+                  <input class="num" type="number" step="0.1" bind:value={l.q1} aria-label="q [kN/m]" /><span class="muted">kN/m pe</span>
+                  <select bind:value={l.dir} aria-label="Direcția">{#each DIRS as d}<option value={d.id}>{d.long}</option>{/each}</select>
+                  <button class="ghost small" aria-label="Șterge încărcarea" onclick={() => spec.bar_loads.splice(li, 1)}>✕</button>
+                </div>
+              {/if}
+            {/each}
+            <button class="outline small" onclick={() => spec.bar_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), bar: k, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })}>+ Încărcare pe bară</button>
+            </Section>
+            <Section id="buckling" title="Flambaj și deversare" open={false}>
+            <div class="xyz">
+              <label title="Factorul lungimii de flambaj în planul lui h, față de distanța dintre reazemele laterale ale piesei"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
+              <label title="Factorul lungimii de flambaj în planul lui b, față de distanța dintre reazemele laterale ale piesei"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
+              <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
+            </div>
+            <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
+            </Section>
+            <Section id="split" title="Împarte bara" open={false}>
+            <div class="row">
+              <label><span>Împarte la (0…1)</span><input type="number" step="0.05" min="0.05" max="0.95" bind:value={splitAt} /></label>
+              <button class="outline small" onclick={doSplit}>Împarte bara</button>
+            </div>
+            </Section>
+            <button class="outline small danger" onclick={deleteSelected}>Șterge bara</button>
+          {:else if selBars.length > 1 && selBars.length === selection.length}
+            <h3>{selBars.length} bare selectate</h3>
+            <p class="muted">Ce schimbi aici se scrie în toate; „diferite” = barele au valori diferite și rămân așa.</p>
+            <BulkEdit model={barTable(spec, analysis, materialIds)} rows={selBars} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
+            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
+            <button class="outline small danger" onclick={deleteSelected}>Șterge barele</button>
+          {:else if selSurface !== null && selection.length === 1}
+            {@const f = spec.surfaces[selSurface]}
+            <h3>Suprafața „{f.name}”</h3>
+            <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
+            <label><span>Nume</span><input bind:value={f.name} /></label>
+            <SurfaceEditor {spec} index={selSurface} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
+            <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
+            <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
+          {:else}
+            <h3>Selecție mixtă</h3>
+            <p class="muted">{selection.length} obiecte. Selectează doar noduri sau doar bare ca să le editezi.</p>
+            {#if selSurface !== null && selBars.length}
+              <button class="outline small" onclick={() => (spec.surfaces[selSurface].carriers = [...selBars])}>Barele selectate preiau suprafața</button>
+            {/if}
+            <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
+          {/if}
+          {#if selBars.length && selBars.length === selection.length}
+            {@const one = selBars.length === 1 ? spec.bars[selBars[0]] : null}
+            <Section id="align" title="Aliniere și excentricitate" open={false}>
+              <div class="row">
+                <button class="outline small" onclick={() => align("top")} title="Pe bara de dedesubt (căprior pe pană)">Așază deasupra</button>
+                <button class="outline small" onclick={() => align("bottom")} title="Sub bara de deasupra">Sub</button>
+                <button class="outline small" onclick={() => align("left")} title="Lângă fața barei, pe +y local">Lateral +y</button>
+                <button class="outline small" onclick={() => align("right")} title="Lângă fața barei, pe −y local">Lateral −y</button>
+                <button class="outline small" onclick={() => align("axis")}>Pe axă</button>
+              </div>
+              {#if one}
+                <div class="xyz">
+                  <label><span>excentricitate y [mm]</span><input type="number" step="10" value={one.ecc?.y ?? 0} onchange={(e) => setEcc(one, "y", Number(e.currentTarget.value))} /></label>
+                  <label><span>excentricitate z [mm]</span><input type="number" step="10" value={one.ecc?.z ?? 0} onchange={(e) => setEcc(one, "z", Number(e.currentTarget.value))} /></label>
+                </div>
+              {/if}
+              {#if selBars.some((k) => spec.bars[k].ecc?.y || spec.bars[k].ecc?.z)}
+                {@const withEcc = selBars.map((k) => spec.bars[k]).filter((b) => b.ecc && (b.ecc.y || b.ecc.z))}
+                <label class="inline"><input type="checkbox" checked={withEcc.every((b) => b.ecc!.calc)} onchange={(e) => { for (const b of withEcc) b.ecc!.calc = e.currentTarget.checked; }} /> excentricitatea intră în calcul (brațe rigide la capete)</label>
+              {/if}
+              <Hint>Bara se desenează deplasată paralel față de axa nodurilor (y, z în axele ei locale), cu brațele punctate până la noduri. Implicit e doar desen. Bifat, calculul pune brațe rigide de la noduri la capetele barei, deci apar momentele din excentricitate (de ex. N·e în stâlp). „Așază deasupra” ia jumătatea înălțimii barei de reazem plus jumătate din a ei.</Hint>
+            </Section>
+          {/if}
+          {#each selGroups as sg (sg.id)}
+            <div class="grp">
+              <strong>{sg.name}</strong> · {sg.count} copii{#if sg.insts.length === 1} · aceasta e copia {sg.insts[0] + 1}{/if}
+              <p class="muted small">Ce modifici la o copie (bare, secțiuni, articulații, reazeme, încărcări pe bare) se copiază în toate celelalte.</p>
+              <label class="inline"><span>Nume</span><input value={sg.name} onchange={(e) => { const g = spec.groups?.find((x) => x.id === sg.id); if (g) g.name = e.currentTarget.value; }} /></label>
+              <div class="row">
+                {#if sg.insts.length === 1}<button class="outline small" onclick={() => detach(spec, sg.id, sg.insts[0])}>Scoate copia din grup</button>{/if}
+                <button class="outline small" onclick={() => { ungroup(spec, sg.id); toolMsg = "Grupul s-a desfăcut: copiile rămân bare obișnuite."; }}>Desfă grupul</button>
+                <button class="outline small" onclick={() => (selection = spec.bars.map((b, k) => (b.grp === sg.id ? { kind: "bar" as const, index: k } : null)).filter((x) => x !== null))}>Selectează tot grupul</button>
+              </div>
+            </div>
+          {/each}
+          {#if selection.length && selSurface === null}
+            <Section id="xf" title="Transformă cu valori" note="mută, copiază, rotește" open={false}>
+              <div role="group" class="segmented small-seg">
+                <button class:active={tf.op === "move"} onclick={() => (tf.op = "move")}>Mută</button>
+                <button class:active={tf.op === "copy"} onclick={() => (tf.op = "copy")}>Copiază</button>
+                <button class:active={tf.op === "mirror"} onclick={() => { tf.op = "mirror"; tf.at = selCenter[0]; }}>Oglindește</button>
+                <button class:active={tf.op === "rotate"} onclick={() => { tf.op = "rotate"; tf.cx = selCenter[0]; tf.cy = selCenter[1]; }}>Rotește</button>
+              </div>
+              {#if tf.op === "move" || tf.op === "copy"}
+                <div class="xyz">
+                  <label><span>dx [m]</span><input type="number" step="0.1" bind:value={tf.dx} /></label>
+                  <label><span>dy [m]</span><input type="number" step="0.1" bind:value={tf.dy} /></label>
+                  <label><span>dz [m]</span><input type="number" step="0.1" bind:value={tf.dz} /></label>
+                </div>
+                {#if tf.op === "copy"}
+                  <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
+                  <label class="inline"><input type="checkbox" bind:checked={tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
+                  {#if !tf.group}<label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>{/if}
+                  {#if tf.link && !tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
+                {/if}
+              {:else if tf.op === "mirror"}
+                <div class="row">
+                  <label><span>Planul</span><select bind:value={tf.axis} onchange={() => (tf.at = selCenter[tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2])}><option value="x">x = const</option><option value="y">y = const</option><option value="z">z = const</option></select></label>
+                  <label><span>la [m]</span><input class="num" type="number" step="0.1" bind:value={tf.at} /></label>
+                </div>
+                <label class="inline"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul (copie în oglindă)</label>
+              {:else}
+                <div class="xyz">
+                  <label><span>unghi [°]</span><input type="number" step="15" bind:value={tf.angle} /></label>
+                  <label><span>centru x</span><input type="number" step="0.1" bind:value={tf.cx} /></label>
+                  <label><span>centru y</span><input type="number" step="0.1" bind:value={tf.cy} /></label>
+                </div>
+                <label class="inline"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază (de câte ori:</label>
+                {#if tf.rotCopy}<input class="num" type="number" min="1" max="50" bind:value={tf.count} />{/if}
+                <p class="muted">Rotire în jurul unei axe verticale (Z).</p>
+              {/if}
+              <button class="dark small" onclick={applyTransform}>Aplică</button>
+            </Section>
+          {/if}
+          {#if selection.length}<button class="ghost small" onclick={() => (selection = [])}>Golește selecția</button>{/if}
+          </div>
+          <div class="foot"><DesignTools bind:this={designTools} short /></div>
+        </aside>
+      </div>
+      <footer class="status small">
+        <span class="hint" title={hint}><strong>{cmd.label}:</strong> {hint}{busy ? " · se calculează…" : ""}</span>
+        {#if fixedPlane}<span class="muted" title="Planul vine din opțiunile uneltei">Plan z = {fmtNum(plane.value)} m</span>{:else}
+        <label class="inline small">Plan de lucru
+          <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
+            <option value="z">nivel (z =)</option><option value="x">ax X (x =)</option><option value="y">ax Y (y =)</option>
+          </select>
+          <select value={planeValue} onchange={(e) => (planeValue = Number(e.currentTarget.value))} aria-label="Valoarea planului">
+            {#each planeValues as v}<option value={v}>{fmtNum(v)} m</option>{/each}
+            {#if !planeValues.includes(planeValue)}<option value={planeValue}>{fmtNum(planeValue)} m</option>{/if}
+          </select>
+          <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
+        </label>
+        {/if}
+        <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
+        <details class="snaps small up">
+          <summary>Prinderi</summary>
+          <div class="pop">
+            <span class="muted">Mereu: nod, grilă, mijlocul barei, punct pe bară (la pas, de la capătul cel mai apropiat).</span>
+            <label class="inline"><input type="checkbox" bind:checked={snaps.perp} /> perpendicular pe o bară</label>
+            <label class="inline"><input type="checkbox" bind:checked={snaps.par} /> paralel cu o bară</label>
+            <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
+            {#if st?.backdrops?.length}<label class="inline"><input type="checkbox" bind:checked={snaps.bg} /> liniile din fundal</label>{/if}
+          </div>
+        </details>
+        <label class="inline small">Încărcări afișate
+          <select value={shownLoads ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); shownLoads = v < 0 ? null : v; }}>
+            <option value={-1}>niciuna</option>
+            {#each analysis?.actions ?? p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
+          </select>
+        </label>
+        <button class="ghost small state" class:bad={issueErrors > 0} class:some={!issueErrors && issues.length > 0} onclick={() => toggleDock("check")} title="Noduri nelegate, bare suprapuse, zone instabile"><Icon name="check" size={16} />{issues.length ? (issues.length === 1 ? "o observație" : `${issues.length} observații`) : "model în regulă"}</button>
+      </footer>
+        {#if menu}
+          {@const pk = menu?.pk ?? null}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="ctx-back" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+          <div class="ctx panel small" role="menu" style="left:{Math.min(menu.x, innerWidth - 240)}px; top:{Math.min(menu.y, innerHeight - 380)}px">
+            {#if pk?.kind === "bar"}
+              <strong>{barName(spec, pk.index)}</strong>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openPick(pk))}>Deschide calculul barei</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => drawLikeBar(pk.index))}>Desenează la fel ca bara asta</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => { tool = "fill"; })}>Umple între bare (alege două bare)…</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => selectSameSection(pk.index))}>Selectează barele cu aceeași secțiune</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => { const n = splitBar(spec, pk.index, 0.5); selection = [{ kind: "node", index: n }]; })}>Împarte la mijloc</button>
+            {:else if pk?.kind === "node"}
+              <strong>Nodul {pk.index + 1}</strong>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openPick(pk))}>Îmbinarea din nod…</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "pinned"))}>Reazem articulat</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "fixed"))}>Reazem încastrat</button>
+              {#if supportOf(pk.index)}<button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "free"))}>Fără reazem</button>{/if}
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => onBraceNode(pk.index))}>Contrafișe în nod</button>
+            {:else if pk?.kind === "surface"}
+              <strong>Suprafața „{spec.surfaces[pk.index]?.name}”</strong>
+            {:else if pk?.kind === "wall" || pk?.kind === "deck"}
+              <strong>{pk.kind === "wall" ? spec.walls?.[pk.index]?.name : spec.decks?.[pk.index]?.name}</strong>
+              {#if pk.kind === "wall"}<button role="menuitem" class="ghost" onclick={() => menuDo(() => (selection = [{ kind: "wall", index: pk.index, ...(openWall ? {} : { part: "" }) }]))}>{openWall ? "Închide piesele peretelui" : "Arată piesele peretelui"}</button>{/if}
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openShell(pk))}>Deschide calculul complet</button>
+            {/if}
+            {#if pk && pk.kind !== "surface"}
+              <hr />
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "move"))}>Mută…</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "copy"))}>Copiază…</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "rotate"))}>Rotește…</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "mirror"))}>Oglindește…</button>
+              {#if pk.kind === "bar" || pk.kind === "node"}
+              <hr />
+              <button role="menuitem" class="ghost" onclick={() => menuDo(hideSel)}>Ascunde</button>
+              <button role="menuitem" class="ghost" onclick={() => menuDo(isolateSel)}>Izolează</button>
+              {/if}
+            {/if}
+            {#if pk}
+              <button role="menuitem" class="ghost danger" onclick={() => menuDo(deleteSelected)}>Șterge{pk.kind === "wall" ? " peretele" : ""}{selection.length > 1 ? ` (${selection.length})` : ""}</button>
+            {:else}
+              <button role="menuitem" class="ghost" onclick={() => menuDo(isolatePlane)}>Doar planul de lucru</button>
+              {#if hidden}<button role="menuitem" class="ghost" onclick={() => menuDo(showAll)}>Arată tot</button>{/if}
+              {#if selection.length}<button role="menuitem" class="ghost" onclick={() => menuDo(() => (selection = []))}>Golește selecția</button>{/if}
+            {/if}
+          </div>
+        {/if}
+    </main>
+  {:else}
+  <main class="center">
+    <Crumb />
+    <div class="title-row">
+      <input class="title-input h1" aria-label="Numele structurii" bind:value={spec.name} />
+      <span class="muted">{spec.nodes.length} noduri · {spec.bars.length} bare · {spec.surfaces.length} suprafețe{spec.walls?.length ? ` · ${counted(spec.walls.length, "perete", "pereți")}` : ""}{spec.decks?.length ? ` · ${counted(spec.decks.length, "panou", "panouri")}` : ""}{analysis ? ` · greutate proprie ${fmtNum(analysis.self_weight)} kN` : ""}{busy ? " · se calculează…" : ""}</span>
+    </div>
+    {@render sourceBar()}
+    {@render tabs()}
+    {#if error}<p class="bad">{error}</p>{/if}
+    {#if shellCalc?.warnings.length}<ul class="warn small">{#each shellCalc.warnings as w}<li>{w}</li>{/each}</ul>{/if}
+    {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
+    {#if analysis?.sway_posts?.length}<button class="outline small" onclick={applySwayBeta}>Pune β necesar la stâlpii deplasabili</button>{/if}
+
+    {@render climateNote()}
     {#if tab === "results"}
       {#if analysis?.stability}
         {@const s = analysis.stability}
@@ -1216,470 +1844,6 @@
           </ul>
         </details>
       {/if}
-    {:else if tab === "model"}
-      <div class="toolbar">
-        <div role="group" aria-label="Unealta" class="segmented">
-          <button class:active={tool === "select"} aria-pressed={tool === "select"} title="Selectează (S)" onclick={() => (tool = "select")}>Selectează</button>
-          <button class:active={tool === "box"} aria-pressed={tool === "box"} title="Selecție cu dreptunghi (R)" onclick={() => (tool = "box")}>Dreptunghi</button>
-          <button class:active={tool === "post"} aria-pressed={tool === "post"} title="Stâlpi verticali (P)" onclick={() => (tool = "post")}>Stâlp</button>
-          <button class:active={tool === "beam"} aria-pressed={tool === "beam"} title="Grinzi pe stâlpi (G)" onclick={() => (tool = "beam")}>Grindă</button>
-          <button class:active={tool === "brace"} aria-pressed={tool === "brace"} title="Contrafișe la un nod (C)" onclick={() => (tool = "brace")}>Contrafișe</button>
-          <button class:active={tool === "bar"} aria-pressed={tool === "bar"} title="Desenează bare oarecare (B)" onclick={() => (tool = "bar")}>Bară</button>
-          <button class:active={tool === "node"} aria-pressed={tool === "node"} title="Nod nou (N)" onclick={() => (tool = "node")}>Nod</button>
-          <button class:active={tool === "surface"} aria-pressed={tool === "surface"} title="Suprafață de încărcare (F)" onclick={() => (tool = "surface")}>Suprafață</button>
-          <button class:active={tool === "opening"} aria-pressed={tool === "opening"} title="Gol într-o suprafață (fereastră de mansardă, coș): taie barele și pune juguri (X)" onclick={() => (tool = "opening")}>Gol</button>
-          <button class:active={tool === "load"} aria-pressed={tool === "load"} title="Încărcare pe nod / bară (L)" onclick={() => (tool = "load")}>Încărcare</button>
-          <button class:active={tool === "fill"} aria-pressed={tool === "fill"} title="Bare la interax între două bare (U)" onclick={() => (tool = "fill")}>Umple</button>
-          <button class:active={tool === "roof"} aria-pressed={tool === "roof"} title="Șarpantă pe un contur: căpriori, coame, pane (A)" onclick={() => (tool = "roof")}>Acoperiș</button>
-        </div>
-        <div role="group" aria-label="Pereți și panouri" class="segmented">
-          <button class:active={tool === "wall"} aria-pressed={tool === "wall"} title="Perete PAECO, timberframe sau de compartimentare (V)" onclick={() => (tool = "wall")}>Perete</button>
-          <button class:active={tool === "deck"} aria-pressed={tool === "deck"} title="Planșeu sau acoperiș din panouri PAECO (J)" onclick={() => (tool = "deck")}>Panou</button>
-        </div>
-        <div role="group" aria-label="Transformă selecția" class="segmented">
-          <button class:active={tool === "move"} aria-pressed={tool === "move"} title="Mută selecția: punct de bază → destinație (M)" onclick={() => (tool = "move")}>Mută</button>
-          <button class:active={tool === "copy"} aria-pressed={tool === "copy"} title="Copiază selecția: punct de bază → destinație (D)" onclick={() => (tool = "copy")}>Copiază</button>
-          <button class:active={tool === "rotate"} aria-pressed={tool === "rotate"} title="Rotește selecția: centru, referință, țintă (T)" onclick={() => (tool = "rotate")}>Rotește</button>
-          <button class:active={tool === "mirror"} aria-pressed={tool === "mirror"} title="Oglindește selecția față de o axă dată din două puncte (O)" onclick={() => (tool = "mirror")}>Oglindește</button>
-          <button class:active={tool === "stretch"} aria-pressed={tool === "stretch"} title="Întinde: dreptunghi peste nodurile de mutat, barele legate se lungesc (W)" onclick={() => (tool = "stretch")}>Întinde</button>
-          <button class:active={tool === "extend"} aria-pressed={tool === "extend"} title="Prelungește bare până la o bară (E)" onclick={() => (tool = "extend")}>Prelungește</button>
-          <button class:active={tool === "measure"} aria-pressed={tool === "measure"} title="Măsoară distanța dintre două puncte; poate lăsa o cotă în model (Q)" onclick={() => (tool = "measure")}>Măsoară</button>
-          <button class:active={tool === "trim"} aria-pressed={tool === "trim"} title="Taie bare la o bară (K)" onclick={() => (tool = "trim")}>Taie</button>
-        </div>
-        {#if tool === "wall"}
-          <label class="inline small">Tip <select bind:value={wallKind}>{#each WALL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
-          <label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>
-          <label class="inline small">Vârf <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-        {:else if tool === "deck"}
-          <label class="inline small">Tip <select bind:value={deckKind}><option value="panel">planșeu din panouri PAECO</option><option value="joists">planșeu din dulapi</option><option value="roof">acoperiș din panouri PAECO</option></select></label>
-          <label class="inline small">Cota de reazem <input class="num" type="number" step="0.1" list="sv-levels" value={deckZ} onchange={(e) => (deckZSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-        {:else if tool === "post" || tool === "beam"}
-          {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
-          <label class="inline small">{tool === "post" ? "Vârf" : "Nivel"} <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-          {@const cur = tool === "post" ? postSection : beamSection}
-          <label class="inline small">Secțiune <select value={cur} onchange={(e) => { const v = Number(e.currentTarget.value); if (tool === "post") postSectionSet = v; else beamSectionSet = v; }}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
-          {#if tool === "post"}
-            <label class="inline small">Reazem la bază <select bind:value={postSupport}><option value="pinned">articulat</option><option value="fixed">încastrat</option><option value="free">niciunul</option></select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={postHingeTop} /> articulat sus</label>
-          {:else}
-            <label class="inline small"><input type="checkbox" bind:checked={beamHinged} /> articulată în punctele apăsate</label>
-          {/if}
-        {:else if tool === "brace"}
-          <label class="inline small">Distanța pe stâlp și pe grindă <input class="num" type="number" step="0.05" min="0.1" bind:value={braceLen} /> m</label>
-          <label class="inline small">Secțiune <select value={braceSection} onchange={(e) => (braceSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-        {:else}
-        <label class="inline small">Plan de lucru
-          <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
-            <option value="z">nivel (z =)</option><option value="x">ax X (x =)</option><option value="y">ax Y (y =)</option>
-          </select>
-          <select value={planeValue} onchange={(e) => (planeValue = Number(e.currentTarget.value))} aria-label="Valoarea planului">
-            {#each planeValues as v}<option value={v}>{fmtNum(v)} m</option>{/each}
-            {#if !planeValues.includes(planeValue)}<option value={planeValue}>{fmtNum(planeValue)} m</option>{/if}
-          </select>
-          <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
-        </label>
-        {/if}
-        {#if tool === "copy"}
-          <label class="inline small">Copii <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-          <label class="inline small" title="Modifici o copie și se schimbă toate"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>
-          {#if !tf.group}<label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>{/if}
-        {:else if tool === "rotate"}
-          <label class="inline small"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază</label>
-          {#if tf.rotCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
-          {#if tf.rotCopy}<label class="inline small">de <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /> ori</label>{/if}
-        {:else if tool === "mirror"}
-          <label class="inline small"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul</label>
-          {#if tf.mirrorCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
-        {:else if tool === "roof"}
-          <label class="inline small">Pantă <input class="num" type="number" step="1" min="5" max="75" bind:value={roofOpt.slope} />°</label>
-          <label class="inline small">Interax căpriori <input class="num" type="number" step="0.05" min="0.2" bind:value={roofOpt.spacing} /> m</label>
-          <label class="inline small">Căpriori <select value={roofOpt.rafter ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); roofOpt.rafter = v < 0 ? null : v; }}><option value={-1}>noi (100×180)</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.purlin} /> pană intermediară la</label>
-          {#if roofOpt.purlin}<input class="num" type="number" step="0.1" min="0.2" bind:value={roofOpt.purlinX} aria-label="Distanța în plan de la streașină la pană" /><span class="small">m de streașină</span>{/if}
-          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.ridge} /> pană de coamă</label>
-          <label class="inline small" title="Pe orizontală, în afara conturului; la frontoane nu iese">Streașină <input class="num" type="number" step="0.1" min="0" bind:value={roofOpt.overhang} /> m</label>
-          <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
-          <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
-          {#if roofBusy}<span class="muted small">se generează…</span>{/if}
-        {:else if tool === "opening"}
-          <label class="inline small"><input type="checkbox" bind:checked={holeGlazed} /> cu fereastră (zăpada și vântul rămân)</label>
-          <label class="inline small"><input type="checkbox" bind:checked={holeFrame} /> taie barele și pune bordaj</label>
-          {#if holeFrame}
-            <label class="inline small">Juguri <select value={holeSection ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); holeSection = v < 0 ? null : v; }}><option value={-1}>ca barele tăiate</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={holeSides} /> bare scurte pe laterale</label>
-            <label class="inline small"><input type="checkbox" bind:checked={holeDouble} /> dublează barele de pe margini</label>
-          {/if}
-        {:else if tool === "measure"}
-          <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
-        {:else if tool === "fill"}
-          <label class="inline small">Interax <input class="num" type="number" step="0.05" min="0.1" bind:value={fillSpacing} /> m</label>
-          {#if drawLike}
-            <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
-          {:else}
-            <label class="inline small">Secțiune <select value={fillSection} onchange={(e) => (fillSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={fillHinged} /> articulate la capete</label>
-          {/if}
-          <label class="inline small"><input type="checkbox" bind:checked={fillEnds} /> și la capete</label>
-        {/if}
-        {#if tool === "bar" && drawLike}
-          <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
-        {:else if tool === "bar"}
-          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
-          <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
-        {/if}
-        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall"}
-          <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
-        {/if}
-        {#if tool === "load"}
-          <label class="inline small">Acțiunea <select bind:value={loadActionPick}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></label>
-        {/if}
-        <label class="inline small">Încărcări afișate
-          <select value={shownLoads ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); shownLoads = v < 0 ? null : v; }}>
-            <option value={-1}>niciuna</option>
-            {#each analysis?.actions ?? p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
-          </select>
-        </label>
-        {#if tool === "bar" || tool === "node" || tool === "post" || tool === "beam" || tool === "wall" || tool === "deck"}
-          <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
-        {/if}
-        <details class="snaps small">
-          <summary>Prinderi</summary>
-          <div class="pop">
-            <span class="muted">Mereu: nod, grilă, mijlocul barei, punct pe bară (la pas, de la capătul cel mai apropiat).</span>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.perp} /> perpendicular pe o bară</label>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.par} /> paralel cu o bară</label>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
-            {#if st?.backdrops?.length}<label class="inline"><input type="checkbox" bind:checked={snaps.bg} /> liniile din fundal</label>{/if}
-          </div>
-        </details>
-        <button class="small outline" onclick={() => (cutsOpen = true)} title="Bucățile de debitat, cu lungimile reale și unghiurile tăieturilor">Listă de debitare</button>
-        <button class="small {issueErrors ? 'dark' : 'outline'}" onclick={() => (checkOpen = !checkOpen)} title="Noduri nelegate, bare suprapuse, zone instabile">Verifică modelul{issues.length ? ` (${issueErrors ? `${issueErrors} erori` : issues.length})` : " ✓"}</button>
-        <button class="small {filterOpen ? 'dark' : 'outline'}" aria-expanded={filterOpen} onclick={() => (filterOpen = !filterOpen)} title="Alege barele după secțiune, direcție, lungime, utilizare…">Selectează după…</button>
-        <button class="small {ui.table3d ? 'dark' : 'outline'}" aria-pressed={ui.table3d} onclick={() => { ui.table3d = !ui.table3d; saveUi(); }} title="Nodurile, barele și încărcările ca tabel, sub model">Tabel</button>
-        <button class="small outline" onclick={() => (buildOpen = true)} title="Construiește structura dintr-o listă de noduri și bare copiată din Excel">Din Excel…</button>
-        <span class="spacer"></span>
-        <details class="snaps small" bind:this={viewsEl}>
-          <summary title="Camera și barele ascunse, salvate cu un nume">Vederi{spec.views?.length ? ` (${spec.views.length})` : ""}</summary>
-          <div class="pop views">
-            {#each spec.views ?? [] as v (v.id)}
-              <div class="vrow"><button class="ghost small" onclick={() => openSavedView(v.id)}>{v.name}</button><button class="ghost small" aria-label="Șterge vederea {v.name}" onclick={() => dropView(v.id)}>✕</button></div>
-            {:else}<span class="muted">Nicio vedere salvată. Rotește modelul, ascunde ce nu vrei să vezi și salvează vederea.</span>{/each}
-            <div class="vrow"><input bind:value={viewName} placeholder="de ex. Cadru ax 2" aria-label="Numele vederii" onkeydown={(e) => { if (e.key === "Enter") saveView(); }} /><button class="outline small" onclick={saveView}>Salvează</button></div>
-          </div>
-        </details>
-        <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
-        <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
-        <button class="small outline" onclick={isolatePlane} title="Arată doar barele din planul de lucru: un cadru (x = / y =) sau un nivel (z =)">Doar planul</button>
-        {#if spec.bars.length}<button class="small outline" class:active={jointsOpen} aria-pressed={jointsOpen} disabled={!analysis && !jointCount} title="Îmbinările tuturor nodurilor: le creează sau le arată" onclick={modelJoints}>{jointsBusy ? "Îmbinări: se calculează…" : jointCount ? `Îmbinări (${jointCount})` : "Creează toate îmbinările"}</button>{/if}
-        {@render wallMode()}
-        {#if hidden}<button class="small dark" onclick={showAll} title="Arată tot (Shift+H)">Arată tot ({hidden.size} ascunse)</button>{/if}
-        <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
-        <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
-      </div>
-      {#if jointsOpen && st}<div class="joints-pane"><button class="ghost small close" aria-label="Închide îmbinările" onclick={() => (jointsOpen = false)}>✕</button><StructureJoints bind:this={jointsPanel} {st} /></div>{/if}
-      {#if checkOpen}
-        <div class="issues panel small">
-          <div class="row"><strong>Verificarea modelului</strong> <span class="muted">{issues.length ? `${issues.length} observații` : "nicio problemă găsită"}</span> <span class="spacer"></span><button class="ghost small" aria-label="Închide" onclick={() => (checkOpen = false)}>✕</button></div>
-          {#each issues as x}
-            <div class="issue {x.level}">
-              <span class="dot"></span>
-              <button class="link" onclick={() => goIssue(x)} disabled={!x.at && !x.nodes.length && !x.bars.length}>{x.text}</button>
-              {#if x.fix}<button class="small outline" onclick={() => fixIssue(x)}>{x.fix.label}</button>{/if}
-            </div>
-          {/each}
-        </div>
-      {/if}
-      {#if filterOpen}<BarFilterPanel {spec} {analysis} selected={selBars} onselect={(b) => { tool = "select"; if (hidden && b.some((k) => hidden.has(k))) showAll(); selection = picks("bar", b); }} onclose={() => (filterOpen = false)} />{/if}
-      {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
-      <div class="model" class:with-table={ui.table3d} style:--table-h="{ui.tableH}px">
-        <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} loadAction={tool === "load" ? loadActionPick : shownLoads} />
-        <aside class="props panel small">
-          {#if selection.length === 0}
-            <h3>Model</h3>
-            <p class="muted">Click pe un nod, o bară sau o suprafață. Shift + click adaugă la selecție: două noduri se pot lega cu o bară nouă, trei sau mai multe formează o suprafață de încărcare.</p>
-            <label class="inline"><input type="checkbox" bind:checked={showSurfaces} /> arată suprafețele</label>
-            <button class="small outline" onclick={() => { const n = spec!.bars.length; connectAll(spec!); linkMsg = spec!.bars.length > n ? `Am legat ${spec!.bars.length - n} intersecții.` : "Toate barele erau deja legate."; }} title="Împarte barele în nodurile care stau pe ele și la încrucișări">Leagă barele la intersecții</button>
-            {#if linkMsg}<p class="muted">{linkMsg}</p>{/if}
-            {#if grid}
-              <h3>Grila de desenare</h3>
-              <div class="xyz grid3">
-                <label><span>Axe X [m]</span><input value={fmtList(grid.xs)} onchange={(e) => setGrid("xs", e.currentTarget.value)} aria-label="Axe X" /></label>
-                <label><span>Axe Y [m]</span><input value={fmtList(grid.ys)} onchange={(e) => setGrid("ys", e.currentTarget.value)} aria-label="Axe Y" /></label>
-                <label><span>Niveluri [m]</span><input value={fmtList(grid.levels)} onchange={(e) => setGrid("levels", e.currentTarget.value)} aria-label="Niveluri" /></label>
-              </div>
-              <p class="muted">Valori despărțite cu spațiu, de ex. „0 3 6”. Stâlpii se pun pe intersecții, de la nivelul de jos la cel de sus.</p>
-            {/if}
-            {#if st}<BackdropPanel {st} {frame} levels={grid?.levels ?? [0]} onlevels={(z) => setGrid("levels", z.join(" "))} />{/if}
-            <h3>Nod nou</h3>
-            <div class="xyz">
-              <label><span>x [m]</span><input type="number" step="0.05" bind:value={newNode.x} /></label>
-              <label><span>y [m]</span><input type="number" step="0.05" bind:value={newNode.y} /></label>
-              <label><span>z [m]</span><input type="number" step="0.05" bind:value={newNode.z} /></label>
-            </div>
-            <button class="outline small" onclick={addNode}>Adaugă nodul</button>
-          {:else if st && selection.length === 1 && (selection[0].kind === "wall" || selection[0].kind === "deck")}
-            {@const x = selection[0]}
-            {#if openWall}
-              <WallPieces pieces={openWall.pieces} piece={openPiece} analysis={wallAnalysisOf(spec.walls?.[x.index]?.id ?? "")} onselect={pickPiece} />
-              <div class="cut"></div>
-            {:else if x.kind === "wall"}<p class="muted">Dublu click pe perete îi arată piesele și verificarea fiecăreia.</p>{/if}
-            <StructureShell {st} kind={x.kind as "wall" | "deck"} index={x.index} {analysis} error={shellCalc?.errors[(x.kind === "wall" ? spec.walls?.[x.index] : spec.decks?.[x.index])?.id ?? ""]} onopen={() => openShell(x)} ondelete={deleteSelected} />
-          {:else if selNodes.length === 1 && selection.length === 1}
-            {@const n = selNodes[0]}
-            <h3>Nodul {n + 1}</h3>
-            <div class="xyz">
-              <label><span>x [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].x} /></label>
-              <label><span>y [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].y} /></label>
-              <label><span>z [m]</span><input type="number" step="0.05" bind:value={spec.nodes[n].z} /></label>
-            </div>
-            <label><span>Reazem</span>
-              <select value={presetOf(n)} onchange={(e) => setPreset(n, e.currentTarget.value as SupportPreset)}>
-                <option value="free">liber</option><option value="pinned">articulat (X, Y, Z blocate)</option><option value="fixed">încastrat</option><option value="roller">simplu rezemat (doar Z)</option><option value="custom">pe grade de libertate…</option>
-              </select>
-            </label>
-            {#if supportOf(n) && presetOf(n) === "custom"}
-              {@const s = supportOf(n)!}
-              <div class="dofs">{#each DOFS as d}<label class="inline"><input type="checkbox" bind:checked={s[d]} /> {d}</label>{/each}</div>
-            {/if}
-            {#if supportOf(n)}
-              {@const s = supportOf(n)!}
-              {#if s.uz}<label class="inline"><input type="checkbox" checked={!!s.compression_only} onchange={(e) => (s.compression_only = e.currentTarget.checked)} /> doar apasă (nu ține la smulgere)</label>{/if}
-              <details>
-                <summary>Reazem elastic{s.k?.some((x) => x != null) ? " · setat" : ""}</summary>
-                <div class="xyz">
-                  {#each DOFS as d, q}{#if s[d]}<label title="Rigiditatea reazemului pe acest grad; gol = rigid"><span>k {d} [{q < 3 ? "kN/mm" : "kNm/rad"}]</span><input type="number" min="0" step="any" placeholder="rigid" value={s.k?.[q] ?? ""} onchange={(e) => setSupportK(s, q, e.currentTarget.value)} /></label>{/if}{/each}
-                </div>
-              </details>
-              <Hint>„Doar apasă”: în fiecare combinație SLU reazemul se desprinde dacă ar trage în jos, iar aplicația spune unde e nevoie de ancoraj. Reacțiunile și săgețile pe acțiuni se calculează cu reazemul prins.</Hint>
-            {/if}
-            <p class="muted">Bare în nod: {barsAt(n).map((k) => barName(spec, k)).join(", ") || "niciuna"}</p>
-            {#each spec.node_loads as l, li}
-              {#if l.node === n}
-                <div class="loadrow">
-                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                  <span class="muted">F x/y/z [kN]</span>
-                  {#each [0, 1, 2] as q}<input class="num" type="number" step="0.1" bind:value={l.f[q]} />{/each}
-                  <button class="ghost small" aria-label="Șterge forța" onclick={() => spec.node_loads.splice(li, 1)}>✕</button>
-                </div>
-              {/if}
-            {/each}
-            <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
-            {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if factors}{@const u = analysis.cases.reduce((a, c, i) => a.map((v, q) => v + (factors[i] ?? 0) * c.displacements[n][q]), [0, 0, 0])}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
-            <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
-            <NodeJoint3D {spec} node={n} structureId={st?.id ?? ""} />
-          {:else if selNodes.length === 2 && selection.length === 2}
-            <h3>Bară nouă între nodurile {selNodes[0] + 1} și {selNodes[1] + 1}</h3>
-            <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline"><input type="checkbox" bind:checked={newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
-            <button class="dark small" onclick={connect}>Leagă cu o bară</button>
-            <h3>Amândouă nodurile</h3>
-            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
-            <button class="outline small" onclick={surfaceFromNodes} disabled>Suprafață (cel puțin 3 noduri)</button>
-          {:else if selNodes.length >= 3 && selNodes.length === selection.length}
-            <h3>{selNodes.length} noduri selectate</h3>
-            <p class="muted">Ce schimbi aici se scrie în toate; un câmp gol pe care scrie „diferite” rămâne cum e.</p>
-            <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
-            <p class="muted">Ordinea de selecție dă conturul suprafeței.</p>
-            <button class="dark small" onclick={surfaceFromNodes}>Suprafață de încărcare din noduri</button>
-            <button class="outline small danger" onclick={deleteSelected}>Șterge nodurile</button>
-          {:else if selBars.length === 1 && selection.length === 1}
-            {@const k = selBars[0]}
-            {@const b = spec.bars[k]}
-            <h3>{barName(spec, k)}</h3>
-            <label><span>Nume</span><input bind:value={b.name} placeholder="Bara {k + 1}" /></label>
-            <p class="muted">Nodurile {b.i + 1} → {b.j + 1} · L = {fmtNum(barLength(spec, b))} m</p>
-            <label><span>Secțiune</span><select bind:value={b.section}>{#each spec.sections as g, q}<option value={q}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
-            <EndJoint bar={b} end="i" node={b.i + 1} />
-            <EndJoint bar={b} end="j" node={b.j + 1} />
-            <label><span>Lucrează</span>
-              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setBarSense(b, e.currentTarget.value as BarSense)}>
-                <option value="both">la întindere și compresiune</option><option value="tension">doar la întindere (tirant)</option><option value="compression">doar la compresiune (șpraiț, contact)</option>
-              </select>
-            </label>
-            <div class="xyz">
-              <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
-              <label title="Factorul lungimii de flambaj în planul lui h, față de distanța dintre reazemele laterale ale piesei"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
-              <label title="Factorul lungimii de flambaj în planul lui b, față de distanța dintre reazemele laterale ale piesei"><span>β z-z</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_z} /></label>
-              <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
-            </div>
-            {@const hole = openingOf(spec, b)}
-            {#if hole}<p class="muted">Face parte din bordajul golului „{hole.o.name}”. <button class="link" onclick={() => (selection = [{ kind: "surface", index: hole.si }])}>Deschide golul</button></p>{/if}
-            <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare care lucrează într-un singur sens, fiecare combinație SLU se calculează separat (iterativ), iar barele solicitate invers ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
-            {#each spec.bar_loads as l, li}
-              {#if l.bar === k}
-                <div class="loadrow">
-                  <select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select>
-                  <input class="num" type="number" step="0.1" bind:value={l.q1} aria-label="q [kN/m]" /><span class="muted">kN/m pe</span>
-                  <select bind:value={l.dir} aria-label="Direcția">{#each DIRS as d}<option value={d.id}>{d.long}</option>{/each}</select>
-                  <button class="ghost small" aria-label="Șterge încărcarea" onclick={() => spec.bar_loads.splice(li, 1)}>✕</button>
-                </div>
-              {/if}
-            {/each}
-            <button class="outline small" onclick={() => spec.bar_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), bar: k, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })}>+ Încărcare pe bară</button>
-            {#if analysis?.bars[k]}<p>Utilizare: <span class="mono {utilClass(analysis.bars[k].max_utilization)}">{pct(analysis.bars[k].max_utilization)}</span>{#if analysis.bars[k].sls.length} · săgeată <span class="mono {utilClass(analysis.bars[k].sls_utilization)}">{pct(analysis.bars[k].sls_utilization)}</span>{/if}</p>{/if}
-            <div class="row">
-              <label><span>Împarte la (0…1)</span><input type="number" step="0.05" min="0.05" max="0.95" bind:value={splitAt} /></label>
-              <button class="outline small" onclick={doSplit}>Împarte bara</button>
-            </div>
-            <button class="outline small danger" onclick={deleteSelected}>Șterge bara</button>
-          {:else if selBars.length > 1 && selBars.length === selection.length}
-            <h3>{selBars.length} bare selectate</h3>
-            <p class="muted">Ce schimbi aici se scrie în toate; „diferite” = barele au valori diferite și rămân așa.</p>
-            <BulkEdit model={barTable(spec, analysis, materialIds)} rows={selBars} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
-            <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
-            <button class="outline small danger" onclick={deleteSelected}>Șterge barele</button>
-          {:else if selSurface !== null && selection.length === 1}
-            {@const f = spec.surfaces[selSurface]}
-            <h3>Suprafața „{f.name}”</h3>
-            <p class="muted">Contur: nodurile {f.nodes.map((n) => n + 1).join(", ")}. Purtătoare: {f.carriers ? f.carriers.map((c) => barName(spec, c)).join(", ") : "automat"}.</p>
-            <label><span>Nume</span><input bind:value={f.name} /></label>
-            <SurfaceEditor {spec} index={selSurface} info={analysis?.surfaces[selSurface] ?? null} plate={analysis?.panels?.find((x) => x.surface === selSurface) ?? null} actions={p.actions} />
-            <button class="outline small" onclick={() => (f.carriers = null)} disabled={!f.carriers}>Purtătoare automate</button>
-            <button class="outline small danger" onclick={deleteSelected}>Șterge suprafața</button>
-          {:else}
-            <h3>Selecție mixtă</h3>
-            <p class="muted">{selection.length} obiecte. Selectează doar noduri sau doar bare ca să le editezi.</p>
-            {#if selSurface !== null && selBars.length}
-              <button class="outline small" onclick={() => (spec.surfaces[selSurface].carriers = [...selBars])}>Barele selectate preiau suprafața</button>
-            {/if}
-            <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
-          {/if}
-          {#if selBars.length && selBars.length === selection.length}
-            {@const one = selBars.length === 1 ? spec.bars[selBars[0]] : null}
-            <div class="grp">
-              <strong>Aliniere</strong>
-              <div class="row">
-                <button class="outline small" onclick={() => align("top")} title="Pe bara de dedesubt (căprior pe pană)">Așază deasupra</button>
-                <button class="outline small" onclick={() => align("bottom")} title="Sub bara de deasupra">Sub</button>
-                <button class="outline small" onclick={() => align("left")} title="Lângă fața barei, pe +y local">Lateral +y</button>
-                <button class="outline small" onclick={() => align("right")} title="Lângă fața barei, pe −y local">Lateral −y</button>
-                <button class="outline small" onclick={() => align("axis")}>Pe axă</button>
-              </div>
-              {#if one}
-                <div class="xyz">
-                  <label><span>excentricitate y [mm]</span><input type="number" step="10" value={one.ecc?.y ?? 0} onchange={(e) => setEcc(one, "y", Number(e.currentTarget.value))} /></label>
-                  <label><span>excentricitate z [mm]</span><input type="number" step="10" value={one.ecc?.z ?? 0} onchange={(e) => setEcc(one, "z", Number(e.currentTarget.value))} /></label>
-                </div>
-              {/if}
-              {#if selBars.some((k) => spec.bars[k].ecc?.y || spec.bars[k].ecc?.z)}
-                {@const withEcc = selBars.map((k) => spec.bars[k]).filter((b) => b.ecc && (b.ecc.y || b.ecc.z))}
-                <label class="inline"><input type="checkbox" checked={withEcc.every((b) => b.ecc!.calc)} onchange={(e) => { for (const b of withEcc) b.ecc!.calc = e.currentTarget.checked; }} /> excentricitatea intră în calcul (brațe rigide la capete)</label>
-              {/if}
-              <Hint>Bara se desenează deplasată paralel față de axa nodurilor (y, z în axele ei locale), cu brațele punctate până la noduri. Implicit e doar desen. Bifat, calculul pune brațe rigide de la noduri la capetele barei, deci apar momentele din excentricitate (de ex. N·e în stâlp). „Așază deasupra” ia jumătatea înălțimii barei de reazem plus jumătate din a ei.</Hint>
-            </div>
-          {/if}
-          {#each selGroups as sg (sg.id)}
-            <div class="grp">
-              <strong>{sg.name}</strong> · {sg.count} copii{#if sg.insts.length === 1} · aceasta e copia {sg.insts[0] + 1}{/if}
-              <p class="muted small">Ce modifici la o copie (bare, secțiuni, articulații, reazeme, încărcări pe bare) se copiază în toate celelalte.</p>
-              <label class="inline"><span>Nume</span><input value={sg.name} onchange={(e) => { const g = spec.groups?.find((x) => x.id === sg.id); if (g) g.name = e.currentTarget.value; }} /></label>
-              <div class="row">
-                {#if sg.insts.length === 1}<button class="outline small" onclick={() => detach(spec, sg.id, sg.insts[0])}>Scoate copia din grup</button>{/if}
-                <button class="outline small" onclick={() => { ungroup(spec, sg.id); toolMsg = "Grupul s-a desfăcut: copiile rămân bare obișnuite."; }}>Desfă grupul</button>
-                <button class="outline small" onclick={() => (selection = spec.bars.map((b, k) => (b.grp === sg.id ? { kind: "bar" as const, index: k } : null)).filter((x) => x !== null))}>Selectează tot grupul</button>
-              </div>
-            </div>
-          {/each}
-          {#if selection.length && selSurface === null}
-            <details class="tf" open={selBars.length > 1 || selNodes.length > 2}>
-              <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare{selWalls.length ? `, ${counted(selWalls.length, "perete", "pereți")}` : ""}{selDecks.length ? `, ${counted(selDecks.length, "panou", "panouri")}` : ""})</summary>
-              <div role="group" class="segmented small-seg">
-                <button class:active={tf.op === "move"} onclick={() => (tf.op = "move")}>Mută</button>
-                <button class:active={tf.op === "copy"} onclick={() => (tf.op = "copy")}>Copiază</button>
-                <button class:active={tf.op === "mirror"} onclick={() => { tf.op = "mirror"; tf.at = selCenter[0]; }}>Oglindește</button>
-                <button class:active={tf.op === "rotate"} onclick={() => { tf.op = "rotate"; tf.cx = selCenter[0]; tf.cy = selCenter[1]; }}>Rotește</button>
-              </div>
-              {#if tf.op === "move" || tf.op === "copy"}
-                <div class="xyz">
-                  <label><span>dx [m]</span><input type="number" step="0.1" bind:value={tf.dx} /></label>
-                  <label><span>dy [m]</span><input type="number" step="0.1" bind:value={tf.dy} /></label>
-                  <label><span>dz [m]</span><input type="number" step="0.1" bind:value={tf.dz} /></label>
-                </div>
-                {#if tf.op === "copy"}
-                  <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-                  <label class="inline"><input type="checkbox" bind:checked={tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
-                  {#if !tf.group}<label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>{/if}
-                  {#if tf.link && !tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
-                {/if}
-              {:else if tf.op === "mirror"}
-                <div class="row">
-                  <label><span>Planul</span><select bind:value={tf.axis} onchange={() => (tf.at = selCenter[tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2])}><option value="x">x = const</option><option value="y">y = const</option><option value="z">z = const</option></select></label>
-                  <label><span>la [m]</span><input class="num" type="number" step="0.1" bind:value={tf.at} /></label>
-                </div>
-                <label class="inline"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul (copie în oglindă)</label>
-              {:else}
-                <div class="xyz">
-                  <label><span>unghi [°]</span><input type="number" step="15" bind:value={tf.angle} /></label>
-                  <label><span>centru x</span><input type="number" step="0.1" bind:value={tf.cx} /></label>
-                  <label><span>centru y</span><input type="number" step="0.1" bind:value={tf.cy} /></label>
-                </div>
-                <label class="inline"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază (de câte ori:</label>
-                {#if tf.rotCopy}<input class="num" type="number" min="1" max="50" bind:value={tf.count} />{/if}
-                <p class="muted">Rotire în jurul unei axe verticale (Z).</p>
-              {/if}
-              <button class="dark small" onclick={applyTransform}>Aplică</button>
-            </details>
-          {/if}
-          {#if selection.length}<button class="ghost small" onclick={() => (selection = [])}>Golește selecția</button>{/if}
-        </aside>
-        {#if menu}
-          {@const pk = menu?.pk ?? null}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="ctx-back" onpointerdown={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
-          <div class="ctx panel small" role="menu" style="left:{Math.min(menu.x, innerWidth - 240)}px; top:{Math.min(menu.y, innerHeight - 380)}px">
-            {#if pk?.kind === "bar"}
-              <strong>{barName(spec, pk.index)}</strong>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openPick(pk))}>Deschide calculul barei</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => drawLikeBar(pk.index))}>Desenează la fel ca bara asta</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => { tool = "fill"; })}>Umple între bare (alege două bare)…</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => selectSameSection(pk.index))}>Selectează barele cu aceeași secțiune</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => { const n = splitBar(spec, pk.index, 0.5); selection = [{ kind: "node", index: n }]; })}>Împarte la mijloc</button>
-            {:else if pk?.kind === "node"}
-              <strong>Nodul {pk.index + 1}</strong>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openPick(pk))}>Îmbinarea din nod…</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "pinned"))}>Reazem articulat</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "fixed"))}>Reazem încastrat</button>
-              {#if supportOf(pk.index)}<button role="menuitem" class="ghost" onclick={() => menuDo(() => setPreset(pk.index, "free"))}>Fără reazem</button>{/if}
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => onBraceNode(pk.index))}>Contrafișe în nod</button>
-            {:else if pk?.kind === "surface"}
-              <strong>Suprafața „{spec.surfaces[pk.index]?.name}”</strong>
-            {:else if pk?.kind === "wall" || pk?.kind === "deck"}
-              <strong>{pk.kind === "wall" ? spec.walls?.[pk.index]?.name : spec.decks?.[pk.index]?.name}</strong>
-              {#if pk.kind === "wall"}<button role="menuitem" class="ghost" onclick={() => menuDo(() => (selection = [{ kind: "wall", index: pk.index, ...(openWall ? {} : { part: "" }) }]))}>{openWall ? "Închide piesele peretelui" : "Arată piesele peretelui"}</button>{/if}
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => openShell(pk))}>Deschide calculul complet</button>
-            {/if}
-            {#if pk && pk.kind !== "surface"}
-              <hr />
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "move"))}>Mută…</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "copy"))}>Copiază…</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "rotate"))}>Rotește…</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(() => (tool = "mirror"))}>Oglindește…</button>
-              {#if pk.kind === "bar" || pk.kind === "node"}
-              <hr />
-              <button role="menuitem" class="ghost" onclick={() => menuDo(hideSel)}>Ascunde</button>
-              <button role="menuitem" class="ghost" onclick={() => menuDo(isolateSel)}>Izolează</button>
-              {/if}
-            {/if}
-            {#if pk}
-              <button role="menuitem" class="ghost danger" onclick={() => menuDo(deleteSelected)}>Șterge{pk.kind === "wall" ? " peretele" : ""}{selection.length > 1 ? ` (${selection.length})` : ""}</button>
-            {:else}
-              <button role="menuitem" class="ghost" onclick={() => menuDo(isolatePlane)}>Doar planul de lucru</button>
-              {#if hidden}<button role="menuitem" class="ghost" onclick={() => menuDo(showAll)}>Arată tot</button>{/if}
-              {#if selection.length}<button role="menuitem" class="ghost" onclick={() => menuDo(() => (selection = []))}>Golește selecția</button>{/if}
-            {/if}
-          </div>
-        {/if}
-      </div>
-      {#if ui.table3d}
-        <div class="table-pane"><Resizer pane="tableH" label="Înălțimea tabelului" />{@render table(undefined, ui.tableH)}</div>
-      {/if}
     {:else}
       <DataLayout sections={dataSections}>
         <DataSection id="s3-tpl" n={1} title="Șablon sau import DXF">
@@ -1687,7 +1851,7 @@
           {#if spec.template.kind !== "free"}
           <button class="dark small" onclick={regenerate} disabled={tplBusy}>{spec.bars.length ? "Generează din nou din șablon" : "Generează din șablon"}</button>
           {/if}
-          <h3 class="sub">Import din DXF</h3>
+          <h3 class="sub" id="s3-dxf">Import din DXF</h3>
           <DxfImport {spec} surfaceLoads={defaultSurfaceLoads} onimported={() => { selection = []; }} />
           <h3 class="sub">Listă de noduri și bare din Excel</h3>
           <button class="outline small" onclick={() => (buildOpen = true)}>Construiește din Excel…</button>
@@ -1749,6 +1913,7 @@
     {/if}
   </main>
   <ChecksPanel {groups} />
+  {/if}
   {#if spec && cutsOpen}
     <Modal bind:open={cutsOpen} title="Listă de debitare" width={900}>
       <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). Fără adaosuri pentru chertări sau prelucrare.</p>
@@ -1773,24 +1938,18 @@
 <style>
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   table.cuts { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.85rem; }
   table.cuts th, table.cuts td { border-bottom: 1px solid #e3e7ec; padding: 3px 6px; text-align: left; vertical-align: top; }
   table.cuts tfoot td { font-weight: 600; border-bottom: none; }
   .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
   .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-  .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
   .cut { border-top: 1px solid var(--line); }
-  .joints-pane { position: relative; max-height: 40vh; overflow: auto; margin: 6px 0; }
-  .joints-pane .close { position: absolute; right: 6px; top: 6px; }
-  .issues .row { display: flex; gap: 8px; align-items: center; }
   .issue { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
   .issue .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #6b7684; }
   .issue.error .dot { background: #d0453a; }
   .issue.warn .dot { background: #e0a020; }
   .issue button.link { text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; }
   .issue button.link:hover { text-decoration: underline; }
-  .notice { margin: 6px 0 0; padding: 4px 8px; background: #fff7e6; border: 1px solid #f0d49a; border-radius: 6px; }
   .ctx-back { position: fixed; inset: 0; z-index: 40; }
   .ctx { position: fixed; z-index: 41; display: flex; flex-direction: column; min-width: 220px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); background: #fff; }
   .ctx strong { padding: 4px 8px; }
@@ -1802,21 +1961,13 @@
   .snaps summary { cursor: pointer; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; }
   .snaps .pop { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 4px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; width: 260px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
   .chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 12px; background: #e6f0fb; color: #1d4f8c; }
-  .toolbar select { min-height: 0; padding: 3px 6px; }
-  .snaps .pop.views { left: auto; right: 0; }
   .vrow { display: flex; gap: 4px; align-items: center; }
   .vrow > :first-child { flex: 1; min-width: 0; text-align: left; min-height: 0; }
   .vrow button.ghost:hover { color: var(--blue) !important; }
-  .model.with-table { --view-h: calc(100vh - 380px - var(--table-h)); --view-min: 360px; }
-  .table-pane { position: relative; padding-top: 6px; }
   .spacer { flex: 1; }
   .loadrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .loadrow select { max-width: 150px; }
-  .tf { border-top: 1px solid var(--soft); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
-  .tf > :global(*) { margin-top: 6px; }
   h3.sub { font-size: 13px; margin: 10px 0 0; }
-  .model { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; align-items: start; }
-  .props { display: flex; flex-direction: column; gap: 8px; max-height: max(var(--view-min, 420px), var(--view-h, calc(100vh - 300px))); overflow: auto; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .bar-detail { padding: 10px 12px; margin-top: 8px; }
@@ -1838,4 +1989,60 @@
   .link-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; margin: 4px 0 8px; border-radius: 6px; background: #eef4fb; }
   .link-bar.pending { background: #fff4e0; border: 1px solid #e6b45c; }
   .link-bar p { margin: 0; flex-basis: 100%; }
+
+  /* ---- interfața de modelare ---- */
+  .mode-bar { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+  .mode-bar .tree { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 8px; border-radius: 7px; font-weight: 600; color: var(--ink) !important; }
+  .mode-bar .name { font-size: 15px; min-width: 80px; width: 170px; flex: 0 1 170px; height: 34px; }
+  .mode-bar :global(.tabs) { border: 0; background: #e9edf1; border-radius: 8px; padding: 3px; gap: 0; flex: none; }
+  .mode-bar :global(.tabs button) { border: 0; padding: 0 12px; height: 30px; border-radius: 6px; }
+  .mode-bar :global(.tabs button.active) { background: #fff; }
+  .ic { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink) !important; flex: none; }
+  .ic:disabled { opacity: .35; cursor: default; }
+  .ic:hover:not(:disabled), .mode-bar .tree:hover { background: #e9eff6 !important; }
+  .ic.lit { background: var(--blue-soft) !important; }
+  .vsep { width: 1px; align-self: stretch; background: var(--line); margin: 3px 4px; }
+  .modeler { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #fff; }
+  .work { flex: 1; min-height: 0; display: flex; }
+  .stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .vp { --view-h: 100%; --view-min: 0; position: relative; flex: 1; min-height: 120px; }
+  .over { position: absolute; z-index: 8; top: 10px; left: 10px; right: 10px; max-height: calc(100% - 70px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; }
+  .over > :global(*) { pointer-events: auto; max-width: 100%; margin: 0; }
+  .over .top { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; flex: none; }
+  .over .top > * { pointer-events: auto; margin: 0; }
+  .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px 6px 12px; background: #fff; box-shadow: 0 2px 8px rgba(20, 40, 60, .08); }
+  .opts select, .status select { min-height: 0; padding: 3px 6px; }
+  .opts .num { width: 80px; min-height: 0; padding: 3px 6px; }
+  .now { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--blue); }
+  .note { max-width: 560px !important; padding: 5px 10px; background: #fff7e6; border: 1px solid #f0d49a; border-radius: 8px; }
+  .note.err { background: #fff5f4; border-color: #e8b4ae; color: var(--bad); }
+  .note summary { cursor: pointer; }
+  .note ul { margin: 6px 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
+  .over :global(.link-bar) { max-width: 560px; margin: 0; }
+  .dock { width: 420px; min-height: 0; overflow: auto; background: #fff; padding: 8px 12px; box-shadow: 0 6px 20px rgba(20, 40, 60, .16); }
+  .dock.wide { width: 700px; }
+  .dock > :global(.panel) { border: 0; padding: 0; margin: 0; }
+  .dock-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .views { display: flex; flex-direction: column; gap: 4px; }
+  .table-pane { position: relative; flex: none; padding: 8px 10px 4px; border-top: 1px solid var(--line); min-height: 0; max-height: 60%; overflow: auto; }
+  .props { position: relative; flex: none; display: flex; flex-direction: column; max-width: 45vw; background: #fff; border-left: 1px solid var(--line); }
+  .props .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .props .scroll > :global(*) { flex-shrink: 0; }
+  .props .foot { border-top: 1px solid var(--line); padding: 6px 10px; }
+  .props h3 { margin: 0; font-size: 15px; }
+  .props p { margin: 0; }
+  .props :global(.sec > .in > label:not(.inline)) { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .props :global(.sec > .in > button) { align-self: flex-start; }
+  .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .who strong { font-size: 14px; }
+  .status { flex: none; display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 3px 12px; border-top: 1px solid var(--line); }
+  .status .hint { flex: 1; min-width: 0; color: var(--muted); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .status .hint strong { color: var(--ink); }
+  .status > :not(.hint) { flex: none; }
+  .status :global(input.num), .status input { width: 58px; min-height: 0; padding: 3px 5px; }
+  .status input[type="checkbox"] { width: auto; }
+  .snaps.up .pop { top: auto; bottom: 100%; margin: 0 0 6px; }
+  .state { display: inline-flex; align-items: center; gap: 5px; color: var(--ok) !important; min-height: 0; padding: 4px 6px; }
+  .state.some { color: var(--warn) !important; }
+  .state.bad { color: var(--bad) !important; }
 </style>

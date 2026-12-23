@@ -265,6 +265,7 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d_walls`):
       elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
 - [x] Piesele peretelui în Model 3D (`wallPieces.ts`): dublu click deschide peretele pe piese și arată verificarea celei alese (montanți, tălpi, buiandrugi, șipci, diagonale), „Pereți: ca piese” le arată la toți; „Creează toate îmbinările” și din fila „Model 3D”
+- [x] Interfața Model 3D pe toată fereastra (`frontend/src/lib/model/`): bară de pictograme cu grupe și explicații, opțiunile uneltei peste model, acțiuni lângă selecție, căutare de comenzi (Spațiu sau Ctrl+K), un singur panou în dreapta (proprietăți și verificări EC5), bară de stare jos. O comandă nouă se adaugă în `commands.ts`
 - [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
 - [x] Piese alăturate prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2 și Anexa B; `wc-ec5::joined`), cu rigiditatea lor reală în structura 3D și verificarea tijelor

@@ -33,7 +33,8 @@
   import Sidebar from "./lib/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
   import FileMenu from "./lib/FileMenu.svelte";
-  import { ui } from "./lib/ui.svelte";
+  import { layout, ui } from "./lib/ui.svelte";
+  import ModelIcon from "./lib/model/Icon.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
@@ -71,6 +72,9 @@
     JSON.stringify(store.project);
     persist();
   });
+
+  // lista deschisă peste model se închide când se alege alt element
+  $effect(() => { store.view.kind; store.view.index; layout.tree = false; });
 
   // Structurile 3D legate de o șarpantă / fermă: se refac când se schimbă sursa (dacă n-au fost editate)
   let linkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -151,22 +155,25 @@
 
 </script>
 
-<div class="app" style:--side-w="{ui.sideW}px" style:--checks-w="{ui.checksW}px">
+<div class="app" class:modeling={layout.modeling} style:--side-w="{ui.sideW}px" style:--checks-w="{ui.checksW}px">
   <header class="topbar">
     <div class="brand">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8a5a2b" stroke-width="2" aria-hidden="true"><path d="M3 20 12 4l9 16"></path><path d="M7 13h10"></path></svg>
-      <strong>WoodCalc</strong>
-      <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
+      {#if !layout.modeling}
+        <strong>WoodCalc</strong>
+        <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
+      {/if}
     </div>
+    <div id="mode-slot"></div>
     <FileMenu onrecalc={() => { lastKey = ""; if (el) recalc(); }} />
     <button class="outline" onclick={() => openProject("loads")}>Date proiect</button>
     <div class="spacer"></div>
-    {#if updateState.current}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}
+    {#if updateState.current && !layout.modeling}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}
     <button class="outline icon" aria-label="Setări" title="Setări" onclick={() => (store.settingsOpen = true)}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
     </button>
     {#if store.view.kind === "structure" || store.view.kind === "building"}
-      <button class="outline" title="Pune vederea 3D de acum, așa cum o vezi, în breviarul de calcul" onclick={takeShot}>Imagine în breviar</button>
+      <button class="outline" title="Pune vederea 3D de acum, așa cum o vezi, în breviarul de calcul" class:icon={layout.modeling} aria-label="Imagine în breviar" onclick={takeShot}>{#if layout.modeling}<ModelIcon name="camera" size={18} />{:else}Imagine în breviar{/if}</button>
     {/if}
     <button class="outline" onclick={() => (store.exportOpen = true)}>Extras și planșe</button>
     <button class="dark" onclick={() => (store.reportOpen = true)}>Breviar PDF</button>
@@ -195,7 +202,12 @@
   {#if backendError}<div class="banner">{backendError}</div>{/if}
 
   <div class="panes">
-    <Sidebar />
+    {#if !layout.modeling}<Sidebar />
+    {:else if layout.tree}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="tree-back" onpointerdown={() => (layout.tree = false)}></div>
+      <div class="tree-drawer"><Sidebar /></div>
+    {/if}
 
     {#if store.view.kind === "building"}
       <BuildingView />
@@ -301,6 +313,10 @@
 </div>
 
 <style>
+  #mode-slot { display: contents; }
+  .modeling .spacer { display: none; }
+  .tree-back { position: absolute; inset: 0; z-index: 48; }
+  .tree-drawer { position: absolute; top: 0; bottom: 0; left: 0; z-index: 49; display: flex; overflow-y: auto; background: var(--panel); box-shadow: 8px 0 24px rgba(20, 40, 60, .16); }
   .shot { position: fixed; z-index: 40; top: 62px; right: 16px; max-width: 380px; background: #fff; border: 1px solid var(--line, #ddd); border-left: 4px solid var(--ok-bar, #2e7d4f); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.14); }
   .shot.bad { border-left-color: var(--warn-bar, #c98a00); color: inherit; }
 </style>

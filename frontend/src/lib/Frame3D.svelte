@@ -2,7 +2,8 @@
   // Structura spațială în 3D (three.js): barele cu secțiunea reală pe axele locale, nodurile,
   // reazemele, articulațiile, suprafețele de încărcare; în rezultate culoarea după utilizare,
   // diagramele N / My / Mz / V pe bare și deformata. Click selectează (Shift/Ctrl = adaugă).
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack, type Snippet } from "svelte";
+  import { toolHint } from "./model/hints";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
   import { barShape, packs, plyCorners } from "./cuts";
@@ -73,6 +74,9 @@
     onwall,
     ondeck,
     backdrops = [],
+    onhint,
+    onanchor,
+    tools,
   }: {
     spec: StructureSpec;
     /** Planurile / modelele arhitectului de sub structură (doar cele vizibile) */
@@ -142,6 +146,12 @@
     onopening?: (surface: number, r: Rect) => void;
     /** Șterge cota permanentă k */
     ondimdelete?: (k: number) => void;
+    /** Primește explicația uneltei, ca s-o arate pagina; fără el, apare peste vedere */
+    onhint?: (t: string) => void;
+    /** Mijlocul de sus al selecției pe ecran (null = nimic selectat sau în afara vederii) */
+    onanchor?: (a: { x: number; y: number } | null) => void;
+    /** Butoane în plus în bara vederilor; cu ele, bara stă jos în dreapta */
+    tools?: Snippet;
   } = $props();
 
   let host: HTMLDivElement;
@@ -254,7 +264,36 @@
     placeLabels();
     placeDims();
     placeAxes();
+    placeAnchor();
   }
+  let lastAnchor = "";
+  function placeAnchor() {
+    if (!onanchor || !renderer) return;
+    const pts: V3[] = [];
+    const bar = (k: number) => { const b = spec.bars[k]; if (b && spec.nodes[b.i] && spec.nodes[b.j]) pts.push(nodeV(spec.nodes[b.i]), nodeV(spec.nodes[b.j])); };
+    for (const q of selection) {
+      if (q.kind === "node") { if (spec.nodes[q.index]) pts.push(nodeV(spec.nodes[q.index])); }
+      else if (q.kind === "bar") bar(q.index);
+      else if (q.kind === "surface") for (const n of spec.surfaces[q.index]?.nodes ?? []) pts.push(nodeV(spec.nodes[n]));
+      else pts.push(...shellEdges(spec, q.kind, q.index));
+    }
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity;
+    for (const p of pts) {
+      if (v3(p).project(camera).z > 1) continue;
+      const [x, y] = toScreen(p);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y);
+    }
+    // cât timp se trage de un nod, acțiunile nu stau în cale
+    const a = x0 > x1 || drag?.on ? null : { x: Math.round((x0 + x1) / 2), y: Math.round(y0) };
+    const key = a ? `${a.x},${a.y}` : "";
+    if (key === lastAnchor) return;
+    lastAnchor = key;
+    onanchor(a);
+  }
+  /** Taie modelul cu un plan transversal sau scoate secțiunea */
+  export function toggleCut() { setCut(cut ? null : "x"); }
+  const hintText = $derived(toolHint(tool, selection.length > 0, snodes.length));
+  $effect(() => onhint?.(hintText));
   function placeAxes() {
     if (!renderer) return;
     const vis = (p: V3) => { const v = v3(p).project(camera); return v.z <= 1 && Math.abs(v.x) <= 1.05 && Math.abs(v.y) <= 1.05; };
@@ -1967,7 +2006,7 @@
       <button class="dim ghost" style="left:{d.x}px; top:{d.y}px" title="Click: altă lungime (capătul barei se mută pe direcția ei, barele legate vin după el)" onclick={() => (editDim = { k: d.k, text: d.text.replace(" m", "") })}>{d.text}</button>
     {/if}
   {/each}
-  <div class="views">
+  <div class="views" class:low={!!tools}>
     <button class="small ghost" onclick={() => preset("iso")}>Izometric</button>
     <button class="small ghost" onclick={() => preset("top")}>Sus</button>
     <button class="small ghost" onclick={() => preset("front")}>Față</button>
@@ -1976,12 +2015,13 @@
     <SectionBar bind:cut range={cutRange} onset={setCut} onpoints={cutByPoints} />
     {#if joints.length}<label class="small sec" title="Plăcile, tijele și utilizarea îmbinărilor din noduri"><input type="checkbox" bind:checked={ui.joints3d} onchange={saveUi} /> îmbinări</label>{/if}
     {#if is2d}<span class="small muted sec">2D · {plane.kind === "z" ? "plan" : "fațadă"} {plane.kind} = {fmtNum(plane.value)} m</span>{/if}
+    {@render tools?.()}
   </div>
   {#if cutHandle}<button class="cuth ghost" style="left:{cutHandle.x}px; top:{cutHandle.y}px" title="Trage: mută planul de secțiune" aria-label="Mută planul de secțiune"
     onpointerdown={(e) => { cutDrag = true; e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }} onpointermove={dragCut} onpointerup={() => (cutDrag = false)}>✥</button>{/if}
   {#if ask}<div class="ask small">{ask.steps[ask.pts.length]?.text}{ask.pts.length >= ask.min ? " · Enter = gata" : ""} · Esc = renunță</div>{/if}
   {#if boxRect}<div class="box" style="left:{Math.min(boxRect.x0, boxRect.x1)}px; top:{Math.min(boxRect.y0, boxRect.y1)}px; width:{Math.abs(boxRect.x1 - boxRect.x0)}px; height:{Math.abs(boxRect.y1 - boxRect.y0)}px"></div>{/if}
-  <div class="hint muted small">{#if tool === "bar" || tool === "beam"}{tool === "beam" ? "Grinzi pe nivelul ales: click pe capetele stâlpilor sau pe grilă. Grinda se împarte singură unde trece peste un stâlp și rămâne continuă acolo; articulațiile se pun doar în punctele apăsate. " : ""}Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.{:else if tool === "wall"}Click pe capătul peretelui, apoi pe fiecare colț următor (Shift = pe axa X / Y, o cifră = lungimea exactă, Enter). Se prinde de grilă, de noduri și de ceilalți pereți. Click dreapta sau Esc = termină. Golurile se pun în dreapta, cu peretele selectat.{:else if tool === "deck"}Click pe două colțuri opuse ale panoului, pe axele pereților sau ale grinzilor de sub el. Deschiderea se pune pe latura scurtă; se schimbă în dreapta.{:else if tool === "post"}Click pe grilă sau pe un punct = stâlp vertical de la bază la vârf. Trage un dreptunghi = stâlpi pe toate intersecțiile grilei din el. Cel mai ușor în vederea de sus; rotița = zoom, click dreapta + trage = deplasare.{:else if tool === "brace"}Click pe nodul de sus al unui stâlp: se pun contrafișe spre fiecare grindă din nod, la distanța aleasă pe stâlp și pe grindă.{:else if tool === "node"}Click = nod nou în punctul prins (pe o bară, o împarte).{:else if tool === "surface"}Click pe nodurile conturului, în ordine; click pe primul nod sau Enter închide suprafața. Esc = renunță.{:else if tool === "load"}Click pe un nod = forță în nod, click pe o bară = încărcare distribuită, pe acțiunea aleasă; valorile se editează în dreapta.{:else if xfTool(tool)}{#if !selection.length}Selectează întâi ce vrei să {tool === "move" ? "muți" : tool === "copy" ? "copiezi" : tool === "rotate" ? "rotești" : "oglindești"} (click, Shift + click), apoi dă punctele.{:else if tool === "rotate"}Click pe centrul rotirii, apoi pe un punct de referință și pe ținta lui (Shift = pas de 15°). După centru poți tasta unghiul (Enter). Rotirea e în jurul axei perpendiculare pe planul de lucru.{:else if tool === "mirror"}Click pe două puncte ale axei de oglindire, în planul de lucru (oglinda e perpendiculară pe plan).{:else}Click pe punctul de bază, apoi pe destinație (Shift = pe axa X / Y / Z, o cifră = distanța exactă pe direcția cursorului, Enter).{/if} Esc = renunță.{:else if tool === "roof"}Click pe colțurile conturului acoperișului, în ordine (pe axa pereților, la cota lor); click pe primul colț sau Enter îl închide. Panta, interaxul și panele se aleg sus.{:else if tool === "opening"}Click pe o suprafață, în două colțuri opuse ale golului (fereastră, coș). Marginile se prind de fețele căpriorilor. Barele din dreptul golului se întrerup și se pun singure jugurile. Esc = renunță.{:else if tool === "measure"}Click pe două puncte: distanța și Δx, Δy, Δz apar lângă ele. Cu „păstrează cota” bifat, cota rămâne în model.{:else if tool === "stretch"}{#if !snodes.length}Trage un dreptunghi peste nodurile care se mută (de ex. o latură a garajului); barele care ies din el se lungesc.{:else}{snodes.length} noduri prinse: click pe punctul de bază, apoi pe destinație (Shift = pe axă, o cifră = distanța exactă). Esc = renunță.{/if}{:else if tool === "extend"}Click pe bara până la care se prelungește, apoi pe fiecare bară de prelungit (lângă capătul ei). Esc = gata.{:else if tool === "trim"}Click pe bara la care se taie, apoi pe partea de tăiat din fiecare bară care o încrucișează. Esc = gata.{:else if tool === "fill"}Click pe prima bară, apoi pe a doua: între ele se pun bare la interaxul ales (măsurat pe prima bară).{:else if tool === "box"}Trage un dreptunghi: se selectează nodurile din el și barele cu ambele capete în el (Shift = adaugă).{:else}Trage = rotire, click dreapta + trage = deplasare, rotița = zoom. Click = selectează, Shift + click = adaugă la selecție. Trage de un nod = îl muți (barele legate vin după el). Click dreapta = meniu. Axe: roșu X, verde Y, albastru Z.{/if}</div>
+  {#if !onhint}<div class="hint muted small">{hintText}</div>{/if}
 </div>
 
 <style>
@@ -1997,6 +2037,7 @@
   .sec { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 3px; padding: 0 4px; white-space: nowrap; margin: 0; }
   .views { position: absolute; top: 6px; left: 6px; max-width: calc(100% - 12px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: rgba(255, 255, 255, .85); border-radius: 6px; padding: 2px; }
   button.cuth { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; border: 1.5px solid #c0392b; background: #fff !important; color: #c0392b !important; cursor: grab; z-index: 4; touch-action: none; line-height: 1; }
+  .views.low { top: auto; left: auto; right: 10px; bottom: 10px; background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 3px; box-shadow: 0 2px 8px rgba(20, 40, 60, .08); }
   .ask { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92%; background: #1d4f8c; color: #fff; padding: 5px 12px; border-radius: 6px; z-index: 5; pointer-events: none; }
   .hint { position: absolute; left: 8px; bottom: 6px; right: 8px; background: rgba(255, 255, 255, .85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
   .pad { padding: 12px; }
