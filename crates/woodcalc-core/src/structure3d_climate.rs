@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
-use wc_common::geom::{add3, dot3, norm3, scale3, sub3, V3};
+use wc_common::geom::{add3, dot, dot3, norm3, scale3, sub3, V3};
 use wc_frame3d::{BarLoad, BarPoint, Dir, LoadCase, NodeLoad};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
@@ -115,9 +115,6 @@ pub(crate) struct Generated {
 }
 
 type P = [f64; 2];
-const fn dot(a: P, b: P) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
 fn neg(a: P) -> P {
     [-a[0], -a[1]]
 }
@@ -233,9 +230,7 @@ fn run(faces: &[Face], group: usize, p: P, d: P, buf: &mut Vec<(f64, f64)>) -> (
             }
         }
         ts[..n].sort_by(f64::total_cmp);
-        for q in ts[..n].chunks_exact(2) {
-            buf.push((q[0], q[1]));
-        }
+        buf.extend((1..n).step_by(2).map(|i| (ts[i - 1], ts[i])));
     }
     buf.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut cur: Option<(f64, f64)> = None;
