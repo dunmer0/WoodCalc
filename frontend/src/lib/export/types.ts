@@ -42,8 +42,8 @@ export interface SheetsRequest { model: ExportModel; groups: SheetGroup[]; paper
 /** Celulă din cartuș: titlul mic și conținutul, text liber cu câmpuri („{nr} / {total}”) */
 export interface TitleCell { label: string; value: string; width: number; size: number }
 export interface TitleRow { height: number; cells: TitleCell[] }
-/** Cartușul și marginile planșei [mm]; `logo` = lățimea coloanei cu sigla, 0 = fără */
-export interface TitleBlock { width: number; logo: number; rows: TitleRow[]; left: number; edge: number }
+/** Cartușul și marginile planșei [mm]; `reach` = de la stânga lui la marginea foii, `logo` = lățimea coloanei cu sigla, 0 = fără */
+export interface TitleBlock { reach: number; logo: number; rows: TitleRow[]; left: number; edge: number }
 export interface TitlePreview { block: TitleBlock; sheet: Sheet; cells: { row: number; cell: number; p: P2; w: number; h: number }[]; presets: [string, TitleBlock][]; fields: [string, string][] }
 /** Sigla pentru DXF: culorile AutoCAD ale pixelilor, 0 = transparent */
 export interface Bitmap { w: number; h: number; px: number[] }

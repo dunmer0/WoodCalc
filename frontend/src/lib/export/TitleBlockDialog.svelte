@@ -154,10 +154,11 @@
     <fieldset>
       <legend>Mărimea și marginile planșei</legend>
       <div class="tools">
-        <label class="side"><span>Lățimea cartușului [mm]</span><input type="number" min="40" max="800" step="5" value={block.width} onchange={(e) => num(e, 40, 800, (v) => edit((b) => (b.width = v)))} /></label>
+        <label class="side"><span>Din stânga cartușului la marginea foii [mm]</span><input type="number" min="40" max="800" step="5" value={block.reach} onchange={(e) => num(e, 40, 800, (v) => edit((b) => (b.reach = v)))} /></label>
         <label class="side"><span>Marginea din stânga [mm]</span><input type="number" min="0" max="50" step="1" value={block.left} onchange={(e) => num(e, 0, 50, (v) => edit((b) => (b.left = v)))} /></label>
         <label class="side"><span>Celelalte margini [mm]</span><input type="number" min="0" max="50" step="1" value={block.edge} onchange={(e) => num(e, 0, 50, (v) => edit((b) => (b.edge = v)))} /></label>
       </div>
+      <p class="muted small">La 190 mm, planșa pliată la A4 arată tot cartușul și rămân 2 cm pentru perforare.</p>
     </fieldset>
     <div class="tools foot">
       <span class="muted small">Pornește de la un model (înlocuiește cartușul de acum):</span>

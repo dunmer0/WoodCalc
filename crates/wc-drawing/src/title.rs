@@ -62,8 +62,9 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TitleBlock {
-    /// Lățimea cartușului, cu tot cu logo [mm]
-    pub width: f64,
+    /// De la stânga cartușului până la marginea din dreapta a foii [mm]. La 190, planșa pliată la
+    /// A4 (210) arată tot cartușul și lasă 20 pentru perforare.
+    pub reach: f64,
     /// Lățimea coloanei cu logo din stânga [mm]; 0 = fără logo
     #[serde(default)]
     pub logo: f64,
@@ -92,7 +93,7 @@ fn row(height: f64, cells: &[(&str, &str, f64)]) -> Row {
 impl Default for TitleBlock {
     fn default() -> Self {
         Self {
-            width: 180.0,
+            reach: 190.0,
             logo: 0.0,
             left: 20.0,
             edge: 7.0,
@@ -222,7 +223,7 @@ impl TitleBlock {
         let h: f64 = self.rows.iter().map(row_height).sum();
         let inner = paper[0] - self.left() - self.edge();
         [
-            self.width.max(40.0).min(inner),
+            (self.reach - self.edge()).max(40.0).min(inner),
             h.min(0.4 * paper[1]).max(0.0),
         ]
     }
@@ -540,9 +541,20 @@ mod tests {
     }
 
     #[test]
+    fn folded_sheet_shows_the_whole_block() {
+        for edge in [5.0, 7.0, 10.0] {
+            let tb = TitleBlock {
+                edge,
+                ..Default::default()
+            };
+            assert!((tb.size([420.0, 297.0])[0] + edge - 190.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
     fn a_huge_block_leaves_room_for_the_drawing() {
         let mut tb = TitleBlock {
-            width: 5000.0,
+            reach: 5000.0,
             ..Default::default()
         };
         tb.rows.iter_mut().for_each(|r| r.height = 80.0);
