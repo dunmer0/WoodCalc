@@ -319,9 +319,11 @@ fn post_rest(
     if post_bar.d[2] > 0.0 {
         return Some((post, vec![post_bar.clone()]));
     }
+    // la colțul unui inel ambele cosoroabe stau pe stâlp, deși fiecare are planul ei
+    let corner = |x: &Incident| flat(x) && carries(&x);
     let loads = all
         .iter()
-        .filter(|x| beams.iter().any(|b| b.bar == x.bar) || on(x))
+        .filter(|x| beams.iter().any(|b| b.bar == x.bar) || on(x) || corner(x))
         .cloned()
         .collect();
     Some((post, loads))

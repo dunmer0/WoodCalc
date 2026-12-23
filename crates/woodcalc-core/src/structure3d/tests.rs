@@ -845,6 +845,66 @@ fn rafters_sit_on_the_purlins() {
 }
 
 #[test]
+fn hip_rafters_sit_on_the_corner_of_the_ring() {
+    use crate::seat::structure_seats;
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use wc_connections::seat::SeatPosition;
+    for sides in [4, 6, 8] {
+        let mut inp = input(
+            gazebo(&GazeboParams {
+                sides,
+                radius: 2.0,
+                height: 2.3,
+                slope_deg: 30.0,
+                brace: 0.5,
+                roof_dead: 0.4,
+                actions: tpl_actions(),
+            })
+            .unwrap(),
+        );
+        inp.self_weight = false;
+        let seats = structure_seats(&inp).unwrap();
+        let places: Vec<_> = seats
+            .iter()
+            .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
+            .collect();
+        assert_eq!(places.len(), sides);
+        assert!(seats
+            .iter()
+            .all(|g| g.input.spec.position == SeatPosition::Eave && g.key.contains("la colț")));
+        // tot acoperișul coboară prin crestături: aria în plan / cos(panta feței)
+        let sum: f64 = seats
+            .iter()
+            .flat_map(|g| &g.loads)
+            .map(|l| l.forces[0].fv * l.places.len() as f64)
+            .sum();
+        let n = sides as f64;
+        let area = n / 2.0 * 4.0 * (std::f64::consts::TAU / n).sin() / 30f64.to_radians().cos();
+        // o parte din fâșiile de la streașină intră direct în cosoroabă
+        assert!(sum > 0.0 && sum < 0.4 * area * 1.001, "{sum} / {area}");
+        // stâlpul nu mai prinde căpriorul, iar cosoroabele stau pe el
+        let groups = structure_joints(&inp, Node3dKind::Plates).unwrap();
+        let tops: Vec<usize> = places.iter().map(|p| p.node).collect();
+        let mut rests = 0;
+        for g in &groups {
+            let at_top = g
+                .loads
+                .iter()
+                .flat_map(|l| &l.places)
+                .filter(|p| tops.contains(&p.node))
+                .count();
+            if at_top > 0 {
+                let s = &g.joint.input.spec;
+                assert!(s.members.iter().all(|m| !m.name.starts_with("Căprior")));
+                assert!(s.rest.is_some(), "{}", g.key);
+                rests += at_top;
+            }
+        }
+        assert_eq!(rests, 2 * sides);
+    }
+}
+
+#[test]
 fn tied_rafter_and_collar_put_only_their_sum_on_the_purlin() {
     use crate::seat::structure_seats;
     use crate::structure3d_library::{mansard, MansardParams};
