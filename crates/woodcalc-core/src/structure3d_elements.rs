@@ -176,14 +176,14 @@ fn node_stiffness(
         let mut soft = m.clone();
         // forțe doar în noduri: un element finit pe bară e exact
         soft.segments = 1;
-        for b in 0..m.bars.len() {
+        for (b, bar) in soft.bars.iter_mut().enumerate() {
             if parallel(b) {
-                soft.bars[b].iy *= SOFT;
-                soft.bars[b].iz *= SOFT;
+                bar.iy *= SOFT;
+                bar.iz *= SOFT;
             }
             // dintr-o cruce de tiranți lucrează doar unul
-            if soft.bars[b].tension_only {
-                soft.bars[b].area *= 0.5;
+            if bar.tension_only {
+                bar.area *= 0.5;
             }
         }
         let mut cases = Vec::new();
@@ -192,12 +192,13 @@ fn node_stiffness(
             let Some(ax) = wc_frame3d::bar_axes(m, els[k].bars[0]) else {
                 continue;
             };
-            for q in 1..els[k].nodes.len() - 1 {
+            let inner = els[k].nodes.len() - 1;
+            for (q, &node) in els[k].nodes.iter().enumerate().take(inner).skip(1) {
                 for c in 0..2 {
                     let d = ax[c + 1];
                     cases.push(LoadCase {
                         node_loads: vec![NodeLoad {
-                            node: els[k].nodes[q],
+                            node,
                             f: [d[0], d[1], d[2], 0.0, 0.0, 0.0],
                         }],
                         ..Default::default()
