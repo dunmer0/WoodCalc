@@ -8,7 +8,11 @@ export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
 
 export interface SNode { x: number; y: number; z: number }
-export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean }
+export interface SSupport { node: number; ux: boolean; uy: boolean; uz: boolean; rx: boolean; ry: boolean; rz: boolean;
+  /** Reazem elastic: rigiditatea pe grade [kN/mm], [kNm/rad]; null = rigid */
+  k?: (number | null)[];
+  /** Doar apasă: nu ține la smulgere */
+  compression_only?: boolean }
 export interface SBar {
   name: string; i: number; j: number; section: number;
   hinge_i: boolean; hinge_j: boolean; roll_deg: number;
@@ -19,6 +23,8 @@ export interface SBar {
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
+  /** Bară doar comprimată (iese din lucru când ar fi întinsă) */
+  compression_only?: boolean;
   /** Excentricitatea axei față de noduri, în axele locale [mm]; calc = brațe rigide în calcul */
   ecc?: BarEcc;
   /** Grupul repetat din care face parte bara și copia (instanța) ei */
@@ -125,6 +131,8 @@ export interface Structure3dAnalysis {
   /** Cu bare doar întinse: barele ieșite din lucru pe combinații SLU și pe acțiuni */
   combo_slack?: number[][];
   case_slack?: number[][];
+  /** Reazemele care se ridică, pe combinații SLU */
+  combo_lifted?: number[][];
 }
 
 const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({

@@ -24,6 +24,7 @@ fn bar(i: usize, j: usize) -> Bar {
         end_i: EndSprings::default(),
         end_j: EndSprings::default(),
         tension_only: false,
+        compression_only: false,
         ecc_i: None,
         ecc_j: None,
     }
@@ -458,8 +459,13 @@ fn tension_only_braces_take_one_direction() {
         ..Default::default()
     };
     let lin = solve(&m, std::slice::from_ref(&case)).unwrap();
-    let nl =
-        solve_tension_only(&m, std::slice::from_ref(&case), std::slice::from_ref(&case)).unwrap();
+    let nl = solve_unilateral(
+        &m,
+        std::slice::from_ref(&case),
+        std::slice::from_ref(&case),
+        false,
+    )
+    .unwrap();
     let nmean = |r: &CaseResult, b: usize| {
         r.bars[b].stations.iter().map(|s| s.n).sum::<f64>() / r.bars[b].stations.len() as f64
     };
@@ -491,6 +497,7 @@ fn eccentric_bar_matches_explicit_rigid_links() {
         rx: true,
         ry: true,
         rz: true,
+        ..Default::default()
     };
     let load = LoadCase {
         node_loads: vec![NodeLoad {
@@ -578,4 +585,88 @@ fn eccentric_bar_matches_explicit_rigid_links() {
     }
     // momentul din excentricitate: forța axială de 10 kN la 0,1 m
     assert!(s1.iter().any(|s| s.my.abs() > 0.5));
+}
+
+/// Grindă pe trei reazeme cu cel din mijloc elastic: R = k·u; la k mare = reazem rigid.
+#[test]
+fn elastic_support() {
+    let nodes = vec![n(0.0, 0.0, 0.0), n(2.0, 0.0, 0.0), n(4.0, 0.0, 0.0)];
+    let mk = |k: Option<f64>| {
+        let mut mid = Support {
+            node: 1,
+            uz: true,
+            ..Default::default()
+        };
+        mid.k[2] = k;
+        let mut s0 = Support::pinned(0);
+        s0.rx = true;
+        Model {
+            nodes: nodes.clone(),
+            bars: vec![bar(0, 1), bar(1, 2)],
+            supports: vec![s0, mid, Support::pinned(2)],
+            segments: 4,
+        }
+    };
+    let case = LoadCase {
+        node_loads: vec![NodeLoad {
+            node: 1,
+            f: [0.0, 0.0, -10.0, 0.0, 0.0, 0.0],
+        }],
+        ..Default::default()
+    };
+    let one = std::slice::from_ref(&case);
+    let soft = solve(&mk(Some(2.0)), one).unwrap().remove(0);
+    let u = soft.displacements[1][2];
+    assert!(u < 0.0);
+    assert!((soft.reactions[1].f[2] + 2.0 * u).abs() < 1e-9);
+    let sum: f64 = soft.reactions.iter().map(|r| r.f[2]).sum();
+    assert!((sum - 10.0).abs() < 1e-6, "{sum}");
+    let hard = solve(&mk(Some(1e6)), one).unwrap().remove(0);
+    let rigid = solve(&mk(None), one).unwrap().remove(0);
+    assert!((hard.reactions[1].f[2] - rigid.reactions[1].f[2]).abs() < 1e-3);
+}
+
+/// Grindă cu consolă, forță la capătul consolei: reazemul din spate, care doar apasă, se
+/// desprinde; cu lest destul rămâne în lucru.
+#[test]
+fn support_lifts_off() {
+    let back = Support {
+        node: 0,
+        uz: true,
+        compression_only: true,
+        ..Default::default()
+    };
+    let mut mid = Support::fixed(1);
+    mid.ry = true;
+    mid.k[4] = Some(500.0);
+    let m = Model {
+        nodes: vec![n(0.0, 0.0, 0.0), n(2.0, 0.0, 0.0), n(4.0, 0.0, 0.0)],
+        bars: vec![bar(0, 1), bar(1, 2)],
+        supports: vec![back, mid],
+        segments: 4,
+    };
+    let case = |p0: f64| LoadCase {
+        node_loads: vec![
+            NodeLoad {
+                node: 2,
+                f: [0.0, 0.0, -5.0, 0.0, 0.0, 0.0],
+            },
+            NodeLoad {
+                node: 0,
+                f: [0.0, 0.0, -p0, 0.0, 0.0, 0.0],
+            },
+        ],
+        ..Default::default()
+    };
+    let cs = [case(0.0), case(20.0)];
+    let r = solve_unilateral(&m, &cs, &cs, true).unwrap();
+    assert_eq!(r[0].lifted, vec![0]);
+    assert_eq!(r[0].result.reactions[0].f[2], 0.0);
+    assert!(r[0].result.displacements[0][2] > 0.0);
+    // tot momentul 5·2 kNm trece în arcul de rotire
+    assert!((r[0].result.reactions[1].f[4].abs() - 10.0).abs() < 1e-2);
+    assert!(r[1].lifted.is_empty() && r[1].result.reactions[0].f[2] > 10.0);
+    // fără `lift`, reazemul ține în ambele sensuri
+    let l = solve_unilateral(&m, &cs[..1], &cs[..1], false).unwrap();
+    assert!(l[0].lifted.is_empty() && l[0].result.reactions[0].f[2] < -1.0);
 }

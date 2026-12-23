@@ -646,6 +646,7 @@ pub fn from_generated(
                 rx: true,
                 ry: true,
                 rz: true,
+                ..Default::default()
             });
         }
     }

@@ -99,6 +99,9 @@ pub struct StructBar {
     /// Bară doar întinsă: iese din lucru în combinațiile în care ar fi comprimată
     #[serde(default)]
     pub tension_only: bool,
+    /// Bară doar comprimată (șpraiț, contact fără prindere la întindere)
+    #[serde(default)]
+    pub compression_only: bool,
     /// Excentricitatea axei barei față de noduri (aceeași la ambele capete)
     #[serde(default)]
     pub ecc: Option<BarEcc>,
@@ -309,6 +312,9 @@ pub struct Structure3dAnalysis {
     /// … și pe acțiuni (fiecare acțiune singură)
     #[serde(default)]
     pub case_slack: Vec<Vec<usize>>,
+    /// Reazemele (indici în `supports`) care se ridică, pe combinații SLU
+    #[serde(default)]
+    pub combo_lifted: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -424,6 +430,7 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             end_i: b.end_i,
             end_j: b.end_j,
             tension_only: b.tension_only,
+            compression_only: b.compression_only,
             ecc_i: None,
             ecc_j: None,
         });
@@ -942,7 +949,12 @@ pub fn analyze_structure3d(
     let combos = combinations::uls(&inp.actions);
     // bare doar întinse: fiecare acțiune și fiecare combinație SLU se calculează separat, cu
     // barele comprimate scoase din lucru (fără suprapunere de efecte)
-    let nonlinear = inp.bars.iter().any(|b| b.tension_only);
+    let lifts = inp.supports.iter().any(|s| s.compression_only && s.uz);
+    let nonlinear = lifts
+        || inp
+            .bars
+            .iter()
+            .any(|b| b.tension_only || b.compression_only);
     // îmbinări semi-rigide: la SLU lunecarea Ku = 2/3·Kser (EC5 2.2.2), la SLS Kser
     let semi = inp
         .bars
@@ -953,10 +965,11 @@ pub fn analyze_structure3d(
     } else {
         model.clone()
     };
+    let mut combo_lifted: Vec<Vec<usize>> = Vec::new();
     let (results, results_sls, case_slack, combo_results, combo_slack) = if nonlinear {
-        let per = wc_frame3d::solve_tension_only(&model_u, &cases, &cases).map_err(ferr)?;
+        let per = wc_frame3d::solve_unilateral(&model_u, &cases, &cases, false).map_err(ferr)?;
         let per_s = if semi {
-            Some(wc_frame3d::solve_tension_only(&model, &cases, &cases).map_err(ferr)?)
+            Some(wc_frame3d::solve_unilateral(&model, &cases, &cases, false).map_err(ferr)?)
         } else {
             None
         };
@@ -964,16 +977,40 @@ pub fn analyze_structure3d(
             .iter()
             .map(|c| scaled_sum(&cases, &c.factors))
             .collect();
-        let per_c = wc_frame3d::solve_tension_only(&model_u, &combo_cases, &cases).map_err(ferr)?;
+        let per_c =
+            wc_frame3d::solve_unilateral(&model_u, &combo_cases, &cases, true).map_err(ferr)?;
         if per
             .iter()
             .chain(&per_c)
             .chain(per_s.iter().flatten())
             .any(|r| !r.converged)
         {
-            warnings.push("Barele doar întinse nu s-au stabilizat într-o combinație: rezultatele ei sunt aproximative.".into());
+            warnings.push("Barele sau reazemele care lucrează într-un singur sens nu s-au stabilizat într-o combinație: rezultatele ei sunt aproximative.".into());
         }
         let case_slack: Vec<Vec<usize>> = per.iter().map(|r| r.slack.clone()).collect();
+        let lifted: Vec<Vec<usize>> = per_c.iter().map(|r| r.lifted.clone()).collect();
+        for (si, s) in inp.supports.iter().enumerate() {
+            // combinația în care nodul se ridică cel mai mult
+            let worst = lifted
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.contains(&si))
+                .map(|(ci, _)| (per_c[ci].result.displacements[s.node][2], ci))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((u, ci)) = worst {
+                warnings.push(format!(
+                    "Reazemul din nodul {} se ridică {} în {}: are nevoie de ancoraj la smulgere.",
+                    s.node + 1,
+                    if u > 100.0 {
+                        "(nimic nu îl mai ține)".to_string()
+                    } else {
+                        format!("cu {u:.1} mm")
+                    },
+                    combos[ci].name
+                ));
+            }
+        }
+        combo_lifted = lifted;
         let combo_slack: Vec<Vec<usize>> = per_c.iter().map(|r| r.slack.clone()).collect();
         (
             per.into_iter().map(|r| r.result).collect::<Vec<_>>(),
@@ -1273,6 +1310,7 @@ pub fn analyze_structure3d(
         warnings,
         combo_slack,
         case_slack,
+        combo_lifted,
     })
 }
 

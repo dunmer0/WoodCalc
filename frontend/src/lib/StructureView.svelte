@@ -751,6 +751,17 @@
     const d = [s.ux, s.uy, s.uz, s.rx, s.ry, s.rz].map(Number).join("");
     return d === "111000" ? "pinned" : d === "111111" ? "fixed" : d === "001000" ? "roller" : d === "000000" ? "free" : "custom";
   }
+  /** Rigiditatea reazemului pe gradul q (gol = rigid) */
+  function setSupportK(s: SSupport, q: number, v: string) {
+    const k = s.k ? [...s.k] : [null, null, null, null, null, null];
+    k[q] = v === "" ? null : Math.max(0, Number(v));
+    s.k = k.some((x) => x !== null) ? k : undefined;
+  }
+  /** O bară lucrează în ambele sensuri, doar întinsă sau doar comprimată */
+  function setSense(b: SBar, v: string) {
+    b.tension_only = v === "tension";
+    b.compression_only = v === "compression";
+  }
   function setPreset(n: number, k: SupportPreset) {
     spec!.supports = spec!.supports.filter((s) => s.node !== n);
     const t = (ux: boolean, uy: boolean, uz: boolean, r: boolean): SSupport => ({ node: n, ux, uy, uz, rx: r, ry: r, rz: r });
@@ -1144,6 +1155,17 @@
               {@const s = supportOf(n)!}
               <div class="dofs">{#each DOFS as d}<label class="inline"><input type="checkbox" bind:checked={s[d]} /> {d}</label>{/each}</div>
             {/if}
+            {#if supportOf(n)}
+              {@const s = supportOf(n)!}
+              {#if s.uz}<label class="inline"><input type="checkbox" checked={!!s.compression_only} onchange={(e) => (s.compression_only = e.currentTarget.checked)} /> doar apasă (nu ține la smulgere)</label>{/if}
+              <details open={!!s.k}>
+                <summary>Reazem elastic</summary>
+                <div class="xyz">
+                  {#each DOFS as d, q}{#if s[d]}<label title="Rigiditatea reazemului pe acest grad; gol = rigid"><span>k {d} [{q < 3 ? "kN/mm" : "kNm/rad"}]</span><input type="number" min="0" step="any" placeholder="rigid" value={s.k?.[q] ?? ""} onchange={(e) => setSupportK(s, q, e.currentTarget.value)} /></label>{/if}{/each}
+                </div>
+              </details>
+              <Hint>„Doar apasă”: în fiecare combinație SLU reazemul se desprinde dacă ar trage în jos, iar aplicația spune unde e nevoie de ancoraj. Reacțiunile și săgețile pe acțiuni se calculează cu reazemul prins.</Hint>
+            {/if}
             <p class="muted">Bare în nod: {barsAt(n).map((k) => barName(spec, k)).join(", ") || "niciuna"}</p>
             {#each spec.node_loads as l, li}
               {#if l.node === n}
@@ -1180,7 +1202,11 @@
             <button class="small outline" onclick={() => (sectionsOpen = true)}>Secțiuni…</button>
             <EndJoint bar={b} end="i" node={b.i + 1} />
             <EndJoint bar={b} end="j" node={b.j + 1} />
-            <label class="inline"><input type="checkbox" bind:checked={b.tension_only} /> doar întinsă (tirant / contravântuire: iese din lucru la compresiune)</label>
+            <label><span>Lucrează</span>
+              <select value={b.tension_only ? "tension" : b.compression_only ? "compression" : "both"} onchange={(e) => setSense(b, e.currentTarget.value)}>
+                <option value="both">la întindere și compresiune</option><option value="tension">doar la întindere (tirant)</option><option value="compression">doar la compresiune (șpraiț, contact)</option>
+              </select>
+            </label>
             <div class="xyz">
               <label title="Rotirea secțiunii în jurul axei barei"><span>rotire [°]</span><input type="number" step="15" bind:value={b.roll_deg} /></label>
               <label title="Factorul lungimii de flambaj în planul lui h, față de distanța dintre reazemele laterale ale piesei"><span>β y-y</span><input type="number" step="0.1" min="0.1" bind:value={b.beta_y} /></label>
@@ -1188,7 +1214,7 @@
               <label title="Interaxul șipcilor sau al altor legături dese care țin bara lateral; 0 = astereală continuă, gol = fără"><span>Șipci la [m]</span><input type="number" step="0.05" min="0" bind:value={b.restraint_z} /></label>
             </div>
             <label class="inline"><input type="checkbox" bind:checked={b.ltb_braced} /> legată lateral continuu (fără deversare)</label>
-            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare doar întinse, fiecare combinație SLU se calculează separat (iterativ), iar barele care ar fi comprimate ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
+            <Hint>Axele locale: x de la primul nod la al doilea, h pe verticală (la stâlpi h pe X global). Articulația eliberează momentele la capăt, forța axială și torsiunea se transmit. Semi-rigid: arcuri de rotire (k ry pentru My, k rz pentru Mz) și de lunecare în lungul barei, cu valorile de serviciu Kser (la SLU se iau 2/3, EC5 2.2.2); un câmp gol = rigid. Cu bare care lucrează într-un singur sens, fiecare combinație SLU se calculează separat (iterativ), iar barele solicitate invers ies din lucru; săgețile se calculează pe acțiuni, fiecare acțiune singură.</Hint>
             {#each spec.bar_loads as l, li}
               {#if l.bar === k}
                 <div class="loadrow">

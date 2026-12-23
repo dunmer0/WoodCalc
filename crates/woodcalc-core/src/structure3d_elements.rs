@@ -103,6 +103,7 @@ pub fn elements(m: &Model, section: &[usize]) -> Vec<Element> {
             c != b
                 && section[c] == section[b]
                 && m.bars[c].tension_only == m.bars[b].tension_only
+                && m.bars[c].compression_only == m.bars[b].compression_only
                 && same_ecc(b, c)
                 && rigid_at(c, n)
                 && dot3(out_dir(b, n), out_dir(c, n)) < -0.9998
@@ -182,7 +183,7 @@ fn node_stiffness(
                 bar.iz *= SOFT;
             }
             // dintr-o cruce de tiranți lucrează doar unul
-            if bar.tension_only {
+            if bar.tension_only || bar.compression_only {
                 bar.area *= 0.5;
             }
         }

@@ -140,6 +140,7 @@ impl Builder {
             end_i: Default::default(),
             end_j: Default::default(),
             tension_only: false,
+            compression_only: false,
             ecc: None,
         });
         self.bars.len() - 1

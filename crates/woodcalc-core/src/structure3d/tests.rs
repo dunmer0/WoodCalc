@@ -399,6 +399,7 @@ fn tension_only_x_bracing_per_combination() {
                 end_i: Default::default(),
                 end_j: Default::default(),
                 tension_only: s == 2,
+                compression_only: false,
                 ecc: None,
             })
             .collect(),
@@ -501,6 +502,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         end_i: springs,
         end_j: springs,
         tension_only: false,
+        compression_only: false,
         ecc: None,
     };
     let t = TemplateModel {
@@ -648,6 +650,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         end_i: Default::default(),
         end_j: Default::default(),
         tension_only: false,
+        compression_only: false,
         ecc: None,
     };
     inp.nodes = vec![
@@ -676,6 +679,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         rx: true,
         ry: true,
         rz: true,
+        ..Default::default()
     }];
     inp.surfaces = vec![];
     inp.self_weight = false;
@@ -941,4 +945,45 @@ fn garage_purlin_spans_between_posts() {
         .map(|(_, c)| c.sls_span)
         .fold(0.0, f64::max);
     assert!(mid >= 1.8 - 1e-9, "{mid}");
+}
+
+/// Suprafață suptă de vânt pe reazeme care doar apasă: apare avertizarea de smulgere și reacțiunea
+/// în jos dispare; la reazemele obișnuite rămâne tracțiunea.
+#[test]
+fn wind_uplift_needs_anchor() {
+    let run = |only: bool| {
+        let mut inp = plain(
+            100.0,
+            200.0,
+            vec![[0.0, 0.0, 3.0], [5.0, 0.0, 3.0]],
+            &[(0, 1)],
+        );
+        let mut s0 = Support::pinned(0);
+        s0.rx = true;
+        let mut s1 = Support::pinned(1);
+        s0.compression_only = only;
+        s1.compression_only = only;
+        inp.supports = vec![s0, s1];
+        inp.bar_loads = vec![StructBarLoad {
+            action: 3,
+            bar: 0,
+            q1: 2.0,
+            q2: None,
+            a: 0.0,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        }];
+        analyze_structure3d(&inp).unwrap()
+    };
+    let (held, free) = (run(false), run(true));
+    assert!(held.reactions[0].min[2] < -3.0);
+    assert!(held.combo_lifted.is_empty() && held.warnings.is_empty());
+    assert!(free.reactions[0].min[2] >= 0.0);
+    assert!(free.combo_lifted.iter().any(|l| l.contains(&0)));
+    assert!(
+        free.warnings.iter().any(|w| w.contains("ancoraj")),
+        "{:?}",
+        free.warnings
+    );
 }

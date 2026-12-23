@@ -434,8 +434,14 @@ async function trussSection(p: Project, ts: TrussState): Promise<Section> {
 
 const SUPPORT_DOF = ["ux", "uy", "uz", "rx", "ry", "rz"] as const;
 function supportText(su: StructureSpec["supports"][number]) {
-  const all = SUPPORT_DOF.every((d) => su[d]);
-  if (all) return "încastrare";
+  const extra = [
+    ...SUPPORT_DOF.flatMap((d, q) => (su[d] && su.k?.[q] != null ? [`k_{${d}} = ${f2(su.k[q]!)} ${q < 3 ? "kN/mm" : "kNm/rad"}`] : [])),
+    ...(su.compression_only && su.uz ? ["doar apasă (nu ține la smulgere)"] : []),
+  ];
+  return [supportKind(su), ...extra].join(" · ");
+}
+function supportKind(su: StructureSpec["supports"][number]) {
+  if (SUPPORT_DOF.every((d) => su[d])) return "încastrare";
   if (su.ux && su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "articulație";
   if (!su.ux && !su.uy && su.uz && !su.rx && !su.ry && !su.rz) return "reazem simplu (doar vertical)";
   return `blocat: ${SUPPORT_DOF.filter((d) => su[d]).join(", ") || "nimic"}`;
@@ -455,6 +461,8 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
   );
   const tens = spec.bars.filter((b) => b.tension_only).length;
   if (tens) s.data.push(["Bare doar întinse", `${tens} (ies din lucru când ar fi comprimate; fiecare combinație SLU se calculează separat)`]);
+  const comp = spec.bars.filter((b) => b.compression_only).length;
+  if (comp) s.data.push(["Bare doar comprimate", `${comp} (ies din lucru când ar fi întinse; fiecare combinație SLU se calculează separat)`]);
   s.tables.push({
     title: "Secțiuni", head: ["Secțiunea", "Alcătuire", "Clasa de serviciu", "Săgeată", "Bare"],
     rows: spec.sections.map((g, i) => [g.name, groupLabel(g), g.member.service_class.slice(2), g.sls ? (DEFLECTION_CATEGORIES.find((c) => c.id === g.sls)?.label ?? g.sls) : "neverificată", String(spec.bars.filter((b) => b.section === i).length)]),
