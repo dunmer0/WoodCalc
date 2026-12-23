@@ -4,10 +4,14 @@
 use serde::{Deserialize, Serialize};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
+use wc_frame3d::CaseResult;
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
 
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
-use crate::structure3d::{analyze_structure3d, Structure3dAnalysis, Structure3dInput};
+use crate::seat::seated_bars;
+use crate::structure3d::{
+    analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
+};
 
 /// Alcătuirea propusă pentru nod.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,16 +48,17 @@ impl NodePlane {
 }
 
 /// O bară care se întâlnește în nod.
-struct Incident {
-    bar: usize,
+#[derive(Debug, Clone)]
+pub(crate) struct Incident {
+    pub bar: usize,
     /// Nodul e capătul i al barei
-    at_i: bool,
+    pub at_i: bool,
     /// Direcția de la nod spre celălalt capăt
-    d: V3,
-    hinged: bool,
+    pub d: V3,
+    pub hinged: bool,
 }
 
-fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
+pub(crate) fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
     let p = |k: usize| inp.nodes[k].v();
     inp.bars
         .iter()
@@ -72,7 +77,7 @@ fn incident(inp: &Structure3dInput, n: usize) -> Vec<Incident> {
         .collect()
 }
 
-fn bar_name(inp: &Structure3dInput, k: usize) -> String {
+pub(crate) fn bar_name(inp: &Structure3dInput, k: usize) -> String {
     let n = &inp.bars[k].name;
     if n.is_empty() {
         format!("Bara {}", k + 1)
@@ -102,6 +107,29 @@ fn basis(nrm: V3) -> (V3, V3) {
         unit3(cross3([0.0, 0.0, 1.0], nrm), [1.0, 0.0, 0.0])
     };
     (u, cross3(nrm, u))
+}
+
+/// Forța și momentul cu care bara acționează asupra nodului, în axele globale.
+pub(crate) fn end_force(inp: &Structure3dInput, case: &CaseResult, x: &Incident) -> (V3, V3) {
+    let b = &inp.bars[x.bar];
+    let r = wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
+    let st = &case.bars[x.bar].stations;
+    let Some(s) = (if x.at_i { st.first() } else { st.last() }) else {
+        return ([0.0; 3], [0.0; 3]);
+    };
+    // la capătul i (N, Vy, Vz), la j cu semn schimbat
+    let (f, m) = if x.at_i {
+        ([s.n, s.vy, s.vz], [s.t, -s.my, s.mz])
+    } else {
+        ([-s.n, -s.vy, -s.vz], [-s.t, s.my, -s.mz])
+    };
+    let g = |v: [f64; 3]| {
+        add3(
+            add3(scale3(r[0], v[0]), scale3(r[1], v[1])),
+            scale3(r[2], v[2]),
+        )
+    };
+    (g(f), g(m))
 }
 
 const IN_PLANE: f64 = 0.035; // ≈ 2°
@@ -352,26 +380,9 @@ fn node_in_plane(
                     let mut msum = [0.0; 3];
                     for &ix in &parts[mi] {
                         let x = &inc[ix];
-                        let b = &inp.bars[x.bar];
-                        let r =
-                            wc_frame3d::axes(inp.nodes[b.i].v(), inp.nodes[b.j].v(), b.roll_deg);
-                        let st = &case.bars[x.bar].stations;
-                        let s = if x.at_i { st.first() } else { st.last() };
-                        let Some(s) = s else { continue };
-                        // forța pe nod: la capătul i (N, Vy, Vz), la j cu semn schimbat
-                        let (fl, ml) = if x.at_i {
-                            ([s.n, s.vy, s.vz], [s.t, -s.my, s.mz])
-                        } else {
-                            ([-s.n, -s.vy, -s.vz], [-s.t, s.my, -s.mz])
-                        };
-                        let g = |v: [f64; 3]| {
-                            add3(
-                                add3(scale3(r[0], v[0]), scale3(r[1], v[1])),
-                                scale3(r[2], v[2]),
-                            )
-                        };
-                        fsum = add3(fsum, g(fl));
-                        msum = add3(msum, g(ml));
+                        let (f, m) = end_force(inp, case, x);
+                        fsum = add3(fsum, f);
+                        msum = add3(msum, m);
                     }
                     let (s, c) = m.angle_deg.to_radians().sin_cos();
                     let e = add3(scale3(u, c), scale3(w, s));
@@ -477,9 +488,28 @@ pub struct JointGroup {
 }
 
 /// Planele în care se detaliază nodul: întâi cele verticale, apoi cele cu mai multe bare, până
-/// când fiecare bară e prinsă într-unul.
-fn detail_planes(inp: &Structure3dInput, n: usize) -> Vec<NodePlane> {
+/// când fiecare bară e prinsă într-unul. Barele `seated` (căpriori așezați pe pane) au îmbinarea
+/// lor (`crate::seat`) și nu intră aici.
+fn detail_planes(inp: &Structure3dInput, n: usize, seated: &[usize]) -> Vec<NodePlane> {
     let mut planes = structure_node_planes(inp, n);
+    if !seated.is_empty() {
+        let dirs: Vec<(usize, V3)> = incident(inp, n).iter().map(|x| (x.bar, x.d)).collect();
+        let dir = |b: usize| dirs.iter().find(|x| x.0 == b).map(|x| x.1);
+        planes.retain_mut(|p| {
+            p.bars.retain(|b| !seated.contains(b));
+            let names: Vec<String> = p.bars.iter().map(|&k| bar_name(inp, k)).collect();
+            let what = p.label.split(':').next().unwrap_or_default();
+            p.label = format!("{what}: {}", names.join(", "));
+            // rămân cel puțin două bare care nu sunt în prelungire
+            let Some(first) = p.bars.first().and_then(|&b| dir(b)) else {
+                return false;
+            };
+            p.bars
+                .iter()
+                .filter_map(|&b| dir(b))
+                .any(|d| norm3(cross3(first, d)) > 0.05)
+        });
+    }
     let vertical = |p: &NodePlane| p.normal[2].abs() < 1e-3;
     planes.sort_by_key(|p| (!vertical(p), std::cmp::Reverse(p.bars.len())));
     let mut held: Vec<usize> = Vec::new();
@@ -607,8 +637,9 @@ pub fn structure_joints(
     let mut out: Vec<JointGroup> = Vec::new();
     // unghiul de bază al primului nod din fiecare grup
     let mut bases: Vec<f64> = Vec::new();
+    let carriers = surface_carriers(inp);
     for n in 0..inp.nodes.len() {
-        for plane in detail_planes(inp, n) {
+        for plane in detail_planes(inp, n, &seated_bars(inp, &carriers, n)) {
             let vertical = plane.normal[2].abs() < 1e-3;
             // și din spate: nodurile simetrice sunt aceeași îmbinare
             let mut best: Option<(String, f64, NodePlane, NodeFromModel)> = None;

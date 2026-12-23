@@ -16,6 +16,7 @@ import {
 import { panelGroups, panelSummary } from "../panel";
 import { analyzeStructure3d, barName, groupLabel, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
+import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
 export type Fig =
@@ -29,6 +30,7 @@ export type Fig =
   | { kind: "truss"; layout: TrussLayout; a: TrussAnalysis; view: "util" | "n" | "m" }
   | { kind: "wall"; wall: WallSpec; a: WallAnalysis }
   | { kind: "structure"; spec: StructureSpec; a: Structure3dAnalysis }
+  | { kind: "seat"; spec: SeatSpec; geometry: SeatGeometry }
   | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
 export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
@@ -531,6 +533,34 @@ async function notchSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+// ---------------- Căprior pe pană ----------------
+async function seatSection(p: Project, js: JointState): Promise<Section> {
+  const n = snap(js.seat!);
+  const s = empty(js.id, "joint", "Căprior pe pană", js.name);
+  const actions = n.actions ?? actionsOf(p);
+  const own = js.mode === "actions";
+  const r = await analyzeSeat(own ? { ...n, direct: [] } : { ...n, forces: [], others: [] }, own ? actions : []);
+  const sp = n.spec, g = r.geometry;
+  const [rafter, purlin] = n.names ?? ["Căprior", "Pană"];
+  s.subtitle = seatText(sp, g);
+  s.data.push(
+    ["Piese", `${rafter}: ${sp.rafter.material}, ${f2(sp.rafter.b, 0)} × ${f2(sp.rafter.h, 0)} mm, panta ${f2(sp.slope_deg, 1)}° · ${purlin}: ${sp.purlin.material}, ${f2(sp.purlin.b, 0)} × ${f2(sp.purlin.h, 0)} mm · clasa de serviciu ${sp.service_class.slice(2)}`],
+    ["Rezemarea", `${SEAT_POSITIONS.find((x) => x.id === sp.position)!.label} · crestătură t = ${f2(g.depth, 0)} mm, lungimea de rezemare s = ${f2(g.seat, 0)} mm`],
+    ["Șuruburi", `${sp.count} × ${sp.fastener.eta_screw ?? "șurub pentru lemn"} Ø${sp.fastener.d} × ${f2(sp.fastener.length, 0)} mm${sp.fastener.predrilled ? ", cu gaură pregătită" : ""}, ${sp.tilt_deg ? `înclinate cu ${f2(sp.tilt_deg, 0)}° față de verticală` : "verticale"} · ${f2(g.l_rafter, 0)} mm în căprior, ${f2(g.l_purlin, 0)} mm în pană`],
+  );
+  s.figs.push({ kind: "seat", spec: sp, geometry: g });
+  const row = (x: { fv: number; fh: number; fl: number }) => [f2(x.fv), f2(x.fh), f2(x.fl)];
+  if (own) s.tables.push({ title: "Forțele căpriorului pe pană, caracteristice, pe acțiuni", head: ["Acțiune", "F_v [kN]", "F_h [kN]", "F_l [kN]"], rows: n.forces.slice(0, actions.length).map((f, i) => [actionName(actions, i), ...row(f)]) });
+  else s.tables.push({ title: "Ipoteze de calcul", head: ["Ipoteza", "Durata", "F_v [kN]", "F_h [kN]", "F_l [kN]"], rows: n.direct.map((c) => [c.name, durationLabel(c.duration), ...row(c)]) });
+  const groups: CheckGroup[] = [{ title: "Alcătuire", checks: r.layout }];
+  const c = r.governing !== null ? r.cases[r.governing] : null;
+  if (c) groups.push({ title: `${c.name} · F_v = ${f2(c.fv)} kN, F_h = ${f2(c.fh)} kN`, checks: c.checks });
+  s.blocks.push({ title: `${rafter} pe ${purlin}`, util: r.max_utilization, lines: [], groups, figs: [] });
+  s.notes.push("F_v apasă pe pană (+), F_h împinge spre streașină (+), F_l e în lungul penei.", ...(n.notes ?? []), ...r.notes);
+  s.util = r.max_utilization;
+  return s;
+}
+
 // ---------------- Îmbinări independente ----------------
 export function jointSpecText(spec: JointSpec): [string, string][] {
   const fk = FASTENER_KINDS.find((k) => k.id === spec.fastener.kind)?.label ?? spec.fastener.kind;
@@ -656,6 +686,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
 
 async function jointSection(p: Project, js: JointState): Promise<Section> {
   if (js.notch) return notchSection(p, js);
+  if (js.seat) return seatSection(p, js);
   if (js.node) return nodeSection(p, js);
   if (js.shoe) return shoeSection(p, js);
   if (js.assembly) return assemblySection(p, js);
@@ -915,6 +946,7 @@ export function usedMaterials(p: Project): string[] {
   for (const j of p.joints) {
     if (ex.has(j.id) || j.connector) continue;
     if (j.notch) { out.add(j.notch.spec.strut); out.add(j.notch.spec.chord); continue; }
+    if (j.seat) { out.add(j.seat.spec.rafter.material); out.add(j.seat.spec.purlin.material); continue; }
     if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }
     if (j.shoe) { out.add(j.shoe.spec.member.material); continue; }
     if (j.assembly) { for (const m of j.assembly.spec.members) out.add(m.material); continue; }

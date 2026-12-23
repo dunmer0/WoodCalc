@@ -23,10 +23,26 @@ pub struct MinSpacing {
 /// Distanțele minime pentru unghiul α dintre forță și fibre.
 /// `steel` = îmbinare oțel-lemn (la cuie a1 și a2 se înmulțesc cu 0,7, EC5 8.3.1.4(1)).
 pub fn min_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64, steel: bool) -> MinSpacing {
+    spacing_table(f, rho_k, alpha_deg, steel, false)
+}
+
+/// Distanțele minime ale unui șurub lemn pe lemn. Șuruburile din ETA-11/0030, oricât de groase, se
+/// bat la distanțele cuielor din Tabelul 8.2 (cu sau fără găuri), nu la cele ale buloanelor.
+pub fn screw_spacing(f: &Fastener, rho_k: f64, alpha_deg: f64) -> MinSpacing {
+    spacing_table(f, rho_k, alpha_deg, false, f.is_eta_screw())
+}
+
+fn spacing_table(
+    f: &Fastener,
+    rho_k: f64,
+    alpha_deg: f64,
+    steel: bool,
+    as_nails: bool,
+) -> MinSpacing {
     let a = alpha_deg.to_radians();
     let (c, s) = (a.cos().abs(), a.sin().abs());
     let d = f.d_ef();
-    if f.nail_rules() {
+    if f.nail_rules() || as_nails {
         let d = f.d;
         let small = d < 5.0;
         let mut out = if f.predrilled {
@@ -165,6 +181,18 @@ mod tests {
         let s = min_spacing(&b, 350.0, 90.0, false);
         assert!((s.a1 - 48.0).abs() < 1e-9);
         assert!((s.a4_t - 48.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn eta_screw_spacing_as_nails() {
+        // ETA-11/0030, Ø8: fără găuri a1 = 12d, a3,t = 15d, a3,c = 10d; cu găuri 5d, 12d, 7d
+        let mut f = Fastener::new(FastenerKind::Screw, 8.0, 200.0, 1000.0);
+        f.m_y_k_nm = Some(20.1);
+        let s = screw_spacing(&f, 350.0, 0.0);
+        assert_eq!((s.a1, s.a3_t, s.a3_c), (96.0, 120.0, 80.0));
+        f.predrilled = true;
+        let s = screw_spacing(&f, 350.0, 0.0);
+        assert_eq!((s.a1, s.a3_t, s.a3_c), (40.0, 96.0, 56.0));
     }
 
     #[test]

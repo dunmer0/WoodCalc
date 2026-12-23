@@ -19,7 +19,7 @@
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { cutList } from "./cuts";
-  import { jointGlyphs, nodeDrawing, type NodeDrawing } from "./joints3d";
+  import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
@@ -239,9 +239,9 @@
   let jointDrawings = $state.raw<Record<string, NodeDrawing | null>>({});
   let drawSeq = 0;
   $effect(() => {
-    const mine = st ? p.joints.filter((j) => j.node && j.from3d?.structure === st.id).map((j) => ({ id: j.id, spec: $state.snapshot(j.node!.spec) })) : [];
+    const mine = st ? p.joints.filter((j) => (j.node || j.seat) && j.from3d?.structure === st.id).map((j) => ({ id: j.id, node: $state.snapshot(j.node?.spec), seat: $state.snapshot(j.seat?.spec) })) : [];
     const my = ++drawSeq;
-    void Promise.all(mine.map(async (m) => [m.id, await nodeDrawing(m.spec)] as const))
+    void Promise.all(mine.map(async (m) => [m.id, m.node ? await nodeDrawing(m.node) : m.seat ? await seatDrawing(m.seat) : null] as const))
       .then((d) => { if (my === drawSeq) jointDrawings = Object.fromEntries(d); });
   });
   const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id, jointDrawings) : []);

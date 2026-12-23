@@ -5,10 +5,13 @@ import { invoke } from "./invoke";
 import type { ForceSet, MemberForces, NodeFromModel, NodeSpec } from "./nodes";
 import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "./plateSetup";
 import { newJoint, type JointState, type Project } from "./project.svelte";
-import { structureInput, type Node3dKind, type StructureState, type V3 } from "./structure3d";
+import { analyzeSeat, sizeSeat, structureSeats, type SeatGroup, type SeatLoads, type SeatState } from "./seat";
+import { dot, structureInput, type Node3dKind, type StructureState, type V3 } from "./structure3d";
 
 /** Un nod al structurii, în planul îmbinării; `turn` = cât se rotesc piesele îmbinării aici [°] */
-export interface JointPlace { node: number; normal: V3; turn: number }
+export interface JointPlace { node: number; normal: V3; turn: number;
+  /** Căpriorul așezat pe pană: barele lui */
+  bars?: number[] }
 interface JointLoads { places: JointPlace[]; forces: MemberForces[][] }
 export interface JointGroup { key: string; vertical: boolean; joint: NodeFromModel; loads: JointLoads[] }
 
@@ -46,6 +49,9 @@ export interface JointCover {
   /** Amprenta structurii și a încărcărilor la ultimul calcul */
   stamp: string;
 }
+
+/** Căpriorii așezați pe pane: singura alcătuire a lor */
+export const SEAT = "seat";
 
 /** Datele din care ies eforturile nodurilor, ca amprentă scurtă */
 export function structureStamp(st: StructureState, p: Project): string {
@@ -106,6 +112,47 @@ export class JointPlanner {
       this.byKind.set(kind, g);
     }
     return g;
+  }
+
+  private seatGroups?: Promise<SeatGroup[]>;
+  /** Căpriorii așezați pe pane, pe grupuri de reazeme identice */
+  seats(): Promise<SeatGroup[]> {
+    return (this.seatGroups ??= structureSeats(this.st.spec, this.p.actions, this.p.snow, this.p.wind));
+  }
+
+  /** Reazemele de care răspunde grupul: fără cele la care ai făcut deja tu o îmbinare */
+  openSeats(g: SeatGroup): SeatLoads[] {
+    const mine = jointsOf(this.p, this.st.id).map((j) => j.from3d!).filter((f) => f.kind === SEAT && !f.cover);
+    return g.loads
+      .map((l) => ({ ...l, places: l.places.filter((x) => !mine.some((f) => f.node === x.node && f.normal && dot(f.normal, x.normal) > 0.999)) }))
+      .filter((l) => l.places.length);
+  }
+
+  /** Scrie grupul de reazeme în îmbinare; `resize` = alege din nou șurubul, altfel păstrează alcătuirea */
+  async writeSeat(g: SeatGroup, loads: SeatLoads[], j: JointState, resize: boolean) {
+    const places = loads.flatMap((l) => l.places);
+    const state: SeatState = {
+      spec: j.seat && !resize ? j.seat.spec : g.input.spec,
+      forces: loads[0].forces, direct: [], actions: g.input.actions, names: g.names,
+      others: loads.slice(1).map((l) => ({ name: `N${l.places[0].node + 1}`, forces: l.forces })),
+      notes: [
+        `Îmbinarea se repetă la ${places.length === 1 ? "un singur reazem" : `${places.length} reazeme`}, în nodurile ${nodeList(places)}. E verificată la eforturile fiecăruia; ipotezele fără nume de nod sunt ale nodului ${places[0].node + 1}.`,
+        ...g.notes,
+      ],
+    };
+    if (resize || !j.seat) state.spec = await sizeSeat(state, g.input.actions);
+    const r = await analyzeSeat(state, g.input.actions);
+    j.mode = "actions";
+    j.seat = state;
+    j.from3d = {
+      structure: this.st.id, node: places[0].node, normal: places[0].normal, kind: SEAT,
+      cover: { places, key: g.key, option: SEAT, auto: true, stamp: structureStamp(this.st, this.p) },
+    };
+    j.lastUtil = r.max_utilization;
+  }
+  createSeat(g: SeatGroup, n: number): JointState {
+    const where = { eave: "", over: "", top: ", sus", ridge: ", la coamă" }[g.input.spec.position];
+    return newJoint(`J${n} · ${role(g.names[0])} pe ${role(g.names[1]).toLowerCase()}${where} (${this.st.spec.name})`);
   }
 
   private utils(g: JointGroup, loads: JointLoads[]) {

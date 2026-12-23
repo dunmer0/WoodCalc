@@ -32,6 +32,7 @@ pub mod plan_beam;
 pub mod purlin_lateral;
 pub mod roof;
 pub mod roof_pair;
+pub mod seat;
 pub mod sill;
 pub mod structure3d;
 pub mod structure3d_elements;

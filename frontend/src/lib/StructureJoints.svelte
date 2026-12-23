@@ -3,14 +3,15 @@
   // de nod, și ține tabelul lor (nodurile acoperite, alcătuirea, utilizarea).
   import { select, store, type JointState } from "./project.svelte";
   import type { StructureState } from "./structure3d";
-  import { JointPlanner, jointsOf, nodeList, PLATE_OPTIONS, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
+  import { JointPlanner, jointsOf, nodeList, PLATE_OPTIONS, SEAT, structureStamp, TIMBER_OPTIONS } from "./structureJoints";
+  import { raiseRafters, seatText } from "./seat";
   import { passes } from "./plateSetup";
   import { pct, utilClass } from "./types";
 
   let { st }: { st: StructureState } = $props();
   const p = $derived(store.project);
   const mine = $derived(jointsOf(p, st.id));
-  const covers = $derived(mine.filter((j) => j.from3d!.cover && j.node));
+  const covers = $derived(mine.filter((j) => j.from3d!.cover && (j.node || j.seat)));
   const stale = $derived.by(() => {
     if (!covers.length) return false;
     const now = structureStamp($state.snapshot(st) as StructureState, $state.snapshot(p) as typeof p);
@@ -31,10 +32,16 @@
     stop = false;
     progress = "Caut nodurile identice…";
     try {
-      const pl = planner();
+      let pl = planner();
+      const seats = await pl.seats();
+      // căpriorii se desenează pe pană, nu prin ea; axele de calcul nu se mută
+      const raised = raiseRafters(st.spec, seats);
+      if (raised) pl = planner();
       const groups = await pl.groups();
       const kept = new Set<string>();
       let made = 0, redone = 0;
+      const next = () => Math.max(0, ...store.project.joints.map((j) => Number(/^J(\d+) ·/.exec(j.name)?.[1] ?? 0))) + 1;
+      const deleted = () => !(store.project.structures ?? []).some((x) => x.id === id);
       for (let k = 0; k < groups.length && !stop; k++) {
         const g = groups[k];
         const loads = pl.open(g);
@@ -53,18 +60,37 @@
         }
         const r = await pl.auto(k, loads);
         // structura a fost ștearsă sau s-a deschis alt proiect în timpul calculului
-        if (!(store.project.structures ?? []).some((x) => x.id === id)) return;
-        const used = store.project.joints.map((j) => Number(/^J(\d+) ·/.exec(j.name)?.[1] ?? 0));
-        const j = await pl.create(k, Math.max(0, ...used) + 1);
+        if (deleted()) return;
+        const j = await pl.create(k, next());
         await pl.write(k, loads, j, { ...r, auto: true });
         store.project.joints.push(j);
         kept.add(j.id);
         made++;
       }
+      for (let k = 0; k < seats.length && !stop; k++) {
+        const g = seats[k];
+        const loads = pl.openSeats(g);
+        if (!loads.length) continue;
+        progress = `Căpriorii pe pane, ${k + 1} din ${seats.length}: ${g.names.join(" pe ")}`;
+        const old = covers.find((j) => j.seat && j.from3d!.cover!.key === g.key && !kept.has(j.id));
+        const j = old ? plain(old) : pl.createSeat(g, next());
+        await pl.writeSeat(g, loads, j, false);
+        if (deleted()) return;
+        kept.add(j.id);
+        if (old) {
+          const t = live(old.id);
+          if (t) Object.assign(t, { seat: j.seat, from3d: j.from3d, lastUtil: j.lastUtil });
+          redone++;
+        } else {
+          store.project.joints.push(j);
+          made++;
+        }
+      }
       const gone = stop ? [] : covers.filter((j) => !kept.has(j.id));
       message = [
         made ? `${made === 1 ? "O îmbinare nouă" : `${made} îmbinări noi`}.` : "",
         redone ? `${redone === 1 ? "O îmbinare recalculată" : `${redone} îmbinări recalculate`} la eforturile de acum, cu tijele păstrate.` : "",
+        raised ? `${raised} căpriori s-au ridicat în desen la locul lor, pe pane; axele de calcul au rămas în noduri.` : "",
         gone.length ? `Nu mai au noduri în structură: ${gone.map((j) => j.name).join("; ")}.` : "",
         stop ? "Oprit înainte de final." : "",
         !made && !redone && !stop ? "Structura nu are noduri de îmbinat." : "",
@@ -82,6 +108,15 @@
     progress = `Dimensionez ${j.name}…`;
     try {
       const pl = planner();
+      if (option === SEAT) {
+        const g = (await pl.seats()).find((x) => x.key === j.from3d!.cover!.key);
+        if (!g) throw new Error("Reazemele îmbinării s-au schimbat în structură. Apasă „Actualizează îmbinările”.");
+        const c = plain(j);
+        await pl.writeSeat(g, pl.openSeats(g), c, true);
+        const t = live(j.id);
+        if (t) Object.assign(t, { seat: c.seat, from3d: c.from3d, lastUtil: c.lastUtil });
+        return;
+      }
       const k = (await pl.groups()).findIndex((g) => g.key === j.from3d!.cover!.key);
       if (k < 0) throw new Error("Nodurile îmbinării s-au schimbat în structură. Apasă „Actualizează îmbinările”.");
       const loads = pl.open((await pl.groups())[k]);
@@ -128,11 +163,16 @@
             <td><button class="link" onclick={() => open(j)}>{j.name}</button></td>
             <td><strong>{n}</strong> <span class="muted">({nodeList(c.places, 4)})</span></td>
             <td>
+              {#if j.seat}
+                Așezat pe pană: {seatText(j.seat.spec)}
+                <button class="link" disabled={!!progress} title="Alege din nou șurubul, crestătura și poziția pentru eforturile de acum" onclick={() => change(j, SEAT)}>Redimensionează</button>
+              {:else}
               <select aria-label={`Alcătuirea pentru ${j.name}`} disabled={!!progress} value={c.option} onchange={(e) => change(j, e.currentTarget.value)}>
                 <option value="auto">Alege programul</option>
                 <optgroup label="Plăcuțe metalice">{#each PLATE_OPTIONS as o}<option value={o.id}>{o.label}</option>{/each}</optgroup>
                 <optgroup label="Fără plăcuțe">{#each TIMBER_OPTIONS as o}<option value={o.id}>{o.label}</option>{/each}</optgroup>
               </select>
+              {/if}
             </td>
             <td class="mono {utilClass(j.lastUtil ?? 0)}">{j.lastUtil === null ? "—" : pct(j.lastUtil)}</td>
           </tr>
@@ -144,6 +184,7 @@
       <button class="link" disabled={!!progress} onclick={removeAll}>Șterge îmbinările create aici</button>
     </p>
   {/if}
+  {#if covers.some((j) => j.seat)}<p class="muted small">Căpriorii din dreptul cadrelor iau împingerea cadrului, de aceea rămân prinși cu plăci. Plăcile sunt calculate cu axele adunate în nod: dacă la execuție căpriorul stă mai sus, pe pană, ca în desen, prinderea trebuie verificată și cu distanța dintre axe.</p>{/if}
   {#if mine.length > covers.length}<p class="muted small">Îmbinările făcute de tine separat rămân ale tale: {mine.filter((j) => !j.from3d!.cover).map((j) => j.name).join("; ")}.</p>{/if}
 </section>
 

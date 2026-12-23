@@ -1,0 +1,397 @@
+//! Căpriorul așezat pe pană (vezi `wc_connections::seat`): forțele pe acțiuni, combinate CR 0, și
+//! îmbinările de felul ăsta dintr-o structură 3D, grupate pe reazeme identice.
+
+use serde::{Deserialize, Serialize};
+use wc_actions::{combinations, Action};
+use wc_common::geom::{dot3 as dot, V3};
+use wc_common::units::in_mm;
+use wc_connections::seat::{
+    check_seat, design_seat, SeatCase, SeatForces, SeatMember, SeatPosition, SeatReport, SeatSpec,
+};
+use wc_connections::{Fastener, FastenerKind};
+
+use crate::structure3d::{
+    analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
+};
+use crate::structure3d_nodes::{bar_name, end_force, incident, Incident};
+
+/// Forțele altui reazem cu aceeași îmbinare, pe aceleași acțiuni.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatForceSet {
+    pub name: String,
+    pub forces: Vec<SeatForces>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatAnalysisInput {
+    pub spec: SeatSpec,
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// Valori caracteristice, pe acțiuni
+    #[serde(default)]
+    pub forces: Vec<SeatForces>,
+    #[serde(default)]
+    pub others: Vec<SeatForceSet>,
+    /// Ipoteze de calcul date direct
+    #[serde(default)]
+    pub direct: Vec<SeatCase>,
+}
+
+fn cases_of(inp: &SeatAnalysisInput) -> Vec<SeatCase> {
+    let mut out = Vec::new();
+    let sets = std::iter::once(("", &inp.forces))
+        .chain(inp.others.iter().map(|o| (o.name.as_str(), &o.forces)));
+    for (set, forces) in sets {
+        let n = inp.actions.len().min(forces.len());
+        if n == 0 {
+            continue;
+        }
+        for c in combinations::uls(&inp.actions[..n]) {
+            let mut f = SeatForces::default();
+            for (k, x) in c.factors.iter().zip(forces) {
+                f = f.plus(x, *k);
+            }
+            out.push(SeatCase {
+                name: if set.is_empty() {
+                    c.name
+                } else {
+                    format!("{set} · {}", c.name)
+                },
+                duration: c.duration,
+                forces: f,
+            });
+        }
+    }
+    out.extend(inp.direct.iter().cloned());
+    out
+}
+
+pub fn analyze_seat(inp: &SeatAnalysisInput) -> SeatReport {
+    check_seat(&inp.spec, &cases_of(inp))
+}
+
+/// Dimensionează îmbinarea cu tijele din listă (de la cea mai mică la cea mai mare).
+pub fn size_seat(inp: &SeatAnalysisInput, fasteners: &[Fastener]) -> SeatSpec {
+    design_seat(&inp.spec, &cases_of(inp), fasteners)
+}
+
+/// Un reazem de căprior din structură.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatPlace {
+    pub node: usize,
+    /// Normala planului vertical al căpriorului; u = z × n e orizontală, spre streașină
+    pub normal: V3,
+    /// Ca la celelalte îmbinări (piesele nu se rotesc în plan)
+    pub turn: f64,
+    /// Barele căpriorului (două dacă trece peste pană)
+    pub bars: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatLoads {
+    pub places: Vec<SeatPlace>,
+    /// Pe acțiuni
+    pub forces: Vec<SeatForces>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeatGroup {
+    pub key: String,
+    /// Căpriorul și pana de la primul reazem
+    pub names: [String; 2],
+    pub input: SeatAnalysisInput,
+    pub loads: Vec<SeatLoads>,
+    pub notes: Vec<String>,
+}
+
+/// Căpriorul (o bară sau două în prelungire) așezat pe o bară orizontală, în nodul dat.
+struct Seated {
+    parts: Vec<Incident>,
+    purlin: usize,
+    /// Orizontal, spre streașină
+    out: V3,
+    slope: f64,
+    position: SeatPosition,
+}
+
+const PERP: f64 = 0.09; // ≈ 5°
+
+fn horizontal(d: V3) -> V3 {
+    let l = d[0].hypot(d[1]).max(1e-12);
+    [d[0] / l, d[1] / l, 0.0]
+}
+
+/// Căpriorii care stau pe pane în nodul `n`. Un căprior e o bară care poartă o suprafață încărcată,
+/// ⟂ în plan pe o bară orizontală care nu poartă ea suprafața; până la 60°. Căpriorii din planul
+/// unui cadru (cu grindă transversală sau popă) nu intră aici.
+fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
+    let inc = incident(inp, n);
+    let is_rafter = |x: &Incident| carriers.contains(&x.bar) && x.d[2].abs() < 0.867;
+    let mut out: Vec<Seated> = Vec::new();
+    let mut used: Vec<usize> = Vec::new();
+    for x in &inc {
+        if !is_rafter(x) || used.contains(&x.bar) {
+            continue;
+        }
+        let h = horizontal(x.d);
+        // pana: cea mai lată bară orizontală ⟂ pe căprior
+        let purlin = inc
+            .iter()
+            .filter(|p| {
+                !carriers.contains(&p.bar)
+                    && p.d[2].abs() < 0.02
+                    && dot(horizontal(p.d), h).abs() < PERP
+            })
+            .max_by(|a, b| {
+                let w = |p: &Incident| {
+                    inp.sections
+                        .get(inp.bars[p.bar].section)
+                        .map_or(0.0, |g| in_mm(g.design().section.b))
+                };
+                w(a).total_cmp(&w(b))
+            })
+            .map(|p| p.bar);
+        let Some(purlin) = purlin else { continue };
+        // la cadre căpriorul se leagă de grinda transversală sau de popa din planul lui (preia
+        // împingerea, respectiv ține coama): acolo e nod cu plăcuțe, nu reazem pe pană
+        let across = [-h[1], h[0], 0.0];
+        let framed = inc.iter().any(|q| {
+            q.bar != purlin
+                && !carriers.contains(&q.bar)
+                && dot(q.d, across).abs() < 0.035
+                && (q.d[2].abs() < 0.99 || x.d[2] < -1e-3)
+        });
+        if framed {
+            continue;
+        }
+        used.push(x.bar);
+        let mut parts = vec![x.clone()];
+        let sec = inp.bars[x.bar].section;
+        if let Some(y) = inc.iter().find(|y| {
+            y.bar != x.bar
+                && is_rafter(y)
+                && !y.hinged
+                && !x.hinged
+                && inp.bars[y.bar].section == sec
+                && dot(y.d, x.d) < -0.999
+        }) {
+            used.push(y.bar);
+            parts.push(y.clone());
+        }
+        // spre streașină: în josul pantei; la căpriorul orizontal, spre afara câmpului
+        let down = if x.d[2].abs() < 1e-3 {
+            -1.0
+        } else {
+            -x.d[2].signum()
+        };
+        let out_dir = [h[0] * down, h[1] * down, 0.0];
+        let position = if parts.len() == 2 {
+            SeatPosition::Over
+        } else if down < 0.0 {
+            SeatPosition::Eave
+        } else {
+            SeatPosition::Top
+        };
+        out.push(Seated {
+            slope: x.d[2].abs().asin().to_degrees(),
+            parts,
+            purlin,
+            out: out_dir,
+            position,
+        });
+    }
+    // perechile de la coamă: fiecare pe jumătate din pană
+    for i in 0..out.len() {
+        let pair = out[i].position == SeatPosition::Top
+            && (0..out.len()).any(|j| {
+                j != i
+                    && matches!(out[j].position, SeatPosition::Top | SeatPosition::Ridge)
+                    && dot(out[i].out, out[j].out) < -0.99
+            });
+        if pair {
+            out[i].position = SeatPosition::Ridge;
+        }
+    }
+    out
+}
+
+/// Barele care stau așezate pe o pană în nodul `n`: nu mai intră în îmbinările cu plăcuțe.
+pub(crate) fn seated_bars(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<usize> {
+    seated(inp, carriers, n)
+        .iter()
+        .flat_map(|s| s.parts.iter().map(|p| p.bar))
+        .collect()
+}
+
+fn forces_of(
+    inp: &Structure3dInput,
+    an: &Structure3dAnalysis,
+    s: &Seated,
+    mate: Option<&Seated>,
+) -> Vec<SeatForces> {
+    let purlin = {
+        let b = &inp.bars[s.purlin];
+        let (a, c) = (inp.nodes[b.i].v(), inp.nodes[b.j].v());
+        horizontal([c[0] - a[0], c[1] - a[1], 0.0])
+    };
+    an.cases
+        .iter()
+        .map(|case| {
+            let on_node = |parts: &[Incident]| {
+                parts.iter().fold([0.0; 3], |a, x| {
+                    let f = end_force(inp, case, x).0;
+                    [a[0] + f[0], a[1] + f[1], a[2] + f[2]]
+                })
+            };
+            let f = on_node(&s.parts);
+            let mut r = SeatForces {
+                fv: -f[2],
+                fh: dot(f, s.out),
+                fl: dot(f, purlin),
+                fh_mate: mate.map_or(0.0, |m| dot(on_node(&m.parts), m.out)),
+                ..Default::default()
+            };
+            if s.position == SeatPosition::Over {
+                let st = |x: &Incident| {
+                    let v = &case.bars[x.bar].stations;
+                    if x.at_i {
+                        v.first()
+                    } else {
+                        v.last()
+                    }
+                };
+                if let (Some(a), Some(b)) = (st(&s.parts[0]), st(&s.parts[1])) {
+                    r.n = if a.n.abs() > b.n.abs() { a.n } else { b.n };
+                    r.v1 = a.vz;
+                    r.v2 = b.vz;
+                    r.m = a.my;
+                }
+            }
+            r
+        })
+        .collect()
+}
+
+/// Toate reazemele de căpriori ale structurii, grupate: aceleași secțiuni, pantă și poziție.
+pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String> {
+    /// Forțe mai apropiate de atât [kN] sunt aceleași
+    const SAME: f64 = 0.005;
+    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    let carriers = surface_carriers(inp);
+    let mut out: Vec<SeatGroup> = Vec::new();
+    for n in 0..inp.nodes.len() {
+        let here = seated(inp, &carriers, n);
+        for (i, s) in here.iter().enumerate() {
+            let mate = here
+                .iter()
+                .enumerate()
+                .find(|(j, m)| {
+                    *j != i && s.position == SeatPosition::Ridge && dot(m.out, s.out) < -0.99
+                })
+                .map(|x| x.1);
+            let forces = forces_of(inp, &an, s, mate);
+            let (rb, pb) = (&inp.bars[s.parts[0].bar], &inp.bars[s.purlin]);
+            let (Some(rg), Some(pg)) = (inp.sections.get(rb.section), inp.sections.get(pb.section))
+            else {
+                return Err("secțiune lipsă".into());
+            };
+            let (rd, pd) = (rg.design(), pg.design());
+            let m = |d: &wc_ec5::MemberDesign| SeatMember {
+                material: d.material,
+                b: in_mm(d.section.b),
+                h: in_mm(d.section.h),
+            };
+            let (rafter, purlin) = (m(&rd), m(&pd));
+            let slope = (s.slope * 10.0).round() / 10.0;
+            let key = format!(
+                "așezat {:?} {:?} {:.0}x{:.0} pe {:?} {:.0}x{:.0} {slope} {:?}",
+                s.position,
+                rafter.material,
+                rafter.b,
+                rafter.h,
+                purlin.material,
+                purlin.b,
+                purlin.h,
+                pd.service_class,
+            );
+            let place = SeatPlace {
+                node: n,
+                // u = z × n = out
+                normal: [s.out[1], -s.out[0], 0.0],
+                turn: 0.0,
+                bars: s.parts.iter().map(|p| p.bar).collect(),
+            };
+            let Some(g) = out.iter_mut().find(|g| g.key == key) else {
+                let half = purlin.b / 2.0;
+                let tail = match s.position {
+                    SeatPosition::Eave => half + 100.0,
+                    SeatPosition::Top => half,
+                    SeatPosition::Ridge | SeatPosition::Over => 0.0,
+                };
+                out.push(SeatGroup {
+                    key,
+                    names: [bar_name(inp, s.parts[0].bar), bar_name(inp, s.purlin)],
+                    input: SeatAnalysisInput {
+                        spec: SeatSpec {
+                            position: s.position,
+                            rafter,
+                            purlin,
+                            slope_deg: slope,
+                            depth: (rafter.h / 5.0).floor(),
+                            fastener: Fastener::new(FastenerKind::Screw, 8.0, 280.0, 800.0),
+                            count: 1,
+                            a2: 0.0,
+                            tilt_deg: 0.0,
+                            screw_u: if s.position == SeatPosition::Ridge {
+                                half / 2.0
+                            } else {
+                                0.0
+                            },
+                            tail,
+                            k_c90: 1.0,
+                            service_class: pd.service_class,
+                        },
+                        actions: inp.actions.clone(),
+                        forces: forces.clone(),
+                        others: vec![],
+                        direct: vec![],
+                    },
+                    loads: vec![SeatLoads {
+                        places: vec![place],
+                        forces,
+                    }],
+                    notes: vec![
+                        "Forțele sunt cele cu care capătul căpriorului apasă, împinge sau trage de pană, pe acțiuni.".into(),
+                        "Răsucirea penei de la reazemul excentric nu se verifică aici.".into(),
+                    ],
+                });
+                continue;
+            };
+            let same = |l: &SeatLoads| {
+                l.forces.iter().zip(&forces).all(|(a, b)| {
+                    let d = a.plus(b, -1.0);
+                    [
+                        d.fv,
+                        d.fh,
+                        a.fl.abs() - b.fl.abs(),
+                        d.fh_mate,
+                        d.n,
+                        d.v1,
+                        d.v2,
+                        d.m,
+                    ]
+                    .iter()
+                    .all(|x| x.abs() < SAME)
+                })
+            };
+            match g.loads.iter_mut().find(|l| same(l)) {
+                Some(l) => l.places.push(place),
+                None => g.loads.push(SeatLoads {
+                    places: vec![place],
+                    forces,
+                }),
+            }
+        }
+    }
+    Ok(out)
+}

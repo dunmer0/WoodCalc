@@ -62,6 +62,29 @@ fn structure3d_joints(
     woodcalc_core::structure3d_nodes::structure_joints(&input, kind)
 }
 
+/// Reazemele căpriorilor pe pane, grupate.
+#[tauri::command(async)]
+fn structure3d_seats(
+    input: woodcalc_core::structure3d::Structure3dInput,
+) -> Result<Vec<woodcalc_core::seat::SeatGroup>, String> {
+    woodcalc_core::seat::structure_seats(&input)
+}
+
+#[tauri::command(async)]
+fn analyze_seat(
+    input: woodcalc_core::seat::SeatAnalysisInput,
+) -> woodcalc_core::connections::seat::SeatReport {
+    woodcalc_core::seat::analyze_seat(&input)
+}
+
+#[tauri::command(async)]
+fn size_seat(
+    input: woodcalc_core::seat::SeatAnalysisInput,
+    fasteners: Vec<woodcalc_core::connections::Fastener>,
+) -> woodcalc_core::connections::seat::SeatSpec {
+    woodcalc_core::seat::size_seat(&input, &fasteners)
+}
+
 #[tauri::command]
 fn analyze_notch(
     input: woodcalc_core::notch::NotchAnalysisInput,
@@ -337,6 +360,9 @@ pub fn run() {
             structure3d_node_planes,
             structure3d_node,
             structure3d_joints,
+            structure3d_seats,
+            analyze_seat,
+            size_seat,
             analyze_notch
         ])
         .run(tauri::generate_context!())

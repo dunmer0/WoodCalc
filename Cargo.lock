@@ -3917,6 +3917,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wc-common",
+ "wc-ec5",
  "wc-materials",
 ]
 

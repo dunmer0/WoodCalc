@@ -713,6 +713,90 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
 }
 
 #[test]
+fn rafters_sit_on_the_purlins() {
+    use crate::seat::{analyze_seat, structure_seats, SeatForceSet};
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use wc_connections::seat::SeatPosition;
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 1.5,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    inp.self_weight = false;
+    let seats = structure_seats(&inp).unwrap();
+    // 5 perechi de căpriori, 3 în planul cadrelor (cu grindă și popă): rămân 2 perechi pe pane
+    let count = |p: SeatPosition| -> usize {
+        seats
+            .iter()
+            .filter(|g| g.input.spec.position == p)
+            .flat_map(|g| &g.loads)
+            .map(|l| l.places.len())
+            .sum()
+    };
+    assert_eq!(count(SeatPosition::Eave), 4);
+    assert_eq!(count(SeatPosition::Ridge), 4);
+    // ce poartă cele două perechi ajunge pe pane: 2 × 1,5 m de acoperiș × 0,5 kN/m²
+    let sum: f64 = seats
+        .iter()
+        .flat_map(|g| &g.loads)
+        .map(|l| l.forces[0].fv * l.places.len() as f64)
+        .sum();
+    let area = 2.0 * 1.5 * 3.5 / 25f64.to_radians().cos();
+    assert!(
+        (sum - 0.5 * area).abs() < 0.02 * area,
+        "{sum} / {}",
+        0.5 * area
+    );
+    // u = z × n merge spre streașină: în afara coamei
+    for (g, p) in seats.iter().flat_map(|g| {
+        g.loads
+            .iter()
+            .flat_map(move |l| l.places.iter().map(move |p| (g, p)))
+    }) {
+        let out = [-p.normal[1], p.normal[0]];
+        let b = &inp.bars[p.bars[0]];
+        let o = if b.i == p.node { b.j } else { b.i };
+        let (a, c) = (inp.nodes[p.node].v(), inp.nodes[o].v());
+        let toward = out[0] * (c[0] - a[0]) + out[1] * (c[1] - a[1]);
+        assert_eq!(toward > 0.0, g.input.spec.position == SeatPosition::Ridge);
+    }
+    // la nodurile de pe pane nu mai sunt plăcuțe în planul căpriorului; rămân doar planele verticale
+    let on: Vec<usize> = seats
+        .iter()
+        .flat_map(|g| g.loads.iter().flat_map(|l| l.places.iter().map(|p| p.node)))
+        .collect();
+    for g in structure_joints(&inp, Node3dKind::Plates).unwrap() {
+        assert!(g.vertical, "{}", g.key);
+        assert!(!g
+            .loads
+            .iter()
+            .any(|l| l.places.iter().any(|p| on.contains(&p.node))));
+    }
+    // toate reazemele grupului intră în calcul
+    let g = &seats[0];
+    let mut i = g.input.clone();
+    i.others = g.loads[1..]
+        .iter()
+        .map(|l| SeatForceSet {
+            name: "alt".into(),
+            forces: l.forces.clone(),
+        })
+        .collect();
+    let one = analyze_seat(&g.input).cases.len();
+    assert_eq!(analyze_seat(&i).cases.len(), one * g.loads.len());
+}
+
+#[test]
 fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
     use crate::nodes::{analyze_node, ForceSet};
     use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
@@ -738,13 +822,17 @@ fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
         .map(|l| l.places.len())
         .sum();
     assert!(groups.len() * 3 < places, "{} / {places}", groups.len());
-    // fiecare bară e prinsă la fiecare capăt unde se întâlnește cu altele
+    // fiecare bară e prinsă la fiecare capăt unde se întâlnește cu altele, în nod sau pe pană
+    let seats = crate::seat::structure_seats(&inp).unwrap();
     for n in 0..inp.nodes.len() {
         let bars = inp.bars.iter().filter(|b| b.i == n || b.j == n).count();
         let has = groups
             .iter()
             .flat_map(|g| g.loads.iter().flat_map(|l| &l.places))
-            .any(|p| p.node == n);
+            .any(|p| p.node == n)
+            || seats
+                .iter()
+                .any(|g| g.loads.iter().any(|l| l.places.iter().any(|p| p.node == n)));
         assert!(has || bars < 3, "nodul {} cu {bars} bare", n + 1);
     }
     for g in &groups {

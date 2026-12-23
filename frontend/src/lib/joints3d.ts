@@ -1,6 +1,7 @@
 // Îmbinările din nodurile structurii 3D, pentru desen: plăcile (după poziția lor: în fantă, pe o
 // față, pe ambele fețe), tijele (cuie, șuruburi, buloane) și culoarea după utilizare.
 import type { JointState } from "./project.svelte";
+import { analyzeSeat, type SeatGeometry, type SeatSpec } from "./seat";
 import { analyzeNode, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "./nodes";
 import type { StructureSpec, V3 } from "./structure3d";
 import { add, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
@@ -17,7 +18,7 @@ export interface JointGlyph {
 
 /** Conturul plăcii și tijele la locul lor, în planul nodului [mm] (din calcul: la plăcuțele perforate
  *  tijele stau în găuri, iar poziția plăcuței o alege programul) */
-export interface NodeDrawing { outline: P2[]; bolts: BoltInfo[] }
+export interface NodeDrawing { outline: P2[]; bolts: BoltInfo[]; seat?: SeatGeometry }
 const drawings = new Map<string, Promise<NodeDrawing | null>>();
 export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
   const s = spec.plate ? { ...spec, plate: { ...spec.plate, fe: false } } : spec;
@@ -29,6 +30,11 @@ export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
     drawings.set(key, d);
   }
   return d;
+}
+
+/** La căpriorul așezat pe pană: rezemarea și lungimile șurubului */
+export async function seatDrawing(spec: SeatSpec): Promise<NodeDrawing | null> {
+  return analyzeSeat({ spec, forces: [], others: [], direct: [] }, []).then((r) => ({ outline: [], bolts: [], seat: r.geometry }), () => null);
 }
 
 /** Axele planului: u orizontală dacă se poate, w = n × u (ca în calculul nodului) */
@@ -120,6 +126,21 @@ function glyphsOfNode(sp: NodeSpec, drawn: NodeDrawing | null, o: V3, u: V3, w: 
   return { plates, pins };
 }
 
+/** Rezemarea pe pană și șuruburile, cu u spre streașină; `o` = axa penei, `n` = în lungul ei */
+function glyphsOfSeat(sp: SeatSpec, g: SeatGeometry, o: V3, u: V3, w: V3, n: V3) {
+  const at = (x: number, z: number, y: number): V3 => add(o, add(add(scale(u, x / 1000), scale(w, (z + sp.purlin.h / 2) / 1000)), scale(n, y / 1000)));
+  const B = sp.purlin.b / 2, hb = sp.rafter.b / 2, t = 6;
+  const plates = [{ outline: [at(B - g.seat, 0, -hb), at(B, 0, -hb), at(B, 0, hb), at(B - g.seat, 0, hb)], t: t / 1000 }];
+  const b = (sp.tilt_deg * Math.PI) / 180, axis = add(scale(u, Math.sin(b)), scale(w, Math.cos(b)));
+  const mid = (g.l_rafter - g.l_purlin) / 2, len = g.l_rafter + g.l_purlin;
+  // la coamă, șuruburile perechii se bat decalat
+  const shift = sp.position === "ridge" && g.tip_u < sp.fastener.d ? 1.5 * sp.fastener.d : 0;
+  const pins = Array.from({ length: Math.max(1, sp.count) }, (_, i) => ({
+    p: at(sp.screw_u + mid * Math.sin(b), mid * Math.cos(b), (i - (sp.count - 1) / 2) * sp.a2 + shift), axis, d: sp.fastener.d / 1000, len: len / 1000,
+  }));
+  return { plates, pins };
+}
+
 /** `drawn` = desenele din calcul, pe id-ul îmbinării; până vin, tijele se așază după grupuri */
 export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId: string, drawn: Record<string, NodeDrawing | null> = {}): JointGlyph[] {
   const out: JointGlyph[] = [];
@@ -139,6 +160,12 @@ export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId:
         g.plates = r.plates;
         g.pins = r.pins;
         g.kind = r.plates.length ? "plates" : "fasteners";
+      }
+      const geo = j.seat && drawn[j.id]?.seat;
+      if (j.seat && geo && n) {
+        const [u, w] = basis(n);
+        Object.assign(g, glyphsOfSeat(j.seat.spec, geo, nodeV(s.nodes[pl.node]), u, w, n));
+        g.kind = "fasteners";
       }
       out.push(g);
     }

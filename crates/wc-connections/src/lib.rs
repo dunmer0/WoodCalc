@@ -13,6 +13,7 @@
 //! - [`slip`]: modulul de lunecare Kser (Tabel 7.1);
 //! - [`panel`]: plăci OSB / placaj prinse de cadru (placarea pereților), fh,k 8.20 / 8.22, kmod;
 //! - [`connector`]: conectori gata făcuți (colțare, papuci) cu capacitățile din ETA, pe direcții;
+//! - [`seat`]: căprior așezat cu crestătură pe pană, prins cu șuruburi;
 //! - [`joint`]: verificarea unei îmbinări (grup de tije cu N, V, M și forță axială).
 
 pub mod axial;
@@ -21,6 +22,7 @@ pub mod connector;
 pub mod fastener;
 pub mod joint;
 pub mod panel;
+pub mod seat;
 pub mod slip;
 pub mod spacing;
 pub mod step_joint;
