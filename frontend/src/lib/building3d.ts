@@ -3,7 +3,8 @@
 // cu z în sus, în metri; `u` = de-a lungul coamei, `v` = peste deschidere.
 import type { RoofState, TrussState } from "./project.svelte";
 import type { TrussLayout } from "./types";
-import { barAxes, cross, groupB, normalize as norm, type StructureState } from "./structure3d";
+import { packs } from "./cuts";
+import { add, barAxes, cross, groupB, normalize as norm, scale, spacedOf, sub, type StructureState } from "./structure3d";
 import { rad } from "./util";
 
 export type V3 = [number, number, number];
@@ -191,11 +192,19 @@ export function trussModel(ts: TrussState, lay: TrussLayout, f: RoofFrame): Roof
 export function structureModel(st: StructureState): RoofModel {
   const s = st.spec;
   const P = (k: number): V3 => [s.nodes[k].x, s.nodes[k].y, s.nodes[k].z];
-  const bars: Bar3[] = s.bars.map((b, k) => {
-    const g = s.sections[b.section];
-    const [, , ez] = barAxes(P(b.i), P(b.j), b.roll_deg);
-    return { a: P(b.i), b: P(b.j), w: groupB(g) / 1000, h: (g?.member.section.h ?? 100) / 1000, up: ez, color: WOOD.rafter, name: `${s.name}: ${b.name || `bara ${k + 1}`}` };
+  const bars: Bar3[] = s.bars.flatMap((b, k) => {
+    const g = s.sections[b.section], sp = spacedOf(g);
+    const [, ey, ez] = barAxes(P(b.i), P(b.j), b.roll_deg);
+    const n = sp ? (g.pieces ?? 1) : 1, w = sp ? g.member.section.b : groupB(g);
+    return Array.from({ length: n }, (_, q) => {
+      const off = scale(ey, ((q - (n - 1) / 2) * (w + (sp?.gap ?? 0))) / 1000);
+      return { a: add(P(b.i), off), b: add(P(b.j), off), w: w / 1000, h: (g?.member.section.h ?? 100) / 1000, up: ez, color: WOOD.rafter, name: `${s.name}: ${b.name || `bara ${k + 1}`}` };
+    });
   });
+  for (const f of packs(s)) {
+    const e = scale(f.x, f.size[0] / 2);
+    bars.push({ a: sub(f.c, e), b: add(f.c, e), w: f.size[1], h: f.size[2], up: f.z, color: WOOD.web, name: `${s.name}: furură` });
+  }
   const cover: Face3[] = s.surfaces.filter((f) => f.nodes.length >= 3).map((f) => ({ pts: f.nodes.map(P), color: 0xa4553a, name: `Învelitoare: ${f.name}` }));
   return { bars, cover, gables: [] };
 }

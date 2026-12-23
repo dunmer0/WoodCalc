@@ -11,9 +11,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::spaced::SpacedColumn;
 use wc_common::units::{
-    in_m, in_mm, in_mm2, in_n_mm2, kn, knm, mm, ratio, serde_kn, serde_knm, serde_mm, serde_n_mm2,
-    serde_opt_m, Force, Length, Moment, Pressure,
+    in_m, in_mm, in_mm2, in_n_mm2, kn, knm, mm, n_mm2, ratio, serde_kn, serde_knm, serde_mm,
+    serde_n_mm2, serde_opt_m, Force, Length, Moment, Pressure,
 };
 use wc_common::{v, CheckResult, LoadDuration, ServiceClass};
 use wc_materials::coefficients as coef;
@@ -380,7 +381,16 @@ pub fn buckling(
     l_ef: Length,
     radius: Length,
 ) -> BucklingCoefs {
-    let lambda = ratio(l_ef / radius);
+    buckling_at(kind, f_c0_k, e0_05, ratio(l_ef / radius))
+}
+
+/// Coeficienții de flambaj pentru o zveltețe dată (la stâlpii compuși, λ_ef din Anexa C).
+pub fn buckling_at(
+    kind: MaterialKind,
+    f_c0_k: Pressure,
+    e0_05: Pressure,
+    lambda: f64,
+) -> BucklingCoefs {
     let lambda_rel = lambda / std::f64::consts::PI * ratio(f_c0_k / e0_05).sqrt();
     let k = 0.5 * (1.0 + coef::beta_c(kind) * (lambda_rel - 0.3) + lambda_rel * lambda_rel);
     let k_c = if lambda_rel <= 0.3 {
@@ -440,6 +450,26 @@ fn stress(symbol: &str, x: Pressure) -> wc_common::Value {
 
 /// Verifică o bară pentru un set de eforturi de calcul și clasa de durată a combinației.
 pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) -> MemberReport {
+    check_section(m, None, f, duration)
+}
+
+/// Verifică un stâlp din piese distanțate cu fururi (EC5 Anexa C.3). `m.section` = o piesă, cu
+/// lățimea b pe direcția distanței dintre piese; `l_ef_z` = lungimea de flambaj pe direcția asta.
+pub fn check_spaced(
+    m: &MemberDesign,
+    sp: &SpacedColumn,
+    f: &DesignForces,
+    duration: LoadDuration,
+) -> MemberReport {
+    check_section(m, Some(sp), f, duration)
+}
+
+fn check_section(
+    m: &MemberDesign,
+    sp: Option<&SpacedColumn>,
+    f: &DesignForces,
+    duration: LoadDuration,
+) -> MemberReport {
     let given = m.stability;
     let resolved = MemberDesign {
         stability: given.effective(m.section.h),
@@ -448,13 +478,23 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
     let m = &resolved;
     let kind = m.material.kind();
     let p = m.material.props();
-    let s = m.section;
+    // la piesele distanțate: aria, forfecarea și direcția h, ca la n piese alăturate
+    let s = match sp {
+        Some(c) => m.section.widened(c.n as f64),
+        None => m.section,
+    };
     let d = design_strengths(m, duration);
     let km = coef::K_M_RECT;
     let mut checks = Vec::new();
 
     let sigma_my: Pressure = f.m_y.abs() / s.w_y();
-    let sigma_mz: Pressure = f.m_z.abs() / s.w_z();
+    let sigma_mz: Pressure = match sp {
+        Some(c) => n_mm2(c.bending_stress(
+            wc_common::units::in_knm(f.m_z) * 1e6,
+            wc_common::units::in_kn(f.v_y) * 1e3,
+        )),
+        None => f.m_z.abs() / s.w_z(),
+    };
     let sigma_n: Pressure = f.n.abs() / s.area();
     let r = |a: Pressure, b: Pressure| ratio(a / b);
     let has_m = in_n_mm2(sigma_my) > EPS || in_n_mm2(sigma_mz) > EPS;
@@ -500,10 +540,10 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             .stability
             .l_ef_y
             .map(|l| buckling(kind, p.f_c0_k, p.e0_05, l, s.r_y()));
-        let bz = m
-            .stability
-            .l_ef_z
-            .map(|l| buckling(kind, p.f_c0_k, p.e0_05, l, s.r_z()));
+        let bz = m.stability.l_ef_z.map(|l| match sp {
+            Some(c) => buckling_at(kind, p.f_c0_k, p.e0_05, c.lambda_ef(in_mm(l), duration)),
+            None => buckling(kind, p.f_c0_k, p.e0_05, l, s.r_z()),
+        });
         let lr = |b: &Option<BucklingCoefs>| b.map(|b| b.lambda_rel).unwrap_or(0.0);
         let (a, b) = bend_terms(sigma_my, sigma_mz);
         if lr(&by) <= 0.3 && lr(&bz) <= 0.3 {
@@ -533,14 +573,26 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
                     v("kc,y", b.k_c, "-"),
                 ]);
             }
+            let mut vals_z = None;
             if let Some(b) = bz {
-                vals.extend([
-                    v("Lf,z", in_m(m.stability.l_ef_z.unwrap()), "m"),
+                let lz = m.stability.l_ef_z.unwrap();
+                let length = [
+                    v("Lf,z", in_m(lz), "m"),
                     v("βz", given.beta_z.unwrap_or(1.0), "-"),
-                    v("λz", b.lambda, "-"),
-                    v("λrel,z", b.lambda_rel, "-"),
-                    v("kc,z", b.k_c, "-"),
-                ]);
+                ];
+                let rel = v("λrel,z", b.lambda_rel, "-");
+                let kc = v("kc,z", b.k_c, "-");
+                if let Some(c) = sp {
+                    // λ_ef are mărimile ei: verificarea pe z le arată doar pe acestea
+                    let mut z = vec![stress("σc,0,d", sigma_n), v("λef", b.lambda, "-"), kc];
+                    z.extend(length);
+                    z.extend(c.lambda_values(in_mm(lz), duration));
+                    z.push(rel);
+                    vals_z = Some(z);
+                } else {
+                    vals.extend(length);
+                    vals.extend([v("λz", b.lambda, "-"), rel, kc]);
+                }
             }
             checks.push(CheckResult {
                 reference: "EC5 6.3.2 (6.23)".into(),
@@ -549,10 +601,16 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
                 values: vals.clone(),
             });
             checks.push(CheckResult {
-                reference: "EC5 6.3.2 (6.24)".into(),
-                title: "Flambaj față de axa z-z (cu încovoiere)".into(),
+                reference: match sp {
+                    Some(_) => "EC5 C.3.2 (C.10), 6.3.2 (6.24)".into(),
+                    None => "EC5 6.3.2 (6.24)".into(),
+                },
+                title: match sp {
+                    Some(_) => "Flambaj pe direcția distanței dintre piese (cu încovoiere)".into(),
+                    None => "Flambaj față de axa z-z (cu încovoiere)".into(),
+                },
                 utilization: r(sigma_n, d.f_c0_d) / kcz + b,
-                values: vals,
+                values: vals_z.unwrap_or(vals),
             });
         }
     }
@@ -586,7 +644,13 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
             let kcz = m
                 .stability
                 .l_ef_z
-                .map(|lz| buckling(kind, p.f_c0_k, p.e0_05, lz, s.r_z()).k_c)
+                .map(|lz| match sp {
+                    Some(c) => {
+                        let l = c.lambda_ef(in_mm(lz), duration);
+                        buckling_at(kind, p.f_c0_k, p.e0_05, l).k_c
+                    }
+                    None => buckling(kind, p.f_c0_k, p.e0_05, lz, s.r_z()).k_c,
+                })
                 .unwrap_or(1.0);
             vals.push(v("kc,z", kcz, "-"));
             (
@@ -661,8 +725,10 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
     // Torsiune (6.1.8) și interacțiunea cu forfecarea
     let tq = wc_common::units::in_knm(f.m_x).abs() * 1e6;
     if tq > EPS {
-        let tau_t = torsion_stress_rect(&s, tq);
-        let ks = k_shape_rect(&s);
+        // piesele distanțate se răsucesc fiecare în parte
+        let (one, share) = sp.map_or((s, 1.0), |c| (m.section, 1.0 / c.n as f64));
+        let tau_t = torsion_stress_rect(&one, tq * share);
+        let ks = k_shape_rect(&one);
         let fv = in_n_mm2(d.f_v_d);
         checks.push(CheckResult {
             reference: "EC5 6.1.8 (6.14), (6.15)".into(),
@@ -690,6 +756,10 @@ pub fn check_member(m: &MemberDesign, f: &DesignForces, duration: LoadDuration) 
                 ],
             });
         }
+    }
+
+    if let Some(c) = sp {
+        checks.extend(c.checks(m, f, &d, duration));
     }
 
     // Compresiune perpendiculară pe fibre

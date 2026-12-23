@@ -18,6 +18,7 @@ fn bar(i: usize, j: usize) -> Bar {
         iz,
         it,
         kappa: 0.0,
+        shear_y: 0.0,
         hinge_i: false,
         hinge_j: false,
         roll_deg: 0.0,

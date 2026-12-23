@@ -1,7 +1,8 @@
 <script lang="ts">
   // Grupele de secțiuni ale unei structuri 3D: adaugă, editează, duplică, șterge (cu mutarea barelor).
   import Hint from "./Hint.svelte";
-  import { newMember, remapSections, type SectionGroup, type StructureSpec } from "./structure3d";
+  import FastenerForm from "./FastenerForm.svelte";
+  import { defaultPackFasteners, defaultSpacing, newMember, remapSections, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
   import { DEFLECTION_CATEGORIES, pct, utilClass, type MaterialEntry } from "./types";
 
   let { spec, materials, util = () => null }: {
@@ -15,6 +16,21 @@
 
   function add() {
     spec.sections.push({ name: `Secțiune ${spec.sections.length + 1}`, member: newMember(100, 200), sls: null, pieces: 1 });
+  }
+  const setSpaced = (g: SectionGroup, on: boolean) => (g.spacing = on ? defaultSpacing(g) : null);
+  function setJoint(g: SectionGroup, joint: PackJoint) {
+    g.spacing!.joint = joint;
+    g.spacing!.fasteners = defaultPackFasteners(joint, g);
+  }
+  /** Regulile de alcătuire din C.3.1(2), spuse înainte de calcul */
+  function layoutNote(g: SectionGroup): string {
+    const s = g.spacing!, out: string[] = [];
+    if ((g.pieces ?? 1) > 4) out.push("cel mult 4 piese");
+    if (s.gap > 3 * g.member.section.b) out.push(`distanța cel mult 3·b = ${3 * g.member.section.b} mm`);
+    if (s.pack < 1.5 * s.gap) out.push(`fururi de cel puțin 1,5 × distanța = ${Math.ceil(1.5 * s.gap)} mm`);
+    if (s.joint === "nailed" && (s.fasteners?.per_row ?? 0) < 4) out.push("cel puțin 4 cuie pe rând");
+    if (s.joint === "bolted" && (s.fasteners ? s.fasteners.rows * s.fasteners.per_row : 0) < 2) out.push("cel puțin 2 buloane");
+    return out.length ? `EC5 C.3.1 cere: ${out.join("; ")}.` : "";
   }
   function duplicate(k: number) {
     const g = $state.snapshot(spec.sections[k]) as SectionGroup;
@@ -33,7 +49,7 @@
 <div class="sections">
   <table>
     <thead>
-      <tr><th>Nume</th><th>Material</th><th>Piese</th><th>b [mm]</th><th>h [mm]</th><th>Cls.</th><th>Săgeată</th><th>Bare</th><th>Util.</th><th></th></tr>
+      <tr><th>Nume</th><th>Material</th><th>Piese</th><th>Așezare</th><th>b [mm]</th><th>h [mm]</th><th>Cls.</th><th>Săgeată</th><th>Bare</th><th>Util.</th><th></th></tr>
     </thead>
     <tbody>
       {#each spec.sections as g, k (k)}
@@ -46,7 +62,14 @@
               <optgroup label="Lemn lamelat (EN 14080)">{#each materials.filter((m) => m.kind === "glulam") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
             </select>
           </td>
-          <td><input class="n" type="number" min="1" max="6" step="1" value={g.pieces ?? 1} onchange={(e) => (g.pieces = Math.max(1, Math.round(Number(e.currentTarget.value) || 1)))} aria-label="Piese alăturate" title="Piese alăturate pe fața b (legate între ele)" /></td>
+          <td><input class="n" type="number" min="1" max="6" step="1" value={g.pieces ?? 1} onchange={(e) => (g.pieces = Math.max(1, Math.round(Number(e.currentTarget.value) || 1)))} aria-label="Numărul de piese" title="Piese puse una lângă alta pe direcția b" /></td>
+          <td>
+            {#if (g.pieces ?? 1) > 1}
+              <select value={spacedOf(g) ? "spaced" : "side"} onchange={(e) => setSpaced(g, e.currentTarget.value === "spaced")} aria-label="Așezarea pieselor">
+                <option value="side">alăturate</option><option value="spaced">distanțate</option>
+              </select>
+            {:else}<span class="muted">—</span>{/if}
+          </td>
           <td><input class="n" type="number" min="10" step="10" bind:value={g.member.section.b} aria-label="b, o piesă" /></td>
           <td><input class="n" type="number" min="10" step="10" bind:value={g.member.section.h} aria-label="h" /></td>
           <td>
@@ -72,11 +95,38 @@
             {/if}
           </td>
         </tr>
+        {#if g.spacing && (g.pieces ?? 1) > 1}
+          {@const note = layoutNote(g)}
+          <tr class="spaced">
+            <td colspan="11">
+              <div class="fit"><div class="packs">
+                <b>Fururi · {g.name}</b>
+                <label><span>Distanța dintre piese [mm]</span><input type="number" min="10" step="10" bind:value={g.spacing.gap} /></label>
+                <label><span>Lungimea fururii [mm]</span><input type="number" min="50" step="10" bind:value={g.spacing.pack} /></label>
+                <label><span>Interax cel mult [m]</span><input type="number" min="0.2" step="0.1" bind:value={g.spacing.step} /></label>
+                <label><span>Prindere</span>
+                  <select value={g.spacing.joint} onchange={(e) => setJoint(g, e.currentTarget.value as PackJoint)}>
+                    <option value="nailed">cuie / șuruburi</option><option value="bolted">buloane cu conectori</option><option value="glued">lipite</option>
+                  </select>
+                </label>
+                {#if g.spacing.fasteners}
+                  <label><span>Rânduri pe h</span><input type="number" min="1" step="1" bind:value={g.spacing.fasteners.rows} /></label>
+                  <label><span>Tije pe rând</span><input type="number" min="1" step="1" bind:value={g.spacing.fasteners.per_row} /></label>
+                {/if}
+              </div>
+              {#if g.spacing.fasteners}
+                <FastenerForm bind:fastener={g.spacing.fasteners.fastener} kinds={g.spacing.joint === "bolted" ? ["bolt"] : ["nail_ring", "nail_smooth", "screw"]} />
+              {/if}
+              {#if note}<p class="warn small">{note}</p>{/if}
+              </div>
+            </td>
+          </tr>
+        {/if}
       {/each}
     </tbody>
   </table>
   <button class="outline small" onclick={add}>+ Secțiune nouă</button>
-  <Hint>b e lățimea unei piese; cu mai multe piese alăturate (de ex. clești 2×50×200) secțiunea de calcul e n·b × h, cu piesele legate între ele, iar torsiunea se ia pe fiecare piesă. Piesele distanțate (stâlpi compuși, EC5 Anexa C) nu sunt tratate. Săgeata se verifică doar pentru grupele cu o limită aleasă.</Hint>
+  <Hint>b e lățimea unei piese. Piesele alăturate (de ex. clești 2×50×200) lucrează împreună, ca o secțiune n·b × h, iar torsiunea se ia pe fiecare piesă. Piesele distanțate se calculează după EC5 Anexa C: fururi la capete și între ele, cu cel puțin trei câmpuri pe piesa continuă; numărul de tije e pe fiecare plan dintre o piesă și o furură, împărțite egal. La buloane se ia capacitatea fără conectori (acoperitor). În îmbinări, piesele distanțate intră ca și cum ar fi alăturate. Săgeata se verifică doar pentru grupele cu o limită aleasă.</Hint>
 </div>
 
 <style>
@@ -88,4 +138,11 @@
   input.n { width: 70px; }
   select.move { max-width: 120px; }
   .act { white-space: nowrap; }
+  tr.spaced > td { background: #faf8f5; padding: 10px 12px; }
+  .fit { max-width: 700px; }
+  .packs { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; margin-bottom: 8px; }
+  .packs b { flex-basis: 100%; }
+  .packs label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+  .packs input { width: 110px; }
+  .warn { color: #b3261e; margin: 6px 0 0; }
 </style>

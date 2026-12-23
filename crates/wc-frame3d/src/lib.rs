@@ -116,6 +116,10 @@ pub struct Bar {
     pub it: f64,
     #[serde(default = "wc_common::defaults::kappa_rect")]
     pub kappa: f64,
+    /// Rigiditatea la forfecare S în planul lui b (xy local) [kN], pe lângă G·κ·A: stâlpii din
+    /// piese distanțate cu fururi (0 = infinită)
+    #[serde(default)]
+    pub shear_y: f64,
     #[serde(default)]
     pub hinge_i: bool,
     #[serde(default)]
@@ -606,6 +610,7 @@ fn props(b: &Bar) -> Props {
         iz: b.iz * 1e-12,
         it: b.it * 1e-12,
         kappa: b.kappa,
+        shear_y: b.shear_y,
     }
 }
 

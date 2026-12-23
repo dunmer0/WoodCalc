@@ -18,6 +18,7 @@
 
 use crate::structure3d_elements::{elements, spans, Demand, Element};
 use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
+use crate::structure3d_spaced::{self as spaced, PieceSpacing};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, Combination};
@@ -25,7 +26,7 @@ use wc_common::geom::{add3, cross3, dot3, inside, norm3, scale3, seg_dist, sub3,
 use wc_common::units::{kn, knm, m};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
-use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
+use wc_ec5::{check_member, check_spaced, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_frame3d::second_order::{Cache, SecondOrder};
 use wc_frame3d::{
     BarLoad, BarPoint, CaseResult, Dir, EndSprings, LoadCase, Model, Node, NodeLoad, Station,
@@ -51,6 +52,9 @@ pub struct SectionGroup {
     /// rigiditatea la torsiune e suma pieselor
     #[serde(default = "one_piece")]
     pub pieces: usize,
+    /// Piesele stau la distanță, cu fururi între ele (EC5 Anexa C.3); `None` = alăturate
+    #[serde(default)]
+    pub spacing: Option<PieceSpacing>,
 }
 
 fn one_piece() -> usize {
@@ -58,7 +62,20 @@ fn one_piece() -> usize {
 }
 
 impl SectionGroup {
-    /// Piesa de calcul: n piese alăturate = o secțiune n·b × h
+    /// Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate
+    pub fn spaced(&self) -> Option<&PieceSpacing> {
+        self.spacing
+            .as_ref()
+            .filter(|s| self.pieces > 1 && s.gap > 0.0)
+    }
+    /// Lățimea totală pe direcția lui b [mm], cu distanțele dintre piese
+    pub fn overall_b(&self) -> f64 {
+        let n = self.pieces.max(1) as f64;
+        n * wc_common::units::in_mm(self.member.section.b)
+            + self.spaced().map_or(0.0, |s| (n - 1.0) * s.gap)
+    }
+    /// Piesa de calcul: n piese alăturate = o secțiune n·b × h (la piesele distanțate, doar pentru
+    /// arie, greutate și direcția lui h)
     pub fn design(&self) -> MemberDesign {
         let mut md = self.member.clone();
         md.section.b *= self.pieces.max(1) as f64;
@@ -564,6 +581,7 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             // piesele alăturate se răsucesc fiecare în parte
             it: wc_common::units::in_mm4(piece.i_tor()) * g.pieces.max(1) as f64,
             kappa: 5.0 / 6.0,
+            shear_y: 0.0,
             hinge_i: b.hinge_i,
             hinge_j: b.hinge_j,
             roll_deg: b.roll_deg,
@@ -585,13 +603,39 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
             last.ecc_j = Some(off);
         }
     }
-    Ok(Model {
+    let mut model = Model {
         nodes: inp.nodes.clone(),
         bars,
         supports: inp.supports.clone(),
         segments: inp.segments.unwrap_or(8).clamp(2, 40),
         panels: panels::shear_panels(&panels::prepare(inp), false),
-    })
+    };
+    // piesele distanțate: I_tot pe direcția distanței și lunecarea fururilor ca deformație din
+    // forfecare. η de scurtă durată, ca E_mean; fluajul intră separat (k_def)
+    if inp.sections.iter().any(|g| g.spaced().is_some())
+        && inp
+            .bars
+            .iter()
+            .all(|b| b.i < inp.nodes.len() && b.j < inp.nodes.len())
+    {
+        for (b, c) in spaced::columns(inp, &elements_of(inp, &model))
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(c) = c {
+                let bar = &mut model.bars[b];
+                bar.iz = c.i_tot();
+                bar.shear_y =
+                    c.shear_stiffness(bar.e, wc_common::LoadDuration::MediumTerm) / 1000.0;
+            }
+        }
+    }
+    Ok(model)
+}
+
+fn elements_of(inp: &Structure3dInput, model: &Model) -> Vec<Element> {
+    let sections: Vec<usize> = inp.bars.iter().map(|b| b.section).collect();
+    elements(model, &sections)
 }
 
 // ---------- suprafețe ----------
@@ -1146,13 +1190,22 @@ pub fn analyze_structure3d(
         })
         .collect();
 
-    // greutatea proprie
+    // greutatea proprie (la piesele distanțate, cu fururile)
     let mut self_weight = 0.0;
     if inp.self_weight {
+        let mut packs = vec![0.0; inp.bars.len()];
+        for e in elements_of(inp, &model) {
+            let l = e.length() * 1e3;
+            if let Some(c) = spaced::column(&inp.sections[inp.bars[e.bars[0]].section], l) {
+                for &b in &e.bars {
+                    packs[b] = spaced::pack_weight(&c, l);
+                }
+            }
+        }
         match inp.actions.iter().position(|a| a.kind.is_permanent()) {
             Some(g) => {
                 for (b, bar) in inp.bars.iter().enumerate() {
-                    let w = inp.sections[bar.section].design().weight_per_m();
+                    let w = inp.sections[bar.section].design().weight_per_m() * (1.0 + packs[b]);
                     self_weight += w * lengths[b];
                     cases[g].bar_loads.push(BarLoad {
                         bar: b,
@@ -1459,8 +1512,8 @@ pub fn analyze_structure3d(
         }
     };
     // elementele continue și deschiderile lor
-    let sections: Vec<usize> = inp.bars.iter().map(|b| b.section).collect();
-    let els = elements(&model_u, &sections);
+    let els = elements_of(inp, &model_u);
+    let columns = spaced::columns(inp, &els);
     let demand: Vec<Demand> = els
         .iter()
         .map(|e| {
@@ -1539,9 +1592,39 @@ pub fn analyze_structure3d(
             wc_common::units::in_mm3(sec.w_y()),
             wc_common::units::in_mm3(sec.w_z()),
         );
+        let group = &inp.sections[inp.bars[b].section];
+        let col = columns[b].as_ref();
+        // piesele distanțate se verifică pornind de la o piesă
+        let one = MemberDesign {
+            section: group.member.section,
+            ..md.clone()
+        };
+        let check = |f: &DesignForces, dur: wc_common::LoadDuration| match (col, group.spaced()) {
+            (Some(c), Some(s)) => {
+                let mut r = check_spaced(&one, c, f, dur);
+                let t = c.pack_force(&one, f, dur).t_pack;
+                r.checks.extend(spaced::fastener_checks(s, c, &one, t, dur));
+                r.max_utilization = r.checks.iter().map(|k| k.utilization).fold(0.0, f64::max);
+                r.ok = r.max_utilization <= 1.0 + 1e-9;
+                r
+            }
+            _ => check_member(&md, f, dur),
+        };
         let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
         // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim, T maxim
-        let sigma = |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
+        let sigma = |s: &Station| {
+            let z = match col {
+                Some(c) => c.bending_stress(s.mz * 1e6, s.vy * 1e3),
+                None => s.mz.abs() / wz * 1e6,
+            };
+            s.n.abs() * 1e3 / a_ + s.my.abs() / wy * 1e6 + z
+        };
+        // întinderea medie din piesa de margine a unui stâlp distanțat: crește când N scade
+        let pull = |s: &Station| {
+            col.map_or(0.0, |c| {
+                (s.n * 1e3 / a_ + c.outer_stress(s.mz * 1e6)).max(0.0)
+            })
+        };
         let mut cands: Vec<(f64, usize, usize, Station)> = Vec::new();
         for (ci, v) in states(combos.len(), variants) {
             let st = stations(b, ci, v);
@@ -1561,6 +1644,9 @@ pub fn analyze_structure3d(
             push_max(&|s: &Station| s.vz.hypot(s.vy));
             push_max(&|s: &Station| -s.n);
             push_max(&|s: &Station| s.t.abs());
+            if col.is_some() {
+                push_max(&pull);
+            }
             cands.extend(cand.into_iter().map(|k| (sigma(&st[k]), ci, v, st[k])));
         }
         // de la cea mai solicitată; o stare cu toate eforturile mai mici decât ale alteia deja
@@ -1575,6 +1661,7 @@ pub fn analyze_structure3d(
                 && ge(a.vy, b.vy)
                 && ge(a.vz, b.vz)
                 && ge(a.t, b.t)
+                && pull(a) >= pull(b)
         };
         let mut done: Vec<(wc_common::LoadDuration, Station)> = Vec::new();
         let mut best: Option<(f64, usize, usize, Station, MemberReport)> = None;
@@ -1583,7 +1670,7 @@ pub fn analyze_structure3d(
             if done.iter().any(|(d, s)| *d == dur && covers(s, &st)) {
                 continue;
             }
-            let rep = check_member(&md, &forces_of(&st), dur);
+            let rep = check(&forces_of(&st), dur);
             let better = best.as_ref().is_none_or(|x| {
                 rep.max_utilization > x.0 + 1e-12
                     || ((rep.max_utilization - x.0).abs() <= 1e-12 && (ci, v) < (x.1, x.2))
@@ -1694,11 +1781,7 @@ pub fn analyze_structure3d(
         let (u, ci, v, st, rep) = match best {
             Some(x) => x,
             None => {
-                let rep = check_member(
-                    &md,
-                    &DesignForces::default(),
-                    wc_common::LoadDuration::Permanent,
-                );
+                let rep = check(&DesignForces::default(), wc_common::LoadDuration::Permanent);
                 (rep.max_utilization, 0, 0, Station::default(), rep)
             }
         };
