@@ -1,0 +1,201 @@
+// Capetele tăiate ale barelor: la coamă în unghi (bisectoare), la fața barei de care se
+// prind (contrafișe, stâlpi sub grindă), vertical la capetele libere înclinate (streașină).
+// Din ele: forma barei în 3D și lungimea reală de debitare.
+import type { SBar, StructureSpec, V3 } from "./structure3d";
+import { add, barAxes, barName, dot, eccOffset, groupB, groupLabel, nodeV, norm, scale, sub, unit } from "./structure3d";
+
+export type CutKind = "drept" | "coamă" | "la fața barei" | "vertical" | "prelungit";
+export interface Cut { n: V3; q: V3; kind: CutKind; other: number | null }
+export interface BarShape {
+  /** Colțurile: 0–3 la capătul i, 4–7 la j (ordinea: (−y,−z) (+y,−z) (+y,+z) (−y,+z)) */
+  corners: V3[];
+  /** Lungimea de debitare (cea mai lungă muchie) [m] și lungimea pe axă */
+  cut: number; axis: number;
+  ends: [Cut, Cut];
+  /** Unghiul tăieturii față de tăietura dreaptă [°] */
+  angles: [number, number];
+  /** Cât iese piesa dincolo de capetele axei [m] (negativ = mai scurtă) */
+  ext: [number, number];
+}
+
+const sect = (s: StructureSpec, b: SBar) => {
+  const g = s.sections[b.section];
+  return { bw: groupB(g) / 1000, h: (g?.member.section.h ?? 100) / 1000 };
+};
+const area = (s: StructureSpec, b: SBar) => { const { bw, h } = sect(s, b); return bw * h; };
+
+interface Arm { k: number; d: V3; a: V3 }
+/** Barele din nodul n, cu direcția spre interiorul lor și punctul axei în nod */
+function armsAt(s: StructureSpec, n: number, skip: number): Arm[] {
+  const out: Arm[] = [];
+  s.bars.forEach((b, k) => {
+    if (k === skip || (b.i !== n && b.j !== n)) return;
+    const pi = nodeV(s.nodes[b.i]), pj = nodeV(s.nodes[b.j]);
+    const off = eccOffset(b, pi, pj);
+    const d = unit(b.i === n ? sub(pj, pi) : sub(pi, pj));
+    out.push({ k, d, a: add(nodeV(s.nodes[n]), off) });
+  });
+  return out;
+}
+/** Jumătatea secțiunii barei k pe direcția u [m] */
+function half(s: StructureSpec, k: number, u: V3): number {
+  const b = s.bars[k];
+  const [, ey, ez] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
+  const { bw, h } = sect(s, b);
+  return (bw / 2) * Math.abs(dot(u, ey)) + (h / 2) * Math.abs(dot(u, ez));
+}
+/** Tăietura la fața barei t (care trece prin nod), pentru bara cu direcția d */
+function faceCut(s: StructureSpec, t: Arm, d: V3): Cut | null {
+  const nn = sub(d, scale(t.d, dot(d, t.d)));
+  if (norm(nn) < 1e-6) return null;
+  const n = unit(nn);
+  return { n, q: add(t.a, scale(n, half(s, t.k, n))), kind: "la fața barei", other: t.k };
+}
+
+/** Tăietura capătului: p = capătul axei, d = direcția spre interiorul barei */
+function endCut(s: StructureSpec, k: number, node: number, p: V3, d: V3): Cut {
+  const square: Cut = { n: d, q: p, kind: "drept", other: null };
+  const others = armsAt(s, node, k);
+  if (!others.length) {
+    // capăt liber: la barele înclinate tăietură verticală (streașină), altfel dreaptă
+    const sl = Math.abs(d[2]);
+    if (sl > 0.09 && sl < 0.995) return { n: unit([d[0], d[1], 0]), q: p, kind: "vertical", other: null };
+    return square;
+  }
+  // bara continuă prin nod (împărțită în două): îmbinare cap la cap, dreaptă
+  if (others.some((o) => dot(o.d, d) < -0.98)) return square;
+  // coamă: o bară din aceeași grupă aproape în prelungire (căpriorii perechi), chiar dacă sub ei
+  // trece pana de coamă
+  const me0 = s.bars[k];
+  const mate = others.find((o) => s.bars[o.k].section === me0.section && dot(o.d, d) < -0.3 && !others.some((q) => q !== o && dot(q.d, o.d) < -0.98));
+  if (mate) return { n: unit(sub(d, mate.d)), q: p, kind: "coamă", other: mate.k };
+  // o bară care trece prin nod (două bucăți în prelungire): tăietură la fața ei
+  // pe o bară orizontală, venind de sus (căprior pe pană): stă pe ea și trece până la fața
+  // opusă, cu tăietură verticală
+  if (d[2] > 0.05 && d[2] < 0.995) {
+    const hz = unit([d[0], d[1], 0]);
+    const rest = others.filter((o) => Math.abs(o.d[2]) < 0.1 && Math.abs(dot(o.d, hz)) < 0.9);
+    if (rest.length) {
+      const o = rest.reduce((a, c) => (half(s, c.k, hz) > half(s, a.k, hz) ? c : a));
+      return { n: hz, q: sub(o.a, scale(hz, half(s, o.k, hz))), kind: "vertical", other: o.k };
+    }
+  }
+  // o bară care trece prin nod (două bucăți în prelungire): tăietură la fața ei
+  for (const o of others) {
+    if (others.some((q) => q !== o && dot(q.d, o.d) < -0.98)) return faceCut(s, o, d) ?? square;
+  }
+  const me = s.bars[k];
+  const vert = (u: V3) => Math.abs(u[2]) > 0.95;
+  if (others.length === 1) {
+    const o = others[0];
+    const c = dot(o.d, d);
+    const ao = area(s, s.bars[o.k]), am = area(s, me);
+    const miter = (): Cut => ({ n: unit(sub(d, o.d)), q: p, kind: "coamă", other: o.k });
+    if (c < -0.3) return miter(); // aproape în prelungire (coamă): bisectoare
+    // stâlp sub grindă: stâlpul se taie la fața grinzii, grinda trece până la fața stâlpului
+    const cutMe = vert(d) !== vert(o.d) ? vert(d) : Math.abs(ao - am) < 1e-9 ? null : am < ao;
+    if (cutMe === null) return miter();
+    if (cutMe) return faceCut(s, o, d) ?? square;
+    const e = half(s, o.k, d);
+    return { n: d, q: sub(p, scale(d, e)), kind: "prelungit", other: o.k };
+  }
+  // mai multe bare: se taie la fața celei mai mari
+  const big = others.reduce((a, o) => {
+    const ka = area(s, s.bars[a.k]), ko = area(s, s.bars[o.k]);
+    return ko > ka + 1e-9 || (Math.abs(ko - ka) < 1e-9 && vert(o.d) && !vert(a.d)) ? o : a;
+  });
+  if (area(s, s.bars[big.k]) <= area(s, me) + 1e-9) return square;
+  return faceCut(s, big, d) ?? square;
+}
+
+export function barShape(s: StructureSpec, k: number): BarShape | null {
+  const b = s.bars[k];
+  const ni = s.nodes[b.i], nj = s.nodes[b.j];
+  if (!ni || !nj) return null;
+  const off = eccOffset(b, nodeV(ni), nodeV(nj));
+  const pi = add(nodeV(ni), off), pj = add(nodeV(nj), off);
+  const L = norm(sub(pj, pi));
+  if (L < 1e-6) return null;
+  const [ex, ey, ez] = barAxes(nodeV(ni), nodeV(nj), b.roll_deg);
+  const { bw, h } = sect(s, b);
+  const ci = endCut(s, k, b.i, pi, ex);
+  const cj = endCut(s, k, b.j, pj, scale(ex, -1));
+  const offs: V3[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => add(scale(ey, (a * bw) / 2), scale(ez, (c * h) / 2)));
+  const tOf = (c: Cut, o: V3, fallback: number) => {
+    const den = dot(c.n, ex);
+    if (Math.abs(den) < 0.2) return fallback;
+    const t = dot(c.n, sub(c.q, add(pi, o))) / den;
+    return Math.min(Math.max(t, -0.5 * L), 1.5 * L);
+  };
+  const ti = offs.map((o) => tOf(ci, o, 0));
+  const tj = offs.map((o) => tOf(cj, o, L));
+  const corners = [...offs.map((o, q) => add(add(pi, o), scale(ex, ti[q]))), ...offs.map((o, q) => add(add(pi, o), scale(ex, tj[q])))];
+  const ang = (c: Cut) => Math.round((Math.acos(Math.min(1, Math.abs(dot(c.n, ex)))) * 180) / Math.PI);
+  return { corners, cut: Math.max(...tj) - Math.min(...ti), axis: L, ends: [ci, cj], angles: [ang(ci), ang(cj)], ext: [-Math.min(...ti), Math.max(...tj) - L] };
+}
+
+export interface CutRow { section: string; count: number; length: number; bars: string[]; angles: string }
+
+/**
+ * Piesele: barele în prelungire, din aceeași grupă, continue în nodul comun (fără articulație)
+ * sunt o singură piesă (pana împărțită la fiecare căprior, stâlpul împărțit la contrafișă).
+ */
+export function pieces(s: StructureSpec): { bars: number[]; length: number; angles: [number, number]; kinds: [CutKind, CutKind] }[] {
+  const shapes = s.bars.map((_, k) => barShape(s, k));
+  const dirOf = (k: number) => { const b = s.bars[k]; return unit(sub(nodeV(s.nodes[b.j]), nodeV(s.nodes[b.i]))); };
+  /** bara care continuă bara k prin capătul ei (i sau j), dacă e una */
+  const next = (k: number, atJ: boolean): { k: number; atJ: boolean } | null => {
+    const b = s.bars[k];
+    const n = atJ ? b.j : b.i;
+    if (atJ ? b.hinge_j : b.hinge_i) return null;
+    const d = scale(dirOf(k), atJ ? 1 : -1); // spre exterior
+    for (let q = 0; q < s.bars.length; q++) {
+      const o = s.bars[q];
+      if (q === k || o.section !== b.section || (o.i !== n && o.j !== n)) continue;
+      const fromI = o.i === n;
+      if (fromI ? o.hinge_i : o.hinge_j) continue;
+      const od = scale(dirOf(q), fromI ? 1 : -1); // spre interiorul ei
+      if (dot(od, d) > 0.999) return { k: q, atJ: !fromI };
+    }
+    return null;
+  };
+  const used = new Set<number>();
+  const out: { bars: number[]; length: number; angles: [number, number]; kinds: [CutKind, CutKind] }[] = [];
+  s.bars.forEach((_, k0) => {
+    if (used.has(k0) || !shapes[k0]) return;
+    // mergi înapoi până la capătul lanțului
+    let start = { k: k0, atJ: false };
+    const seen = new Set([k0]);
+    for (let m = next(start.k, start.atJ); m && !seen.has(m.k); m = next(m.k, m.atJ)) { seen.add(m.k); start = m; }
+    // apoi înainte, de la capătul găsit
+    const chain: { k: number; rev: boolean }[] = [{ k: start.k, rev: start.atJ }];
+    used.add(start.k);
+    for (let m = next(start.k, !start.atJ); m && !used.has(m.k); m = next(m.k, !m.atJ)) { chain.push({ k: m.k, rev: m.atJ }); used.add(m.k); }
+    const first = chain[0], last = chain[chain.length - 1];
+    const sf = shapes[first.k]!, sl = shapes[last.k]!;
+    const e0 = first.rev ? 1 : 0, e1 = last.rev ? 0 : 1;
+    const axis = chain.reduce((a, c) => a + (shapes[c.k]?.axis ?? 0), 0);
+    const length = chain.length === 1 ? sf.cut : axis + sf.ext[e0] + sl.ext[e1];
+    out.push({ bars: chain.map((c) => c.k), length, angles: [sf.angles[e0], sl.angles[e1]], kinds: [sf.ends[e0].kind, sl.ends[e1].kind] });
+  });
+  return out;
+}
+
+/** Lista de debitare: piesele cu aceeași secțiune, lungime (la cm) și tăieturi, numărate împreună */
+export function cutList(s: StructureSpec): CutRow[] {
+  const rows = new Map<string, CutRow>();
+  for (const pc of pieces(s)) {
+    const g = s.sections[s.bars[pc.bars[0]].section];
+    if (!g) continue;
+    const L = Math.ceil(pc.length * 100 - 1e-6) / 100;
+    const angles = pc.angles.map((a, q) => (a ? `${a}° (${pc.kinds[q]})` : "drept")).sort().join(" / ");
+    const section = `${g.name} · ${groupLabel(g)}`;
+    const key = `${section}|${L}|${angles}`;
+    const r = rows.get(key) ?? { section, count: 0, length: L, bars: [], angles };
+    r.count++;
+    const names = pc.bars.map((k) => barName(s, k));
+    r.bars.push(names.length > 1 ? `${names[0]}…${names[names.length - 1]}` : names[0]);
+    rows.set(key, r);
+  }
+  return [...rows.values()].sort((a, c) => a.section.localeCompare(c.section) || c.length - a.length);
+}

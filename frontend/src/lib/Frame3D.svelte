@@ -5,6 +5,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+  import { barShape } from "./cuts";
   import { add, barAxes, eccOffset, cross, dot, groupB, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
@@ -308,12 +309,16 @@
       const bw = groupB(g) / 1000, hh = (g?.member.section.h ?? 100) / 1000;
       const util = analysis?.bars[k] ? Math.max(analysis.bars[k].max_utilization, analysis.bars[k].sls_utilization) : null;
       const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
-      const geo = new THREE.BoxGeometry(L, bw, hh);
+      // forma cu capetele tăiate (coamă, la fața barei, vertical la streașină)
+      const shape = barShape(spec, k);
+      const geo = shape ? prismGeometry(shape.corners) : new THREE.BoxGeometry(L, bw, hh);
       const mat = new THREE.MeshLambertMaterial({ color, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin });
       const mesh = new THREE.Mesh(geo, mat);
-      const basis = new THREE.Matrix4().makeBasis(v3(ex), v3(ey), v3(ez));
-      mesh.quaternion.setFromRotationMatrix(basis);
-      mesh.position.copy(v3(add(pi, scale(sub(pj, pi), 0.5))));
+      if (!shape) {
+        const basis = new THREE.Matrix4().makeBasis(v3(ex), v3(ey), v3(ez));
+        mesh.quaternion.setFromRotationMatrix(basis);
+        mesh.position.copy(v3(add(pi, scale(sub(pj, pi), 0.5))));
+      }
       mesh.userData = { pick: { kind: "bar", index: k } as Pick, name: barName(spec, k), util, sel: isSel("bar", k) };
       if (isSel("bar", k)) { mat.emissive.setHex(0x2f7fe0); mat.emissiveIntensity = 0.75; }
       root.add(mesh);
@@ -507,6 +512,16 @@
     render();
   }
 
+  /** Prisma barei din cele 8 colțuri (0–3 la capătul i, 4–7 la j), fețe plane */
+  function prismGeometry(c: V3[]) {
+    const quads = [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
+    const pos: number[] = [];
+    for (const [a, b, d, e] of quads) pos.push(...c[a], ...c[d], ...c[b], ...c[a], ...c[e], ...c[d]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
+  }
   /** Cotele permanente: linia și capetele */
   function drawDims() {
     if (!spec.dims?.length) return;

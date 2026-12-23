@@ -17,6 +17,7 @@
   import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
+  import { cutList } from "./cuts";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
@@ -230,6 +231,12 @@
   let loadActionPick = $state(0);
   let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
+  let cutsOpen = $state(false);
+  const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
+  function cutsCsv() {
+    const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
+    downloadCsv(`${spec!.name} - debitare.csv`, rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\n"));
+  }
   /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
   function defaultSurfaceLoads(): SurfaceLoad[] {
     const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
@@ -1069,6 +1076,7 @@
             <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
           </div>
         </details>
+        <button class="small outline" onclick={() => (cutsOpen = true)} title="Bucățile de debitat, cu lungimile reale și unghiurile tăieturilor">Listă de debitare</button>
         <button class="small {issueErrors ? 'dark' : 'outline'}" onclick={() => (checkOpen = !checkOpen)} title="Noduri nelegate, bare suprapuse, zone instabile">Verifică modelul{issues.length ? ` (${issueErrors ? `${issueErrors} erori` : issues.length})` : " ✓"}</button>
         <span class="spacer"></span>
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
@@ -1530,6 +1538,23 @@
     {/if}
   </main>
   <ChecksPanel {groups} />
+  {#if spec && cutsOpen}
+    <Modal bind:open={cutsOpen} title="Listă de debitare" width={900}>
+      <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). Fără adaosuri pentru chertări sau prelucrare.</p>
+      <table class="cuts">
+        <thead><tr><th>Secțiune</th><th>Buc.</th><th>Lungime [m]</th><th>Tăieturi</th><th>Bare</th></tr></thead>
+        <tbody>
+          {#each cuts as r}<tr><td>{r.section}</td><td class="mono">{r.count}</td><td class="mono">{fmtNum(r.length)}</td><td>{r.angles}</td><td class="small muted">{r.bars.join(", ")}</td></tr>{/each}
+        </tbody>
+        <tfoot>
+          {#each [...new Set(cuts.map((r) => r.section))] as sec}
+            <tr><td>{sec}</td><td class="mono">{cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count, 0)}</td><td class="mono">Σ {fmtNum(cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count * r.length, 0))} m</td><td colspan="2"></td></tr>
+          {/each}
+        </tfoot>
+      </table>
+      <button class="outline small" onclick={cutsCsv}>Exportă CSV</button>
+    </Modal>
+  {/if}
   {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}
 {/if}
 
@@ -1537,6 +1562,9 @@
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  table.cuts { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.85rem; }
+  table.cuts th, table.cuts td { border-bottom: 1px solid #e3e7ec; padding: 3px 6px; text-align: left; vertical-align: top; }
+  table.cuts tfoot td { font-weight: 600; border-bottom: none; }
   .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
   .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
