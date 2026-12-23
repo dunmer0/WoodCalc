@@ -1,5 +1,5 @@
 // Modelul de export (oglinda crate-urilor wc-takeoff, wc-drawing, wc-ifc) și apelurile spre Rust.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import type { V3 } from "../structure3d";
 
 export interface CutPlane { n: V3; q: V3 }

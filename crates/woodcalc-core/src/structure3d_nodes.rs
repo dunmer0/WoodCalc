@@ -199,8 +199,8 @@ pub(crate) fn extreme_cases(na: usize, actions: &[Action], loads: &[Vec<Vec<f64>
     for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
         let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
         for f in loads {
-            for m in 0..f.first().map_or(0, |x| x.len()) {
-                let v = |k: &usize| f[*k][m];
+            let columns = f.first().map_or(0, |x| x.len());
+            for v in (0..columns).map(|m| move |k: &usize| f[*k][m]) {
                 keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
                 keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
             }

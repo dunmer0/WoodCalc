@@ -1,6 +1,6 @@
 // Toate elementele proiectului ca surse de export: piese la locul lor (clădirea din plan, sau puse
 // alături când nu sunt în plan), plăci și feronerie. De aici ies extrasul, planșele și IFC-ul.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../invoke";
 import { analyzeRoof, analyzeTruss, analyzeWall } from "../api";
 import { analyzePlanSteelBeam, beamName, elementOf, topLevel, wallLength, type PlanBeam } from "../building";
 import { roofFrame, structureFromBuilding, trussStructure } from "../buildingStructure";
