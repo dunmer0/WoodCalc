@@ -11,7 +11,7 @@ import {
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
-  type NmDiagram, type NmPoint,
+  type NmDiagram, type NmPoint, eaveText,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
 import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
@@ -237,8 +237,9 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
     s.tables.push({
       title: `Vânt pe căprior, toate pozițiile (CR 1-1-4${a.wind_e ? `, e = ${f2(a.wind_e.e0)} m la 0°, ${f2(a.wind_e.e90)} m la 90°` : ""})`,
       head: ["Poziția căpriorului", "Zone pe căprior", "w suctiune [kN/m]", "w presiune [kN/m]"],
-      rows: a.rafter_wind.map((c) => [c.label, c.strips.map((x) => `${x.zone} ${f2(x.x1)}–${f2(x.x2)} m`).join(" · "), c.strips.map((x) => f2(x.q_suction)).join(" / "), c.action_pressure === null ? "–" : c.strips.map((x) => f2(x.q_pressure)).join(" / ")]),
+      rows: a.rafter_wind.map((c) => [c.label, c.strips.map((x) => `${x.zone} ${f2(x.x1)}–${f2(x.x2)} m`).join(" · ") + (c.eave ? ` · ${eaveText(c.eave)}` : ""), c.strips.map((x) => f2(x.q_suction)).join(" / ") + (c.eave ? ` / streașină ${f2(c.eave.q_suction)}` : ""), c.action_pressure === null ? "–" : c.strips.map((x) => f2(x.q_pressure)).join(" / ") + (c.eave ? ` / streașină ${f2(c.eave.q_pressure)}` : "")]),
     });
+    if (a.rafter_wind.some((c) => c.eave)) s.data.push(["Vânt sub streașină", "pe fața de jos, presiunea zonei de perete alăturate (CR 1-1-4, 4.2.1(4)), în locul celei interioare; valoarea „streașină” se adună la zona de deasupra"]);
   }
   if (roof.hip && a.hip) {
     const h = a.hip;

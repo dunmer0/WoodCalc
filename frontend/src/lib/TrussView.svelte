@@ -288,7 +288,7 @@
           </Hint>
         {/if}
         {#if analysis.wind_cases.length}
-          <Hint>Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga. Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</Hint>
+          <Hint>Vânt: {analysis.wind_cases.length} poziții pe acoperiș (θ = 0° / 90°, presiune, suctiune și presiune + suctiune pe apele opuse), ca ipoteze exclusive; vântul bate din stânga.{analysis.wind_cases.some((c) => c.eave || c.eave_right) ? " Pe sub streșini intră presiunea peretelui de lângă ele (CR 1-1-4, 4.2.1(4))." : ""} Zăpada: cazul (i) pe ambele ape și cazul (ii) cu 0,5·μ pe apa din stânga.</Hint>
         {/if}
         <Hint>Model: {ts.truss.continuous_chords ? "tălpi continue în noduri, zăbrele articulate" : "toate nodurile articulate"}{roof ? ", talpa inferioară articulată la reazeme, articulație la coamă" : ""}. {ts.truss.joints?.enabled && ts.truss.joints.slip ? "Săgeata include lunecarea în noduri (Kser, vezi „Noduri”)." : "Săgeata nu include lunecarea în noduri."}</Hint>
       {/if}
