@@ -17,6 +17,7 @@
   import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { checkModel, type ModelIssue } from "./modelCheck";
+  import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
@@ -102,6 +103,15 @@
         hist = h;
         hpos = h.length - 1;
       }, 300);
+    });
+  });
+  // grupuri repetate: o copie modificată trece în toate celelalte
+  $effect(() => {
+    if (!spec?.groups?.length) return;
+    JSON.stringify([spec.nodes, spec.bars, spec.supports, spec.bar_loads]);
+    untrack(() => {
+      const m = syncGroups(spec!);
+      if (m) toolMsg = m;
     });
   });
   function restore(k: number) {
@@ -279,7 +289,7 @@
   }
 
   // ---- transformări ----
-  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false });
+  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false, group: false });
   const selCenter = $derived.by(() => {
     if (!spec) return [0, 0, 0];
     const ns = selectionNodes(spec, selNodes, selBars);
@@ -287,14 +297,31 @@
     const c = ns.reduce((a, n) => [a[0] + spec.nodes[n].x, a[1] + spec.nodes[n].y, a[2] + spec.nodes[n].z], [0, 0, 0]);
     return c.map((v) => round(v / ns.length, 3));
   });
+  /** Barele care se mută odată cu selecția (selectate + cele dintre nodurile mutate) */
+  function movedBars(): SBar[] {
+    const ns = new Set(selectionNodes(spec!, selNodes, selBars));
+    return spec!.bars.filter((b, k) => selBars.includes(k) || (ns.has(b.i) && ns.has(b.j)));
+  }
+  /** Copiile ca grup repetat: barele noi selectate sau mesajul de eroare */
+  function groupCopy(f: (p: V3) => V3, count: number) {
+    const r = copyAsGroup(spec!, selBars.map((k) => spec!.bars[k]), f, count);
+    if (typeof r === "string") { toolMsg = r; return; }
+    toolMsg = "Copiile formează un grup repetat: modifici una și se schimbă toate.";
+    selection = r.map((b) => ({ kind: "bar" as const, index: spec!.bars.indexOf(b) })).filter((x) => x.index >= 0);
+  }
+  function runXf(f: (p: V3) => V3, copy: boolean, count: number, link: { section: number; hinged: boolean } | null) {
+    if (copy && tf.group) { groupCopy(f, count); return; }
+    if (!copy) moveInstances(spec!, movedBars(), affineOf(f));
+    const added = transformSelection(spec!, selNodes, selBars, f, { copy, count, link });
+    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+  }
   function applyTransform() {
     if (!spec) return;
-    let added: number[] = [];
-    if (tf.op === "move") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: false, count: 1 });
-    else if (tf.op === "copy") added = transformSelection(spec, selNodes, selBars, translate([tf.dx, tf.dy, tf.dz]), { copy: true, count: tf.count, link: tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null });
-    else if (tf.op === "mirror") added = transformSelection(spec, selNodes, selBars, mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), { copy: tf.mirrorCopy, count: 1 });
-    else added = transformSelection(spec, selNodes, selBars, rotateZ(tf.angle, tf.cx, tf.cy), { copy: tf.rotCopy, count: tf.rotCopy ? tf.count : 1 });
-    selection = added.length ? added.map((k) => ({ kind: "bar" as const, index: k })) : [];
+    const link = tf.link && !tf.group ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
+    if (tf.op === "move") runXf(translate([tf.dx, tf.dy, tf.dz]), false, 1, null);
+    else if (tf.op === "copy") runXf(translate([tf.dx, tf.dy, tf.dz]), true, tf.count, link);
+    else if (tf.op === "mirror") runXf(mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), tf.mirrorCopy, 1, null);
+    else runXf(rotateZ(tf.angle, tf.cx, tf.cy), tf.rotCopy, tf.rotCopy ? tf.count : 1, null);
   }
 
   // ---- transformări cu click-uri în vedere ----
@@ -306,11 +333,13 @@
       // după mutare barele se regăsesc după poziție (nodurile se pot uni, barele se pot împărți)
       const segs = selBars.map((k) => { const b = spec.bars[k]; return [f(nodeV(spec.nodes[b.i])), f(nodeV(spec.nodes[b.j]))] as [V3, V3]; });
       const nodesTo = selNodes.map((n) => f(nodeV(spec.nodes[n])));
+      moveInstances(spec, movedBars(), affineOf(f));
       transformSelection(spec, selNodes, selBars, f, { copy: false, count: 1 });
       const nodes = nodesTo.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0);
       selection = [...barsAtPositions(spec, segs).map((k) => ({ kind: "bar" as const, index: k })), ...nodes.map((k) => ({ kind: "node" as const, index: k }))];
     } else {
       const count = x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count));
+      if (tf.group) { groupCopy(f, count); error = ""; tool = "select"; return; }
       const link = x.op === "copy" && tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
       const added = transformSelection(spec, selNodes, selBars, f, { copy: true, count, link });
       selection = added.map((k) => ({ kind: "bar" as const, index: k }));
@@ -526,6 +555,16 @@
   }
   /** Observația ultimei comenzi (acoperiș, umplere), până la schimbarea uneltei */
   let toolMsg = $state("");
+  /** Grupurile repetate atinse de selecție */
+  const selGroups = $derived.by(() => {
+    if (!spec?.groups?.length) return [];
+    const out: { id: string; name: string; count: number; insts: number[] }[] = [];
+    for (const g of spec.groups) {
+      const insts = [...new Set(selBars.map((k) => spec.bars[k]).filter((b) => b?.grp === g.id).map((b) => b.inst!))].sort((a, b) => a - b);
+      if (insts.length) out.push({ id: g.id, name: g.name, count: g.m.filter(Boolean).length, insts });
+    }
+    return out;
+  });
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
 
   async function recalc(key: string) {
@@ -929,12 +968,15 @@
         {/if}
         {#if tool === "copy"}
           <label class="inline small">Copii <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-          <label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>
+          <label class="inline small" title="Modifici o copie și se schimbă toate"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>
+          {#if !tf.group}<label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>{/if}
         {:else if tool === "rotate"}
           <label class="inline small"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază</label>
+          {#if tf.rotCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
           {#if tf.rotCopy}<label class="inline small">de <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /> ori</label>{/if}
         {:else if tool === "mirror"}
           <label class="inline small"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul</label>
+          {#if tf.mirrorCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
         {:else if tool === "roof"}
           <label class="inline small">Pantă <input class="num" type="number" step="1" min="5" max="75" bind:value={roofOpt.slope} />°</label>
           <label class="inline small">Interax căpriori <input class="num" type="number" step="0.05" min="0.2" bind:value={roofOpt.spacing} /> m</label>
@@ -1150,6 +1192,18 @@
             {/if}
             <button class="outline small danger" onclick={deleteSelected}>Șterge tot ce e selectat</button>
           {/if}
+          {#each selGroups as sg (sg.id)}
+            <div class="grp">
+              <strong>{sg.name}</strong> · {sg.count} copii{#if sg.insts.length === 1} · aceasta e copia {sg.insts[0] + 1}{/if}
+              <p class="muted small">Ce modifici la o copie (bare, secțiuni, articulații, reazeme, încărcări pe bare) se copiază în toate celelalte.</p>
+              <label class="inline"><span>Nume</span><input value={sg.name} onchange={(e) => { const g = spec.groups?.find((x) => x.id === sg.id); if (g) g.name = e.currentTarget.value; }} /></label>
+              <div class="row">
+                {#if sg.insts.length === 1}<button class="outline small" onclick={() => detach(spec, sg.id, sg.insts[0])}>Scoate copia din grup</button>{/if}
+                <button class="outline small" onclick={() => { ungroup(spec, sg.id); toolMsg = "Grupul s-a desfăcut: copiile rămân bare obișnuite."; }}>Desfă grupul</button>
+                <button class="outline small" onclick={() => (selection = spec.bars.map((b, k) => (b.grp === sg.id ? { kind: "bar" as const, index: k } : null)).filter((x) => x !== null))}>Selectează tot grupul</button>
+              </div>
+            </div>
+          {/each}
           {#if selNodes.length || selBars.length}
             <details class="tf" open={selBars.length > 1 || selNodes.length > 2}>
               <summary><strong>Transformă selecția</strong> ({selectionNodes(spec, selNodes, selBars).length} noduri, {selBars.length} bare)</summary>
@@ -1167,8 +1221,9 @@
                 </div>
                 {#if tf.op === "copy"}
                   <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-                  <label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>
-                  {#if tf.link}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
+                  <label class="inline"><input type="checkbox" bind:checked={tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
+                  {#if !tf.group}<label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>{/if}
+                  {#if tf.link && !tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
                 {/if}
               {:else if tf.op === "mirror"}
                 <div class="row">
@@ -1419,6 +1474,8 @@
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
+  .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
   .issues .row { display: flex; gap: 8px; align-items: center; }
   .issue { display: flex; gap: 8px; align-items: center; padding: 2px 0; }

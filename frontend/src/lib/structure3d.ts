@@ -17,6 +17,8 @@ export interface SBar {
   end_i?: EndSprings; end_j?: EndSprings;
   /** Bară doar întinsă (iese din lucru când ar fi comprimată) */
   tension_only?: boolean;
+  /** Grupul repetat din care face parte bara și copia (instanța) ei */
+  grp?: string; inst?: number;
 }
 /** Translații [kN/mm], rotiri [kNm/rad] */
 export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
@@ -64,7 +66,14 @@ export interface StructureSpec {
   source?: StructureSource;
   /** Cotele permanente puse cu „Măsoară” */
   dims?: { a: V3; b: V3 }[];
+  /** Grupuri repetate: cadre identice care se modifică împreună */
+  groups?: RepGroup[];
 }
+/** Transformare afină 3×4 (rânduri [a b c t]) */
+export type Affine = [number, number, number, number][];
+/** Un grup repetat: transformarea fiecărei copii față de original (null = copie scoasă) și
+ *  semnătura ei la ultima sincronizare (geometria în sistemul propriu). */
+export interface RepGroup { id: string; name: string; m: (Affine | null)[]; sig: string[] }
 
 /**
  * De unde vine structura: șarpanta sau ferma (`building` = pusă pe clădire). `inputKey` = datele

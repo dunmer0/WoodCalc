@@ -1412,6 +1412,7 @@
     if (import.meta.env.DEV) (window as unknown as { __f3d: unknown }).__f3d = {
       screen: (p: V3) => { const r = renderer!.domElement.getBoundingClientRect(); const [x, y] = toScreen(p); return [r.left + x, r.top + y]; },
       spec: () => JSON.parse(JSON.stringify(spec)),
+      set: (j: Partial<StructureSpec>) => Object.assign(spec, j),
     };
   });
 
