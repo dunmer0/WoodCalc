@@ -16,11 +16,12 @@
   import { downloadCsv } from "./wallBase";
   import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
+  import { checkModel, type ModelIssue } from "./modelCheck";
   import Hint from "./Hint.svelte";
   import { store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
-    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale,
+    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot,
     type V3, type XForm, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
@@ -257,12 +258,12 @@
     else if (e.key === "Delete" && selection.length) deleteSelected();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
+      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
       if (e.key === "Enter" && tool === "roof") { frame?.finishSurface(); return; }
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
       if (k === "i") { isolateSel(); return; }
-      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill";
+      if (k === "m") tool = "move"; else if (k === "d") tool = "copy"; else if (k === "t") tool = "rotate"; else if (k === "o") tool = "mirror"; else if (k === "a") tool = "roof"; else if (k === "u") tool = "fill"; else if (k === "w") tool = "stretch"; else if (k === "e") tool = "extend"; else if (k === "k") tool = "trim";
       else if (k === "s") tool = "select"; else if (k === "b") tool = "bar"; else if (k === "p") tool = "post"; else if (k === "g") tool = "beam"; else if (k === "c") tool = "brace"; else if (k === "n") tool = "node"; else if (k === "r") tool = "box"; else if (k === "f") tool = "surface"; else if (k === "l") tool = "load";
     }
   }
@@ -339,6 +340,63 @@
     mergeNodes(spec);
     connectAll(spec);
     selection = barsAtPositions(spec, [[ni, nj]]).map((x) => ({ kind: "bar" as const, index: x }));
+  }
+
+  /** „Întinde”: nodurile prinse se mută, barele care ies din ele se lungesc */
+  function onStretch(nodes: number[], d: V3) {
+    if (!spec || !nodes.length) return;
+    const to = nodes.map((n) => add(nodeV(spec.nodes[n]), d));
+    transformSelection(spec, nodes, [], translate(d), { copy: false, count: 1 });
+    selection = to.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0).map((k) => ({ kind: "node" as const, index: k }));
+    tool = "select";
+  }
+  /**
+   * „Prelungește” / „Taie” bara `target` la bara `edge` (dreptele lor trebuie să se întâlnească, 5 mm).
+   * Prelungirea mută capătul cel mai apropiat dacă e liber, altfel adaugă o bucată în continuare; tăierea
+   * împarte bara la încrucișare și șterge partea apăsată. Întoarce noul indice al barei `edge`.
+   */
+  function onEdge(mode: "extend" | "trim", edge: number, target: number, t: number): number | null {
+    if (!spec) return null;
+    const E = spec.bars[edge], T = spec.bars[target];
+    const e0 = nodeV(spec.nodes[E.i]), de = sub(nodeV(spec.nodes[E.j]), e0);
+    const t0 = nodeV(spec.nodes[T.i]), dt = sub(nodeV(spec.nodes[T.j]), t0);
+    const a11 = dot(dt, dt), a22 = dot(de, de), a12 = dot(dt, de), det = a11 * a22 - a12 * a12;
+    if (det < 1e-9 * a11 * a22) { toolMsg = "Barele sunt paralele: nu se întâlnesc."; return edge; }
+    const r = sub(e0, t0);
+    const u = (dot(r, dt) * a22 - dot(r, de) * a12) / det; // pe bara țintă
+    const v = (dot(r, dt) * a12 - dot(r, de) * a11) / det; // pe bara margine
+    const pt = add(t0, scale(dt, u)), pe = add(e0, scale(de, v));
+    if (Math.hypot(...sub(pt, pe)) > 0.005) { toolMsg = `${barName(spec, target)} și ${barName(spec, edge)} nu se întâlnesc (dreptele trec la ${fmtNum(Math.hypot(...sub(pt, pe)) * 1000, 0)} mm una de alta).`; return edge; }
+    if (v < -1e-6 || v > 1 + 1e-6) { toolMsg = `Punctul de întâlnire e în afara barei ${barName(spec, edge)}.`; return edge; }
+    const edgeObj = E;
+    const q: V3 = [round(pt[0]), round(pt[1]), round(pt[2])];
+    if (mode === "extend") {
+      if (u > -1e-6 && u < 1 + 1e-6) { toolMsg = `${barName(spec, target)} ajunge deja la ${barName(spec, edge)}.`; return edge; }
+      const end = u > 1 ? T.j : T.i;
+      const deg = spec.bars.filter((b) => b.i === end || b.j === end).length;
+      if (deg === 1 && !supportOf(end)) spec.nodes[end] = { x: q[0], y: q[1], z: q[2] };
+      else {
+        const n = nodeOnStructure(spec, q);
+        addBarConnected(spec, { ...structuredClone($state.snapshot(T)), name: T.name ? `${T.name} (prel.)` : "", i: end, j: n, hinge_i: false });
+      }
+      mergeNodes(spec);
+      connectAll(spec);
+    } else {
+      if (u < -1e-3 || u > 1 + 1e-3) { toolMsg = `${barName(spec, edge)} nu ajunge la ${barName(spec, target)}.`; return edge; }
+      // bara se oprește deja în margine (barele legate se împart la încrucișări): se șterge toată bucata apăsată
+      const atEnd = u <= 1e-3 || u >= 1 - 1e-3;
+      const n = atEnd ? (u <= 1e-3 ? T.i : T.j) : splitBar(spec, target, u);
+      // bucata apăsată: înainte (target) sau după (target + 1) punctul de tăiere
+      const dead = atEnd ? target : t < u ? target : target + 1;
+      const other = spec.bars[dead].i === n ? spec.bars[dead].j : spec.bars[dead].i;
+      removeBars(spec, new Set([dead]));
+      if (!spec.bars.some((b) => b.i === other || b.j === other) && !supportOf(other)) removeNode(spec, other);
+      connectAll(spec);
+    }
+    toolMsg = "";
+    selection = [];
+    const k = spec.bars.indexOf(edgeObj);
+    return k >= 0 ? k : null;
   }
 
   // ---- umplere între două bare ----
@@ -444,6 +502,21 @@
     selection = spec.bars.map((b, q) => ({ b, q })).filter(({ b, q }) => b.section === sec && !hidden?.has(q)).map(({ q }) => ({ kind: "bar" as const, index: q }));
   }
   let snaps = $state<Snaps>({ perp: true, par: true, ext: true });
+
+  // ---- verificarea modelului ----
+  let checkOpen = $state(false);
+  const issues = $derived(spec && (tab as string) === "model" ? checkModel(spec, /mecanism/.test(error) ? error : null) : []);
+  const issueErrors = $derived(issues.filter((x) => x.level === "error").length);
+  function goIssue(x: ModelIssue) {
+    selection = [...x.bars.map((k) => ({ kind: "bar" as const, index: k })), ...x.nodes.map((n) => ({ kind: "node" as const, index: n }))];
+    if (hidden) showAll();
+    if (x.at) frame?.focus(x.at);
+  }
+  function fixIssue(x: ModelIssue) {
+    if (!spec || !x.fix) return;
+    selection = [];
+    x.fix.run(spec);
+  }
   /** Observația ultimei comenzi (acoperiș, umplere), până la schimbarea uneltei */
   let toolMsg = $state("");
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
@@ -814,6 +887,9 @@
           <button class:active={tool === "copy"} aria-pressed={tool === "copy"} title="Copiază selecția: punct de bază → destinație (D)" onclick={() => (tool = "copy")}>Copiază</button>
           <button class:active={tool === "rotate"} aria-pressed={tool === "rotate"} title="Rotește selecția: centru, referință, țintă (T)" onclick={() => (tool = "rotate")}>Rotește</button>
           <button class:active={tool === "mirror"} aria-pressed={tool === "mirror"} title="Oglindește selecția față de o axă dată din două puncte (O)" onclick={() => (tool = "mirror")}>Oglindește</button>
+          <button class:active={tool === "stretch"} aria-pressed={tool === "stretch"} title="Întinde: dreptunghi peste nodurile de mutat, barele legate se lungesc (W)" onclick={() => (tool = "stretch")}>Întinde</button>
+          <button class:active={tool === "extend"} aria-pressed={tool === "extend"} title="Prelungește bare până la o bară (E)" onclick={() => (tool = "extend")}>Prelungește</button>
+          <button class:active={tool === "trim"} aria-pressed={tool === "trim"} title="Taie bare la o bară (K)" onclick={() => (tool = "trim")}>Taie</button>
         </div>
         {#if tool === "post" || tool === "beam"}
           {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
@@ -878,7 +954,7 @@
           <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
           <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
         {/if}
-        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate"}
+        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch"}
           <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
         {/if}
         {#if tool === "load"}
@@ -902,6 +978,7 @@
             <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
           </div>
         </details>
+        <button class="small {issueErrors ? 'dark' : 'outline'}" onclick={() => (checkOpen = !checkOpen)} title="Noduri nelegate, bare suprapuse, zone instabile">Verifică modelul{issues.length ? ` (${issueErrors ? `${issueErrors} erori` : issues.length})` : " ✓"}</button>
         <span class="spacer"></span>
         <button class="small outline" onclick={hideSel} disabled={!selection.length} title="Ascunde selecția (H)">Ascunde</button>
         <button class="small outline" onclick={isolateSel} disabled={!selection.length} title="Arată doar selecția (I)">Izolează</button>
@@ -910,9 +987,21 @@
         <button class="small outline" onclick={undo} disabled={hpos <= 0} title="Anulează (Ctrl+Z)">↶ Anulează</button>
         <button class="small outline" onclick={redo} disabled={hpos >= hist.length - 1} title="Reface (Ctrl+Y)">↷ Reface</button>
       </div>
+      {#if checkOpen}
+        <div class="issues panel small">
+          <div class="row"><strong>Verificarea modelului</strong> <span class="muted">{issues.length ? `${issues.length} observații` : "nicio problemă găsită"}</span> <span class="spacer"></span><button class="ghost small" aria-label="Închide" onclick={() => (checkOpen = false)}>✕</button></div>
+          {#each issues as x}
+            <div class="issue {x.level}">
+              <span class="dot"></span>
+              <button class="link" onclick={() => goIssue(x)} disabled={!x.at && !x.nodes.length && !x.bars.length}>{x.text}</button>
+              {#if x.fix}<button class="small outline" onclick={() => fixIssue(x)}>{x.fix.label}</button>{/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
       {#if toolMsg}<p class="notice small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
       <div class="model">
-        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} loadAction={tool === "load" ? loadActionPick : shownLoads} />
+        <Frame3D bind:this={frame} {spec} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} loadAction={tool === "load" ? loadActionPick : shownLoads} />
         <aside class="props panel small">
           {#if selection.length === 0}
             <h3>Model</h3>
@@ -1320,6 +1409,14 @@
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .issues { margin-top: 6px; padding: 6px 10px; max-height: 220px; overflow: auto; }
+  .issues .row { display: flex; gap: 8px; align-items: center; }
+  .issue { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+  .issue .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #6b7684; }
+  .issue.error .dot { background: #d0453a; }
+  .issue.warn .dot { background: #e0a020; }
+  .issue button.link { text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; }
+  .issue button.link:hover { text-decoration: underline; }
   .notice { margin: 6px 0 0; padding: 4px 8px; background: #fff7e6; border: 1px solid #f0d49a; border-radius: 6px; }
   .ctx-back { position: fixed; inset: 0; z-index: 40; }
   .ctx { position: fixed; z-index: 41; display: flex; flex-direction: column; min-width: 220px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); background: #fff; }
