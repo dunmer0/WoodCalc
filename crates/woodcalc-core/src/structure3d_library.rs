@@ -330,7 +330,8 @@ pub fn carport(p: &CarportParams) -> Result<TemplateModel, String> {
     let sections = vec![
         group("Stâlpi", 140.0, 140.0, None),
         group("Grinzi", 120.0, 200.0, ROOF),
-        group("Căpriori", 80.0, 180.0, ROOF),
+        // cât să încapă două șuruburi pe lățime în reazemul pe grindă
+        group("Căpriori", 120.0, 180.0, ROOF),
         group("Contrafișe", 80.0, 100.0, None),
     ];
     let mut f = Frame::new();

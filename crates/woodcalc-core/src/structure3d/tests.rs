@@ -64,21 +64,31 @@ fn sum_fz(r: &Structure3dAnalysis, action: usize) -> f64 {
     r.reactions.iter().map(|x| x.per_action[action][2]).sum()
 }
 
+/// Garajul cu stâlpi zvelți, sub cei din șablon: pe aceștia contează efectele de ordinul 2
+fn slender_garage() -> Structure3dInput {
+    let mut inp = input(
+        garage(&GarageParams {
+            length: 6.0,
+            width: 3.5,
+            height: 2.5,
+            roof: GarageRoof::Duopitch,
+            slope_deg: 25.0,
+            post_spacing: 3.0,
+            rafter_spacing: 0.75,
+            brace: 0.6,
+            roof_dead: 0.5,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    assert_eq!(inp.sections[0].name, "Stâlpi");
+    inp.sections[0].member.section = wc_materials::RectSection::mm(150.0, 150.0);
+    inp
+}
+
 #[test]
 fn garage_duopitch_equilibrium() {
-    let p = GarageParams {
-        length: 6.0,
-        width: 3.5,
-        height: 2.5,
-        roof: GarageRoof::Duopitch,
-        slope_deg: 25.0,
-        post_spacing: 3.0,
-        rafter_spacing: 0.75,
-        brace: 0.6,
-        roof_dead: 0.5,
-        actions: tpl_actions(),
-    };
-    let inp = input(garage(&p).unwrap());
+    let inp = slender_garage();
     let t0 = std::time::Instant::now();
     let r = analyze_structure3d(&inp).unwrap();
 
@@ -1453,25 +1463,10 @@ fn sway_posts_need_larger_beta() {
     assert!(r.sway_posts.is_empty(), "{:?}", r.sway_posts);
 }
 
-/// Garajul din șablon e ținut lateral doar de contrafișe: stâlpii din mijloc sunt deplasabili.
+/// Garajul cu stâlpi zvelți e ținut lateral doar de contrafișe: stâlpii din mijloc sunt deplasabili.
 #[test]
 fn garage_on_knee_braces_sways() {
-    let r = analyze_structure3d(&input(
-        garage(&GarageParams {
-            length: 6.0,
-            width: 3.5,
-            height: 2.5,
-            roof: GarageRoof::Duopitch,
-            slope_deg: 25.0,
-            post_spacing: 3.0,
-            rafter_spacing: 0.75,
-            brace: 0.6,
-            roof_dead: 0.5,
-            actions: tpl_actions(),
-        })
-        .unwrap(),
-    ))
-    .unwrap();
+    let r = analyze_structure3d(&slender_garage()).unwrap();
     // pe Y cadrul din mijloc duce de două ori mai mult; în rest efectele de ordinul 2 sunt sub 10%
     let posts: Vec<usize> = r.sway_posts.iter().map(|s| s.element).collect();
     assert_eq!(posts, [1, 4]);
