@@ -206,6 +206,15 @@ pub fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 crate::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
             ))
         }
+        "structure3d_floor_lines" => to(serde_json::to_value(
+            crate::structure3d_walls::floor_lines(&arg(args, "input")?)?,
+        )),
+        "structure3d_roof_lines" => to(serde_json::to_value(crate::structure3d_walls::roof_lines(
+            &arg(args, "input")?,
+        )?)),
+        "structure3d_wall_lines" => to(serde_json::to_value(crate::structure3d_walls::wall_lines(
+            &arg(args, "input")?,
+        )?)),
         "structure3d_garage" => to(serde_json::to_value(crate::structure3d_templates::garage(
             &arg(args, "params")?,
         )?)),

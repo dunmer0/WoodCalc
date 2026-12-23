@@ -1,5 +1,7 @@
 <script lang="ts">
   // Arborele proiectului: date proiect, clădire și 4 categorii de elemente, fiecare cu un singur „+”.
+  import { counted } from "./util";
+  import { dropStructure } from "./structureShell";
   import { newNode, newPlateNode } from "./nodes";
   import { newShoe } from "./shoe";
   import { newNotch } from "./notch";
@@ -111,7 +113,7 @@
         ...p.floors.map((f, i): Row => ({ kind: "floor", index: i, name: f.floor.name, util: f.lastUtil, tag: f.floor.kind === "panel" ? "PAECO" : undefined })),
       ],
     },
-    { id: "space", title: "Structuri 3D", rows: (p.structures ?? []).map((st, i) => ({ kind: "structure", index: i, name: st.spec.name, note: `${st.spec.bars.length} bare`, util: st.lastUtil })) },
+    { id: "space", title: "Structuri 3D", rows: (p.structures ?? []).map((st, i) => ({ kind: "structure", index: i, name: st.spec.name, note: `${st.spec.bars.length} bare${st.spec.walls?.length ? `, ${counted(st.spec.walls.length, "perete", "pereți")}` : ""}`, util: st.lastUtil })) },
     { id: "joints", title: "Îmbinări", rows: p.joints.map((j, i) => ({ kind: "joint", index: i, name: j.name, note: jointKind(j), util: j.lastUtil })) },
   ]);
 
@@ -126,7 +128,10 @@
     else if (r.kind === "truss") p.trusses.splice(r.index, 1);
     else if (r.kind === "joint") p.joints.splice(r.index, 1);
     else if (r.kind === "floor") p.floors.splice(r.index, 1);
-    else if (r.kind === "structure") p.structures?.splice(r.index, 1);
+    else if (r.kind === "structure") {
+      const [st] = p.structures?.splice(r.index, 1) ?? [];
+      if (st) dropStructure(p, st.id);
+    }
     else if (r.kind === "wall") {
       const id = p.walls[r.index].id;
       p.walls.splice(r.index, 1);

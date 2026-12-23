@@ -1738,6 +1738,7 @@ pub(crate) fn seismic_cases(
         .iter()
         .filter_map(|s| inp.nodes.get(s.node))
         .map(|n| n.z)
+        .chain(inp.walls.iter().map(|w| w.z))
         .fold(f64::MAX, f64::min);
     let z_min = lumped.iter().map(|m| m.1[2]).fold(f64::MAX, f64::min);
     let z0 = if z0.is_finite() && z0 < f64::MAX {

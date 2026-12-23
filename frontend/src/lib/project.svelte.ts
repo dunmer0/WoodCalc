@@ -110,6 +110,8 @@ export interface WallState {
   seismic?: { dir: "X" | "Y" | null; weight: number | null } | null;
   /** secțiunea din arbore: „paeco” = sistemul PAECO (panouri + pereții de compartimentare) */
   group?: "paeco";
+  /** Desenat într-o structură 3D (id-ul ei): geometria, legăturile și forțele vin de acolo */
+  structure?: string;
 }
 
 export interface FloorState {
@@ -122,6 +124,8 @@ export interface FloorState {
   seismic_width?: number | null;
   /** Pereți de la etaj care stau direct pe planșeu (din planul clădirii) */
   walls_on?: { wall: string; along: boolean; x: number; x1: number; x2: number }[];
+  /** Desenat într-o structură 3D (id-ul ei) */
+  structure?: string;
 }
 
 export interface JointState {
@@ -222,6 +226,8 @@ export interface RoofState {
   lastUtil: number | null;
   /** Seismul global: numărul de căpriori / module de-a lungul clădirii */
   seismic_count?: number | null;
+  /** Desenat într-o structură 3D (id-ul ei) */
+  structure?: string;
 }
 
 const KEY = "woodcalc.project.v1";
@@ -934,6 +940,7 @@ export function removeAction(i: number) {
   for (const w of p.walls) {
     w.wall.top_loads = fix(w.wall.top_loads) as typeof w.wall.top_loads;
     w.wall.racking.forces = fix(w.wall.racking.forces) as typeof w.wall.racking.forces;
+    for (const l of w.wall.point_loads ?? []) l.values = fix(l.values) as typeof l.values;
   }
   for (const f of p.floors) f.floor.loads = fix(f.floor.loads) as typeof f.floor.loads;
   for (const st of p.structures ?? []) removeActionFromStructure(st.spec, i);

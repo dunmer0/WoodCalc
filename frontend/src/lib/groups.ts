@@ -42,7 +42,7 @@ export function signature(s: StructureSpec, g: RepGroup, inst: number): string {
     let ki = key(b.i), kj = key(b.j), hi = b.hinge_i, hj = b.hinge_j;
     if (ki > kj) { [ki, kj] = [kj, ki]; [hi, hj] = [hj, hi]; }
     nodes.add(b.i); nodes.add(b.j);
-    const loads = s.bar_loads.filter((l) => l.bar === k).map((l) => `${l.action}:${l.q1}:${l.q2}:${l.a}:${l.b}:${l.dir}:${l.projected}`).sort().join("|");
+    const loads = s.bar_loads.filter((l) => l.bar === k && !l.auto).map((l) => `${l.action}:${l.q1}:${l.q2}:${l.a}:${l.b}:${l.dir}:${l.projected}`).sort().join("|");
     items.push(`${ki};${kj};${b.section};${hi};${hj};${b.roll_deg};${!!b.tension_only};${b.compression_only ? "c;" : ""}${b.beta_y};${b.beta_z};${b.ltb_braced};${b.restraint_z != null ? `s${b.restraint_z};` : ""}${JSON.stringify(b.ecc ?? null)};${loads}`);
   }
   for (const n of nodes) {
@@ -138,7 +138,7 @@ export function propagate(s: StructureSpec, g: RepGroup, from: number) {
     pj: apply(msi, nodeV(s.nodes[s.bars[k].j])),
     si: s.supports.find((x) => x.node === s.bars[k].i),
     sj: s.supports.find((x) => x.node === s.bars[k].j),
-    loads: s.bar_loads.filter((l) => l.bar === k).map((l) => ({ ...l })),
+    loads: s.bar_loads.filter((l) => l.bar === k && !l.auto).map((l) => ({ ...l })),
   }));
   // scoate barele celorlalte copii și nodurile rămase fără bare
   const dead = new Set(s.bars.map((b, k) => (b.grp === g.id && b.inst !== from ? k : -1)).filter((k) => k >= 0));

@@ -9,9 +9,9 @@
   import { invoke } from "./invoke";
   import { beamName, beamUtil, beamWidth, distToWall, elementOf, thickness, topLevel, wallLength } from "./building";
   import { roofModel, structureModel, trussModel, type Bar3, type RoofFrame, type V3 } from "./building3d";
-  import { studPositions } from "./wallGeometry";
+  import { floorSolids, GLASS, KIND_COLOR, UTIL_COLOR, wallSolids } from "./wall3d";
   import type { Project } from "./project.svelte";
-  import { pct, utilClass, type TrussLayout } from "./types";
+  import { pct, type TrussLayout } from "./types";
 
   export type Pick = { kind: "wall" | "floor" | "beam"; id: string; level: string };
   let { project: p, selected = null, onpick, onopen }: {
@@ -54,9 +54,6 @@
     invoke<TrussLayout>("truss_layout", { truss: spec }).then((lay) => (trussLay = { key, lay })).catch(() => {});
   });
 
-  const KIND_COLOR = { paeco: 0xd9c39c, partition: 0xe8dcc4, tf: 0xc9d6e4 } as const;
-  const UTIL_COLOR = (u: number | null | undefined) => (u == null ? 0xc4c9cf : ({ ok: 0x7cc495, warn: 0xf0c05a, bad: 0xe0706a })[utilClass(u)]);
-
   const model = $derived.by(() => {
     const boxes: Box[] = [];
     const polys: Poly[] = [];
@@ -76,54 +73,14 @@
       const L = wallLength(pw);
       if (L < 1e-6) continue;
       const t = thickness(ws);
-      const ux = (pw.b.x - pw.a.x) / L, uy = (pw.b.y - pw.a.y) / L;
-      const at = (s: number): [number, number] => [pw.a.x + ux * s, pw.a.y + uy * s];
       const same = b.walls.filter((x) => x.level === pw.level && x.id !== pw.id);
       const touches = (q: { x: number; y: number }) => same.some((x) => distToWall(x, q) < 0.01);
-      const e0 = touches(pw.a) ? -t / 2 : 0, e1 = touches(pw.b) ? L + t / 2 : L;
       const z0 = l.elevation, z1 = l.elevation + l.height;
       const pick: Pick = { kind: "wall", id: pw.id, level: l.id };
-      const base = { pick, name: ws.wall.name, util: ws.lastUtil, color: KIND_COLOR[pw.kind], utilColor: UTIL_COLOR(ws.lastUtil), w: t };
-      const ops = [...ws.wall.openings].sort((x, y) => x.x - y.x);
-      let s = e0;
-      for (const o of ops) {
-        const o0 = Math.max(o.x, s), o1 = Math.min(o.x + o.width, L);
-        if (o0 > s) boxes.push({ ...base, a: at(s), b: at(o0), z0, z1 });
-        if (o1 > o0) {
-          const sill = Math.min(Math.max(o.sill ?? 0, 0), o.height);
-          if (o.height < l.height - 1e-3) boxes.push({ ...base, a: at(o0), b: at(o1), z0: z0 + o.height, z1 });
-          if (sill > 1e-3) boxes.push({ ...base, a: at(o0), b: at(o1), z0, z1: z0 + sill });
-          // geamul (fereastră) sau golul ușii: o placă subțire, transparentă
-          boxes.push({ ...base, color: sill > 0 ? 0x9fc3e6 : 0xd6e2ee, utilColor: 0x9fc3e6, a: at(o0), b: at(o1), z0: z0 + sill, z1: z0 + Math.min(o.height, l.height), w: Math.min(t, 0.02), opacity: sill > 0 ? 0.35 : 0.15 });
-        }
-        s = Math.max(s, o1);
-      }
-      if (s < e1) boxes.push({ ...base, a: at(s), b: at(e1), z0, z1 });
-      // limitele modulelor PAECO (cadru dublu): o linie pe ambele fețe la fiecare îmbinare
-      const fr = ws.wall.frame;
-      if (showModules && fr?.kind === "double") {
-        const sb = ws.wall.members.stud.section.b / 1000;
-        const nx = -uy * (t / 2 + 0.004), ny = ux * (t / 2 + 0.004);
-        const seg = (x: number, za: number, zb: number) => {
-          const [px, py] = at(x);
-          for (const k of [-1, 1]) lines.push([px + k * nx, py + k * ny, za], [px + k * nx, py + k * ny, zb]);
-        };
-        for (const st of studPositions(ws.wall)) {
-          const x = st + sb / 2;
-          if (x < sb || x > L - sb) continue;
-          const o = ops.find((q) => x > q.x - 1e-3 && x < q.x + q.width + 1e-3);
-          if (!o) { seg(x, z0, z1); continue; }
-          if (o.height < l.height) seg(x, z0 + o.height, z1);
-          if ((o.sill ?? 0) > 0) seg(x, z0, z0 + o.sill!);
-        }
-        // rândul de module de deasupra / de sub gol
-        for (const o of ops) {
-          const [ax, ay] = at(o.x), [bx, by] = at(Math.min(o.x + o.width, L));
-          for (const k of [-1, 1]) {
-            if (o.height < l.height) lines.push([ax + k * nx, ay + k * ny, z0 + o.height], [bx + k * nx, by + k * ny, z0 + o.height]);
-          }
-        }
-      }
+      const base = { pick, name: ws.wall.name, util: ws.lastUtil, color: KIND_COLOR[pw.kind], utilColor: UTIL_COLOR(ws.lastUtil) };
+      const sol = wallSolids(ws.wall, { a: [pw.a.x, pw.a.y], b: [pw.b.x, pw.b.y], z0, z1, t, ext0: touches(pw.a) ? t / 2 : 0, ext1: touches(pw.b) ? t / 2 : 0 }, showModules);
+      for (const { glass, ...x } of sol.boxes) boxes.push({ ...base, ...x, ...(glass ? { ...GLASS[glass], utilColor: 0x9fc3e6 } : { color: base.color }) });
+      lines.push(...sol.lines);
     }
     if (showFloors) for (const pf of b.floors ?? []) {
       const l = lvl(pf.level);
@@ -132,30 +89,10 @@
       const top = l.elevation + l.height;
       const ne = nextElevation(l.id);
       const h = ne != null && ne - top > 0.05 ? ne - top : Math.max(fs.floor.joist.section.h / 1000, 0.1);
-      const cy = (pf.a.y + pf.b.y) / 2;
       const fb = { pick: { kind: "floor" as const, id: pf.id, level: l.id }, name: fs.floor.name, util: fs.lastUtil, utilColor: UTIL_COLOR(fs.lastUtil) };
-      const jb = fs.floor.joist.section.b / 1000, jh = fs.floor.joist.section.h / 1000;
-      if (fs.floor.kind === "joists" && fs.floor.spacing > 0.05) {
-        // grinzile de planșeu la interax, pe direcția deschiderii, cu placa deasupra
-        const deck = Math.max((fs.floor.deck?.t ?? 22) / 1000, 0.012);
-        const [c0, c1] = pf.span_x ? [pf.a.y, pf.b.y] : [pf.a.x, pf.b.x];
-        const n = Math.max(1, Math.ceil((c1 - c0 - jb) / fs.floor.spacing - 1e-6));
-        for (let i = 0; i <= n; i++) {
-          const c = c0 + jb / 2 + ((c1 - c0 - jb) * i) / n;
-          const [a, bb]: [[number, number], [number, number]] = pf.span_x ? [[pf.a.x, c], [pf.b.x, c]] : [[c, pf.a.y], [c, pf.b.y]];
-          boxes.push({ ...fb, color: 0xb98a52, a, b: bb, w: jb, z0: top, z1: top + jh });
-        }
-        boxes.push({ ...fb, color: 0xd8c39a, a: [pf.a.x, cy], b: [pf.b.x, cy], w: pf.b.y - pf.a.y, z0: top + jh, z1: top + jh + deck });
-      } else {
-        boxes.push({ ...fb, color: 0xc8a676, a: [pf.a.x, cy], b: [pf.b.x, cy], w: pf.b.y - pf.a.y, z0: top, z1: top + h });
-        // planșeu din panouri: limitele modulelor pe fața de sus și de jos
-        if (showModules && fs.floor.kind === "panel" && fs.floor.spacing > 0.05) {
-          const [c0, c1] = pf.span_x ? [pf.a.y, pf.b.y] : [pf.a.x, pf.b.x];
-          for (let c = c0 + fs.floor.spacing; c < c1 - 0.05; c += fs.floor.spacing)
-            for (const z of [top - 0.003, top + h + 0.003])
-              lines.push(...(pf.span_x ? [[pf.a.x, c, z], [pf.b.x, c, z]] : [[c, pf.a.y, z], [c, pf.b.y, z]]) as V3[]);
-        }
-      }
+      const sol = floorSolids(fs.floor, [pf.a.x, pf.a.y], [pf.b.x, pf.b.y], pf.span_x, top, h, showModules);
+      for (const x of sol.boxes) boxes.push({ ...fb, ...x, color: x.color! });
+      lines.push(...sol.lines);
     }
     for (const pb of b.beams ?? []) {
       const l = lvl(pb.level);

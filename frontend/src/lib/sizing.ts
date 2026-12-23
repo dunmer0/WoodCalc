@@ -142,7 +142,7 @@ export function spacingOf(d: Design): number | null {
   }
 }
 
-const geometryKey = (s: StructureSpec) => JSON.stringify([s.nodes, s.bars, s.supports, s.surfaces, s.bar_loads, s.node_loads]);
+const geometryKey = (s: StructureSpec) => JSON.stringify([s.nodes, s.bars, s.supports, s.surfaces, s.bar_loads.filter((l) => !l.auto), s.node_loads]);
 
 /** Structura mai e exact cea din șablon (în afară de secțiuni)? Altfel interaxul nu se poate schimba. */
 export async function followsTemplate(p: Project, st: StructureState): Promise<boolean> {

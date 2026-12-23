@@ -50,6 +50,7 @@ pub mod structure3d_panels;
 pub mod structure3d_roof;
 pub mod structure3d_sway;
 pub mod structure3d_templates;
+pub mod structure3d_walls;
 pub mod truss;
 pub mod valley_roof;
 pub mod vierendeel;

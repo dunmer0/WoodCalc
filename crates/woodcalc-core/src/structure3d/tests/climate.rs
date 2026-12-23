@@ -288,7 +288,7 @@ fn snow_in_valley() {
     assert!((v - hand).abs() < 0.01 * hand.abs(), "{v} {hand}");
 }
 
-fn seismic() -> SeismicSite {
+pub(super) fn seismic() -> SeismicSite {
     serde_json::from_value(serde_json::json!({
         "a_g": 0.2, "q": 1.5, "ductility": DuctilityClass::Dcl, "importance": "III",
     }))

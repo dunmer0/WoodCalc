@@ -57,6 +57,7 @@ fn input(t: TemplateModel) -> Structure3dInput {
         snow_drift: None,
         seismic: None,
         second_order: false,
+        walls: vec![],
     }
 }
 
@@ -1594,3 +1595,4 @@ fn garage_default() -> TemplateModel {
 }
 
 mod climate;
+mod walls;
