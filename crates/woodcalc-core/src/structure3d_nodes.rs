@@ -8,7 +8,7 @@ use wc_frame3d::CaseResult;
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
 
 use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
-use crate::seat::seated_bars;
+use crate::seat::{on_purlin, OnPurlin};
 use crate::structure3d::{
     analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
 };
@@ -490,13 +490,19 @@ pub struct JointGroup {
 /// Planele în care se detaliază nodul: întâi cele verticale, apoi cele cu mai multe bare, până
 /// când fiecare bară e prinsă într-unul. Barele `seated` (căpriori așezați pe pane) au îmbinarea
 /// lor (`crate::seat`) și nu intră aici.
-fn detail_planes(inp: &Structure3dInput, n: usize, seated: &[usize]) -> Vec<NodePlane> {
+fn detail_planes(inp: &Structure3dInput, n: usize, seated: &OnPurlin) -> Vec<NodePlane> {
     let mut planes = structure_node_planes(inp, n);
-    if !seated.is_empty() {
+    if !seated.alone.is_empty() || !seated.tied.is_empty() {
         let dirs: Vec<(usize, V3)> = incident(inp, n).iter().map(|x| (x.bar, x.d)).collect();
         let dir = |b: usize| dirs.iter().find(|x| x.0 == b).map(|x| x.1);
         planes.retain_mut(|p| {
-            p.bars.retain(|b| !seated.contains(b));
+            let mut off = seated.alone.clone();
+            for (purlin, bars) in &seated.tied {
+                if p.bars.contains(purlin) {
+                    off.extend(bars);
+                }
+            }
+            p.bars.retain(|b| !off.contains(b));
             let names: Vec<String> = p.bars.iter().map(|&k| bar_name(inp, k)).collect();
             let what = p.label.split(':').next().unwrap_or_default();
             p.label = format!("{what}: {}", names.join(", "));
@@ -639,7 +645,7 @@ pub fn structure_joints(
     let mut bases: Vec<f64> = Vec::new();
     let carriers = surface_carriers(inp);
     for n in 0..inp.nodes.len() {
-        for plane in detail_planes(inp, n, &seated_bars(inp, &carriers, n)) {
+        for plane in detail_planes(inp, n, &on_purlin(inp, &carriers, n)) {
             let vertical = plane.normal[2].abs() < 1e-3;
             // și din spate: nodurile simetrice sunt aceeași îmbinare
             let mut best: Option<(String, f64, NodePlane, NodeFromModel)> = None;

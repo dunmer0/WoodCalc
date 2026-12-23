@@ -804,6 +804,47 @@ fn rafters_sit_on_the_purlins() {
 }
 
 #[test]
+fn tied_rafter_and_collar_put_only_their_sum_on_the_purlin() {
+    use crate::seat::structure_seats;
+    use crate::structure3d_library::{mansard, MansardParams};
+    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    let inp = input(
+        mansard(&MansardParams {
+            length: 6.0,
+            span: 8.0,
+            break_height: 2.6,
+            lower_slope_deg: 70.0,
+            upper_slope_deg: 30.0,
+            rafter_spacing: 1.0,
+            frame_spacing: 3.0,
+            brace: 0.7,
+            roof_dead: 0.6,
+            ceiling_dead: 0.3,
+            actions: tpl_actions(),
+        })
+        .unwrap(),
+    );
+    let seats = structure_seats(&inp).unwrap();
+    assert!(!seats.is_empty());
+    for g in &seats {
+        for l in &g.loads {
+            // cleștele, căpriorul de sus și cel de jos
+            assert!(l.places.iter().all(|p| p.bars.len() == 3), "{}", g.key);
+            // împingerea căpriorului de sus se închide prin clește; pe pană rămâne doar ce aduce
+            // căpriorul de jos din încărcarea lui
+            for f in &l.forces {
+                assert!(f.fh.abs() < 1.0, "{} {f:?}", g.key);
+            }
+        }
+    }
+    // nicio îmbinare a penei cu căpriorii în plan înclinat
+    let groups = structure_joints(&inp, Node3dKind::Plates).unwrap();
+    for p in groups.iter().flat_map(|g| &g.loads).flat_map(|l| &l.places) {
+        assert!(p.normal[2].abs() < 1e-3, "{p:?}");
+    }
+}
+
+#[test]
 fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
     use crate::nodes::{analyze_node, ForceSet};
     use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};

@@ -4,7 +4,7 @@ import type { JointState } from "./project.svelte";
 import { analyzeSeat, type SeatGeometry, type SeatSpec } from "./seat";
 import { analyzeNode, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "./nodes";
 import type { StructureSpec, V3 } from "./structure3d";
-import { add, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
+import { add, barAxes, cross, dot, nodeV, norm, scale, sub, unit } from "./structure3d";
 
 export interface JointGlyph {
   node: number; joint: number; name: string; util: number | null;
@@ -141,6 +141,20 @@ function glyphsOfSeat(sp: SeatSpec, g: SeatGeometry, o: V3, u: V3, w: V3, n: V3)
   return { plates, pins };
 }
 
+/** Cât sunt ridicate în desen [m] piesele din planul nodului, dacă toate stau la fel; altfel 0 */
+function lift(s: StructureSpec, node: number, n: V3): number {
+  let up: number | null = null;
+  for (const b of s.bars) {
+    if (b.i !== node && b.j !== node) continue;
+    const [x, y, z] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
+    if (Math.abs(dot(x, n)) > 0.035) continue;
+    const e = b.ecc ? (b.ecc.y * y[2] + b.ecc.z * z[2]) / 1000 / Math.max(1e-6, 1 - x[2] ** 2) : 0;
+    if (up !== null && Math.abs(e - up) > 0.01) return 0;
+    up ??= e;
+  }
+  return up ?? 0;
+}
+
 /** `drawn` = desenele din calcul, pe id-ul îmbinării; până vin, tijele se așază după grupuri */
 export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId: string, drawn: Record<string, NodeDrawing | null> = {}): JointGlyph[] {
   const out: JointGlyph[] = [];
@@ -156,7 +170,7 @@ export function jointGlyphs(s: StructureSpec, joints: JointState[], structureId:
         const [u0, w0] = basis(n);
         const a = (pl.turn * Math.PI) / 180;
         const u = add(scale(u0, Math.cos(a)), scale(w0, Math.sin(a)));
-        const r = glyphsOfNode(j.node.spec, drawn[j.id] ?? null, nodeV(s.nodes[pl.node]), u, cross(n, u), n);
+        const r = glyphsOfNode(j.node.spec, drawn[j.id] ?? null, add(nodeV(s.nodes[pl.node]), [0, 0, lift(s, pl.node, n)]), u, cross(n, u), n);
         g.plates = r.plates;
         g.pins = r.pins;
         g.kind = r.plates.length ? "plates" : "fasteners";

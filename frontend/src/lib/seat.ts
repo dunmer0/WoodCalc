@@ -119,9 +119,12 @@ export function raiseRafters(spec: StructureSpec, groups: SeatGroup[]): number {
   const rise = new Map<string, number>();
   // întâi reazemele de jos: la coamă diferența e de milimetri
   const order = [...groups].sort((a, b) => Number(b.input.spec.position === "eave") - Number(a.input.spec.position === "eave"));
-  for (const g of order)
+  for (const g of order) {
+    // toate piesele legate deasupra penei urcă la fel, pe verticală
+    const up = seatRise(g.input.spec) / Math.cos((g.input.spec.slope_deg * Math.PI) / 180);
     for (const k of g.loads.flatMap((l) => l.places.flatMap((x) => x.bars)))
-      if (!rise.has(kind(k))) rise.set(kind(k), Math.round(seatRise(g.input.spec)));
+      if (!rise.has(kind(k))) rise.set(kind(k), Math.round(up * Math.hypot(axes[k][0][0], axes[k][0][1])));
+  }
   let n = 0;
   spec.bars.forEach((b, k) => {
     const e = rise.get(kind(k));
@@ -135,8 +138,11 @@ export function raiseRafters(spec: StructureSpec, groups: SeatGroup[]): number {
 }
 
 /** Descrierea scurtă, pentru subtitlu și liste */
-export const seatText = (s: SeatSpec, g?: SeatGeometry) =>
-  `crestătură ${Math.round(g?.depth ?? s.depth)} mm · ${s.count} × ${s.fastener.eta_screw?.split(" · ")[0] ?? `șurub Ø${s.fastener.d}`} × ${s.fastener.length}${s.fastener.predrilled ? ", cu gaură pregătită" : ""}`;
+export function seatText(s: SeatSpec): string {
+  const width = s.position === "ridge" ? s.purlin.b / 2 : s.purlin.b;
+  const depth = Math.round(Math.min(s.depth, width * Math.sin((s.slope_deg * Math.PI) / 180)));
+  return `${depth ? `crestătură ${depth} mm` : "fără crestătură"} · ${s.count} × ${s.fastener.eta_screw?.split(" · ")[0] ?? `șurub Ø${s.fastener.d}`} × ${s.fastener.length}${s.fastener.predrilled ? ", cu gaură pregătită" : ""}`;
+}
 
 export function newSeat(name: string): JointState {
   const j = newJoint(name);

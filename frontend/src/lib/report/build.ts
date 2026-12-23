@@ -576,10 +576,10 @@ async function seatSection(p: Project, js: JointState): Promise<Section> {
   const r = await analyzeSeat(own ? { ...n, direct: [] } : { ...n, forces: [], others: [] }, own ? actions : []);
   const sp = n.spec, g = r.geometry;
   const [rafter, purlin] = n.names ?? ["Căprior", "Pană"];
-  s.subtitle = seatText(sp, g);
+  s.subtitle = seatText(sp);
   s.data.push(
     ["Piese", `${rafter}: ${sp.rafter.material}, ${f2(sp.rafter.b, 0)} × ${f2(sp.rafter.h, 0)} mm, panta ${f2(sp.slope_deg, 1)}° · ${purlin}: ${sp.purlin.material}, ${f2(sp.purlin.b, 0)} × ${f2(sp.purlin.h, 0)} mm · clasa de serviciu ${sp.service_class.slice(2)}`],
-    ["Rezemarea", `${SEAT_POSITIONS.find((x) => x.id === sp.position)!.label} · crestătură t = ${f2(g.depth, 0)} mm, lungimea de rezemare s = ${f2(g.seat, 0)} mm`],
+    ["Rezemarea", `${SEAT_POSITIONS.find((x) => x.id === sp.position)!.label} · ${g.depth >= 0.5 ? `crestătură t = ${f2(g.depth, 0)} mm` : "fără crestătură"}, lungimea de rezemare s = ${f2(g.seat, 0)} mm`],
     ["Șuruburi", `${sp.count} × ${sp.fastener.eta_screw ?? "șurub pentru lemn"} Ø${sp.fastener.d} × ${f2(sp.fastener.length, 0)} mm${sp.fastener.predrilled ? ", cu gaură pregătită" : ""}, ${sp.tilt_deg ? `înclinate cu ${f2(sp.tilt_deg, 0)}° față de verticală` : "verticale"} · ${f2(g.l_rafter, 0)} mm în căprior, ${f2(g.l_purlin, 0)} mm în pană`],
   );
   s.figs.push({ kind: "seat", spec: sp, geometry: g });

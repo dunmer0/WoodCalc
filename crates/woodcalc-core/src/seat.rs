@@ -107,6 +107,9 @@ pub struct SeatGroup {
 /// Căpriorul (o bară sau două în prelungire) așezat pe o bară orizontală, în nodul dat.
 struct Seated {
     parts: Vec<Incident>,
+    /// Piesele legate de căprior în planul lui vertical (clește, celălalt căprior): se prind între
+    /// ele cu îmbinarea lor, iar pe pană trece doar rezultanta
+    tied: Vec<Incident>,
     purlin: usize,
     /// Orizontal, spre streașină
     out: V3,
@@ -123,7 +126,7 @@ fn horizontal(d: V3) -> V3 {
 
 /// Căpriorii care stau pe pane în nodul `n`. Un căprior e o bară care poartă o suprafață încărcată,
 /// ⟂ în plan pe o bară orizontală care nu poartă ea suprafața; până la 60°. Căpriorii din planul
-/// unui cadru (cu grindă transversală sau popă) nu intră aici.
+/// unui cadru (deasupra unui stâlp sau a unei pope, legați de el) nu intră aici.
 fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
     let inc = incident(inp, n);
     let is_rafter = |x: &Incident| carriers.contains(&x.bar) && x.d[2].abs() < 0.867;
@@ -152,32 +155,61 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
             })
             .map(|p| p.bar);
         let Some(purlin) = purlin else { continue };
-        // la cadre căpriorul se leagă de grinda transversală sau de popa din planul lui (preia
-        // împingerea, respectiv ține coama): acolo e nod cu plăcuțe, nu reazem pe pană
         let across = [-h[1], h[0], 0.0];
-        let framed = inc.iter().any(|q| {
-            q.bar != purlin
-                && !carriers.contains(&q.bar)
-                && dot(q.d, across).abs() < 0.035
-                && (q.d[2].abs() < 0.99 || x.d[2] < -1e-3)
-        });
-        if framed {
-            continue;
-        }
-        used.push(x.bar);
-        let mut parts = vec![x.clone()];
-        let sec = inp.bars[x.bar].section;
-        if let Some(y) = inc.iter().find(|y| {
-            y.bar != x.bar
+        let twin = |a: &Incident, y: &Incident| {
+            y.bar != a.bar
                 && is_rafter(y)
                 && !y.hinged
-                && !x.hinged
-                && inp.bars[y.bar].section == sec
-                && dot(y.d, x.d) < -0.999
-        }) {
-            used.push(y.bar);
+                && !a.hinged
+                && inp.bars[y.bar].section == inp.bars[a.bar].section
+                && dot(y.d, a.d) < -0.999
+        };
+        // ce mai e în planul vertical al căpriorului, în afara stâlpilor și a prelungirii lui
+        let plane: Vec<&Incident> = inc
+            .iter()
+            .filter(|q| q.bar != purlin && q.bar != x.bar && dot(q.d, across).abs() < 0.035)
+            .collect();
+        let post = plane.iter().any(|q| q.d[2].abs() > 0.99);
+        // perechea de la coamă nu leagă: fiecare căprior stă pe jumătatea lui de pană
+        let linked = plane.iter().any(|q| {
+            let mate = is_rafter(q) && x.d[2] < -0.02 && q.d[2] < -0.02;
+            q.d[2].abs() <= 0.99 && !mate && !twin(x, q)
+        });
+        // la cadre căpriorul se leagă de grinda transversală sau de popa din planul lui (preia
+        // împingerea, respectiv ține coama): acolo e nod cu plăcuțe, nu reazem pe pană
+        if post && (linked || x.d[2] < -1e-3) {
+            used.push(x.bar);
+            continue;
+        }
+        // cine se așază: căpriorul continuu, apoi piesa orizontală, apoi căpriorul care urcă
+        let mut group = vec![x];
+        if linked {
+            group.extend(plane.iter().filter(|q| q.d[2].abs() <= 0.99));
+        }
+        let rank = |a: &Incident| {
+            let kind = if group.iter().any(|y| twin(a, y)) {
+                0
+            } else if a.d[2].abs() < 1e-3 {
+                1
+            } else if a.d[2] > 0.0 {
+                2
+            } else {
+                3
+            };
+            (kind, (a.d[2].abs() * 1e3) as i64)
+        };
+        let x = *group.iter().min_by_key(|a| rank(a)).unwrap_or(&x);
+        let h = horizontal(x.d);
+        let mut parts = vec![x.clone()];
+        if let Some(y) = inc.iter().find(|y| twin(x, y)) {
             parts.push(y.clone());
         }
+        let tied: Vec<Incident> = group
+            .iter()
+            .filter(|q| parts.iter().all(|p| p.bar != q.bar))
+            .map(|q| (*q).clone())
+            .collect();
+        used.extend(parts.iter().chain(&tied).map(|p| p.bar));
         // spre streașină: în josul pantei; la căpriorul orizontal, spre afara câmpului
         let down = if x.d[2].abs() < 1e-3 {
             -1.0
@@ -195,6 +227,7 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
         out.push(Seated {
             slope: x.d[2].abs().asin().to_degrees(),
             parts,
+            tied,
             purlin,
             out: out_dir,
             position,
@@ -215,12 +248,25 @@ fn seated(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<Seated> {
     out
 }
 
-/// Barele care stau așezate pe o pană în nodul `n`: nu mai intră în îmbinările cu plăcuțe.
-pub(crate) fn seated_bars(inp: &Structure3dInput, carriers: &[usize], n: usize) -> Vec<usize> {
-    seated(inp, carriers, n)
-        .iter()
-        .flat_map(|s| s.parts.iter().map(|p| p.bar))
-        .collect()
+/// Ce rămâne de scos din îmbinările cu plăcuțe ale nodului `n`: barele așezate pe o pană (din toate
+/// planele) și cele legate între ele deasupra penei (doar din planele care conțin pana ei).
+#[derive(Default)]
+pub(crate) struct OnPurlin {
+    pub alone: Vec<usize>,
+    pub tied: Vec<(usize, Vec<usize>)>,
+}
+
+pub(crate) fn on_purlin(inp: &Structure3dInput, carriers: &[usize], n: usize) -> OnPurlin {
+    let mut out = OnPurlin::default();
+    for s in seated(inp, carriers, n) {
+        let bars = s.parts.iter().chain(&s.tied).map(|p| p.bar);
+        if s.tied.is_empty() {
+            out.alone.extend(bars);
+        } else {
+            out.tied.push((s.purlin, bars.collect()));
+        }
+    }
+    out
 }
 
 fn forces_of(
@@ -237,18 +283,18 @@ fn forces_of(
     an.cases
         .iter()
         .map(|case| {
-            let on_node = |parts: &[Incident]| {
-                parts.iter().fold([0.0; 3], |a, x| {
+            let on_node = |s: &Seated| {
+                s.parts.iter().chain(&s.tied).fold([0.0; 3], |a, x| {
                     let f = end_force(inp, case, x).0;
                     [a[0] + f[0], a[1] + f[1], a[2] + f[2]]
                 })
             };
-            let f = on_node(&s.parts);
+            let f = on_node(s);
             let mut r = SeatForces {
                 fv: -f[2],
                 fh: dot(f, s.out),
                 fl: dot(f, purlin),
-                fh_mate: mate.map_or(0.0, |m| dot(on_node(&m.parts), m.out)),
+                fh_mate: mate.map_or(0.0, |m| dot(on_node(m), m.out)),
                 ..Default::default()
             };
             if s.position == SeatPosition::Over {
@@ -304,7 +350,7 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
             let (rafter, purlin) = (m(&rd), m(&pd));
             let slope = (s.slope * 10.0).round() / 10.0;
             let key = format!(
-                "așezat {:?} {:?} {:.0}x{:.0} pe {:?} {:.0}x{:.0} {slope} {:?}",
+                "așezat {:?} {:?} {:.0}x{:.0} pe {:?} {:.0}x{:.0} {slope} {:?}{}",
                 s.position,
                 rafter.material,
                 rafter.b,
@@ -313,13 +359,14 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                 purlin.b,
                 purlin.h,
                 pd.service_class,
+                if s.tied.is_empty() { "" } else { " legat" },
             );
             let place = SeatPlace {
                 node: n,
                 // u = z × n = out
                 normal: [s.out[1], -s.out[0], 0.0],
                 turn: 0.0,
-                bars: s.parts.iter().map(|p| p.bar).collect(),
+                bars: s.parts.iter().chain(&s.tied).map(|p| p.bar).collect(),
             };
             let Some(g) = out.iter_mut().find(|g| g.key == key) else {
                 let half = purlin.b / 2.0;
@@ -360,10 +407,15 @@ pub fn structure_seats(inp: &Structure3dInput) -> Result<Vec<SeatGroup>, String>
                         places: vec![place],
                         forces,
                     }],
-                    notes: vec![
+                    notes: s
+                        .tied
+                        .first()
+                        .map(|q| format!("{} și {} se prind între ele cu îmbinarea din planul lor vertical; pe pană trece doar rezultanta.", bar_name(inp, s.parts[0].bar), bar_name(inp, q.bar)))
+                        .into_iter()
+                        .chain([
                         "Forțele sunt cele cu care capătul căpriorului apasă, împinge sau trage de pană, pe acțiuni.".into(),
                         "Răsucirea penei de la reazemul excentric nu se verifică aici.".into(),
-                    ],
+                    ]).collect(),
                 });
                 continue;
             };

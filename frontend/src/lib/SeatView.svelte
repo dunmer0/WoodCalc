@@ -89,7 +89,7 @@
     <Crumb />
     <div class="title-row">
       <h1>{js.name}</h1>
-      <span class="muted">{seatText(ss.spec, report?.geometry)}</span>
+      <span class="muted">{seatText(ss.spec)}</span>
     </div>
     {#if js.from3d}
       <div class="from3d small">
