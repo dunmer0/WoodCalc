@@ -17,6 +17,7 @@
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
 use crate::structure3d_elements::{elements, spans, Demand, Element};
+use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, Combination};
@@ -225,6 +226,9 @@ pub struct Surface {
     pub loads: Vec<ZonedLoad>,
     #[serde(default)]
     pub openings: Vec<Opening>,
+    /// Placă OSB / placaj care contravântuiește structura în planul suprafeței
+    #[serde(default)]
+    pub bracing: Option<PanelBracing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,6 +395,9 @@ pub struct Structure3dAnalysis {
     /// Stâlpii cu un capăt care se poate deplasa lateral și β-ul de care au nevoie
     #[serde(default)]
     pub sway_posts: Vec<SwayPost>,
+    /// Plăcile care contravântuiesc structura
+    #[serde(default)]
+    pub panels: Vec<PanelResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -432,13 +439,21 @@ impl std::fmt::Display for Structure3dError {
 impl std::error::Error for Structure3dError {}
 
 /// `ly`, `lz`, `lt`: distanța dintre reazemele laterale ale elementului pe fiecare direcție [m].
-fn member_of(inp: &Structure3dInput, b: usize, ly: f64, lz: f64, lt: f64) -> MemberDesign {
+fn member_of(
+    inp: &Structure3dInput,
+    b: usize,
+    ly: f64,
+    lz: f64,
+    lt: f64,
+    held: bool,
+) -> MemberDesign {
     let bar = &inp.bars[b];
     let mut md = inp.sections[bar.section].design();
     md.stability = Stability {
         l_ef_y: Some(m(bar.beta_y.max(0.01) * ly)),
         l_ef_z: Some(m(bar
             .restraint_z
+            .or(held.then_some(0.0))
             .map_or(f64::INFINITY, |x| x.max(0.01))
             .min(bar.beta_z.max(0.01) * lz))),
         l_ef_ltb: if bar.ltb_braced { None } else { Some(m(lt)) },
@@ -458,7 +473,7 @@ fn has_springs(e: &EndSprings) -> bool {
 
 /// Modelul pentru SLU: arcurile îmbinărilor cu Ku = 2/3·Kser (EC5 2.2.2); rigid și eliberat
 /// rămân la fel.
-fn uls_model(m: &Model) -> Model {
+fn uls_model(m: &Model, plates: &[panels::Prepared]) -> Model {
     let ku = |e: EndSprings| {
         let f = |k: Option<f64>| k.map(|k| k * 2.0 / 3.0);
         EndSprings {
@@ -471,6 +486,7 @@ fn uls_model(m: &Model) -> Model {
         }
     };
     let mut o = m.clone();
+    o.panels = panels::shear_panels(plates, true);
     for b in o.bars.iter_mut() {
         b.end_i = ku(b.end_i);
         b.end_j = ku(b.end_j);
@@ -526,20 +542,21 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
         bars,
         supports: inp.supports.clone(),
         segments: inp.segments.unwrap_or(8).clamp(2, 40),
+        panels: panels::shear_panels(&panels::prepare(inp), false),
     })
 }
 
 // ---------- suprafețe ----------
 
-struct Plane {
-    o: V3,
-    n: V3,
-    u: V3,
-    v: V3,
+pub(crate) struct Plane {
+    pub o: V3,
+    pub n: V3,
+    pub u: V3,
+    pub v: V3,
 }
 
 impl Plane {
-    fn to2(&self, p: V3) -> [f64; 2] {
+    pub(crate) fn to2(&self, p: V3) -> [f64; 2] {
         let d = sub3(p, self.o);
         [dot3(d, self.u), dot3(d, self.v)]
     }
@@ -548,7 +565,7 @@ impl Plane {
     }
 }
 
-fn plane_of(pts: &[V3]) -> Option<(Plane, f64)> {
+pub(crate) fn plane_of(pts: &[V3]) -> Option<(Plane, f64)> {
     // normala Newell
     let mut n = [0.0; 3];
     for k in 0..pts.len() {
@@ -607,7 +624,7 @@ fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
 }
 
 /// Barele din planul suprafeței care intră în contur (capetele la cel mult 2 cm de plan).
-fn bars_in_surface(inp: &Structure3dInput, pl: &Plane, poly: &[[f64; 2]]) -> Vec<usize> {
+pub(crate) fn bars_in_surface(inp: &Structure3dInput, pl: &Plane, poly: &[[f64; 2]]) -> Vec<usize> {
     let mut out = Vec::new();
     for (k, b) in inp.bars.iter().enumerate() {
         let (pi, pj) = (inp.nodes[b.i].v(), inp.nodes[b.j].v());
@@ -1131,8 +1148,19 @@ pub fn analyze_structure3d(
         .bars
         .iter()
         .any(|b| has_springs(&b.end_i) || has_springs(&b.end_j));
+    let plates = panels::prepare(inp);
+    for p in &plates {
+        if let Some(why) = &p.idle {
+            warnings.push(format!(
+                "Placa de pe suprafața „{}” nu contravântuiește: {why}.",
+                inp.surfaces[p.surface].name
+            ));
+        }
+    }
+    let held = panels::held_bars(inp, &plates);
+    let semi = semi || plates.iter().any(|p| p.idle.is_none());
     let model_u = if semi {
-        uls_model(&model)
+        uls_model(&model, &plates)
     } else {
         model.clone()
     };
@@ -1295,7 +1323,7 @@ pub fn analyze_structure3d(
         let (ke, q) = place[b];
         let (el, sp) = (&els[ke], &el_spans[ke]);
         let len = |s: (usize, usize)| el.at[s.1] - el.at[s.0];
-        let md = member_of(inp, b, len(sp.y[q]), len(sp.z[q]), len(sp.ltb[q]));
+        let md = member_of(inp, b, len(sp.y[q]), len(sp.z[q]), len(sp.ltb[q]), held[b]);
         let sec = md.section;
         let (a_, wy, wz) = (
             wc_common::units::in_mm2(sec.area()),
@@ -1451,6 +1479,20 @@ pub fn analyze_structure3d(
             cantilever,
         });
     }
+    let plate_results = panels::check(
+        inp,
+        &plates,
+        &combos,
+        |k, ci| match &combo_results {
+            Some(cr) => cr[ci].panels[k],
+            None => results
+                .iter()
+                .zip(&combos[ci].factors)
+                .map(|(r, f)| r.panels[k] * f)
+                .sum(),
+        },
+        |k| results.iter().map(|r| r.panels[k]).collect(),
+    );
     let (max_utilization, governing_bar) = bars_out
         .iter()
         .enumerate()
@@ -1462,6 +1504,11 @@ pub fn analyze_structure3d(
                 acc
             }
         });
+
+    let max_utilization = plate_results
+        .iter()
+        .map(|p| p.utilization)
+        .fold(max_utilization, f64::max);
 
     // reacțiuni
     let reactions = inp
@@ -1515,6 +1562,7 @@ pub fn analyze_structure3d(
         case_slack,
         combo_lifted,
         sway_posts: sway,
+        panels: plate_results,
     })
 }
 

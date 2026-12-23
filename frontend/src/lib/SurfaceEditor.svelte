@@ -1,10 +1,11 @@
 <script lang="ts">
   // Încărcările și golurile unei suprafețe din structura 3D (în „Model 3D” și în „Date”).
-  import { fmtNum, type Action } from "./types";
-  import type { Rect, Surface, SurfaceInfo, SurfaceLoad, SurfaceOpening } from "./structure3d";
+  import { PANEL_KINDS, fmtNum, pct, utilClass, type Action } from "./types";
+  import FastenerForm from "./FastenerForm.svelte";
+  import type { PanelResult, Rect, Surface, SurfaceInfo, SurfaceLoad, SurfaceOpening } from "./structure3d";
   import Hint from "./Hint.svelte";
 
-  let { surface: f, info, actions }: { surface: Surface; info: SurfaceInfo | null; actions: Action[] } = $props();
+  let { surface: f, info, actions, plate = null }: { surface: Surface; info: SurfaceInfo | null; actions: Action[]; plate?: PanelResult | null } = $props();
 
   const LOAD_TYPES: { id: SurfaceLoad["type"]; label: string }[] = [
     { id: "area", label: "Permanentă / utilă [kN/m²], verticală" },
@@ -34,6 +35,11 @@
     const o: SurfaceOpening = { name: `Gol ${(f.openings?.length ?? 0) + 1}`, ...centred(0.8, 1.2), glazed: false };
     f.openings = [...(f.openings ?? []), o];
   }
+  const setBracing = (on: boolean) => {
+    f.bracing = on
+      ? { panel: { kind: "osb3", t: 12, rho_k: 600, fastener: { kind: "nail_ring", d: 2.8, length: 60, f_u: 600, predrilled: false } }, sides: 1, spacing: 150, sheet_b: 1.25, sheet_h: 2.5, rib_spacing: 0.625 }
+      : null;
+  };
   const outside = (r: Rect) => !!info && (r.x < -0.005 || r.y < -0.005 || r.x + r.w > info.size[0] + 0.005 || r.y + r.h > info.size[1] + 0.005);
 </script>
 
@@ -81,7 +87,32 @@
 <button class="outline small" onclick={addOpening}>+ Gol (coș, fereastră)</button>
 <Hint>x se măsoară pe orizontală și y în sus pe pantă, din colțul de jos al suprafeței (punctul marcat în 3D). Un gol scoate încărcările de pe el; cu fereastră scoate doar învelitoarea. O încărcare cu zonă se aplică pe toată zona, chiar peste un gol: așa pui greutatea ferestrei sau panourile solare. Forța concentrată se împarte la cele două bare vecine, după distanță. Golul nu taie barele: căpriorii întrerupți și jugul se desenează în model.</Hint>
 
+<label class="inline small"><input type="checkbox" checked={!!f.bracing} onchange={(e) => setBracing(e.currentTarget.checked)} /> Placă OSB / placaj care contravântuiește structura</label>
+{#if f.bracing}
+  {@const b = f.bracing}
+  <div class="plate">
+    <label><span>Placa</span><select bind:value={b.panel.kind}>{#each PANEL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+    <label><span>Grosime [mm]</span><input type="number" step="1" min="6" bind:value={b.panel.t} /></label>
+    <label><span>Fețe placate</span><select bind:value={b.sides}><option value={1}>o față</option><option value={2}>ambele fețe</option></select></label>
+    <label><span>Foaia: lățime × înălțime [m]</span><span class="two"><input type="number" step="0.05" min="0.3" bind:value={b.sheet_b} aria-label="Lățimea foii" /> × <input type="number" step="0.05" min="0.3" bind:value={b.sheet_h} aria-label="Înălțimea foii" /></span></label>
+    <label><span>Tije pe margini, la [mm]</span><input type="number" step="10" min="20" bind:value={b.spacing} /></label>
+    <label><span>Interax căpriori / montanți [m]</span><input type="number" step="0.025" min="0.1" bind:value={b.rib_spacing} /></label>
+    <FastenerForm bind:fastener={b.panel.fastener} kinds={["nail_smooth", "nail_ring", "screw"]} />
+  </div>
+  {#if plate?.idle}<p class="warn small">Placa nu contravântuiește: {plate.idle}.</p>
+  {:else if plate}
+    <p class="small">Lunecare v = {fmtNum(plate.v_ed)} kN/m din {fmtNum(plate.v_rd)} kN/m · rigiditate {fmtNum(plate.gt, 0)} kN/m</p>
+    <ul class="small checks">{#each plate.checks as c}<li><span>{c.title} <span class="muted">({c.reference})</span></span> <strong class={utilClass(c.utilization)}>{pct(c.utilization)}</strong></li>{/each}</ul>
+  {/if}
+  <Hint>Placa lucrează la forfecare în planul ei și e legată în nodurile conturului; compresiunile și întinderile rămân în barele de pe margini, deci conturul trebuie să fie din bare. Foile se consideră prinse pe tot conturul lor (la îmbinări, pe traverse). Barele de sub placă nu mai flambează în planul ei. La un perete cu ușă sau fereastră fă câte o suprafață plină pe fiecare parte a golului. Smulgerea de la capete o vezi la reacțiuni.</Hint>
+{/if}
+
 <style>
+  .plate { display: grid; gap: 6px; margin: 6px 0; }
+  .plate .two { display: inline-flex; gap: 4px; align-items: center; }
+  .plate .two input { width: 64px; }
+  .checks { list-style: none; padding: 0; margin: 4px 0; }
+  .checks li { display: flex; justify-content: space-between; gap: 8px; }
   .load { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
   .load select { min-width: 0; max-width: 100%; }
   .rect { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; font-size: 12px; }

@@ -484,7 +484,7 @@
         g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
         g.computeVertexNormals();
         const sel = isSel("surface", k);
-        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: sel ? 0x2f7fe0 : 0x7fa7d0, transparent: true, opacity: sel ? 0.3 : 0.12, side: THREE.DoubleSide, depthWrite: false }));
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: sel ? 0x2f7fe0 : f.bracing ? 0xc99a4a : 0x7fa7d0, transparent: true, opacity: sel ? 0.3 : f.bracing ? 0.4 : 0.12, side: THREE.DoubleSide, depthWrite: false }));
         m.userData = { pick: { kind: "surface", index: k } as Pick, name: `Suprafața „${f.name}”` };
         root.add(m);
         pickables.push(m);

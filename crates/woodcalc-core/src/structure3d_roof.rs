@@ -287,6 +287,7 @@ pub fn from_purlin_roof(
             carriers: Some(rafter_bars[side].clone()),
             loads: loads.clone(),
             openings: Vec::new(),
+            bracing: None,
         })
         .collect();
     Ok(TemplateModel {

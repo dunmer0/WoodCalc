@@ -1,7 +1,7 @@
 // Structuri spațiale libere din bare (garaje pe stâlpi, foișoare…): tipurile modelului, ale
 // calculului (crate-ul wc-frame3d prin woodcalc-core::structure3d) și funcții ajutătoare.
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SnowSite, WindSite } from "./types";
+import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SheathingPanel, SnowSite, WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 
 export type V3 = [number, number, number];
@@ -51,7 +51,11 @@ export type SurfaceLoad = (
   | { type: "normal"; action: number; value: number }
   | { type: "point"; action: number; value: number; x: number; y: number }
 ) & { zone?: Rect | null };
-export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[]; openings?: SurfaceOpening[] }
+export interface Surface { name: string; nodes: number[]; carriers: number[] | null; loads: SurfaceLoad[]; openings?: SurfaceOpening[]; bracing?: PanelBracing | null }
+/** Placă OSB / placaj care contravântuiește suprafața; foile b × h și distanța dintre barele de sub ele în m, tijele la `spacing` mm */
+export interface PanelBracing { panel: SheathingPanel; sides: number; spacing: number; sheet_b: number; sheet_h: number; rib_spacing: number }
+/** Rezultatul plăcii: rigiditatea (Gt)ef și fluxul de forfecare în kN/m; `idle` = de ce nu lucrează */
+export interface PanelResult { surface: number; idle: string | null; gt: number; v_ed: number; v_rd: number; combo: number; per_action: number[]; checks: CheckResult[]; utilization: number }
 export interface SBarLoad { action: number; bar: number; q1: number; q2: number | null; a: number; b: number | null; dir: Dir; projected: boolean }
 export interface SNodeLoad { action: number; node: number; f: [number, number, number, number, number, number] }
 
@@ -144,6 +148,7 @@ export interface Structure3dAnalysis {
   combo_lifted?: number[][];
   /** Stâlpii cu un capăt care se poate deplasa lateral (dir 0 = X, 1 = Y) și β-ul necesar */
   sway_posts?: { element: number; dir: number; strong: boolean; alpha: number; beta: number }[];
+  panels?: PanelResult[];
 }
 
 const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null) => ({

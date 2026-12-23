@@ -1008,6 +1008,7 @@ fn deck(loads: Vec<ZonedLoad>, openings: Vec<Opening>) -> Structure3dAnalysis {
     }
     inp.self_weight = false;
     inp.surfaces = vec![Surface {
+        bracing: None,
         name: "A".into(),
         nodes: vec![0, 1, 9, 8],
         carriers: None,
@@ -1174,4 +1175,116 @@ fn garage_on_knee_braces_sways() {
     for s in &r.sway_posts {
         assert!(s.dir == 1 && !s.strong && s.beta > 1.6 && s.beta < 2.1);
     }
+}
+
+fn osb(sides: usize) -> PanelBracing {
+    PanelBracing {
+        panel: wc_connections::panel::Sheathing {
+            kind: wc_connections::panel::PanelKind::Osb3,
+            t: 12.0,
+            rho_k: 600.0,
+            fastener: wc_connections::fastener::Fastener::new(
+                wc_connections::fastener::FastenerKind::NailRing,
+                2.8,
+                60.0,
+                600.0,
+            ),
+        },
+        sides,
+        spacing: 150.0,
+        sheet_b: 1.25,
+        sheet_h: 2.5,
+        rib_spacing: 0.625,
+    }
+}
+
+/// Un cadru articulat cu 5 kN pe orizontală stă doar datorită plăcii; fluxul e F/b, capacitatea
+/// ca la metoda A din modulul de pereți, iar deplasarea ca din formula de energie.
+#[test]
+fn osb_wall_braces_frame() {
+    let make = |br: Option<PanelBracing>| {
+        let mut inp = portal(false, &[], vec![]);
+        inp.surfaces = vec![Surface {
+            name: "Perete".into(),
+            nodes: vec![0, 2, 3, 1],
+            carriers: None,
+            loads: vec![],
+            openings: vec![],
+            bracing: br,
+        }];
+        inp.node_loads[0].f[0] = 5.0;
+        inp
+    };
+    let f = combinations::uls(&make(None).actions)
+        .iter()
+        .map(|c| c.factors[1].abs())
+        .fold(0.0, f64::max);
+    let r = analyze_structure3d(&make(Some(osb(1)))).unwrap();
+    let p = &r.panels[0];
+    assert!((p.v_ed - f * 5.0 / 3.0).abs() < 1e-3, "{p:?}");
+    let two = analyze_structure3d(&make(Some(osb(2)))).unwrap();
+    assert!((two.panels[0].v_rd / p.v_rd - 2.0).abs() < 1e-9);
+    assert!((two.panels[0].gt / p.gt - 2.0).abs() < 1e-9);
+    // (Gt)ef de mână: foi 1,25 × 2,5 m, OSB 12 mm, cuie Ø2,8 la 150 mm, C24 (ρm = 420)
+    let kser = 420f64.powf(1.5) * 2.8f64.powf(0.8) / 30.0;
+    let gt = 1.0 / (1.0 / (1080.0 * 12.0) + 2.0 * 3750.0 * 150.0 / (kser * 1250.0 * 2500.0));
+    assert!((p.gt - gt).abs() < 1e-6 * gt, "{} {gt}", p.gt);
+    // ci = 1,25/1,5 la peretele de 3 m
+    let ci = p.checks[0]
+        .values
+        .iter()
+        .find(|x| x.symbol == "ci")
+        .unwrap();
+    assert!((ci.value - 1.25 / 1.5).abs() < 1e-9);
+    assert!(r.sway_posts.is_empty(), "{:?}", r.sway_posts);
+    // cu un gol în perete placa nu mai lucrează: structura e mecanism
+    let mut inp = make(Some(osb(1)));
+    inp.surfaces[0].openings.push(Opening {
+        name: "ușă".into(),
+        rect: Rect {
+            x: 1.0,
+            y: 0.0,
+            w: 0.9,
+            h: 2.1,
+        },
+        glazed: false,
+    });
+    assert!(analyze_structure3d(&inp).is_err());
+    assert!(analyze_structure3d(&make(None)).is_err());
+}
+
+/// Astereala OSB de pe un garaj ține căpriorii lateral și micșorează deplasarea pe lungime.
+#[test]
+fn osb_roof_on_garage() {
+    let mut t = garage_default();
+    for s in t.surfaces.iter_mut() {
+        s.bracing = Some(osb(1));
+    }
+    let r = analyze_structure3d(&input(t)).unwrap();
+    assert!(!r.panels.is_empty() && r.panels.iter().all(|p| p.idle.is_none()));
+    assert!(r.panels.iter().all(|p| p.gt > 500.0 && p.utilization < 1.2));
+    let rafter = r
+        .bars
+        .iter()
+        .zip(&input(garage_default()).bars)
+        .find(|(_, b)| b.name.starts_with("Căprior"))
+        .unwrap()
+        .0;
+    assert!(rafter.l_z < 0.02, "{}", rafter.l_z);
+}
+
+fn garage_default() -> TemplateModel {
+    garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
 }

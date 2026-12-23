@@ -244,4 +244,4 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Elemente continue: barele coliniare legate rigid se verifică împreună; flambajul, deversarea și săgeata între nodurile ținute lateral (EC5 9.2.5.2), nu între toate nodurile (`structure3d_elements`)
 - [x] Reazeme elastice și reazeme care nu țin la smulgere, bare doar comprimate
 - [x] Goluri și încărcări parțiale pe suprafețe, forțe concentrate pe suprafețe
-- [ ] Panouri OSB în 3D (rigiditate în plan, contravântuire)
+- [x] Panouri OSB / placaj în 3D: rigiditate la forfecare cu lunecarea tijelor, verificările EC5 9.2 (`structure3d_panels`)
