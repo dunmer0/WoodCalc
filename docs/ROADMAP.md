@@ -246,6 +246,11 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Reazeme elastice și reazeme care nu țin la smulgere, bare doar comprimate
 - [x] Goluri și încărcări parțiale pe suprafețe, forțe concentrate pe suprafețe
 - [x] Panouri OSB / placaj în 3D: rigiditate la forfecare cu lunecarea tijelor, verificările EC5 9.2 (`structure3d_panels`)
+- [x] Vânt pe zonele CR 1-1-4 în structura 3D (`structure3d_climate`): tipul acoperișului recunoscut din suprafețe, patru direcții, construcții închise (Tabel 4.1–4.5, presiune interioară, latură cu goluri dominante) și copertine (Tabel 4.6 / 4.7, o parte încărcată, frecare, vânt pe barele descoperite)
+- [x] Zăpadă aglomerată în structura 3D: 0,5·μ1 pe o apă, dolii (μ2), lângă construcții mai înalte și parapete (CR 1-1-3 5.3, 5.5, 6.1)
+- [x] Ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) pe fiecare combinație SLU și factorul critic α_cr (`wc-frame3d::second_order`)
+- [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
+- [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 
 ## Etapa 11 – dimensionare, variante și șabloane
 

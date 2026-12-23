@@ -2,6 +2,7 @@
 //! (modulul de noduri e plan), cu secțiunile, unghiurile și eforturile pe acțiuni.
 
 use serde::{Deserialize, Serialize};
+use wc_actions::{Action, ActionKind};
 use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_connections::{Fastener, FastenerKind};
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition};
@@ -138,6 +139,35 @@ pub fn structure_node_planes(inp: &Structure3dInput, n: usize) -> Vec<NodePlane>
     out
 }
 
+/// Acțiunile proiectului și cazurile generate care dau maximul sau minimul unui efort (pe fel de
+/// acțiune). Acțiunile de vânt înlocuite de vântul pe zone nu au eforturi, deci ies.
+fn extreme_cases(na: usize, actions: &[Action], forces: &[Vec<MemberForces>]) -> Vec<usize> {
+    if actions.len() == na {
+        return (0..na).collect();
+    }
+    let zero = |k: usize| forces[k].iter().all(|f| *f == MemberForces::default());
+    let mut keep: Vec<usize> = (0..na)
+        .filter(|&k| actions[k].kind != ActionKind::Wind || !zero(k))
+        .collect();
+    for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
+        let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
+        let members = forces.first().map_or(0, |f| f.len());
+        let gets = [
+            |f: &MemberForces| f.n,
+            |f: &MemberForces| f.v,
+            |f: &MemberForces| f.m,
+        ];
+        for (m, get) in (0..members).flat_map(|m| gets.iter().map(move |g| (m, g))) {
+            let v = |k: &usize| get(&forces[*k][m]);
+            keep.extend(list().max_by(|a, b| v(a).total_cmp(&v(b))));
+            keep.extend(list().min_by(|a, b| v(a).total_cmp(&v(b))));
+        }
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    keep
+}
+
 /// Nodul `n` al structurii, în planul cu normala `normal` (implicit planul cu cele mai multe
 /// bare), cu alcătuirea `kind`. Eforturile sunt cele de la capetele barelor, pe acțiuni.
 pub fn node_from_structure(
@@ -164,7 +194,12 @@ pub fn node_from_structure(
             .cloned()
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
-    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    // aici trebuie doar eforturile pe acțiuni, care sunt de ordinul 1
+    let first_order = Structure3dInput {
+        second_order: false,
+        ..inp.clone()
+    };
+    let an = analyze_structure3d(&first_order).map_err(|e| e.to_string())?;
     let (u, w) = basis(plane.normal);
     let inc: Vec<Incident> = incident(inp, n)
         .into_iter()
@@ -358,6 +393,12 @@ pub fn node_from_structure(
         })
         .collect();
 
+    // din cazurile generate rămân doar cele extreme pentru un efort al unei piese
+    let keep = extreme_cases(inp.actions.len(), &an.actions, &forces);
+    if inp.second_order {
+        notes.push("Eforturile din nod sunt de ordinul 1; la structuri cu α_cr mic pot fi ceva mai mari (ordinul 2 e luat în verificarea barelor).".into());
+    }
+
     notes.push(format!(
         "Nodul {} al structurii, proiectat pe {}. Eforturile sunt cele de la capetele barelor, pe acțiuni (N, V și M în planul nodului); piesa-reazem ({}) preia restul, inclusiv reazemul și forțele din nod.",
         n + 1,
@@ -406,8 +447,8 @@ pub fn node_from_structure(
                 plastic: true,
                 slip_limit: 10.0,
             },
-            actions: inp.actions.clone(),
-            forces,
+            actions: keep.iter().map(|&k| an.actions[k].clone()).collect(),
+            forces: keep.iter().map(|&k| forces[k].clone()).collect(),
             direct: vec![],
         },
         notes,

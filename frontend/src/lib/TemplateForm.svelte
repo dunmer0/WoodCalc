@@ -1,10 +1,16 @@
 <script lang="ts">
   // Alegerea șablonului 3D și parametrii lui (fila „Date” a structurii).
   import Hint from "./Hint.svelte";
-  import type { StructureSpec } from "./structure3d";
+  import type { StructureSpec, TemplateKind } from "./structure3d";
   import { ensureParams, setTemplateKind, TEMPLATE_KINDS } from "./templates3d";
 
-  let { template: t = $bindable() }: { template: StructureSpec["template"] } = $props();
+  let { template: t = $bindable(), onkind }: { template: StructureSpec["template"]; onkind?: (from: TemplateKind, to: TemplateKind) => void } = $props();
+
+  function choose(k: TemplateKind) {
+    const from = t.kind;
+    setTemplateKind(t, k);
+    if (from !== k) onkind?.(from, k);
+  }
 
   type Field = [key: string, label: string, step: number];
   const FIELDS: Record<string, Field[]> = {
@@ -33,7 +39,7 @@
 
 <div role="group" aria-label="Șablonul" class="segmented small-seg kinds">
   {#each TEMPLATE_KINDS as k}
-    <button class:active={t.kind === k.id} aria-pressed={t.kind === k.id} onclick={() => setTemplateKind(t, k.id)}>{k.label}</button>
+    <button class:active={t.kind === k.id} aria-pressed={t.kind === k.id} onclick={() => choose(k.id)}>{k.label}</button>
   {/each}
 </div>
 

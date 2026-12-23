@@ -2,7 +2,7 @@
   // Îmbinarea unui nod din structura 3D: alegi alcătuirea (plăcuțe, cuie, șuruburi, buloane) și,
   // dacă nodul are bare în mai multe plane, planul; se creează un nod în „Îmbinări” cu piesele,
   // unghiurile și eforturile de la capetele barelor, pe acțiuni.
-  import { newJoint, select, store } from "./project.svelte";
+  import { newJoint, seismicSite, select, store } from "./project.svelte";
   import { newNotch } from "./notch";
   import { structureNode, structureNodePlanes, type Node3dKind, type NodePlane, type StructureSpec } from "./structure3d";
 
@@ -28,7 +28,7 @@
     clearTimeout(timer);
     timer = setTimeout(async () => {
       try {
-        planes = await structureNodePlanes($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), node);
+        planes = await structureNodePlanes($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), node);
         if (plane >= planes.length) plane = 0;
         error = planes.length ? "" : "Nodul are mai puțin de două bare care nu sunt în prelungire: nu e o îmbinare.";
       } catch (e) {
@@ -42,7 +42,7 @@
   async function createNotch() {
     busy = true;
     try {
-      const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), node, planes[plane]?.normal ?? null, "bolts");
+      const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), node, planes[plane]?.normal ?? null, "bolts");
       const ms = r.input.spec.members;
       const ci = r.input.spec.bearing;
       const chord = ms[ci];
@@ -82,7 +82,7 @@
   async function create(kind: Node3dKind) {
     busy = true;
     try {
-      const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), node, planes[plane]?.normal ?? null, kind);
+      const r = await structureNode($state.snapshot(spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), node, planes[plane]?.normal ?? null, kind);
       const j = newJoint(r.name);
       j.mode = "actions";
       j.node = { spec: r.input.spec, forces: r.input.forces, direct: [], actions: r.input.actions, notes: r.notes };

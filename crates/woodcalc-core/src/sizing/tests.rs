@@ -176,11 +176,17 @@ fn garage_structure_is_sized_with_the_frame_model() {
     t["snow"] = snow();
     t["wind"] = wind();
     let t0 = std::time::Instant::now();
-    let r = size_design(&model("structure", t), &opt(options(0.85))).unwrap();
+    let r = size_design(&model("structure", t.clone()), &opt(options(0.85))).unwrap();
     eprintln!("{} rulări, {:?}", r.runs, t0.elapsed());
     after_ok(&r, 0.85);
     assert!(r.after.volume.unwrap() < r.before.volume.unwrap());
     assert!((r.after.area.unwrap() - 21.0).abs() < 1e-6);
+    // cu vântul pe zone și ordinul 2, ca la structurile noi:
+    // evaluarea vede eforturile mai mari
+    t["wind_zones"] = json!({"kind": {"type": "canopy", "obstruction": null}});
+    t["second_order"] = json!(true);
+    let one = summarize(&model("structure", t)).unwrap();
+    assert!(one.max_utilization > r.before.max_utilization);
 }
 
 #[test]

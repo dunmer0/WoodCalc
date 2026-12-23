@@ -29,7 +29,8 @@ fn design_summary(
     woodcalc_core::sizing::summarize(&model)
 }
 
-#[tauri::command]
+// poate dura câteva secunde (ordinul 2): nu pe firul ferestrei
+#[tauri::command(async)]
 fn analyze_structure3d(
     input: woodcalc_core::structure3d::Structure3dInput,
 ) -> Result<woodcalc_core::structure3d::Structure3dAnalysis, String> {
