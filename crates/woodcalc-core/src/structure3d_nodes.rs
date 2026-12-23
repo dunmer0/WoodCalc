@@ -151,7 +151,8 @@ fn extreme_cases(na: usize, actions: &[Action], forces: &[Vec<MemberForces>]) ->
         .collect();
     for kind in [ActionKind::Wind, ActionKind::Snow, ActionKind::Seismic] {
         let list = || (na..actions.len()).filter(|&k| actions[k].kind == kind);
-        for m in 0..forces.first().map_or(0, |f| f.len()) {
+        let members = forces.first().map_or(0, |f| f.len());
+        for m in 0..members {
             for get in [
                 |f: &MemberForces| f.n,
                 |f: &MemberForces| f.v,
@@ -194,7 +195,12 @@ pub fn node_from_structure(
             .cloned()
             .ok_or("nodul are mai puțin de două bare necoliniare")?,
     };
-    let an = analyze_structure3d(inp).map_err(|e| e.to_string())?;
+    // aici trebuie doar eforturile pe acțiuni, care sunt de ordinul 1
+    let first_order = Structure3dInput {
+        second_order: false,
+        ..inp.clone()
+    };
+    let an = analyze_structure3d(&first_order).map_err(|e| e.to_string())?;
     let (u, w) = basis(plane.normal);
     let inc: Vec<Incident> = incident(inp, n)
         .into_iter()

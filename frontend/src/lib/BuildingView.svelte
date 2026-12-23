@@ -8,7 +8,7 @@
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
-  import { defaultVierendeel, select as openView, store } from "./project.svelte";
+  import { defaultVierendeel, seismicSite, select as openView, store } from "./project.svelte";
   import { defaultDeck, fmtNum, pct, utilClass, type WallAnalysis } from "./types";
   import { baseCsv, downloadCsv, type BaseExportWall } from "./wallBase";
   import Building3D, { type Pick } from "./Building3D.svelte";
@@ -431,7 +431,7 @@
       // primul calcul, ca pereții să primească forțele chiar dacă structura nu se deschide
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
       try {
-        const r = await analyzeStructure3d($state.snapshot(st.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind));
+        const r = await analyzeStructure3d($state.snapshot(st.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p));
         st.lastUtil = r.max_utilization;
         applyWallLinks(p.walls, st.id, st.spec, r);
       } catch (e) {

@@ -11,7 +11,7 @@
   import FastenerForm from "./FastenerForm.svelte";
   import NodeDrawing from "./NodeDrawing.svelte";
   import { analyzeNode, defaultGroup, newMember, PLATE_POSITIONS, PLATE_STEELS, zeroForces, type Link, type NodeReport, type P2 } from "./nodes";
-  import { select, store } from "./project.svelte";
+  import { seismicSite, select, store } from "./project.svelte";
   import { structureNode, type Node3dKind } from "./structure3d";
   import { DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
 
@@ -196,7 +196,7 @@
     if (!f || !st || !ns) return;
     const p = store.project;
     try {
-      const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), f.node, f.normal, f.kind as Node3dKind);
+      const r = await structureNode($state.snapshot(st.spec), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p), f.node, f.normal, f.kind as Node3dKind);
       if (r.input.spec.members.length !== ns.spec.members.length) {
         syncMsg = `Nodul din structură are acum ${r.input.spec.members.length} piese (aici ${ns.spec.members.length}): creează-l din nou din structura 3D.`;
         return;

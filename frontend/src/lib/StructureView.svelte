@@ -9,6 +9,7 @@
   import DataSection from "./DataSection.svelte";
   import DxfImport from "./DxfImport.svelte";
   import EndJoint from "./EndJoint.svelte";
+  import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "./NodeJoint3D.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
   import Modal from "./Modal.svelte";
@@ -21,11 +22,11 @@
   import { jointGlyphs } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import Hint from "./Hint.svelte";
-  import { store, select as openView } from "./project.svelte";
+  import { seismicSite, store, select as openView } from "./project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
     addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
-    type V3, type XForm, combined, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    type V3, type XForm, barStations, climateDefaults, connectAll, reactionsCsv, nodeOnStructure, sectionByName, analyzeStructure3d, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     type Dir, type SBar, type SSupport, type Structure3dAnalysis, type SurfaceLoad,
   } from "./structure3d";
   import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "./types";
@@ -66,7 +67,7 @@
   let lastKey = "";
   $effect(() => {
     if (!spec) return;
-    const key = JSON.stringify([spec, p.actions, p.snow, p.wind]);
+    const key = JSON.stringify([spec, p.actions, p.snow, p.wind, p.seismic]);
     if (key === lastKey) return;
     if (!spec.bars.length && !spec.nodes.length && spec.template.kind !== "free") {
       // structură nouă: se generează din șablon
@@ -583,7 +584,7 @@
     busy = true;
     try {
       const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeStructure3d($state.snapshot(cur.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind));
+      const r = await analyzeStructure3d($state.snapshot(cur.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p));
       rawAnalysis = r;
       error = "";
       cur.lastUtil = r.max_utilization;
@@ -638,7 +639,7 @@
     const b = analysis.bars[shownBar];
     const f = b.forces;
     const out = [{
-      title: `${barName(spec, shownBar)} · SLU · ${analysis.combos[b.combo]?.name ?? ""} · x = ${fmtNum(b.x)} m · N = ${fmtNum(f.n)} kN, My = ${fmtNum(f.m_y)}, Mz = ${fmtNum(f.m_z)} kNm · flambaj Ly = ${fmtNum(b.l_y)} m, Lz = ${fmtNum(b.l_z)} m${b.l_ltb === null ? "" : `, deversare ${fmtNum(b.l_ltb)} m`}${(analysis.elements[b.element]?.bars.length ?? 1) > 1 ? ` (piesă continuă din ${analysis.elements[b.element].bars.length} bare)` : ""}`,
+      title: `${barName(spec, shownBar)} · SLU · ${analysis.combos[b.combo]?.name ?? ""}${b.sway ? ` · ordinul 2, înclinare ${b.sway}` : ""} · x = ${fmtNum(b.x)} m · N = ${fmtNum(f.n)} kN, My = ${fmtNum(f.m_y)}, Mz = ${fmtNum(f.m_z)} kNm · flambaj Ly = ${fmtNum(b.l_y)} m, Lz = ${fmtNum(b.l_z)} m${b.l_ltb === null ? "" : `, deversare ${fmtNum(b.l_ltb)} m`}${(analysis.elements[b.element]?.bars.length ?? 1) > 1 ? ` (piesă continuă din ${analysis.elements[b.element].bars.length} bare)` : ""}`,
       checks: b.report.checks,
     }];
     const slack = analysis.combo_slack?.[b.combo] ?? [];
@@ -662,7 +663,7 @@
     const c = combo ?? b.combo;
     const f = analysis.combos[c]?.factors;
     if (!f) return null;
-    const st = combined(analysis, f, shownBar);
+    const st = barStations(analysis, c, shownBar);
     const ser = (g: (s: (typeof st)[number]) => number) => [st.map((s) => ({ x: s.x, y: g(s) }))];
     return { combo: analysis.combos[c].name, L: b.length, n: ser((s) => s.n), vz: ser((s) => s.vz), vy: ser((s) => s.vy), my: ser((s) => s.my), mz: ser((s) => s.mz), t: ser((s) => s.t), w: ser((s) => Math.hypot(s.w[0], s.w[1])) };
   });
@@ -830,6 +831,7 @@
     { id: "s3-bars", label: "Bare", count: spec?.bars.length ?? 0 },
     { id: "s3-surf", label: "Suprafețe de încărcare", count: spec?.surfaces.length ?? 0 },
     { id: "s3-loads", label: "Încărcări pe bare și noduri", count: (spec?.bar_loads.length ?? 0) + (spec?.node_loads.length ?? 0) },
+    { id: "s3-clim", label: "Vânt, zăpadă, seism, stabilitate" },
     { id: "s3-opt", label: "Opțiuni" },
   ]);
   const DISPLAYS: { id: Display; label: string }[] = [
@@ -869,7 +871,18 @@
     {#if error}<p class="bad">{error}</p>{/if}
     {#if analysis?.warnings.length}<ul class="warn small">{#each analysis.warnings as w}<li>{w}</li>{/each}</ul>{/if}
 
+    {#if spec.wind_zones === undefined && spec.surfaces.some((f) => f.loads.some((l) => l.type === "wind"))}
+      <div class="link-bar small pending">
+        <p><strong>Vântul e luat cu un singur c_p pe suprafață</strong>, fără marginile și colțurile unde e mai puternic, iar zăpada doar uniform. Rezultatele pot fi prea bune.</p>
+        <button class="small" onclick={() => Object.assign(spec, climateDefaults(spec.source ? "enclosed" : "canopy"))}>Trece la zonele din normă{spec.source ? "" : " și ordinul 2"}</button>
+        <button class="small outline" onclick={() => { spec.wind_zones = null; }}>Lasă așa</button>
+      </div>
+    {/if}
     {#if tab === "results"}
+      {#if analysis?.stability}
+        {@const s = analysis.stability}
+        <p class="small {s.unstable.length || (s.alpha_cr ?? 99) < 1 ? 'bad' : 'muted'}">Stabilitate: α_cr = {s.alpha_cr === null ? "peste 50" : fmtNum(s.alpha_cr, 1)}{s.combo !== null && s.alpha_cr !== null ? ` în ${analysis.combos[s.combo]?.name}` : ""}. Încărcarea ar putea crește de atâtea ori până la pierderea stabilității.</p>
+      {/if}
       <div class="combo-pick">
         <div role="group" aria-label="Ce se afișează" class="segmented">
           {#each DISPLAYS as d}<button class:active={display === d.id} aria-pressed={display === d.id} onclick={() => (display = d.id)}>{d.label}</button>{/each}
@@ -903,6 +916,7 @@
         {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).
         {:else if display === "n"}Albastru = întindere, roșu = compresiune.
         {:else}Diagrama pe fibra întinsă, în planul {display === "my" || display === "vz" ? "lui h (z local)" : "lui b (y local)"}.{/if}
+        {#if analysis?.stability && display !== "util"}Pe model, eforturile sunt de ordinul 1; diagramele barei selectate au și ordinul 2.{/if}
         Click pe o bară arată verificările ei în dreapta.
       </p>
       {#if analysis}
@@ -1064,7 +1078,7 @@
         <label class="inline small">Încărcări afișate
           <select value={shownLoads ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); shownLoads = v < 0 ? null : v; }}>
             <option value={-1}>niciuna</option>
-            {#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
+            {#each analysis?.actions ?? p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
           </select>
         </label>
         {#if tool === "bar" || tool === "node" || tool === "post" || tool === "beam"}
@@ -1533,10 +1547,14 @@
           <Hint>Valorile sunt caracteristice, pe acțiunile proiectului; combinațiile CR 0 se fac automat. Forța în jos pe Z se dă negativă.</Hint>
         </DataSection>
 
-        <DataSection id="s3-opt" n={7} title="Opțiuni">
+        <DataSection id="s3-clim" n={7} title="Vânt, zăpadă, seism, stabilitate">
+          <StructureClimate {spec} {analysis} snow={p.snow} wind={p.wind} seismicOn={!!p.seismic?.enabled} />
+        </DataSection>
+
+        <DataSection id="s3-opt" n={8} title="Opțiuni">
           <label class="inline"><input type="checkbox" bind:checked={spec.self_weight} /> greutatea proprie a barelor (la prima acțiune permanentă)</label>
           <label><span>Elemente finite pe bară</span><input type="number" min="2" max="40" step="1" value={spec.segments ?? 8} onchange={(e) => (spec.segments = Number(e.currentTarget.value))} /></label>
-          <Hint>Calcul liniar elastic de ordinul I, cu deformația din forfecare. Flambajul și deversarea se verifică pe bară, cu metoda coeficienților din EC5 6.3, pe lungimile de flambaj date.</Hint>
+          <Hint>Calcul elastic, cu deformația din forfecare; ordinul 2 se alege la secțiunea 7. Flambajul și deversarea se verifică pe bară, cu metoda coeficienților din EC5 6.3, pe lungimile de flambaj date.</Hint>
         </DataSection>
       </DataLayout>
     {/if}

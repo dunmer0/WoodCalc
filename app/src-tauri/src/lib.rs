@@ -13,7 +13,8 @@ use woodcalc_core::truss::{self, TrussAnalysis, TrussInput};
 use woodcalc_core::wall::{self, WallAnalysis, WallInput};
 use woodcalc_core::workflows::{self, ElementReport, ElementWithActions};
 
-#[tauri::command]
+// poate dura câteva secunde (ordinul 2): nu pe firul ferestrei
+#[tauri::command(async)]
 fn analyze_structure3d(
     input: woodcalc_core::structure3d::Structure3dInput,
 ) -> Result<woodcalc_core::structure3d::Structure3dAnalysis, String> {

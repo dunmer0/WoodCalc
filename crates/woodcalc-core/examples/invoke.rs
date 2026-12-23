@@ -12,8 +12,10 @@ use woodcalc_core::joints::{
 };
 use woodcalc_core::loads::{roof_snow, roof_wind_zones, RoofShape, SnowSite, WindRoof, WindSite};
 use woodcalc_core::roof::{analyze_purlin_roof, PurlinRoofInput};
+use woodcalc_core::structure3d::{self, Structure3dInput};
 use woodcalc_core::truss::{analyze_truss, TrussInput};
 use woodcalc_core::workflows::{check_element_with_actions, ElementWithActions};
+use woodcalc_core::{structure3d_nodes, structure3d_templates};
 
 fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
     serde_json::from_value(args[name].clone()).map_err(|e| format!("{name}: {e}"))
@@ -49,6 +51,36 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: BeamAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(
                 analyze_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "analyze_structure3d" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_garage" => to(serde_json::to_value(structure3d_templates::garage(&arg(
+            args, "params",
+        )?)?)),
+        "structure3d_gazebo" => to(serde_json::to_value(structure3d_templates::gazebo(&arg(
+            args, "params",
+        )?)?)),
+        "structure3d_node_planes" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            let n: usize = arg(args, "node")?;
+            to(serde_json::to_value(
+                structure3d_nodes::structure_node_planes(&i, n),
+            ))
+        }
+        "structure3d_node" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                structure3d_nodes::node_from_structure(
+                    &i,
+                    arg(args, "node")?,
+                    arg(args, "normal")?,
+                    arg(args, "kind")?,
+                )?,
             ))
         }
         "roof_snow" => {

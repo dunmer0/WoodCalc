@@ -933,6 +933,12 @@ struct WindCtx<'a> {
 
 type NamedCase = (String, LoadCase, Vec<DrawnLoad>);
 
+/// La copertine: zonele suprapuse într-un punct (biți A B C D) și, pe cele patru direcții, dacă
+/// punctul e în jumătatea din vânt
+type CanopySpot = (u8, [bool; 4]);
+/// cp,net pe (fața, punct)
+type CanopyCp<'a> = &'a dyn Fn(usize, &CanopySpot) -> f64;
+
 impl WindCtx<'_> {
     fn plan(&self, f: &Face, c: &crate::structure3d::Cell) -> P {
         let p = f.tr.pl.to3(c.p);
@@ -1157,7 +1163,7 @@ impl WindCtx<'_> {
         }
         let mut buf = Vec::new();
         // zonele fiecărei celule, ca mască de biți A B C D (la suprapuneri se ia cea mai defavorabilă)
-        let masks: Vec<Vec<Bucket<(u8, [bool; 4])>>> = fs
+        let masks: Vec<Vec<Bucket<CanopySpot>>> = fs
             .iter()
             .map(|f| {
                 let qd = quadrant(f.down, &self.dirs);
@@ -1227,7 +1233,7 @@ impl WindCtx<'_> {
         };
         let bare = self.bare_bars();
         let mut out = Vec::new();
-        let mut emit = |name: String, k: usize, p: &dyn Fn(usize, &(u8, [bool; 4])) -> f64| {
+        let mut emit = |name: String, k: usize, p: CanopyCp| {
             let w = self.dirs[k];
             let mut bl = Builder::new(fs);
             for (fi, bs) in masks.iter().enumerate() {

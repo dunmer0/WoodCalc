@@ -77,9 +77,9 @@ fn total(r: &Structure3dAnalysis, name: &str) -> [f64; 3] {
         std::array::from_fn(|q| a[q] + l.q[q] * (l.b - l.a))
     });
     // reacțiunile echilibrează încărcarea
-    for q in 0..3 {
+    for (q, f) in f.iter().enumerate() {
         let s: f64 = r.cases[k].reactions.iter().map(|x| x.f[q]).sum();
-        assert!((s + f[q]).abs() < 2e-3 * (1.0 + f[q].abs()), "{name} {q}");
+        assert!((s + f).abs() < 2e-3 * (1.0 + f.abs()), "{name} {q}");
     }
     f
 }
