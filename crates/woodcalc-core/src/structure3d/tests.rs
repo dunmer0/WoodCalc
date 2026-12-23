@@ -76,6 +76,7 @@ fn garage_duopitch_equilibrium() {
     let inp = input(garage(&p).unwrap());
     let t0 = std::time::Instant::now();
     let r = analyze_structure3d(&inp).unwrap();
+
     let dt = t0.elapsed();
     let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
     let proj = 6.0 * 3.5;
@@ -136,6 +137,7 @@ fn garage_monopitch_runs() {
     };
     let inp = input(garage(&p).unwrap());
     let r = analyze_structure3d(&inp).unwrap();
+
     let s = sum_fz(&r, 1);
     assert!((s - 0.8 * 2.0 * 15.0).abs() < 0.05, "{s}");
 }
@@ -153,6 +155,7 @@ fn gazebo_hexagon_equilibrium() {
     };
     let inp = input(gazebo(&p).unwrap());
     let r = analyze_structure3d(&inp).unwrap();
+
     let proj = 1.5 * 3f64.sqrt() * 4.0; // aria hexagonului cu raza 2
     let s = sum_fz(&r, 1);
     assert!((s - 0.8 * 2.0 * proj).abs() < 1e-3 * s, "{s}");
@@ -186,6 +189,7 @@ fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
     let t = crate::structure3d_roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
     let inp = input(t);
     let r = analyze_structure3d(&inp).unwrap();
+
     let area: f64 = r.surfaces.iter().map(|s| s.area).sum();
     let g = sum_fz(&r, 0);
     let exp = r.self_weight + roof.dead_load * area;
@@ -390,6 +394,7 @@ fn tension_only_x_bracing_per_combination() {
                 roll_deg: 0.0,
                 beta_y: 1.0,
                 beta_z: 1.0,
+                restraint_z: None,
                 ltb_braced: false,
                 end_i: Default::default(),
                 end_j: Default::default(),
@@ -446,6 +451,7 @@ fn tension_only_x_bracing_per_combination() {
         },
     ];
     let r = analyze_structure3d(&inp).unwrap();
+
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     assert_eq!(r.combo_slack.len(), r.combos.len());
     // fiecare acțiune de vânt singură: o diagonală întinsă, cealaltă ieșită din lucru
@@ -490,6 +496,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         roll_deg: 0.0,
         beta_y: 1.0,
         beta_z: 1.0,
+        restraint_z: None,
         ltb_braced: true,
         end_i: springs,
         end_j: springs,
@@ -528,6 +535,7 @@ fn semi_rigid_joints_use_ku_at_uls_and_kser_at_sls() {
         projected: false,
     }];
     let r = analyze_structure3d(&inp).unwrap();
+
     let md = &inp.sections[1].member;
     let ei = wc_common::units::in_n_mm2(md.material.props().e0_mean)
         * 1e3
@@ -635,6 +643,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         roll_deg: 0.0,
         beta_y: 1.0,
         beta_z: 1.0,
+        restraint_z: None,
         ltb_braced: false,
         end_i: Default::default(),
         end_j: Default::default(),
@@ -701,4 +710,235 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
     // modulul de noduri îl poate calcula
     let rep = crate::nodes::analyze_node(&r.input);
     assert!(!rep.cases.is_empty());
+}
+
+/// Model cu o singură grupă de secțiuni b×h și bare între nodurile date (reazemele și încărcările
+/// se pun de test).
+fn plain(b: f64, h: f64, nodes: Vec<[f64; 3]>, bars: &[(usize, usize)]) -> Structure3dInput {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let mut inp = input(garage(&p).unwrap());
+    let proto = StructBar {
+        hinge_i: false,
+        hinge_j: false,
+        section: 0,
+        ..inp.bars[0].clone()
+    };
+    inp.surfaces.clear();
+    inp.supports.clear();
+    inp.sections.truncate(1);
+    inp.sections[0].sls = Some(DeflectionCategory::RaftersAndPurlins);
+    inp.sections[0].member.section.b = wc_common::units::mm(b);
+    inp.sections[0].member.section.h = wc_common::units::mm(h);
+    inp.nodes = nodes
+        .into_iter()
+        .map(|[x, y, z]| Node { x, y, z })
+        .collect();
+    inp.bars = bars
+        .iter()
+        .map(|&(i, j)| StructBar {
+            i,
+            j,
+            ..proto.clone()
+        })
+        .collect();
+    inp
+}
+
+fn beam5(n: usize, reversed: bool) -> Structure3dAnalysis {
+    let nodes = (0..=n)
+        .map(|k| [5.0 * k as f64 / n as f64, 0.0, 3.0])
+        .collect();
+    let bars: Vec<_> = (0..n)
+        .map(|k| {
+            if reversed && k % 2 == 1 {
+                (k + 1, k)
+            } else {
+                (k, k + 1)
+            }
+        })
+        .collect();
+    let mut inp = plain(80.0, 200.0, nodes, &bars);
+    let mut s0 = Support::pinned(0);
+    s0.rx = true;
+    let mut s1 = Support::pinned(n);
+    s1.ux = false;
+    inp.supports = vec![s0, s1];
+    inp.bar_loads = (0..n)
+        .map(|bar| StructBarLoad {
+            action: 1,
+            bar,
+            q1: -1.5,
+            q2: None,
+            a: 0.0,
+            b: None,
+            dir: Dir::Z,
+            projected: false,
+        })
+        .collect();
+    analyze_structure3d(&inp).unwrap()
+}
+
+fn max_sls(r: &Structure3dAnalysis) -> f64 {
+    r.bars.iter().map(|b| b.sls_utilization).fold(0.0, f64::max)
+}
+
+/// O grindă împărțită în noduri dă aceleași verificări ca grinda dintr-o bucată.
+#[test]
+fn split_beam_equals_single_beam() {
+    let one = beam5(1, false);
+    for r in [beam5(4, false), beam5(4, true)] {
+        assert_eq!(r.elements.len(), 1);
+        for b in &r.bars {
+            assert!((b.l_ltb.unwrap() - 5.0).abs() < 1e-9);
+            assert!((b.sls_span - 5.0).abs() < 1e-9);
+        }
+        assert!((r.max_utilization - one.max_utilization).abs() < 1e-3);
+        assert!((max_sls(&r) - max_sls(&one)).abs() < 1e-3 * max_sls(&one));
+    }
+}
+
+fn post4(n: usize, extra: &[(usize, [f64; 3])]) -> Structure3dAnalysis {
+    let mut nodes: Vec<[f64; 3]> = (0..=n)
+        .map(|k| [0.0, 0.0, 4.0 * k as f64 / n as f64])
+        .collect();
+    let mut bars: Vec<_> = (0..n).map(|k| (k, k + 1)).collect();
+    for (k, p) in extra {
+        bars.push((*k, nodes.len()));
+        nodes.push(*p);
+    }
+    let nn = nodes.len();
+    let mut inp = plain(100.0, 100.0, nodes, &bars);
+    for b in inp.bars[n..].iter_mut() {
+        b.hinge_i = true;
+        b.hinge_j = true;
+    }
+    let mut s0 = Support::pinned(0);
+    s0.rz = true;
+    let mut s1 = Support::pinned(n);
+    s1.uz = false;
+    inp.supports = vec![s0, s1];
+    inp.supports.extend((n + 1..nn).map(Support::pinned));
+    inp.node_loads = vec![StructNodeLoad {
+        action: 1,
+        node: n,
+        f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+    }];
+    analyze_structure3d(&inp).unwrap()
+}
+
+/// Stâlp comprimat împărțit în noduri: flambajul pe toată lungimea; un șpraiț la mijloc, fixat,
+/// îl ține doar pe direcția lui.
+#[test]
+fn split_post_buckling_lengths() {
+    let one = post4(1, &[]);
+    let four = post4(4, &[]);
+    assert!((one.max_utilization - four.max_utilization).abs() < 1e-3);
+    // z local al stâlpului = X; șpraițul pe X împiedică flambajul y-y
+    let strut = post4(4, &[(2, [1.5, 0.0, 2.0])]);
+    for b in &strut.bars[..4] {
+        assert!((b.l_y - 2.0).abs() < 1e-9, "l_y {}", b.l_y);
+        assert!((b.l_z - 4.0).abs() < 1e-9, "l_z {}", b.l_z);
+    }
+    // o piesă în consolă, neprinsă la capătul celălalt, nu ține nimic
+    let nodes: Vec<[f64; 3]> = vec![
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0],
+        [0.0, 0.0, 4.0],
+        [0.5, 0.0, 2.0],
+    ];
+    let mut inp = plain(100.0, 100.0, nodes, &[(0, 1), (1, 2), (1, 3)]);
+    let mut s0 = Support::pinned(0);
+    s0.rz = true;
+    let mut s1 = Support::pinned(2);
+    s1.uz = false;
+    inp.supports = vec![s0, s1];
+    inp.node_loads = vec![StructNodeLoad {
+        action: 1,
+        node: 2,
+        f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+    }];
+    let r = analyze_structure3d(&inp).unwrap();
+
+    assert!((r.bars[0].l_y - 4.0).abs() < 1e-9);
+    assert!((r.bars[0].l_z - 4.0).abs() < 1e-9);
+}
+
+/// Doi stâlpi legați între ei la mijloc flambează împreună: legătura nu e reazem lateral.
+#[test]
+fn linked_posts_do_not_brace_each_other() {
+    let nodes = vec![
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0],
+        [0.0, 0.0, 4.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 0.0, 2.0],
+        [2.0, 0.0, 4.0],
+    ];
+    let mut inp = plain(
+        100.0,
+        100.0,
+        nodes,
+        &[(0, 1), (1, 2), (3, 4), (4, 5), (1, 4)],
+    );
+    inp.bars[4].hinge_i = true;
+    inp.bars[4].hinge_j = true;
+    for n in [0, 3] {
+        let mut s = Support::pinned(n);
+        s.rz = true;
+        inp.supports.push(s);
+    }
+    for n in [2, 5] {
+        let mut s = Support::pinned(n);
+        s.uz = false;
+        inp.supports.push(s);
+        inp.node_loads.push(StructNodeLoad {
+            action: 1,
+            node: n,
+            f: [0.0, 0.0, -20.0, 0.0, 0.0, 0.0],
+        });
+    }
+    let r = analyze_structure3d(&inp).unwrap();
+
+    for b in &r.bars[..4] {
+        assert!((b.l_y - 4.0).abs() < 1e-9, "{}", b.l_y);
+    }
+}
+
+/// Pana de streașină a garajului (împărțită la căpriori și contrafișe): săgeata se verifică între
+/// stâlpi / contrafișe, nu între căpriori.
+#[test]
+fn garage_purlin_spans_between_posts() {
+    let p = GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace: 0.6,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    };
+    let inp = input(garage(&p).unwrap());
+    let r = analyze_structure3d(&inp).unwrap();
+    let mid = inp
+        .bars
+        .iter()
+        .zip(&r.bars)
+        .filter(|(b, _)| b.name.starts_with("Pană streașină"))
+        .map(|(_, c)| c.sls_span)
+        .fold(0.0, f64::max);
+    assert!(mid >= 1.8 - 1e-9, "{mid}");
 }
