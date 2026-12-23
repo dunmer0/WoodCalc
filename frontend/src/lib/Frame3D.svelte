@@ -5,13 +5,13 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-  import { barShape } from "./cuts";
+  import { barShape, packs, plyCorners } from "./cuts";
   import { backdropBox, backdropCut, backdropObject, disposeBackdrops, snapBackdrops, type BackdropItem, type BackdropSnapKind } from "./backdrop/scene";
   import { cutNormal, cutPolygon, halfSpaces, inside, CUT_TOL, type HalfSpace } from "./section3d";
   import SectionBar from "./SectionBar.svelte";
   import type { JointGlyph } from "./joints3d";
   import { saveUi, ui } from "./ui.svelte";
-  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type SectionCut, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
+  import { add, barAxes, eccOffset, cross, dot, groupB, type CameraView, type SectionCut, type Grid, barName, combined, nodeV, norm, round, scale, selectionNodes, spacedOf, sub, unit, type Station, type Structure3dAnalysis, type StructureSpec, type V3, type XForm, xformFn } from "./structure3d";
   import { fmtNum, pct, utilClass } from "./types";
 
   export type Pick = { kind: "node" | "bar" | "surface"; index: number };
@@ -193,6 +193,8 @@
   let boxRect = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const raycaster = new THREE.Raycaster();
   let pickables: THREE.Object3D[] = [];
+  /** Fururile desenate; la secțiune se taie ca barele, dar nu se aleg */
+  let packMeshes: THREE.Mesh[] = [];
   const bounds = { c: new THREE.Vector3(), r: 5 };
   let framed = false;
   let lastCount = -1;
@@ -279,6 +281,7 @@
     });
     root.clear();
     pickables = [];
+    packMeshes = [];
   }
 
   const isSel = (kind: Pick["kind"], i: number) => selection.some((s) => s.kind === kind && s.index === i);
@@ -345,7 +348,7 @@
       const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
       // forma cu capetele tăiate (coamă, la fața barei, vertical la streașină)
       const shape = barShape(spec, k);
-      const geo = shape ? prismGeometry(shape.corners) : new THREE.BoxGeometry(L, bw, hh);
+      const geo = shape ? prismGeometry(...(spacedOf(g) ? plyCorners(shape.corners, g) : [shape.corners])) : new THREE.BoxGeometry(L, bw, hh);
       const mat = new THREE.MeshLambertMaterial({ color, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin });
       const mesh = new THREE.Mesh(geo, mat);
       if (!shape) {
@@ -375,6 +378,19 @@
         root.add(s);
       }
     });
+
+    // fururile dintre piesele distanțate
+    for (const f of packs(spec)) {
+      if (barHidden(f.bar)) continue;
+      const geo = new THREE.BoxGeometry(...f.size);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xdcc39a, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin }));
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(f.x), v3(cross(f.z, f.x)), v3(f.z)));
+      mesh.position.copy(v3(f.c));
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x4a3420, transparent: true, opacity: 0.3 }));
+      mesh.add(e);
+      root.add(mesh);
+      packMeshes.push(mesh);
+    }
 
     if (ui.joints3d && !thin) drawJoints(nodeR);
     anchors = [];
@@ -562,21 +578,27 @@
     const N = cutNormal(cut, plane.kind), along = corner.map((p) => dot(p, N));
     cutRange = [Math.min(...along), Math.max(...along)];
     for (const h of half) {
-      for (const o of pickables) {
-        const pk = o.userData.pick as Pick;
-        if (pk.kind !== "bar") continue;
-        const pts = cutPolygon(o as THREE.Mesh, h);
-        if (!pts) continue;
-        const src = (o as THREE.Mesh).material as THREE.MeshLambertMaterial;
-        if (src.opacity < 1) continue;
+      const cap = (o: THREE.Mesh, pick: Pick | null, part?: { from: number; count: number }) => {
+        const src = o.material as THREE.MeshLambertMaterial;
+        const pts = src.opacity < 1 ? null : cutPolygon(o, h, part);
+        if (!pts) return;
         const pos: number[] = [];
         for (let i = 1; i + 1 < pts.length; i++) pos.push(...pts[0], ...pts[i], ...pts[i + 1]);
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: isSel("bar", pk.index) ? new THREE.Color(0x2f7fe0) : src.color.clone().multiplyScalar(0.6), side: THREE.DoubleSide }));
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: pick && isSel("bar", pick.index) ? new THREE.Color(0x2f7fe0) : src.color.clone().multiplyScalar(0.6), side: THREE.DoubleSide }));
         m.userData = o.userData;
         caps.add(m, new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(v3)), new THREE.LineBasicMaterial({ color: 0x2b1a0c })));
+      };
+      for (const o of pickables) {
+        const pk = o.userData.pick as Pick;
+        if (pk.kind !== "bar") continue;
+        // piesele distanțate se taie una câte una: între ele rămâne gol
+        const g = spec.sections[spec.bars[pk.index]?.section], n = spacedOf(g) && !(o as THREE.Mesh).geometry.index ? g.pieces ?? 1 : 1;
+        const count = (o as THREE.Mesh).geometry.getAttribute("position").count / n;
+        for (let p = 0; p < n; p++) cap(o as THREE.Mesh, pk, n > 1 ? { from: p * count, count } : undefined);
       }
+      for (const o of packMeshes) cap(o, null);
       for (const it of backdrops) {
         const seg = backdropCut(it, h.n, h.c);
         if (!seg.length) continue;
@@ -699,10 +721,10 @@
     root.add(cyl);
   }
   /** Prisma barei din cele 8 colțuri (0–3 la capătul i, 4–7 la j), fețe plane */
-  function prismGeometry(c: V3[]) {
+  function prismGeometry(...prisms: V3[][]) {
     const quads = [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
     const pos: number[] = [];
-    for (const [a, b, d, e] of quads) pos.push(...c[a], ...c[d], ...c[b], ...c[a], ...c[e], ...c[d]);
+    for (const c of prisms) for (const [a, b, d, e] of quads) pos.push(...c[a], ...c[d], ...c[b], ...c[a], ...c[e], ...c[d]);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.computeVertexNormals();

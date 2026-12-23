@@ -259,6 +259,8 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Plan de secțiune în vederea 3D (`section3d.ts`): pe X / Y / Z, prin două puncte sau felie la planul de lucru, cu fețele tăiate; se salvează în vederi
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
+- [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
+- [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4), piese alăturate prinse mecanic (C.2; acum se calculează ca una lipită)
 - [ ] Zone de vânt pentru acoperișuri cu dolii sau mai mult de patru ape (acum: zonele de la patru ape pe fiecare apă); orografie
 
 ## Etapa 11 – dimensionare, variante și șabloane

@@ -14,7 +14,7 @@ import {
   type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
-import { analyzeStructure3d, barName, groupLabel, SIDES, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeStructure3d, barName, groupLabel, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
@@ -492,6 +492,14 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
   s.tables.push({
     title: "Secțiuni", head: ["Secțiunea", "Alcătuire", "Clasa de serviciu", "Săgeată", "Bare"],
     rows: spec.sections.map((g, i) => [g.name, groupLabel(g), g.member.service_class.slice(2), g.sls ? (DEFLECTION_CATEGORIES.find((c) => c.id === g.sls)?.label ?? g.sls) : "neverificată", String(spec.bars.filter((b) => b.section === i).length)]),
+  });
+  const spaced = spec.sections.filter((g) => spacedOf(g));
+  if (spaced.length) s.tables.push({
+    title: "Piese distanțate cu fururi (EC5 Anexa C.3)", head: ["Secțiunea", "Distanța [mm]", "Fururi [mm]", "Interax cel mult [m]", "Prinderea, pe fiecare plan"],
+    rows: spaced.map((g) => {
+      const q = spacedOf(g)!, pf = q.fasteners;
+      return [g.name, String(q.gap), `${q.gap}×${g.member.section.h}, L = ${q.pack}`, f2(q.step), q.joint === "glued" || !pf ? "lipite" : `${pf.rows}×${pf.per_row} ${FASTENER_KINDS.find((k) => k.id === pf.fastener.kind)?.label.toLowerCase()} Ø${pf.fastener.d}${pf.fastener.length ? `×${pf.fastener.length}` : ""}${q.joint === "bolted" ? ", cu conectori" : ""}`];
+    }),
   });
   s.tables.push({
     title: "Reazeme", head: ["Nod", "x / y / z [m]", "Tip"],

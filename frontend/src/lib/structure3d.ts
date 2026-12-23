@@ -3,7 +3,7 @@
 import type { Backdrop } from "./backdrop/types";
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "./invoke";
-import type { Action, CheckResult, Combination, DesignForces, MemberDesign, MemberReport, RoofSpec, SeismicSite, SheathingPanel, SnowSite, WindSite } from "./types";
+import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "./types";
 import type { NodeFromModel } from "./nodes";
 import { csvNum, roundTo } from "./util";
 
@@ -41,12 +41,40 @@ export interface BarEcc { y: number; z: number; calc: boolean }
 /** Translații [kN/mm], rotiri [kNm/rad] */
 export interface EndSprings { ux?: number | null; uy?: number | null; uz?: number | null; rx?: number | null; ry?: number | null; rz?: number | null }
 export type DeflectionCategoryId = string;
-/** Grupa de secțiuni: `member` = o piesă; `pieces` piese alăturate pe fețele b (secțiune n·b × h) */
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number }
-/** Lățimea totală a secțiunii (piese alăturate) [mm] */
-export const groupB = (g: SectionGroup | undefined) => (g ? g.member.section.b * Math.max(1, g.pieces ?? 1) : 100);
-/** Eticheta scurtă: „2×50×200 C24” */
-export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h} ${g.member.material}`;
+/** Prinderea fururilor (EC5 Tabel C.1): lipite, cuie / șuruburi, buloane cu conectori */
+export type PackJoint = "glued" | "nailed" | "bolted";
+/** Piese distanțate cu fururi (EC5 Anexa C.3): distanța liberă și lungimea fururii [mm], interaxul maxim [m] */
+export interface PieceSpacing { gap: number; pack: number; step: number; joint: PackJoint; fasteners: { fastener: Fastener; rows: number; per_row: number } | null }
+/** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b, alăturate (secțiune n·b × h) sau, cu `spacing`, distanțate */
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null }
+/** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
+export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
+/** Lățimea totală a secțiunii, cu distanțele dintre piese [mm] */
+export const groupB = (g: SectionGroup | undefined) => {
+  if (!g) return 100;
+  const n = Math.max(1, g.pieces ?? 1);
+  return g.member.section.b * n + (n - 1) * (spacedOf(g)?.gap ?? 0);
+};
+/** Eticheta scurtă: „2×50×200 C24”, „2×60×160 dist. 60 C24” */
+export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : ""} ${g.member.material}`;
+/** Câmpurile dintre fururi pe o piesă de lungime L [m] (aceeași regulă ca în woodcalc-core: cel puțin trei, EC5 C.3.1(2)) */
+export function packBays(s: PieceSpacing, L: number): number {
+  const run = Math.max(L * 1000 - s.pack, 0);
+  const want = Math.max(Math.ceil(run / Math.max(s.step * 1000, 1) - 1e-6), 3);
+  return Math.min(want, Math.max(Math.floor(run / Math.max(s.pack, 1)), 1));
+}
+export function defaultPackFasteners(joint: PackJoint, g: SectionGroup): PieceSpacing["fasteners"] {
+  const { b, h } = g.member.section, gap = g.spacing?.gap ?? b;
+  if (joint === "glued") return null;
+  if (joint === "bolted") return { fastener: defaultFastener("bolt"), rows: h >= 160 ? 2 : 1, per_row: 2 };
+  // cui cât să nu se întâlnească în furură cu cel bătut din cealaltă parte (4d, EC5 8.3.1.1(7))
+  return { fastener: { ...defaultFastener("nail_ring"), length: Math.max(50, Math.floor((b + Math.min(gap - 17, 40)) / 10) * 10) }, rows: Math.min(4, Math.max(1, Math.round(h / 50))), per_row: 4 };
+}
+export function defaultSpacing(g: SectionGroup): PieceSpacing {
+  const gap = g.member.section.b;
+  const s: PieceSpacing = { gap, pack: Math.max(300, Math.ceil((1.5 * gap) / 10) * 10), step: 0.8, joint: "nailed", fasteners: null };
+  return { ...s, fasteners: defaultPackFasteners("nailed", { ...g, spacing: s }) };
+}
 /** Dreptunghi pe o suprafață [m]: x pe orizontală, y în sus pe pantă, din colțul de jos */
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface SurfaceOpening extends Rect { name: string; glazed: boolean }
@@ -250,7 +278,7 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const old = spec.sections;
   m.sections = m.sections.map((g) => {
     const had = old.find((o) => o.name === g.name);
-    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces } : g;
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null } : g;
   });
   spec.nodes = m.nodes;
   spec.bars = m.bars;

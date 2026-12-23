@@ -142,7 +142,12 @@ pub(crate) fn sway_posts(
                 .map(|s| els[k].at[s.1] - els[k].at[s.0])
                 .fold(0.0, f64::max);
             let ei = bar.e * if strong { bar.iy } else { bar.iz };
-            let beta = std::f64::consts::PI * (ei / (alpha * n * 1e3 / HORNE)).sqrt() / (l * 1e3);
+            let mut n_cr = alpha * n * 1e3 / HORNE;
+            // la piesele distanțate, lunecarea fururilor (1/S) intră separat în λ_ef (EC5 C.10)
+            if !strong && bar.shear_y > 0.0 {
+                n_cr = 1.0 / (1.0 / n_cr - 1e-3 / bar.shear_y).max(1e-12);
+            }
+            let beta = std::f64::consts::PI * (ei / n_cr).sqrt() / (l * 1e3);
             if beta > 1.0 {
                 out.push(SwayPost {
                     element: k,

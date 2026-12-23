@@ -22,11 +22,12 @@ export function halfSpaces(s: SectionCut | null, work: { kind: "x" | "y" | "z"; 
 }
 export const inside = (hs: HalfSpace[], p: V3) => hs.every((h) => dot(h.n, p) >= h.c - 2 * CUT_TOL);
 
-/** Poligonul (convex) în care planul taie un corp convex dat prin triunghiuri; null dacă nu-l taie */
-export function cutPolygon(o: THREE.Mesh, h: HalfSpace): V3[] | null {
-  const g = o.geometry, pos = g.getAttribute("position"), ix = g.index, n = ix ? ix.count : pos.count;
+/** Poligonul (convex) în care planul taie un corp convex dat prin triunghiuri; null dacă nu-l taie.
+ *  `part` = doar o parte din vârfuri, la un corp din mai multe piese (stâlpii distanțați) */
+export function cutPolygon(o: THREE.Mesh, h: HalfSpace, part?: { from: number; count: number }): V3[] | null {
+  const g = o.geometry, pos = g.getAttribute("position"), ix = part ? null : g.index, from = part?.from ?? 0, len = part?.count ?? pos.count, n = ix ? ix.count : len;
   o.updateMatrix();
-  const v = Array.from({ length: pos.count }, (_, k) => new THREE.Vector3().fromBufferAttribute(pos, k).applyMatrix4(o.matrix));
+  const v = Array.from({ length: len }, (_, k) => new THREE.Vector3().fromBufferAttribute(pos, from + k).applyMatrix4(o.matrix));
   const N = new THREE.Vector3(...h.n), d = v.map((p) => p.dot(N) - h.c);
   if (Math.min(...d) >= -1e-9 || Math.max(...d) <= 1e-9) return null;
   const pts: THREE.Vector3[] = [];
