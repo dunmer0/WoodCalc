@@ -7,6 +7,8 @@ import type { NodeState } from "./nodes";
 import type { Building } from "./building";
 import type { ShoeState } from "./shoe";
 import type { AssemblyState } from "./assembly";
+import type { ReportImage } from "./report/capture";
+import type { ExportOptions } from "./export/types";
 import { removeActionFromStructure, type StructureState } from "./structure3d";
 
 export type ElementMode = "loads" | "direct";
@@ -52,6 +54,8 @@ export interface Project {
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
   report: ReportOptions;
+  /** Opțiunile extrasului de materiale, ale planșelor și ale IFC-ului */
+  export?: ExportOptions;
 }
 
 export interface ProjectInfo {
@@ -66,7 +70,8 @@ export interface ProjectInfo {
   date: string;
 }
 
-export type ReportLevel = "detailed" | "summary";
+/** „brief” = doar datele elementului și verificarea determinantă a fiecărei piese */
+export type ReportLevel = "detailed" | "summary" | "brief";
 export interface ReportOptions {
   level: ReportLevel;
   cover: boolean;
@@ -77,6 +82,8 @@ export interface ReportOptions {
   joints: boolean;
   /** Elementele excluse din breviar (după id); implicit intră toate */
   excluded: string[];
+  /** Imaginile 3D puse de utilizator, în ordinea din breviar */
+  images?: ReportImage[];
 }
 
 export const defaultInfo = (): ProjectInfo => ({
@@ -809,11 +816,25 @@ const hasContent = (p: Project) =>
 function load(): Project {
   try {
     const prev = parseProject(localStorage.getItem(KEY));
-    if (prev && hasContent(prev)) localStorage.setItem(KEY_LAST, JSON.stringify(prev));
+    if (prev && hasContent(prev)) keep(KEY_LAST, prev);
   } catch {
     /* fără spațiu */
   }
   return defaultProject();
+}
+
+/** Scrie proiectul în localStorage; dacă imaginile breviarului nu încap, fără ele (rămân în fișierul salvat). */
+function keep(key: string, p: Project) {
+  try {
+    localStorage.setItem(key, JSON.stringify(p));
+  } catch {
+    if (!p.report?.images?.length) return;
+    try {
+      localStorage.setItem(key, JSON.stringify({ ...p, report: { ...p.report, images: [] } }));
+    } catch {
+      /* fără spațiu */
+    }
+  }
 }
 
 /** Proiectul deschis are ceva în el? */
@@ -853,6 +874,7 @@ export const store = $state({
   projectTab: "loads" as ProjectTab,
   settingsOpen: false,
   reportOpen: false,
+  exportOpen: false,
 });
 
 /** Deschide un element (sau planul clădirii) în panoul central. */
@@ -872,11 +894,7 @@ export function openProject(tab: ProjectTab) {
 }
 
 export function persist() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify($state.snapshot(store.project)));
-  } catch {
-    /* fără spațiu */
-  }
+  keep(KEY, $state.snapshot(store.project) as Project);
 }
 
 export function exportProject() {

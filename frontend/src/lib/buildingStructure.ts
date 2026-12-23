@@ -8,7 +8,7 @@ import { climateDefaults, newBar, newMember, newStructure, round, structureFromR
 import { TRUSS_ROLES, type Action, type TrussLayout } from "./types";
 
 /** Dreptunghiul pereților ultimului nivel: u de-a lungul coamei, v peste deschidere. */
-function roofFrame(p: Project, rf: { ridge_x: boolean }) {
+export function roofFrame(p: Project, rf: { ridge_x: boolean }) {
   const b = p.building!, tl = topLevel(p);
   if (!tl) throw new Error("Desenează întâi pereții clădirii.");
   const walls = b.walls.filter((w) => w.level === tl.id);

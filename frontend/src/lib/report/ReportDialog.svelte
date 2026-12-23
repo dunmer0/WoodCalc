@@ -53,6 +53,11 @@
     else ex.add(id);
     o.excluded = [...ex];
   }
+  function moveImage(i: number, d: number) {
+    const l = o.images;
+    if (!l || i + d < 0 || i + d >= l.length) return;
+    [l[i], l[i + d]] = [l[i + d], l[i]];
+  }
   const setAll = (on: boolean) => (o.excluded = on ? [] : items.map((i) => i.id));
 
   // Antetul și subsolul paginilor (CSS @page): firma, proiectul, numărul paginii
@@ -113,8 +118,9 @@
         <div role="group" class="segmented">
           <button class:active={o.level === "detailed"} aria-pressed={o.level === "detailed"} onclick={() => (o.level = "detailed")}>Detaliat</button>
           <button class:active={o.level === "summary"} aria-pressed={o.level === "summary"} onclick={() => (o.level = "summary")}>Sumar</button>
+          <button class:active={o.level === "brief"} aria-pressed={o.level === "brief"} onclick={() => (o.level = "brief")}>Scurt</button>
         </div>
-        <p class="hint">{o.level === "detailed" ? "Relațiile din EC5 cu valorile, rezistențele de calcul, diagramele, tabelele de bare și îmbinările complete." : "Datele de intrare, schema și utilizarea fiecărei verificări, fără valorile intermediare."}</p>
+        <p class="hint">{o.level === "detailed" ? "Relațiile din EC5 cu valorile, rezistențele de calcul, diagramele, tabelele de bare și îmbinările complete." : o.level === "summary" ? "Datele de intrare, schema și utilizarea fiecărei verificări, fără valorile intermediare." : "Câte un tabel pe element: piesele, verificarea determinantă și utilizarea ei, fără scheme și diagrame."}</p>
       </fieldset>
 
       <fieldset>
@@ -122,9 +128,24 @@
         <label class="inline"><input type="checkbox" bind:checked={o.cover} /> Copertă cu firma și semnăturile</label>
         <label class="inline"><input type="checkbox" bind:checked={o.general} /> Date generale (norme, materiale, acțiuni)</label>
         <label class="inline"><input type="checkbox" bind:checked={o.summary} /> Sumarul verificărilor</label>
-        <label class="inline"><input type="checkbox" bind:checked={o.diagrams} /> Diagrame M / V / N / săgeată</label>
+        <label class="inline"><input type="checkbox" bind:checked={o.diagrams} disabled={o.level === "brief"} /> Diagrame M / V / N / săgeată</label>
         <label class="inline"><input type="checkbox" bind:checked={o.joints} /> Îmbinări</label>
         <label class="inline"><input type="checkbox" bind:checked={o.combos} disabled={o.level !== "detailed"} /> Lista combinațiilor</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Imagini 3D {#if o.images?.length}<span class="muted small">({o.images.filter((i) => i.on).length} din {o.images.length})</span>{/if}</legend>
+        {#each o.images ?? [] as im, i (im.id)}
+          <div class="img-row">
+            <input type="checkbox" bind:checked={im.on} aria-label="În breviar: {im.caption}" />
+            <img src={im.src} alt="" />
+            <input type="text" bind:value={im.caption} aria-label="Titlul imaginii {i + 1}" />
+            <button class="small ghost" disabled={i === 0} aria-label="Mai sus" title="Mai sus" onclick={() => moveImage(i, -1)}>↑</button>
+            <button class="small ghost" aria-label="Șterge imaginea" title="Șterge" onclick={() => o.images?.splice(i, 1)}>✕</button>
+          </div>
+        {:else}
+          <p class="hint">Deschide o structură 3D sau clădirea pe „3D”, așază vederea cum vrei și apasă „Imagine în breviar”, sus.</p>
+        {/each}
       </fieldset>
 
       <fieldset>
@@ -168,10 +189,14 @@
   .report-side { width: 320px; flex: none; background: #fff; border-right: 1px solid var(--line); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
   .report-side header { display: flex; justify-content: space-between; align-items: center; }
   .report-side h2 { margin: 0; font-size: 18px; }
-  .report-side fieldset { display: flex; flex-direction: column; gap: 6px; }
+  .report-side fieldset { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .kind { margin: 6px 0 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .report-side input[type="checkbox"] { min-height: 0; }
   .report-side label.inline { font-size: 13px; }
+  .img-row { display: flex; align-items: center; gap: 6px; }
+  .img-row img { width: 56px; height: 38px; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; flex: none; }
+  .img-row input[type="text"] { flex: 1; width: 0; min-width: 0; min-height: 30px; padding: 2px 6px; font-size: 13px; }
+  .img-row button { padding: 2px 6px; }
   .sel-all { display: flex; gap: 12px; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .report-paper-wrap { flex: 1; overflow: auto; padding: 24px; position: relative; }
