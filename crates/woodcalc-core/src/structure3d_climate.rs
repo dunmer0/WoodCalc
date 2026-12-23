@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
-use wc_common::geom::{add3, dot3, norm3, scale3, sub3, V3};
+use wc_common::geom::{add3, dot, dot3, norm3, scale3, sub3, V3};
 use wc_frame3d::{BarLoad, Dir, LoadCase};
 use wc_loads::canopy::{canopy_cf, canopy_cp, CanopyRoof, CanopyZone, CANOPY_MAX_SLOPE};
 use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
@@ -115,9 +115,6 @@ pub(crate) struct Generated {
 }
 
 type P = [f64; 2];
-const fn dot(a: P, b: P) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
 fn neg(a: P) -> P {
     [-a[0], -a[1]]
 }
