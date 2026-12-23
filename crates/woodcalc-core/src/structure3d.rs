@@ -435,6 +435,9 @@ pub struct Structure3dAnalysis {
     pub stability: Option<StabilityInfo>,
     /// Aglomerarea zăpezii pe obstacole, în ordinea din date
     pub snow_drifts: Vec<wc_loads::snow::SnowDrift>,
+    /// Streșinile cu vânt pe fața de jos (vânt pe zone, construcție închisă)
+    #[serde(default)]
+    pub overhangs: Vec<crate::structure3d_overhang::OverhangInfo>,
     pub combos: Vec<Combination>,
     /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
@@ -1908,6 +1911,7 @@ pub fn analyze_structure3d(
         seismic,
         stability,
         snow_drifts,
+        overhangs: climate::overhang_info(inp, &trs),
         combos,
         cases: results,
         bars: bars_out,

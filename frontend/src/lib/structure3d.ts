@@ -190,8 +190,19 @@ export const SIDES: { id: Side; label: string }[] = [
 export interface WindZones {
   kind: { type: "enclosed"; dominant: Side | null } | { type: "canopy"; obstruction: number | null };
   z_e: number | null; area: number | null;
+  /** Streșinile unei construcții închise (vântul pe fața de jos); lipsă = automat */
+  overhang?: { type: "auto" } | { type: "given"; eave: number; gable: number } | { type: "off" };
 }
 export interface SnowObstacle { side: Side; h: number; obstacle: { type: "building"; b1: number; slope_deg: number } | { type: "parapet" } }
+/** Streșinile cu vânt pe dedesubt, în cuvinte: suprafețele grupate după lățime. */
+export function overhangText(spec: StructureSpec, a: Structure3dAnalysis): string {
+  const by = new Map<string, string[]>();
+  for (const o of a.overhangs ?? []) {
+    const key = `${o.width.toFixed(2).replace(".", ",")} m la ${o.gable ? "fronton" : "streașină"}`;
+    by.set(key, [...(by.get(key) ?? []), spec.surfaces[o.surface]?.name || `suprafața ${o.surface + 1}`]);
+  }
+  return [...by].map(([k, names]) => `${k} (${names.join(", ")})`).join("; ");
+}
 /** Setările recomandate: structurile deschise au și ordinul 2, acoperișurile de pe clădiri nu */
 export const climateDefaults = (kind: "canopy" | "enclosed"): Pick<StructureSpec, "wind_zones" | "snow_drift" | "second_order"> => ({
   wind_zones: { kind: kind === "canopy" ? { type: "canopy", obstruction: null } : { type: "enclosed", dominant: null }, z_e: null, area: null },
@@ -263,6 +274,8 @@ export interface Structure3dAnalysis {
   seismic: { weight: number; coefficient: number; base_shear: number } | null;
   stability: { phi: number; alpha_cr: number | null; combo: number | null; unstable: number[] } | null;
   snow_drifts: { mu_s: number; mu_w: number; mu2: number; l_s: number }[];
+  /** Streșinile cu vânt pe fața de jos, pe suprafețe: lățimea în plan, la streașină sau la fronton */
+  overhangs?: { surface: number; gable: boolean; width: number }[];
   combos: Combination[];
   cases: CaseResult[];
   bars: BarCheck[];

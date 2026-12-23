@@ -15,7 +15,7 @@ import {
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
 import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
-import { analyzeStructure3d, barName, groupLabel, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeStructure3d, barName, groupLabel, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
@@ -462,6 +462,8 @@ function climateData(spec: StructureSpec, a: Structure3dAnalysis): [string, stri
     out.push(["Vânt", `pe zone, din patru direcții, ${k.type === "canopy"
       ? `ca pentru copertine (CR 1-1-4, 4.3), obstrucția φ ${k.obstruction === null ? "cea mai defavorabilă" : `= ${f2(k.obstruction)}`}; cu frecarea (0,04) și vântul pe barele descoperite (c_f = 2,0)`
       : `ca pentru construcții închise (CR 1-1-4, 4.2)${k.dominant ? `, goluri dominante pe latura ${side(k.dominant)}: c_pi = 0,9·c_pe` : ""}`}. Cazuri: ${w}`]);
+    const over = overhangText(spec, a);
+    if (over) out.push(["Vânt sub streașină", `pe fața de jos, presiunea zonei de perete alăturate (CR 1-1-4, 4.2.1(4)), în locul celei interioare; lățimi în plan: ${over}`]);
   } else if (a.surfaces.some((x) => x.qp !== null)) out.push(["Vânt", "un c_p dat pe fiecare suprafață, fără zonele CR 1-1-4"]);
   const sn = names("snow");
   if (sn) out.push(["Zăpadă aglomerată", `${sn}${(spec.snow_drift?.obstacles ?? []).map((o, k) => `; latura ${side(o.side)}: h = ${f2(o.h)} m, μ_2 = ${f2(a.snow_drifts[k]?.mu2 ?? 0)}, l_s = ${f2(a.snow_drifts[k]?.l_s ?? 0)} m`).join("")} (CR 1-1-3)`]);
