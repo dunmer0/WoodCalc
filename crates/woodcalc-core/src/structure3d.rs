@@ -20,19 +20,23 @@ use crate::structure3d_elements::{elements, spans, Demand, Element};
 use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
 use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
 use serde::{Deserialize, Serialize};
-use wc_actions::{combinations, Action, Combination};
-use wc_common::geom::{cross3, dot3, norm3, scale3, sub3, unit3, V3};
+use wc_actions::{Action, Combination};
+use wc_common::geom::{add3, cross3, dot3, norm3, scale3, sub3, unit3, V3};
 use wc_common::units::{kn, knm, m};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_general, BeamScheme, DeflectionCategory, DeflectionInput};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
+use wc_frame3d::second_order::{Cache, SecondOrder};
 use wc_frame3d::{
     BarLoad, BarPoint, CaseResult, Dir, EndSprings, LoadCase, Model, Node, NodeLoad, Station,
     Support,
 };
+use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::{mu1, SnowSite};
 use wc_loads::wind::WindSite;
 use wc_materials::coefficients as coef;
+
+use crate::structure3d_climate as climate;
 
 /// O grupă de secțiuni (stâlpi, grinzi, contrafișe…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,8 +143,9 @@ pub enum SurfaceLoad {
         #[serde(default = "wc_common::defaults::one")]
         factor: f64,
     },
-    /// Vântul din datele proiectului: w = qp(ze)·c_p, perpendicular pe suprafață
-    /// (c_p > 0 apasă suprafața, < 0 o suge)
+    /// Vântul din datele proiectului: w = γIw·qp(ze)·c_p, perpendicular pe suprafață
+    /// (c_p > 0 apasă suprafața, < 0 o suge). Cu `wind_zones`, c_p-ul dat nu contează:
+    /// suprafața intră în calculul pe zone.
     Wind { action: usize, cp: f64 },
     /// Presiune perpendiculară pe suprafață (> 0 apasă) [kN/m²]
     Normal { action: usize, value: f64 },
@@ -290,6 +295,20 @@ pub struct Structure3dInput {
     /// Elemente finite pe bară (implicit 8)
     #[serde(default)]
     pub segments: Option<usize>,
+    /// Vântul pe zonele CR 1-1-4 (margini, colțuri, coamă), pe patru direcții, pentru toate
+    /// suprafețele cu încărcare de vânt; `None` = c_p-ul dat pe fiecare suprafață
+    #[serde(default)]
+    pub wind_zones: Option<climate::WindZones>,
+    /// Zăpada aglomerată (jumătate pe o apă, dolii, lângă construcții mai înalte), pe lângă cea
+    /// neaglomerată; `None` = doar μ1
+    #[serde(default)]
+    pub snow_drift: Option<climate::SnowDrifts>,
+    /// Seismul din masa modelului (forțe laterale echivalente, P100-1)
+    #[serde(default)]
+    pub seismic: Option<SeismicSite>,
+    /// Calcul de ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) la SLU
+    #[serde(default)]
+    pub second_order: bool,
 }
 
 /// Cum s-a împărțit o suprafață.
@@ -342,6 +361,11 @@ pub struct BarCheck {
     pub max_utilization: f64,
     /// Combinația SLU determinantă (indice în `combos`)
     pub combo: usize,
+    /// Sensul înclinării inițiale din starea determinantă (la ordinul 2)
+    pub sway: Option<String>,
+    /// Eforturile în combinația determinantă, când nu ies prin suprapunere (ordinul 2, bare doar
+    /// întinse); fără deplasări la ordinul 2
+    pub stations: Option<Vec<Station>>,
     /// Stația determinantă [m de la nodul i]
     pub x: f64,
     pub forces: DesignForces,
@@ -364,8 +388,28 @@ pub struct ReactionEnvelope {
     pub per_action: Vec<[f64; 6]>,
 }
 
+/// Stabilitatea structurii (ordinul 2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StabilityInfo {
+    /// Înclinarea inițială φ
+    pub phi: f64,
+    /// Factorul critic minim; `None` = peste 50
+    pub alpha_cr: Option<f64>,
+    pub combo: Option<usize>,
+    /// Combinațiile în care structura e instabilă
+    pub unstable: Vec<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Structure3dAnalysis {
+    /// Acțiunile proiectului, urmate de cele generate (vânt pe zone, zăpadă aglomerată, seism);
+    /// `cases`, `loads` și factorii combinațiilor merg după lista aceasta
+    pub actions: Vec<Action>,
+    pub seismic: Option<climate::SeismicInfo>,
+    /// Calculul de ordinul 2
+    pub stability: Option<StabilityInfo>,
+    /// Aglomerarea zăpezii pe obstacole, în ordinea din date
+    pub snow_drifts: Vec<wc_loads::snow::SnowDrift>,
     pub combos: Vec<Combination>,
     /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
@@ -548,6 +592,7 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
 
 // ---------- suprafețe ----------
 
+#[derive(Debug, Clone)]
 pub(crate) struct Plane {
     pub o: V3,
     pub n: V3,
@@ -556,6 +601,9 @@ pub(crate) struct Plane {
 }
 
 impl Plane {
+    pub(crate) fn to3(&self, p: [f64; 2]) -> V3 {
+        add3(self.o, add3(scale3(self.u, p[0]), scale3(self.v, p[1])))
+    }
     pub(crate) fn to2(&self, p: V3) -> [f64; 2] {
         let d = sub3(p, self.o);
         [dot3(d, self.u), dot3(d, self.v)]
@@ -611,7 +659,7 @@ fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
     c
 }
 
-fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
+pub(crate) fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
     let t = if l2 > 0.0 {
@@ -743,15 +791,92 @@ fn point_carriers(segs: &[([f64; 2], [f64; 2], f64)], p: [f64; 2]) -> Vec<(usize
     }
 }
 
-const BINS: usize = 16;
+pub(crate) const BINS: usize = 16;
 
-/// Încărcările unei suprafețe, pe acțiuni. Întoarce informația despre suprafață.
-fn surface_loads(
+/// O celulă de arie a unei suprafețe și bara purtătoare la care merge.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cell {
+    /// indicele în `carriers`
+    pub k: usize,
+    /// intervalul (din `BINS`) în lungul barei
+    pub bin: usize,
+    /// centrul celulei, în planul suprafeței
+    pub p: [f64; 2],
+    /// aria [m²]
+    pub a: f64,
+    /// partea acoperită de goluri: toate; doar cele fără fereastră
+    pub open: [f64; 2],
+}
+
+/// O suprafață împărțită pe barele purtătoare.
+pub(crate) struct Tributary {
+    pub pl: Plane,
+    pub poly: Vec<[f64; 2]>,
+    pub area: f64,
+    pub slope_deg: f64,
+    pub carriers: Vec<usize>,
+    /// lungimile purtătoarelor [m]
+    pub lengths: Vec<f64>,
+    pub cells: Vec<Cell>,
+    /// colțul din care se măsoară golurile și zonele, dimensiunile dreptunghiului circumscris
+    pub corner: [f64; 2],
+    pub size: [f64; 2],
+    /// dimensiunile unei celule
+    pub cell: [f64; 2],
+    segs: Vec<([f64; 2], [f64; 2], f64)>,
+}
+
+impl Tributary {
+    /// Ce parte din celulă ia o încărcare: fără goluri, doar în zona ei. O zonă dată explicit nu se
+    /// mai scade cu golurile (de ex. greutatea ferestrei); golurile cu fereastră scot doar
+    /// învelitoarea.
+    pub fn weight(&self, c: &Cell, ld: &ZonedLoad) -> f64 {
+        match ld.zone {
+            Some(z) => {
+                let q = [c.p[0] - self.corner[0], c.p[1] - self.corner[1]];
+                z.cover(q, self.cell)
+            }
+            None => 1.0 - c.open[!matches!(ld.load, SurfaceLoad::Area { .. }) as usize],
+        }
+    }
+
+    /// Forța pe unitatea de lungime dată de `f` [kN/m²] pe aria `da` a intervalului `bin` al purtătoarei `k`
+    pub fn push(
+        &self,
+        k: usize,
+        bin: usize,
+        total: V3,
+        case: &mut LoadCase,
+        drawn: &mut Vec<DrawnLoad>,
+    ) {
+        let dl = self.lengths[k] / BINS as f64;
+        let bar = self.carriers[k];
+        let (a, b) = (bin as f64 * dl, (bin + 1) as f64 * dl);
+        let q = scale3(total, 1.0 / dl);
+        for (c, dir) in [(0usize, Dir::X), (1, Dir::Y), (2, Dir::Z)] {
+            if q[c].abs() > 1e-12 {
+                case.bar_loads.push(BarLoad {
+                    bar,
+                    q1: q[c],
+                    q2: q[c],
+                    a,
+                    b: Some(b),
+                    dir,
+                    projected: false,
+                });
+            }
+        }
+        drawn.push(DrawnLoad { bar, a, b, q });
+    }
+}
+
+/// Împarte suprafața pe purtătoare: fiecare celulă merge la cea mai apropiată bară. Fără
+/// purtătoare, `cells` e gol.
+pub(crate) fn tributary(
     inp: &Structure3dInput,
     si: usize,
-    cases: &mut [LoadCase],
-    drawn: &mut [Vec<DrawnLoad>],
-) -> Result<SurfaceInfo, Structure3dError> {
+    with_cells: bool,
+) -> Result<Tributary, Structure3dError> {
     let s = &inp.surfaces[si];
     let bad = |why: &str| Structure3dError::BadSurface {
         surface: si,
@@ -773,76 +898,7 @@ fn surface_loads(
         Some(c) => c.iter().copied().filter(|&k| k < inp.bars.len()).collect(),
         None => auto_carriers(inp, &bars_in_surface(inp, &pl, &poly)),
     };
-    let cos_a = pl.n[2].abs();
-    let slope = cos_a.clamp(0.0, 1.0).acos().to_degrees();
-    let snow = inp
-        .snow
-        .map(|site| site.roof_load(mu1(slope, site.snow_guards)));
-    let qp = inp.wind.map(|w| w.profile().qp);
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in &poly {
-        x0 = x0.min(p[0]);
-        y0 = y0.min(p[1]);
-        x1 = x1.max(p[0]);
-        y1 = y1.max(p[1]);
-    }
-    // punctul global din coordonatele planului
-    let to3 = |p: [f64; 2]| {
-        let (a, b) = (scale3(pl.u, p[0]), scale3(pl.v, p[1]));
-        [
-            pl.o[0] + a[0] + b[0],
-            pl.o[1] + a[1] + b[1],
-            pl.o[2] + a[2] + b[2],
-        ]
-    };
-    let h = (area / 20000.0).sqrt().max(0.01);
-    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
-    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
-    let (hx, hy) = ((x1 - x0) / nx as f64, (y1 - y0) / ny as f64);
-    // celulele din contur (centrul, în coordonatele suprafeței) și partea lor acoperită de goluri
-    // (toate; doar cele fără fereastră)
-    let mut cells: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for ix in 0..nx {
-        for iy in 0..ny {
-            let q = [(ix as f64 + 0.5) * hx, (iy as f64 + 0.5) * hy];
-            if !inside(&poly, [x0 + q[0], y0 + q[1]]) {
-                continue;
-            }
-            let cov = |all: bool| {
-                s.openings
-                    .iter()
-                    .filter(|o| all || !o.glazed)
-                    .map(|o| o.rect.cover(q, [hx, hy]))
-                    .sum::<f64>()
-                    .min(1.0)
-            };
-            cells.push((q, [cov(true), cov(false)]));
-        }
-    }
-    // corecția ariei (grila aproximează conturul)
-    let da = area / cells.len().max(1) as f64;
-    let openings: f64 = cells.iter().map(|c| c.1[0] * da).sum();
-    let info = |lost| SurfaceInfo {
-        area,
-        openings,
-        origin: to3([x0, y0]),
-        u: pl.u,
-        v: pl.v,
-        size: [x1 - x0, y1 - y0],
-        slope_deg: slope,
-        normal: pl.n,
-        carriers: carriers.clone(),
-        snow,
-        qp,
-        lost,
-    };
-    if carriers.is_empty() {
-        return Ok(info(!s.loads.is_empty()));
-    }
-    if s.loads.is_empty() {
-        return Ok(info(false));
-    }
-    // aria aferentă fiecărei bare, pe intervale în lungul ei
+    let slope_deg = pl.n[2].abs().clamp(0.0, 1.0).acos().to_degrees();
     let segs: Vec<([f64; 2], [f64; 2], f64)> = carriers
         .iter()
         .map(|&k| {
@@ -851,21 +907,109 @@ fn surface_loads(
             (pl.to2(a), pl.to2(c), norm3(sub3(c, a)))
         })
         .collect();
-    // bara cea mai apropiată de fiecare celulă și intervalul din lungul ei
-    let near: Vec<(usize, usize)> = cells
-        .iter()
-        .map(|(q, _)| {
-            let p = [x0 + q[0], y0 + q[1]];
-            let mut best = (f64::MAX, 0usize, 0.0);
-            for (k, (a, c, _)) in segs.iter().enumerate() {
-                let (d, t) = seg_dist(p, *a, *c);
-                if d < best.0 - 1e-9 {
-                    best = (d, k, t);
+    let mut cells = Vec::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in &poly {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    let h = (area / 20000.0).sqrt().max(0.01);
+    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
+    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
+    let (hx, hy) = ((x1 - x0) / nx as f64, (y1 - y0) / ny as f64);
+    if with_cells {
+        let mut total = 0.0;
+        for ix in 0..nx {
+            for iy in 0..ny {
+                let p = [x0 + (ix as f64 + 0.5) * hx, y0 + (iy as f64 + 0.5) * hy];
+                if !inside(&poly, p) {
+                    continue;
                 }
+                let mut best = (f64::MAX, 0usize, 0.0);
+                for (k, (a, c, _)) in segs.iter().enumerate() {
+                    let (d, t) = seg_dist(p, *a, *c);
+                    if d < best.0 - 1e-9 {
+                        best = (d, k, t);
+                    }
+                }
+                let q = [p[0] - x0, p[1] - y0];
+                let cov = |all: bool| {
+                    s.openings
+                        .iter()
+                        .filter(|o| all || !o.glazed)
+                        .map(|o| o.rect.cover(q, [hx, hy]))
+                        .sum::<f64>()
+                        .min(1.0)
+                };
+                cells.push(Cell {
+                    k: best.1,
+                    bin: ((best.2 * BINS as f64) as usize).min(BINS - 1),
+                    p,
+                    a: hx * hy,
+                    open: [cov(true), cov(false)],
+                });
+                total += hx * hy;
             }
-            (best.1, ((best.2 * BINS as f64) as usize).min(BINS - 1))
-        })
-        .collect();
+        }
+        // corecția ariei (grila aproximează conturul)
+        if total > 0.0 {
+            for c in cells.iter_mut() {
+                c.a *= area / total;
+            }
+        }
+    }
+    Ok(Tributary {
+        pl,
+        poly,
+        area,
+        slope_deg,
+        lengths: segs.iter().map(|s| s.2).collect(),
+        carriers,
+        cells,
+        corner: [x0, y0],
+        size: [x1 - x0, y1 - y0],
+        cell: [hx, hy],
+        segs,
+    })
+}
+
+/// Încărcările unei suprafețe, pe acțiuni. Întoarce informația despre suprafață. Cu vântul pe
+/// zone (`wind_zones`), încărcările de vânt ale suprafețelor se pun separat (`structure3d_climate`).
+fn surface_loads(
+    inp: &Structure3dInput,
+    si: usize,
+    cases: &mut [LoadCase],
+    drawn: &mut [Vec<DrawnLoad>],
+) -> Result<(SurfaceInfo, Tributary), Structure3dError> {
+    let s = &inp.surfaces[si];
+    let tr = tributary(inp, si, !s.loads.is_empty() || !s.openings.is_empty())?;
+    let cos_a = tr.pl.n[2].abs();
+    let slope = tr.slope_deg;
+    let snow = inp
+        .snow
+        .map(|site| site.roof_load(mu1(slope, site.snow_guards)));
+    // γIw·qp(ze), CR 1-1-4 (3.1)
+    let site_w = climate::wind_site(inp);
+    let qp = site_w.map(|w| w.profile().qp);
+    let info = SurfaceInfo {
+        area: tr.area,
+        openings: tr.cells.iter().map(|c| c.open[0] * c.a).sum(),
+        origin: tr.pl.to3(tr.corner),
+        u: tr.pl.u,
+        v: tr.pl.v,
+        size: tr.size,
+        slope_deg: slope,
+        normal: tr.pl.n,
+        carriers: tr.carriers.clone(),
+        snow,
+        qp,
+        lost: tr.carriers.is_empty() && !s.loads.is_empty(),
+    };
+    if tr.carriers.is_empty() || s.loads.is_empty() {
+        return Ok((info, tr));
+    }
     for ld in &s.loads {
         let a = ld.load.action();
         if a >= cases.len() {
@@ -882,68 +1026,39 @@ fn surface_loads(
                 Some(sv) => [0.0, 0.0, -sv * factor * cos_a],
                 None => continue,
             },
-            SurfaceLoad::Wind { cp, .. } => match qp {
-                Some(q) => scale3(pl.n, -q * cp),
+            SurfaceLoad::Wind { .. } if inp.wind_zones.is_some() => continue,
+            SurfaceLoad::Wind { cp, .. } => match site_w {
+                Some(w) => scale3(tr.pl.n, -w.importance.gamma_iw() * w.profile().qp * cp),
                 None => continue,
             },
-            SurfaceLoad::Normal { value, .. } => scale3(pl.n, -value),
+            SurfaceLoad::Normal { value, .. } => scale3(tr.pl.n, -value),
             SurfaceLoad::Point { value, x, y, .. } => {
-                for (k, t, part) in point_carriers(&segs, [x0 + x, y0 + y]) {
+                let p = [tr.corner[0] + x, tr.corner[1] + y];
+                for (k, t, part) in point_carriers(&tr.segs, p) {
                     cases[a].bar_points.push(BarPoint {
-                        bar: carriers[k],
+                        bar: tr.carriers[k],
                         f: -value * part,
-                        at: t * segs[k].2,
+                        at: t * tr.lengths[k],
                         dir: Dir::Z,
                     });
                 }
                 continue;
             }
         };
-        // aria aferentă barelor, pe intervale: fără goluri, doar în zona încărcării
-        let covering = matches!(ld.load, SurfaceLoad::Area { .. }) as usize;
-        let mut bins = vec![[0.0_f64; BINS]; carriers.len()];
-        for ((q, open), &(k, bin)) in cells.iter().zip(&near) {
-            // o zonă dată explicit nu se mai scade cu golurile (de ex. greutatea ferestrei)
-            bins[k][bin] += da
-                * match ld.zone {
-                    Some(z) => z.cover(*q, [hx, hy]),
-                    // golurile cu fereastră scot doar învelitoarea
-                    None => 1.0 - open[1 - covering],
-                };
+        // aria aferentă barelor, pe intervale
+        let mut bins = vec![[0.0_f64; BINS]; tr.carriers.len()];
+        for c in &tr.cells {
+            bins[c.k][c.bin] += c.a * tr.weight(c, ld);
         }
-        for (k, &bar) in carriers.iter().enumerate() {
-            let l = segs[k].2;
-            let dl = l / BINS as f64;
-            for (q, &da) in bins[k].iter().enumerate() {
-                if da <= 0.0 {
-                    continue;
+        for (k, bk) in bins.iter().enumerate() {
+            for (q, &da) in bk.iter().enumerate() {
+                if da > 0.0 {
+                    tr.push(k, q, scale3(f, da), &mut cases[a], &mut drawn[a]);
                 }
-                let w = da / dl;
-                let (ba, bb) = (q as f64 * dl, (q + 1) as f64 * dl);
-                let qv = scale3(f, w);
-                for (c, dir) in [(0usize, Dir::X), (1, Dir::Y), (2, Dir::Z)] {
-                    if qv[c].abs() > 1e-12 {
-                        cases[a].bar_loads.push(BarLoad {
-                            bar,
-                            q1: qv[c],
-                            q2: qv[c],
-                            a: ba,
-                            b: Some(bb),
-                            dir,
-                            projected: false,
-                        });
-                    }
-                }
-                drawn[a].push(DrawnLoad {
-                    bar,
-                    a: ba,
-                    b: bb,
-                    q: qv,
-                });
             }
         }
     }
-    Ok(info(false))
+    Ok((info, tr))
 }
 
 // ---------- combinații și verificări ----------
@@ -1060,8 +1175,9 @@ pub fn analyze_structure3d(
     }
     // suprafețe
     let mut surfaces = Vec::new();
+    let mut trs = Vec::new();
     for si in 0..inp.surfaces.len() {
-        let info = surface_loads(inp, si, &mut cases, &mut drawn)?;
+        let (info, tr) = surface_loads(inp, si, &mut cases, &mut drawn)?;
         if info.lost {
             warnings.push(format!(
                 "Suprafața „{}” nu are bare purtătoare în planul ei: încărcarea ei nu s-a aplicat.",
@@ -1069,6 +1185,7 @@ pub fn analyze_structure3d(
             ));
         }
         surfaces.push(info);
+        trs.push((si, tr));
     }
     if inp.surfaces.iter().any(|s| {
         s.loads
@@ -1133,8 +1250,16 @@ pub fn analyze_structure3d(
         });
     }
 
+    // cazurile generate: vânt pe zone, zăpadă aglomerată, seism
+    let gen = climate::generate(inp, &trs, &cases, &mut warnings);
+    let climate::Extended {
+        actions,
+        base,
+        seismic,
+        combos,
+    } = climate::extend(inp, gen, &mut cases, &mut drawn);
+
     let ferr = |e: wc_frame3d::FrameError| Structure3dError::Frame(e.to_string());
-    let combos = combinations::uls(&inp.actions);
     // bare doar întinse: fiecare acțiune și fiecare combinație SLU se calculează separat, cu
     // barele comprimate scoase din lucru (fără suprapunere de efecte)
     let lifts = inp.supports.iter().any(|s| s.compression_only && s.uz);
@@ -1172,10 +1297,14 @@ pub fn analyze_structure3d(
         } else {
             None
         };
-        let combo_cases: Vec<LoadCase> = combos
-            .iter()
-            .map(|c| scaled_sum(&cases, &c.factors))
-            .collect();
+        let combo_cases: Vec<LoadCase> = if inp.second_order {
+            Vec::new() // combinațiile se calculează mai jos, la ordinul 2
+        } else {
+            combos
+                .iter()
+                .map(|c| scaled_sum(&cases, &c.factors))
+                .collect()
+        };
         let per_c =
             wc_frame3d::solve_unilateral(&model_u, &combo_cases, &cases, true).map_err(ferr)?;
         if per
@@ -1188,27 +1317,16 @@ pub fn analyze_structure3d(
         }
         let case_slack: Vec<Vec<usize>> = per.iter().map(|r| r.slack.clone()).collect();
         let lifted: Vec<Vec<usize>> = per_c.iter().map(|r| r.lifted.clone()).collect();
-        for (si, s) in inp.supports.iter().enumerate() {
-            // combinația în care nodul se ridică cel mai mult
-            let worst = lifted
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.contains(&si))
-                .map(|(ci, _)| (per_c[ci].result.displacements[s.node][2], ci))
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((u, ci)) = worst {
-                warnings.push(format!(
-                    "Reazemul din nodul {} se ridică {} în {}: are nevoie de ancoraj la smulgere.",
-                    s.node + 1,
-                    if u > 100.0 {
-                        "(nimic nu îl mai ține)".to_string()
-                    } else {
-                        format!("cu {u:.1} mm")
-                    },
-                    combos[ci].name
-                ));
-            }
-        }
+        let ups: Vec<(usize, usize, f64)> = lifted
+            .iter()
+            .enumerate()
+            .flat_map(|(ci, l)| l.iter().map(move |&si| (ci, si)))
+            .map(|(ci, si)| {
+                let n = inp.supports[si].node;
+                (ci, si, per_c[ci].result.displacements[n][2])
+            })
+            .collect();
+        lift_warnings(inp, &combos, &ups, &mut warnings);
         combo_lifted = lifted;
         let combo_slack: Vec<Vec<usize>> = per_c.iter().map(|r| r.slack.clone()).collect();
         (
@@ -1232,6 +1350,72 @@ pub fn analyze_structure3d(
         )
     };
     let results_sls = results_sls.as_ref().unwrap_or(&results);
+    // ordinul 2: fiecare combinație cu înclinarea structurii în patru sensuri
+    let phi = structure_phi(inp);
+    let so = if inp.second_order {
+        let combo_cases: Vec<LoadCase> = combos
+            .iter()
+            .map(|c| scaled_sum(&cases, &c.factors))
+            .collect();
+        Some(second_order_runs(&model_u, &cases, &combo_cases, phi, nonlinear).map_err(ferr)?)
+    } else {
+        None
+    };
+    if let Some(so) = so.as_ref().filter(|_| lifts) {
+        let ups: Vec<(usize, usize, f64)> = so
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(|(ci, v)| {
+                v.iter()
+                    .flat_map(move |r| r.lifted.iter().map(move |l| (ci, l.0, l.1)))
+            })
+            .collect();
+        lift_warnings(inp, &combos, &ups, &mut warnings);
+        combo_lifted = so
+            .runs
+            .iter()
+            .map(|v| {
+                let mut l: Vec<usize> = v
+                    .iter()
+                    .flat_map(|r| r.lifted.iter().map(|x| x.0))
+                    .collect();
+                l.sort_unstable();
+                l.dedup();
+                l
+            })
+            .collect();
+    }
+    let combo_slack = match &so {
+        Some(so) if nonlinear => so
+            .runs
+            .iter()
+            .map(|v| v.first().map_or(Vec::new(), |r| r.slack.clone()))
+            .collect(),
+        _ => combo_slack,
+    };
+    let stability = so.as_ref().map(|so| {
+        let unstable: Vec<usize> = (0..combos.len())
+            .filter(|&c| so.runs[c].iter().any(|r| !r.stable))
+            .collect();
+        if so.runs.iter().flatten().any(|r| !r.converged) {
+            warnings.push("Ordinul 2: calculul nu s-a stabilizat într-o combinație, rezultatele ei sunt aproximative.".into());
+        }
+        if let Some(&c) = unstable.first() {
+            warnings.push(format!(
+                "Structura își pierde stabilitatea în {} din {} combinații SLU (de ex. {}). Mai pune contravântuiri sau noduri rigide, ori mărește secțiunile. Pentru combinațiile acestea eforturile afișate sunt cele de ordinul 1.",
+                unstable.len(),
+                combos.len(),
+                combos[c].name
+            ));
+        }
+        StabilityInfo {
+            phi,
+            alpha_cr: so.alpha.map(|a| a.0),
+            combo: so.alpha.map(|a| a.1),
+            unstable,
+        }
+    });
 
     // SLU
     let mut bars_out = Vec::with_capacity(inp.bars.len());
@@ -1245,8 +1429,25 @@ pub fn analyze_structure3d(
         .map(|n| inp.supports.iter().any(|s| s.node == n))
         .collect();
     let free = |n: usize| degree[n] == 1 && !supported[n];
-    // eforturile combinate, pe bare și combinații
-    let stations = |b: usize, ci: usize| -> Vec<Station> {
+    // eforturile combinate, pe bare, combinații și sensuri ale înclinării (la ordinul 2)
+    let variants = if so.is_some() { SWAYS.len() } else { 1 };
+    let stations = |b: usize, ci: usize, v: usize| -> Vec<Station> {
+        if let Some(so) = &so {
+            return so.runs[ci][v].forces[b]
+                .iter()
+                .zip(&results[0].bars[b].stations)
+                .map(|(f, s)| Station {
+                    x: s.x,
+                    n: f[0] as f64,
+                    vy: f[1] as f64,
+                    vz: f[2] as f64,
+                    t: f[3] as f64,
+                    my: f[4] as f64,
+                    mz: f[5] as f64,
+                    ..Default::default()
+                })
+                .collect();
+        }
         match &combo_results {
             Some(cr) => cr[ci].bars[b].stations.clone(),
             None => (0..results.first().map_or(0, |r| r.bars[b].stations.len()))
@@ -1268,8 +1469,8 @@ pub fn analyze_structure3d(
                 inp.sections[inp.bars[e.bars[0]].section].design().section.h,
             ) * 1e-3;
             for &b in &e.bars {
-                for ci in 0..combos.len() {
-                    for s in stations(b, ci) {
+                for (ci, v) in states(combos.len(), variants) {
+                    for s in stations(b, ci, v) {
                         d.n = d.n.max(-s.n);
                         d.flange = d.flange.max((-s.n).max(0.0) + s.my.abs() / h);
                     }
@@ -1279,14 +1480,19 @@ pub fn analyze_structure3d(
         })
         .collect();
     let el_spans = spans(&model_u, &els, &demand).map_err(ferr)?;
-    let sway: Vec<SwayPost> = sway_posts(&model_u, &els, &demand, &el_spans)
-        .into_iter()
-        .filter(|s| {
-            let bar = &inp.bars[els[s.element].bars[0]];
-            // β dat de utilizator acoperă deja deplasarea
-            s.beta > 1.05 * if s.strong { bar.beta_y } else { bar.beta_z }
-        })
-        .collect();
+    // la ordinul 2, deplasarea laterală e deja în eforturi
+    let sway: Vec<SwayPost> = if so.is_some() {
+        Vec::new()
+    } else {
+        sway_posts(&model_u, &els, &demand, &el_spans)
+    }
+    .into_iter()
+    .filter(|s| {
+        let bar = &inp.bars[els[s.element].bars[0]];
+        // β dat de utilizator acoperă deja deplasarea
+        s.beta > 1.05 * if s.strong { bar.beta_y } else { bar.beta_z }
+    })
+    .collect();
     for (dir, axis) in ["X", "Y"].iter().enumerate() {
         let names: Vec<String> = sway
             .iter()
@@ -1331,18 +1537,17 @@ pub fn analyze_structure3d(
             wc_common::units::in_mm3(sec.w_z()),
         );
         let ns = results.first().map_or(0, |r| r.bars[b].stations.len());
-        let mut best: Option<(f64, usize, Station, MemberReport)> = None;
-        for (ci, c) in combos.iter().enumerate() {
-            let st = stations(b, ci);
-            // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim
-            let sigma =
-                |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
+        // stațiile candidate: tensiunea normală maximă, forța tăietoare maximă, N maxim, T maxim
+        let sigma = |s: &Station| s.n.abs() * 1e3 / a_ + (s.my.abs() / wy + s.mz.abs() / wz) * 1e6;
+        let mut cands: Vec<(f64, usize, usize, Station)> = Vec::new();
+        for (ci, v) in states(combos.len(), variants) {
+            let st = stations(b, ci, v);
             let mut cand: Vec<usize> = Vec::new();
             let mut push_max = |f: &dyn Fn(&Station) -> f64| {
                 if let Some((k, _)) = st
                     .iter()
                     .enumerate()
-                    .max_by(|x, y| f(x.1).partial_cmp(&f(y.1)).unwrap())
+                    .max_by(|x, y| f(x.1).total_cmp(&f(y.1)))
                 {
                     if !cand.contains(&k) {
                         cand.push(k);
@@ -1353,12 +1558,37 @@ pub fn analyze_structure3d(
             push_max(&|s: &Station| s.vz.hypot(s.vy));
             push_max(&|s: &Station| -s.n);
             push_max(&|s: &Station| s.t.abs());
-            for k in cand {
-                let rep = check_member(&md, &forces_of(&st[k]), c.duration);
-                if best.as_ref().is_none_or(|x| rep.max_utilization > x.0) {
-                    best = Some((rep.max_utilization, ci, st[k], rep));
-                }
+            cands.extend(cand.into_iter().map(|k| (sigma(&st[k]), ci, v, st[k])));
+        }
+        // de la cea mai solicitată; o stare cu toate eforturile mai mici decât ale alteia deja
+        // verificate (același sens al lui N, aceeași durată) nu poate fi determinantă
+        cands.sort_by(|x, y| y.0.total_cmp(&x.0));
+        let covers = |a: &Station, b: &Station| {
+            let ge = |x: f64, y: f64| x.abs() >= y.abs();
+            (a.n >= 0.0) == (b.n >= 0.0)
+                && ge(a.n, b.n)
+                && ge(a.my, b.my)
+                && ge(a.mz, b.mz)
+                && ge(a.vy, b.vy)
+                && ge(a.vz, b.vz)
+                && ge(a.t, b.t)
+        };
+        let mut done: Vec<(wc_common::LoadDuration, Station)> = Vec::new();
+        let mut best: Option<(f64, usize, usize, Station, MemberReport)> = None;
+        for (_, ci, v, st) in cands {
+            let dur = combos[ci].duration;
+            if done.iter().any(|(d, s)| *d == dur && covers(s, &st)) {
+                continue;
             }
+            let rep = check_member(&md, &forces_of(&st), dur);
+            let better = best.as_ref().is_none_or(|x| {
+                rep.max_utilization > x.0 + 1e-12
+                    || ((rep.max_utilization - x.0).abs() <= 1e-12 && (ci, v) < (x.1, x.2))
+            });
+            if better {
+                best = Some((rep.max_utilization, ci, v, st, rep));
+            }
+            done.push((dur, st));
         }
         // SLS
         let (mut sls, mut sls_u, mut sls_x) = (Vec::new(), 0.0, 0.0);
@@ -1422,6 +1652,7 @@ pub fn analyze_structure3d(
                                 sign * dot3(sub3(st.u, base), r[comp + 1])
                             })
                             .collect();
+                        let (w, worst) = climate::collapse_sls(inp, &base, &w);
                         let creep = |i: usize, psi: f64| psi * kdef * w[i];
                         let chk = check_deflection_general(&dinp, &inp.actions, &w, kdef, &creep);
                         let u = chk.iter().map(|c| c.utilization).fold(0.0, f64::max);
@@ -1433,6 +1664,13 @@ pub fn analyze_structure3d(
                             sls = chk
                                 .into_iter()
                                 .map(|mut c| {
+                                    // numele cazului generat determinant în locul acțiunii de bază
+                                    for &(i, g) in &worst {
+                                        c.title = c.title.replace(
+                                            &format!("(predominantă: {})", inp.actions[i].name),
+                                            &format!("(predominantă: {})", actions[g].name),
+                                        );
+                                    }
                                     c.title = format!(
                                         "{} · pe {}",
                                         c.title,
@@ -1450,7 +1688,7 @@ pub fn analyze_structure3d(
                 }
             }
         }
-        let (u, ci, st, rep) = match best {
+        let (u, ci, v, st, rep) = match best {
             Some(x) => x,
             None => {
                 let rep = check_member(
@@ -1458,7 +1696,7 @@ pub fn analyze_structure3d(
                     &DesignForces::default(),
                     wc_common::LoadDuration::Permanent,
                 );
-                (rep.max_utilization, 0, Station::default(), rep)
+                (rep.max_utilization, 0, 0, Station::default(), rep)
             }
         };
         bars_out.push(BarCheck {
@@ -1470,6 +1708,8 @@ pub fn analyze_structure3d(
             sls_span,
             max_utilization: u,
             combo: ci,
+            sway: so.as_ref().map(|_| SWAYS[v].2.to_string()),
+            stations: (so.is_some() || combo_results.is_some()).then(|| stations(b, ci, v)),
             x: st.x,
             forces: forces_of(&st),
             report: rep,
@@ -1483,9 +1723,17 @@ pub fn analyze_structure3d(
         inp,
         &plates,
         &combos,
-        |k, ci| match &combo_results {
-            Some(cr) => cr[ci].panels[k],
-            None => results
+        |k, ci| match (&so, &combo_results) {
+            // la ordinul 2, sensul înclinării cu fluxul cel mai mare
+            (Some(so), _) => so.runs[ci].iter().map(|r| r.panels[k]).fold(0.0, |a, v| {
+                if v.abs() > a.abs() {
+                    v
+                } else {
+                    a
+                }
+            }),
+            (None, Some(cr)) => cr[ci].panels[k],
+            (None, None) => results
                 .iter()
                 .zip(&combos[ci].factors)
                 .map(|(r, f)| r.panels[k] * f)
@@ -1493,7 +1741,7 @@ pub fn analyze_structure3d(
         },
         |k| results.iter().map(|r| r.panels[k]).collect(),
     );
-    let (max_utilization, governing_bar) = bars_out
+    let (mut max_utilization, governing_bar) = bars_out
         .iter()
         .enumerate()
         .map(|(k, b)| (b.max_utilization.max(b.sls_utilization), k))
@@ -1505,7 +1753,11 @@ pub fn analyze_structure3d(
             }
         });
 
-    let max_utilization = plate_results
+    // α_cr sub 1 = structură instabilă: și ea depășește 100%
+    if let Some(a) = stability.as_ref().and_then(|s| s.alpha_cr) {
+        max_utilization = f64::max(max_utilization, 1.0 / a);
+    }
+    max_utilization = plate_results
         .iter()
         .map(|p| p.utilization)
         .fold(max_utilization, f64::max);
@@ -1516,21 +1768,20 @@ pub fn analyze_structure3d(
         .iter()
         .enumerate()
         .map(|(si, s)| {
-            let per_action: Vec<[f64; 6]> = results.iter().map(|r| r.reactions[si].f).collect();
+            let per_case: Vec<[f64; 6]> = results.iter().map(|r| r.reactions[si].f).collect();
             let mut mx = [f64::MIN; 6];
             let mut mn = [f64::MAX; 6];
             for (ci, c) in combos.iter().enumerate() {
                 for q in 0..6 {
-                    let v: f64 = match &combo_results {
-                        Some(cr) => cr[ci].reactions[si].f[q],
-                        None => per_action
-                            .iter()
-                            .zip(&c.factors)
-                            .map(|(r, f)| r[q] * f)
-                            .sum(),
+                    let mut add = |v: f64| {
+                        mx[q] = mx[q].max(v);
+                        mn[q] = mn[q].min(v);
                     };
-                    mx[q] = mx[q].max(v);
-                    mn[q] = mn[q].min(v);
+                    match (&so, &combo_results) {
+                        (Some(so), _) => so.runs[ci].iter().for_each(|r| add(r.reactions[si][q])),
+                        (_, Some(cr)) => add(cr[ci].reactions[si].f[q]),
+                        _ => add(per_case.iter().zip(&c.factors).map(|(r, f)| r[q] * f).sum()),
+                    }
                 }
             }
             if combos.is_empty() {
@@ -1541,12 +1792,22 @@ pub fn analyze_structure3d(
                 node: s.node,
                 max: mx,
                 min: mn,
-                per_action,
+                per_action: climate::collapse_reactions(inp, &base, &per_case),
             }
         })
         .collect();
 
+    let snow_drifts = climate::drift_info(inp);
+    let results = if actions.len() > na {
+        results.into_iter().map(rounded).collect()
+    } else {
+        results
+    };
     Ok(Structure3dAnalysis {
+        actions,
+        seismic,
+        stability,
+        snow_drifts,
         combos,
         cases: results,
         bars: bars_out,
@@ -1564,6 +1825,188 @@ pub fn analyze_structure3d(
         sway_posts: sway,
         panels: plate_results,
     })
+}
+
+/// Avertizările pentru reazemele care se ridică: (combinația, reazemul, deplasarea în sus [mm]).
+fn lift_warnings(
+    inp: &Structure3dInput,
+    combos: &[Combination],
+    ups: &[(usize, usize, f64)],
+    warnings: &mut Vec<String>,
+) {
+    for (si, s) in inp.supports.iter().enumerate() {
+        // combinația în care nodul se ridică cel mai mult
+        let worst = ups
+            .iter()
+            .filter(|x| x.1 == si)
+            .max_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some(&(ci, _, u)) = worst {
+            warnings.push(format!(
+                "Reazemul din nodul {} se ridică {} în {}: are nevoie de ancoraj la smulgere.",
+                s.node + 1,
+                if u > 100.0 {
+                    "(nimic nu îl mai ține)".to_string()
+                } else {
+                    format!("cu {u:.1} mm")
+                },
+                combos[ci].name
+            ));
+        }
+    }
+}
+
+/// Toate perechile (combinație, sens al înclinării)
+fn states(combos: usize, variants: usize) -> impl Iterator<Item = (usize, usize)> {
+    (0..combos).flat_map(move |c| (0..variants).map(move |v| (c, v)))
+}
+
+/// Sensurile înclinării inițiale: (x, y, numele)
+const SWAYS: [(f64, f64, &str); 4] = [
+    (1.0, 0.0, "+X"),
+    (-1.0, 0.0, "−X"),
+    (0.0, 1.0, "+Y"),
+    (0.0, -1.0, "−Y"),
+];
+
+/// Înclinarea inițială φ (EC5 5.4.4 (5.1)): 0,005 până la 5 m înălțime, apoi 0,005·√(5/h)
+fn structure_phi(inp: &Structure3dInput) -> f64 {
+    let (lo, hi) = inp
+        .bars
+        .iter()
+        .flat_map(|b| [b.i, b.j])
+        .map(|n| inp.nodes[n].z)
+        .fold((f64::MAX, f64::MIN), |a, z| (a.0.min(z), a.1.max(z)));
+    let h = hi - lo;
+    if h > 5.0 {
+        0.005 * (5.0 / h).sqrt()
+    } else {
+        0.005
+    }
+}
+
+/// O combinație calculată la ordinul 2, cu un sens al înclinării.
+struct Run {
+    /// N, Vy, Vz, T, My, Mz pe bare și stații
+    forces: Vec<Vec<[f32; 6]>>,
+    reactions: Vec<[f64; 6]>,
+    /// Fluxurile de forfecare din plăci [kN/m]
+    panels: Vec<f64>,
+    slack: Vec<usize>,
+    /// Reazemele desprinse și cât se ridică nodul lor [mm]
+    lifted: Vec<(usize, f64)>,
+    converged: bool,
+    stable: bool,
+}
+
+struct Runs {
+    /// [combinația][sensul]
+    runs: Vec<Vec<Run>>,
+    /// (α_cr minim, combinația)
+    alpha: Option<(f64, usize)>,
+}
+
+/// Peste această valoare α_cr nu se mai caută
+const ALPHA_CAP: f64 = 50.0;
+
+/// Toate combinațiile la ordinul 2, împărțite pe firele de execuție disponibile.
+fn second_order_runs(
+    model: &Model,
+    cases: &[LoadCase],
+    combos: &[LoadCase],
+    phi: f64,
+    nonlinear: bool,
+) -> Result<Runs, wc_frame3d::FrameError> {
+    let so = SecondOrder::new(model, cases)?;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
+    let work = |from: usize, list: &[LoadCase]| {
+        let mut cache = Cache::default();
+        let mut alpha: Option<(f64, usize)> = None;
+        let mut out = Vec::with_capacity(list.len());
+        for (k, c) in list.iter().enumerate() {
+            let mut v = Vec::with_capacity(SWAYS.len());
+            let sways = SWAYS.map(|s| [phi * s.0, phi * s.1]);
+            for (q, st) in so
+                .combinations(c, &sways, &mut cache)
+                .into_iter()
+                .enumerate()
+            {
+                // fără bare doar întinse, toate sensurile au practic aceleași eforturi axiale
+                if q == 0 || nonlinear {
+                    let cap = alpha.map_or(ALPHA_CAP, |a| a.0);
+                    if let Some(a) = so.critical_factor(&st, cap) {
+                        alpha = Some((a, from + k));
+                    }
+                }
+                v.push(Run {
+                    forces: st
+                        .result
+                        .bars
+                        .iter()
+                        .map(|b| {
+                            b.stations
+                                .iter()
+                                .map(|s| [s.n, s.vy, s.vz, s.t, s.my, s.mz].map(|x| x as f32))
+                                .collect()
+                        })
+                        .collect(),
+                    reactions: st.result.reactions.iter().map(|r| r.f).collect(),
+                    panels: st.result.panels,
+                    lifted: st
+                        .lifted
+                        .iter()
+                        .map(|&k| (k, st.result.displacements[model.supports[k].node][2]))
+                        .collect(),
+                    slack: st.slack,
+                    converged: st.converged,
+                    stable: st.stable,
+                });
+            }
+            out.push(v);
+        }
+        (out, alpha)
+    };
+    let size = combos.len().div_ceil(threads).max(1);
+    let parts: Vec<_> = std::thread::scope(|sc| {
+        let hs: Vec<_> = combos
+            .chunks(size)
+            .enumerate()
+            .map(|(k, c)| {
+                let work = &work;
+                sc.spawn(move || work(k * size, c))
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut out = Runs {
+        runs: Vec::with_capacity(combos.len()),
+        alpha: None,
+    };
+    for (r, a) in parts {
+        out.runs.extend(r);
+        if let Some(a) = a {
+            if out.alpha.is_none_or(|x| a.0 < x.0) {
+                out.alpha = Some(a);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Rezultatul cu 7 cifre semnificative: cu multe cazuri generate, transferul spre interfață
+/// rămâne mic.
+fn rounded(mut r: CaseResult) -> CaseResult {
+    let f = |x: &mut f64| *x = (*x as f32).to_string().parse().unwrap_or(*x);
+    for s in r.bars.iter_mut().flat_map(|b| b.stations.iter_mut()) {
+        for x in [
+            &mut s.n, &mut s.vy, &mut s.vz, &mut s.t, &mut s.my, &mut s.mz,
+        ] {
+            f(x);
+        }
+        s.u.iter_mut().chain(s.w.iter_mut()).for_each(f);
+    }
+    r
 }
 
 fn model_axes(model: &Model, b: usize) -> [[f64; 3]; 3] {

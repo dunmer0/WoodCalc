@@ -13,7 +13,7 @@ import {
   type NmDiagram, type NmPoint,
 } from "../types";
 import { panelGroups, panelSummary } from "../panel";
-import { analyzeStructure3d, barName, groupLabel, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
+import { analyzeStructure3d, barName, groupLabel, SIDES, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
 import { analyzeNotch } from "../notch";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
 
@@ -447,22 +447,45 @@ function supportKind(su: StructureSpec["supports"][number]) {
   return `blocat: ${SUPPORT_DOF.filter((d) => su[d]).join(", ") || "nimic"}`;
 }
 
+/** Vântul pe zone, zăpada aglomerată, seismul și stabilitatea structurii, pe rânduri */
+function climateData(spec: StructureSpec, a: Structure3dAnalysis): [string, string][] {
+  const out: [string, string][] = [];
+  const names = (kind: string) => a.actions.slice(a.reactions[0]?.per_action.length ?? a.actions.length).filter((x) => x.kind === kind).map((x) => x.name).join("; ");
+  const side = (id: string) => SIDES.find((x) => x.id === id)?.label ?? id;
+  const wz = spec.wind_zones, w = names("wind");
+  if (wz && w) {
+    const k = wz.kind;
+    out.push(["Vânt", `pe zone, din patru direcții, ${k.type === "canopy"
+      ? `ca pentru copertine (CR 1-1-4, 4.3), obstrucția φ ${k.obstruction === null ? "cea mai defavorabilă" : `= ${f2(k.obstruction)}`}; cu frecarea (0,04) și vântul pe barele descoperite (c_f = 2,0)`
+      : `ca pentru construcții închise (CR 1-1-4, 4.2)${k.dominant ? `, goluri dominante pe latura ${side(k.dominant)}: c_pi = 0,9·c_pe` : ""}`}. Cazuri: ${w}`]);
+  } else if (a.surfaces.some((x) => x.qp !== null)) out.push(["Vânt", "un c_p dat pe fiecare suprafață, fără zonele CR 1-1-4"]);
+  const sn = names("snow");
+  if (sn) out.push(["Zăpadă aglomerată", `${sn}${(spec.snow_drift?.obstacles ?? []).map((o, k) => `; latura ${side(o.side)}: h = ${f2(o.h)} m, μ_2 = ${f2(a.snow_drifts[k]?.mu2 ?? 0)}, l_s = ${f2(a.snow_drifts[k]?.l_s ?? 0)} m`).join("")} (CR 1-1-3)`]);
+  if (a.seismic) out.push(["Seism", `forțe laterale echivalente: W = ${f2(a.seismic.weight)} kN (G + ψ_2·Q), c = ${f2(a.seismic.coefficient, 3)}, F_b = ${f2(a.seismic.base_shear)} kN, distribuită pe înălțime; 1,0 pe o direcție + 0,3 pe cealaltă, excentricitate accidentală 5% (P100-1)`]);
+  if (a.stability) {
+    const t = a.stability;
+    out.push(["Stabilitate", `ordinul 2 cu înclinarea inițială φ = ${f2(t.phi, 4)} pe ±X și ±Y (EC5 5.4.4), rigidități de calcul E_mean/γ_M; α_cr = ${t.alpha_cr === null ? "> 50" : f2(t.alpha_cr)}${t.combo !== null && t.alpha_cr !== null ? ` (${a.combos[t.combo]?.name ?? ""})` : ""}${t.unstable.length ? `; INSTABILĂ în ${t.unstable.length} combinații` : ""}`]);
+  }
+  return out;
+}
+
 async function structureSection(p: Project, st: StructureState): Promise<Section> {
   const spec = snap(st.spec);
   const s = empty(st.id, "structure", "Structură 3D", spec.name);
   const actions = actionsOf(p);
-  const a = await analyzeStructure3d(spec, actions, snap(p.snow), snap(p.wind));
+  const a = await analyzeStructure3d(spec, actions, snap(p.snow), snap(p.wind), seismicSite(p));
   const xs = spec.nodes.map((n) => n.x), ys = spec.nodes.map((n) => n.y), zs = spec.nodes.map((n) => n.z);
   const ext = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
   s.subtitle = `${spec.nodes.length} noduri · ${spec.bars.length} bare · ${f2(ext(xs))} × ${f2(ext(ys))} m, h = ${f2(ext(zs))} m`;
   s.data.push(
-    ["Model", "bare spațiale Timoshenko (12 grade de libertate), calcul elastic de ordinul I; articulațiile la capete eliberează M_y și M_z; îmbinările semi-rigide cu K_u = 2/3·K_ser la SLU și K_ser la SLS (EC5 2.2.2)"],
+    ["Model", `bare spațiale Timoshenko (12 grade de libertate), calcul elastic ${a.stability ? "de ordinul 2 la SLU și de ordinul 1 la SLS" : "de ordinul 1"}; articulațiile la capete eliberează M_y și M_z; îmbinările semi-rigide cu K_u = 2/3·K_ser la SLU și K_ser la SLS (EC5 2.2.2)`],
     ["Încărcări", `${spec.self_weight ? "greutatea proprie a barelor inclusă" : "fără greutatea proprie a barelor"} · ${spec.surfaces.length} suprafețe de încărcare · ${spec.bar_loads.length} încărcări pe bare · ${spec.node_loads.length} forțe în noduri`],
   );
   const tens = spec.bars.filter((b) => b.tension_only).length;
   if (tens) s.data.push(["Bare doar întinse", `${tens} (ies din lucru când ar fi comprimate; fiecare combinație SLU se calculează separat)`]);
   const comp = spec.bars.filter((b) => b.compression_only).length;
   if (comp) s.data.push(["Bare doar comprimate", `${comp} (ies din lucru când ar fi întinse; fiecare combinație SLU se calculează separat)`]);
+  s.data.push(...climateData(spec, a));
   s.tables.push({
     title: "Secțiuni", head: ["Secțiunea", "Alcătuire", "Clasa de serviciu", "Săgeată", "Bare"],
     rows: spec.sections.map((g, i) => [g.name, groupLabel(g), g.member.service_class.slice(2), g.sls ? (DEFLECTION_CATEGORIES.find((c) => c.id === g.sls)?.label ?? g.sls) : "neverificată", String(spec.bars.filter((b) => b.section === i).length)]),

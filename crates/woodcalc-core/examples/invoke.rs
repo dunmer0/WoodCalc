@@ -12,6 +12,8 @@ use woodcalc_core::joints::{
 };
 use woodcalc_core::loads::{roof_snow, roof_wind_zones, RoofShape, SnowSite, WindRoof, WindSite};
 use woodcalc_core::roof::{analyze_purlin_roof, PurlinRoofInput};
+use woodcalc_core::structure3d::Structure3dInput;
+use woodcalc_core::structure3d_nodes;
 use woodcalc_core::truss::{analyze_truss, TrussInput};
 use woodcalc_core::workflows::{check_element_with_actions, ElementWithActions};
 
@@ -22,18 +24,6 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, St
 fn run(cmd: &str, args: &Value) -> Result<Value, String> {
     let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
     match cmd {
-        "analyze_structure3d" => {
-            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_garage" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
-        )),
-        "structure3d_gazebo" => to(serde_json::to_value(
-            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
-        )),
         "list_materials" => to(serde_json::to_value(catalog::materials())),
         "list_deflection_categories" => to(serde_json::to_value(catalog::deflection_categories())),
         "check_member_forces" => {
@@ -61,6 +51,24 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: BeamAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(
                 analyze_beam(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_node_planes" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            let n: usize = arg(args, "node")?;
+            to(serde_json::to_value(
+                structure3d_nodes::structure_node_planes(&i, n),
+            ))
+        }
+        "structure3d_node" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                structure3d_nodes::node_from_structure(
+                    &i,
+                    arg(args, "node")?,
+                    arg(args, "normal")?,
+                    arg(args, "kind")?,
+                )?,
             ))
         }
         "roof_snow" => {
@@ -178,6 +186,18 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
                 &t,
             )?))
         }
+        "analyze_structure3d" => {
+            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
+            to(serde_json::to_value(
+                woodcalc_core::structure3d::analyze_structure3d(&i).map_err(|e| e.to_string())?,
+            ))
+        }
+        "structure3d_garage" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::garage(&arg(args, "params")?)?,
+        )),
+        "structure3d_gazebo" => to(serde_json::to_value(
+            woodcalc_core::structure3d_templates::gazebo(&arg(args, "params")?)?,
+        )),
         "structure3d_terrace" => to(serde_json::to_value(
             woodcalc_core::structure3d_library::terrace(&arg(args, "params")?)?,
         )),
@@ -193,23 +213,6 @@ fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(
                 woodcalc_core::structure3d_roof::from_purlin_roof(&r, &a)
                     .map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_node" => {
-            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
-            let n: usize = arg(args, "node")?;
-            let d: Option<[f64; 3]> = arg(args, "normal")?;
-            let k: woodcalc_core::structure3d_nodes::Node3dKind = arg(args, "kind")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d_nodes::node_from_structure(&i, n, d, k)
-                    .map_err(|e| e.to_string())?,
-            ))
-        }
-        "structure3d_node_planes" => {
-            let i: woodcalc_core::structure3d::Structure3dInput = arg(args, "input")?;
-            let n: usize = arg(args, "node")?;
-            to(serde_json::to_value(
-                woodcalc_core::structure3d_nodes::structure_node_planes(&i, n),
             ))
         }
         "analyze_notch" => {
