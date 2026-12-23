@@ -16,9 +16,7 @@ use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
 use wc_connections::axial::GAMMA_M2;
 use wc_connections::slip::k_ser;
 use wc_connections::spacing::{k_ef, min_spacing, opposite_faces, pair_distance};
-use wc_connections::{
-    fastener_shear, Fastener, FastenerKind, FastenerShear, JointMember, JointSpec, JointType,
-};
+use wc_connections::{Fastener, FastenerKind, FastenerShear, JointMember, JointSpec, JointType};
 use wc_materials::coefficients::{gamma_m, k_mod, GAMMA_M_CONNECTIONS};
 use wc_materials::StrengthClass;
 
@@ -29,6 +27,7 @@ use crate::geometry::{
     add, chord_length, dir, dot, hull_with_margin, inside, norm, perp, ray_to_edge, scale, sub, P2,
 };
 use crate::perforated::{resolve, PerforatedInfo, PerforatedPlate, PITCH};
+use crate::plies::{flush, on_plate, on_timber, Held, Shear};
 use crate::rest::{contact, PostRest};
 use crate::solver::{solve, Load, Solution, Spring};
 
@@ -129,6 +128,11 @@ pub struct NodeMember {
     /// Grosimea (străpunsă de tije) și înălțimea secțiunii [mm]
     pub b: f64,
     pub h: f64,
+    /// Bucăți identice la distanța `gap` [mm]; atunci `b` e grosimea uneia ([`crate::plies`])
+    #[serde(default = "crate::defaults::one_piece", skip_serializing_if = "single")]
+    pub pieces: usize,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub gap: f64,
     /// Direcția axei, dinspre nod spre piesă [°]
     pub angle_deg: f64,
     /// Piesa trece prin nod (talpă continuă); altfel se termină la `end`
@@ -188,6 +192,10 @@ pub struct MemberForces {
     /// La stâlpul pe care stă grinda: apăsarea prin contact (> 0 = se apasă) [kN]
     #[serde(default, skip_serializing_if = "zero")]
     pub p: f64,
+}
+
+fn single(n: &usize) -> bool {
+    *n <= 1
 }
 
 pub(crate) fn zero(x: &f64) -> bool {
@@ -423,13 +431,11 @@ struct Prepared {
     other: usize,
     /// Piesa-țintă de lemn
     target: Option<usize>,
-    spec: JointSpec,
-    /// `true` dacă în JointSpec piesa 1 este ținta (piesa noastră e centrală la două tăieri)
-    swapped: bool,
+    shear: Shear,
+    /// Grosimea prinsă din piesă și din țintă, la piesele distanțate
+    held: Option<Held>,
     k_u: f64,
     steel: bool,
-    /// Tije pe poziție (2 la plăci pe ambele fețe cu tije separate)
-    faces: f64,
     /// Indicii tijelor (în lista globală)
     bolts: Vec<usize>,
 }
@@ -529,10 +535,9 @@ fn bolt_rd(
         .target
         .map(|t| grain_angle(d, spec.members[t].angle_deg))
         .unwrap_or(0.0);
-    let (a1, a2) = if pg.swapped { (at, am) } else { (am, at) };
-    let fs = fastener_shear(&pg.spec, a1, a2);
+    let fs = pg.shear.at(am, at);
     let kef = k_ef(&g.fastener, g.per_row.max(1), g.a1, am);
-    let rd = pg.faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS;
+    let rd = pg.shear.faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS;
     (rd, am, at, fs, kef)
 }
 
@@ -660,19 +665,48 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         } else {
             None
         };
-        let faces = if position == Some(PlatePosition::BothFacesSingle) {
+        // tije separate din fiecare față
+        let rods = if position == Some(PlatePosition::BothFacesSingle) {
             2.0
         } else {
             1.0
         };
+        let label = js.joint.label();
+        let apart = match (g.link, position, &spec.plate) {
+            (
+                Link::Timber {
+                    target,
+                    double,
+                    center,
+                },
+                ..,
+            ) => on_timber(
+                mm,
+                &spec.members[target],
+                double,
+                center,
+                &js,
+                &mut geometry,
+                &mut notes,
+            ),
+            (Link::Plate, Some(pos), Some(p)) => {
+                on_plate(mm, pos, p.t, &js, &mut geometry, &mut notes)
+            }
+            _ => None,
+        };
+        let (shear, held) = match apart {
+            Some((s, h)) => (s, Some(h)),
+            None => (Shear::new(js, swapped, rods), None),
+        };
+        let label = if steel { label.into() } else { shear.label() };
         let rho_m = |m: &NodeMember| wc_common::units::in_kg_m3(m.material.props().rho_mean);
-        let planes = js.joint.shear_planes();
+        let planes = shear.planes;
         let ks = k_ser(
             &g.fastener,
             rho_m(mm),
             target.map(|t| rho_m(&spec.members[t])),
         ) * planes as f64
-            * faces;
+            * shear.faces;
         let start = bolts.len();
         for (x, y, col) in group_local(mm, g) {
             bolts.push(BoltInfo {
@@ -693,11 +727,11 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
                 mm.name,
                 g.fastener.kind.label(),
                 g.fastener.d,
-                js.joint.label(),
+                label,
                 g.rows.max(1),
                 g.per_row.max(1)
             ),
-            fasteners: ((bolts.len() - start) as f64 * faces) as usize,
+            fasteners: ((bolts.len() - start) as f64 * rods) as usize,
             shear_planes: planes,
             k_ser: ks,
             k_u: ks * 2.0 / 3.0,
@@ -713,11 +747,10 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             position,
             other,
             target,
-            spec: js,
-            swapped,
+            shear,
+            held,
             k_u: ks * 2.0 / 3.0,
             steel,
-            faces,
             bolts: (start..bolts.len()).collect(),
         });
     }
@@ -773,7 +806,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             let d0 = prepared
                 .iter()
                 .filter(|g| g.steel)
-                .map(|g| hole_steel(&g.spec.fastener))
+                .map(|g| hole_steel(&g.group.fastener))
                 .fold(0.0, f64::max);
             let margin = if p.margin > 0.0 { p.margin } else { 2.0 * d0 };
             if !plate_bolts.is_empty() {
@@ -803,6 +836,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
 
     // ---------------- verificări geometrice pe grupuri ----------------
+    geometry.extend(flush(spec));
     for pg in &prepared {
         let m = &spec.members[pg.member];
         let g = &pg.group;
@@ -823,12 +857,38 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
                 vec![v("a3", g.a3, "mm")],
             ));
         }
-        if let (Some(PlatePosition::BothFacesSingle), Some(p)) = (pg.position, &spec.plate) {
+        // buloanele prin piese intercalate trebuie să cadă și în țintă
+        if let (Some(t), Some(_)) = (pg.target, pg.held) {
+            let half = spec.members[t].h / 2.0;
+            let far = pg
+                .bolts
+                .iter()
+                .map(|&b| members[t].local(bolts[b].p).1.abs())
+                .fold(0.0, f64::max);
+            let rho = wc_common::units::in_kg_m3(spec.members[t].material.props().rho_k);
+            let need = min_spacing(&g.fastener, rho, 0.0, false).a4_c;
+            geometry.push(CheckResult::new_or_zero(
+                "EC5 8.5.1",
+                format!(
+                    "{}: distanța tijelor la marginea piesei {}",
+                    m.name, spec.members[t].name
+                ),
+                if far < half {
+                    need / (half - far)
+                } else {
+                    f64::INFINITY
+                },
+                vec![v("a4", half - far, "mm"), v("a4,min", need, "mm")],
+            ));
+        }
+        if let (Some(PlatePosition::BothFacesSingle), Some(p), false) =
+            (pg.position, &spec.plate, m.split())
+        {
             let t_pen = (g.fastener.length - p.t).clamp(0.0, m.b);
             geometry.push(opposite_check(&g.fastener, m.b, t_pen, &m.name));
         }
         if let (true, Some(p)) = (pg.steel, &spec.plate) {
-            if pg.position == Some(PlatePosition::Slot) && p.t + 2.0 >= m.b {
+            if pg.position == Some(PlatePosition::Slot) && !m.split() && p.t + 2.0 >= m.b {
                 geometry.push(CheckResult::new_or_zero(
                     "nod",
                     format!("{}: fanta pentru placă încape în grosimea piesei", m.name),
@@ -1024,17 +1084,14 @@ fn run_case(
         let kmod = kmod_of(pg.member);
         for &b in &pg.bolts {
             let cap: Option<Box<dyn Fn(P2) -> f64>> = if spec.plastic {
-                let pspec = pg.spec.clone();
+                let shear = pg.shear.clone();
                 let g = g.clone();
                 let ang_m = spec.members[pg.member].angle_deg;
                 let ang_t = pg.target.map(|t| spec.members[t].angle_deg);
-                let swapped = pg.swapped;
-                let faces = pg.faces;
                 Some(Box::new(move |d: P2| {
                     let am = grain_angle(d, ang_m);
                     let at = ang_t.map(|a| grain_angle(d, a)).unwrap_or(0.0);
-                    let (a1, a2) = if swapped { (at, am) } else { (am, at) };
-                    let fs = fastener_shear(&pspec, a1, a2);
+                    let fs = shear.at(am, at);
                     let ductile = fs
                         .cap
                         .modes
@@ -1046,7 +1103,8 @@ fn run_case(
                         return f64::INFINITY;
                     }
                     let kef = k_ef(&g.fastener, g.per_row.max(1), g.a1, am);
-                    faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef / GAMMA_M_CONNECTIONS
+                    shear.faces * kmod * fs.planes as f64 * fs.cap.f_v_rk * kef
+                        / GAMMA_M_CONNECTIONS
                 }))
             } else {
                 None
@@ -1298,7 +1356,7 @@ fn run_case(
         ));
 
         // 3. despicarea piesei (8.1.4)
-        let b_tot = m.b * pieces[mi] as f64;
+        let b_tot = pg.held.map_or(m.b * pieces[mi] as f64, |h| h.0);
         let fy_sum: f64 = fl.iter().map(|x| x.1).sum();
         if let Some(r) = splitting(
             b_tot,
@@ -1317,7 +1375,7 @@ fn run_case(
             let tsm = &spec.members[t];
             let fyt: f64 = range().map(|b| -dot(sol.force[b], tm.n)).sum();
             let ys = range().map(|b| tm.local(bolts[b].p).1);
-            let b_t = tsm.b * pieces[t] as f64;
+            let b_t = pg.held.map_or(tsm.b * pieces[t] as f64, |h| h.1);
             if let Some(r) = splitting(
                 b_t,
                 tsm.h,
@@ -1334,12 +1392,13 @@ fn run_case(
         // 4. secțiunea netă a piesei la întindere
         let n_g = -fl.iter().map(|x| x.0).sum::<f64>(); // > 0: piesa trage de nod
         let slot = match (&spec.plate, pg.steel) {
-            (Some(p), true) if pg.position == Some(PlatePosition::Slot) => p.t + 2.0,
+            (Some(p), true) if pg.position == Some(PlatePosition::Slot) && !m.split() => p.t + 2.0,
             _ => 0.0,
         };
         if n_g > 0.0 && !m.continuous {
             let d0 = hole_timber(f);
-            let a_net = (m.h - rows as f64 * d0).max(0.0) * (m.b - slot) * pieces[mi] as f64;
+            let width = pg.held.map_or((m.b - slot) * pieces[mi] as f64, |h| h.0);
+            let a_net = (m.h - rows as f64 * d0).max(0.0) * width;
             let ft = kmod * wc_common::units::in_n_mm2(props.f_t0_k) / gamma_m(m.material.kind());
             member_checks[mi].checks.push(CheckResult::new_or_zero(
                 "EC5 6.1.2, 5.2(3)",
@@ -1363,10 +1422,10 @@ fn run_case(
                 })
                 .collect();
             if let Some(r) = block_shear(
-                &pg.spec,
+                &pg.shear.spec,
                 &pts,
                 n_g,
-                pg.faces,
+                pg.shear.faces,
                 wc_common::units::in_n_mm2(props.f_t0_k),
                 wc_common::units::in_n_mm2(props.f_v_k),
                 kmod,
@@ -1379,7 +1438,7 @@ fn run_case(
         // 6. oțelul: forfecarea tijei și strivirea găurii în placă
         if let (true, Some(p)) = (pg.steel, &spec.plate) {
             let d0 = hole_steel(f);
-            let planes = pg.spec.joint.shear_planes() as f64 * pg.faces;
+            let planes = pg.shear.planes as f64 * pg.shear.faces;
             let n_plates = match pg.position.unwrap_or(p.position) {
                 PlatePosition::OuterBoth | PlatePosition::BothFacesSingle => 2.0,
                 _ => 1.0,
@@ -1623,6 +1682,8 @@ pub(crate) mod tests {
             group,
             extra_groups: vec![],
             end_cut_deg: 0.0,
+            pieces: 1,
+            gap: 0.0,
         }
     }
 

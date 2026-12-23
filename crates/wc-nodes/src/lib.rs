@@ -23,6 +23,7 @@ pub mod fe;
 pub mod geometry;
 pub mod node;
 pub mod perforated;
+mod plies;
 pub mod recovery;
 pub mod rest;
 pub mod shell;

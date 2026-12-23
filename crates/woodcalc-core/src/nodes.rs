@@ -175,6 +175,8 @@ pub(crate) fn member(
         group: None,
         extra_groups: vec![],
         end_cut_deg: 0.0,
+        pieces: 1,
+        gap: 0.0,
     }
 }
 
