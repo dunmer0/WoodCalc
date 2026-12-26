@@ -63,6 +63,39 @@ pub(super) fn uls_model(m: &Model, plates: &[panels::Prepared]) -> Model {
     o
 }
 
+/// Modelul pentru calculul de ordinul 2: rigiditățile de calcul, E_d = E_mean / γM și
+/// G_d = G_mean / γM (EC5 2.2.2(3) și 2.4.1(2)), iar la îmbinări și la plăcile prinse cu tije
+/// K_u / γM. Reazemele elastice rămân cum au fost date.
+pub(super) fn design_model(inp: &Structure3dInput, uls: &Model) -> Model {
+    let gc = wc_materials::coefficients::GAMMA_M_CONNECTIONS;
+    let kd = |e: EndSprings| {
+        let f = |k: Option<f64>| k.map(|k| k / gc);
+        EndSprings {
+            ux: f(e.ux),
+            uy: f(e.uy),
+            uz: f(e.uz),
+            rx: f(e.rx),
+            ry: f(e.ry),
+            rz: f(e.rz),
+        }
+    };
+    let mut o = uls.clone();
+    for (b, sb) in o.bars.iter_mut().zip(&inp.bars) {
+        let gm = inp.sections.get(sb.section).map_or(gc, |g| {
+            wc_materials::coefficients::gamma_m(g.member.material.kind())
+        });
+        b.e /= gm;
+        b.g /= gm;
+        b.shear_y /= gc;
+        b.end_i = kd(b.end_i);
+        b.end_j = kd(b.end_j);
+    }
+    for p in o.panels.iter_mut() {
+        p.gt /= gc;
+    }
+    o
+}
+
 /// Modelul FE (fără încărcări) pentru structura dată, cu rigiditățile de serviciu (Kser).
 pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
     let mut bars = Vec::with_capacity(inp.bars.len());

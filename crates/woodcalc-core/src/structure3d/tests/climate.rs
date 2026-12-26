@@ -347,7 +347,8 @@ fn second_order_in_checks() {
     let r = analyze_structure3d(&inp).unwrap();
     let b = &r.bars[0];
     let p = 1.35 * 2.0;
-    let e = uls_model(&frame_model(&inp).unwrap(), &[]).bars[0].e;
+    // rigiditatea de calcul, E_mean / γM (EC5 2.2.2(3))
+    let e = uls_model(&frame_model(&inp).unwrap(), &[]).bars[0].e / 1.3;
     let ei = e * 1e8 / 12.0 * 1e-9;
     let k = (p / ei).sqrt();
     let hand = p * 0.005 * (k * 3.0).tan() / k;

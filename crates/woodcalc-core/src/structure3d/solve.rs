@@ -324,7 +324,9 @@ fn second_order(
         .iter()
         .map(|c| scaled_sum(cases, &c.factors))
         .collect();
-    let so = second_order_runs(&sol.model_u, cases, &combo_cases, phi, nonlinear).map_err(ferr)?;
+    // la ordinul 2, rigiditățile de calcul (EC5 2.2.2(3))
+    let model_d = design_model(inp, &sol.model_u);
+    let so = second_order_runs(&model_d, cases, &combo_cases, phi, nonlinear).map_err(ferr)?;
     if lifts {
         let ups: Vec<(usize, usize, f64)> = so
             .runs

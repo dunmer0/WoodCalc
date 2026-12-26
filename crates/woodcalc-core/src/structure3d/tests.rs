@@ -981,8 +981,8 @@ fn spaced_post_critical_load_matches_lambda_ef() {
     let annex = std::f64::consts::PI.powi(2) * e * c.area()
         / c.lambda_ef(3000.0, wc_common::LoadDuration::MediumTerm)
             .powi(2);
-    // în model intră și forfecarea lemnului, G·A·5/6
-    let ncr = 1.0 / (1.0 / annex + 1.2 / (690.0 * c.area()));
+    // în model intră și forfecarea lemnului, G·A·5/6; la ordinul 2 rigiditățile de calcul (γM = 1,3)
+    let ncr = 1.0 / (1.0 / annex + 1.2 / (690.0 * c.area())) / 1.3;
     let a = r.stability.unwrap().alpha_cr.unwrap();
     assert!(
         (a * 54_000.0 / ncr - 1.0).abs() < 0.005,
@@ -1082,7 +1082,7 @@ fn joined_post_critical_load_uses_ku() {
     };
     let pi2 = std::f64::consts::PI.powi(2);
     let annex = pi2 * 11000.0 * c.i_ef(3000.0, wc_common::LoadDuration::ShortTerm) / 9e6;
-    let ncr = 1.0 / (1.0 / annex + 1.2 / (690.0 * c.area()));
+    let ncr = 1.0 / (1.0 / annex + 1.2 / (690.0 * c.area())) / 1.3;
     let a = r.stability.unwrap().alpha_cr.unwrap();
     assert!((a * 16_200.0 / ncr - 1.0).abs() < 0.005, "{a} vs {ncr}");
 }
