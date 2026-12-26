@@ -82,6 +82,19 @@ pub(crate) fn case(n: f64) -> NodeCase {
 }
 
 #[test]
+fn a_group_with_thousands_of_fasteners_is_refused() {
+    let usual = bolts(2, 3, Link::Plate);
+    assert_eq!(usual.count(), 6);
+    assert!(check_group_sizes([&usual]).is_ok());
+    let wrong = FastenerGroup {
+        per_row: 1_000_000,
+        ..usual.clone()
+    };
+    let err = check_group_sizes([&usual, &wrong]).unwrap_err();
+    assert!(err.contains("2000000 tije"), "{err}");
+}
+
+#[test]
 #[ignore]
 fn print_report() {
     let mut s = truss_node();

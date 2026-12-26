@@ -97,6 +97,33 @@ pub struct FastenerGroup {
     pub points: Vec<P2>,
 }
 
+/// Cel mult atâtea tije într-un grup. Un grup obișnuit are sub 200; peste limită datele sunt
+/// greșite, iar calculul ar ține minute și ar umple memoria.
+pub const MAX_GROUP_FASTENERS: usize = 2000;
+
+impl FastenerGroup {
+    /// Numărul de tije al grupului.
+    pub fn count(&self) -> usize {
+        if self.points.is_empty() {
+            self.rows.max(1).saturating_mul(self.per_row.max(1))
+        } else {
+            self.points.len()
+        }
+    }
+}
+
+/// Refuză grupurile cu prea multe tije (vezi [`MAX_GROUP_FASTENERS`]).
+pub fn check_group_sizes<'a>(
+    groups: impl IntoIterator<Item = &'a FastenerGroup>,
+) -> Result<(), String> {
+    match groups.into_iter().map(FastenerGroup::count).max() {
+        Some(n) if n > MAX_GROUP_FASTENERS => Err(format!(
+            "un grup are {n} tije; cel mult {MAX_GROUP_FASTENERS} într-un grup"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// O piesă de lemn din nod.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeMember {

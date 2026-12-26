@@ -18,6 +18,20 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, St
     serde_json::from_value(args[name].clone()).map_err(|e| format!("{name}: {e}"))
 }
 
+/// Datele unui nod, verificate înainte de calcul.
+fn node_input(args: &Value) -> Result<crate::joints::nodes::NodeAnalysisInput, String> {
+    let i: crate::joints::nodes::NodeAnalysisInput = arg(args, "input")?;
+    i.validate().map_err(|e| format!("input: {e}"))?;
+    Ok(i)
+}
+
+/// Datele unui papuc, verificate înainte de calcul.
+fn shoe_input(args: &Value) -> Result<crate::joints::nodes::ShoeAnalysisInput, String> {
+    let i: crate::joints::nodes::ShoeAnalysisInput = arg(args, "input")?;
+    i.validate().map_err(|e| format!("input: {e}"))?;
+    Ok(i)
+}
+
 /// Execută comanda `cmd` cu argumentele `args` (un obiect JSON cu numele din interfață,
 /// ca `alphaDeg`, `otherMoment`) și întoarce rezultatul ca JSON.
 ///
@@ -106,7 +120,7 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             )))
         }
         "critical_node_cases" => to(serde_json::to_value(
-            crate::joints::nodes::critical_node_cases(&arg(args, "input")?),
+            crate::joints::nodes::critical_node_cases(&node_input(args)?),
         )),
         "structure3d_node" => {
             let i: Structure3dInput = arg(args, "input")?;
@@ -142,11 +156,11 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(analyze_connector(&i)))
         }
         "analyze_node" => {
-            let i: crate::joints::nodes::NodeAnalysisInput = arg(args, "input")?;
+            let i = node_input(args)?;
             to(serde_json::to_value(crate::joints::nodes::analyze_node(&i)))
         }
         "analyze_shoe" => {
-            let i: crate::joints::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            let i = shoe_input(args)?;
             to(serde_json::to_value(crate::joints::nodes::analyze_shoe(&i)))
         }
         "analyze_assembly" => {
@@ -156,13 +170,13 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             ))
         }
         "shoe_to_assembly" => {
-            let i: crate::joints::nodes::ShoeAnalysisInput = arg(args, "input")?;
+            let i = shoe_input(args)?;
             to(serde_json::to_value(
                 crate::joints::nodes::shoe_to_assembly(&i),
             ))
         }
         "node_to_assembly" => {
-            let i: crate::joints::nodes::NodeAnalysisInput = arg(args, "input")?;
+            let i = node_input(args)?;
             to(serde_json::to_value(
                 crate::joints::nodes::node_to_assembly(&i)?,
             ))

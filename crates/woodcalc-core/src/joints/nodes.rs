@@ -23,6 +23,14 @@ pub struct NodeAnalysisInput {
     pub others: Vec<ForceSet<MemberForces>>,
 }
 
+impl NodeAnalysisInput {
+    /// Refuză datele care nu pot fi un nod real (grupuri cu mii de tije).
+    pub fn validate(&self) -> Result<(), String> {
+        let groups = self.spec.members.iter().filter_map(|m| m.group.as_ref());
+        wc_nodes::node::check_group_sizes(groups)
+    }
+}
+
 /// Eforturile unui nod identic: `forces[acțiune][piesă]`, cu numele lui în fața ipotezelor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForceSet<F> {
@@ -137,6 +145,13 @@ pub struct ShoeAnalysisInput {
     pub forces: Vec<ShoeForces>,
     #[serde(default)]
     pub direct: Vec<ShoeCase>,
+}
+
+impl ShoeAnalysisInput {
+    /// Refuză datele care nu pot fi un papuc real (grupuri cu mii de tije).
+    pub fn validate(&self) -> Result<(), String> {
+        wc_nodes::node::check_group_sizes(&self.spec.groups)
+    }
 }
 
 pub fn analyze_shoe(inp: &ShoeAnalysisInput) -> ShoeReport {

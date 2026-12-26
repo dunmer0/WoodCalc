@@ -24,6 +24,10 @@ pub struct PlateMesh {
     pub h: f64,
 }
 
+/// Peste atâtea celule nu mai e o placă de îmbinare, ci o greșeală în date (un contur de sute
+/// de metri): rețeaua nu se mai face, ca programul să nu rămână fără memorie.
+const MAX_CELLS: f64 = 500_000.0;
+
 /// Rețea regulată (pătrate împărțite în două triunghiuri) în interiorul poligonului; se păstrează
 /// pătratele cu centrul în interior (contur în trepte de mărimea ochiului).
 pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
@@ -40,8 +44,12 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
         .iter()
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max);
-    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
-    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
+    let (cx, cy) = (((x1 - x0) / h).ceil(), ((y1 - y0) / h).ceil());
+    if cx * cy > MAX_CELLS {
+        return PlateMesh::default();
+    }
+    let nx = cx.max(1.0) as usize;
+    let ny = cy.max(1.0) as usize;
     let hx = (x1 - x0) / nx as f64;
     let hy = (y1 - y0) / ny as f64;
     let mut id = vec![usize::MAX; (nx + 1) * (ny + 1)];
@@ -562,6 +570,13 @@ mod tests {
             b[1] + 2.0 * b[2] - 3.0,
         ];
         assert!(r.iter().all(|x| x.abs() < 1e-12), "{r:?}");
+    }
+
+    /// Un contur de un kilometru (o distanță greșită între tije) nu mai umple memoria.
+    #[test]
+    fn an_absurdly_large_outline_is_not_meshed() {
+        let m = mesh_polygon(&rect(1.0e6, 1.0e6), 10.0);
+        assert!(m.nodes.is_empty() && m.tris.is_empty());
     }
 
     #[test]
