@@ -14,22 +14,15 @@
   import ProjectDialog from "./lib/app/ProjectDialog.svelte";
   import Crumb from "./lib/ui/Crumb.svelte";
   import SettingsDialog from "./lib/app/SettingsDialog.svelte";
-  import ReportDialog from "./lib/report/ReportDialog.svelte";
-  import ExportDialog from "./lib/export/ExportDialog.svelte";
   import { captureView } from "./lib/report/capture";
   import RoofView from "./lib/roof/RoofView.svelte";
   import TrussView from "./lib/truss/TrussView.svelte";
   import JointView from "./lib/joints/JointView.svelte";
   import ConnectorView from "./lib/joints/ConnectorView.svelte";
-  import NodeView from "./lib/nodes/NodeView.svelte";
   import NotchView from "./lib/joints/NotchView.svelte";
   import SeatView from "./lib/joints/SeatView.svelte";
-  import ShoeView from "./lib/nodes/ShoeView.svelte";
-  import AssemblyView from "./lib/nodes/AssemblyView.svelte";
   import WallView from "./lib/wall/WallView.svelte";
   import FloorView from "./lib/floor/FloorView.svelte";
-  import BuildingView from "./lib/building/BuildingView.svelte";
-  import StructureView from "./lib/structure/StructureView.svelte";
   import { syncLinkedStructures } from "./lib/structure/structureLink";
   import Sidebar from "./lib/app/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/app/updater.svelte";
@@ -59,6 +52,25 @@
     } catch {
       backendError = "Backend-ul Rust nu este disponibil. Pornește aplicația cu `npm run tauri dev`.";
     }
+  });
+
+  // Paginile cu vedere 3D, breviarul și exporturile sunt bucăți separate ale aplicației:
+  // se încarcă la prima deschidere, nu la pornire. Ferestrele rămân apoi montate, ca
+  // opțiunile alese în ele să se păstreze între deschideri.
+  const pages = {
+    building: () => import("./lib/building/BuildingView.svelte"),
+    structure: () => import("./lib/structure/StructureView.svelte"),
+    node: () => import("./lib/nodes/NodeView.svelte"),
+    shoe: () => import("./lib/nodes/ShoeView.svelte"),
+    assembly: () => import("./lib/nodes/AssemblyView.svelte"),
+    report: () => import("./lib/report/ReportDialog.svelte"),
+    export: () => import("./lib/export/ExportDialog.svelte"),
+  };
+  let reportUsed = $state(false);
+  let exportUsed = $state(false);
+  $effect(() => {
+    if (store.reportOpen) reportUsed = true;
+    if (store.exportOpen) exportUsed = true;
   });
 
   // Imaginea vederii 3D pentru breviar
@@ -176,8 +188,8 @@
 
   <ProjectDialog />
   <SettingsDialog />
-  <ReportDialog />
-  <ExportDialog />
+  {#if reportUsed}{#await pages.report() then { default: ReportDialog }}<ReportDialog />{/await}{/if}
+  {#if exportUsed}{#await pages.export() then { default: ExportDialog }}<ExportDialog />{/await}{/if}
 
   {#if updateState.available}
     <div class="banner update" role="status">
@@ -203,16 +215,16 @@
     {/if}
 
     {#if store.view.kind === "building"}
-      <BuildingView />
+      {#await pages.building() then { default: BuildingView }}<BuildingView />{/await}
     {:else if store.view.kind === "structure"}
-      <StructureView {materials} />
+      {#await pages.structure() then { default: StructureView }}<StructureView {materials} />{/await}
     {:else if store.view.kind === "floor"}
       <FloorView {materials} />
     {:else if store.view.kind === "wall"}
       <WallView {materials} />
     {:else if store.view.kind === "joint"}
       {@const j = store.project.joints[store.view.index]}
-      {#if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}<NodeView {materials} />{:else if j?.shoe}<ShoeView {materials} />{:else if j?.assembly}<AssemblyView {materials} />{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}{#await pages.node() then { default: NodeView }}<NodeView {materials} />{/await}{:else if j?.shoe}{#await pages.shoe() then { default: ShoeView }}<ShoeView {materials} />{/await}{:else if j?.assembly}{#await pages.assembly() then { default: AssemblyView }}<AssemblyView {materials} />{/await}{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.view.kind === "truss"}
       <TrussView {materials} />
     {:else if store.view.kind === "roof"}
