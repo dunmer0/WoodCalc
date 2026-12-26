@@ -112,7 +112,7 @@ fn anchor_checks(s: &SeatSpec, a: &SeatAnchor, up: f64, k_conn: f64) -> Vec<Chec
         ("penei", &s.purlin, up),
         ("căpriorului", &s.rafter, up * ca),
     ] {
-        let he = (a.length / 2.0 - ANCHOR_END).clamp(1.0, m.h * 0.999);
+        let he = (a.length / 2.0 - ANCHOR_END).min(m.h * 0.999).max(1.0);
         let rd = k_conn * 14.0 * m.b * (he / (1.0 - he / m.h)).sqrt() / 1000.0;
         out.push(CheckResult::new_or_zero(
             "EC5 8.1.4 (8.4)",
@@ -369,7 +369,7 @@ pub fn check_seat(s: &SeatSpec, cases: &[SeatCase]) -> SeatReport {
                 } else {
                     half + s.screw_u
                 };
-                let he = edge.clamp(1.0, s.purlin.b * 0.999);
+                let he = edge.min(s.purlin.b * 0.999).max(1.0);
                 let b_ef = g.tip_z.min(s.purlin.h);
                 let rd = k_conn * 14.0 * b_ef * (he / (1.0 - he / s.purlin.b)).sqrt() / 1000.0;
                 let ed = (lat * cb).abs() / 2.0;

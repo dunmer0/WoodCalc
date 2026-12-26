@@ -38,6 +38,7 @@ struct Thick {
 
 fn thicknesses(s: &JointSpec) -> Thick {
     let f = &s.fastener;
+    // `.min(..).max(0.0)` în loc de `clamp`: o grosime negativă din date nu oprește programul
     let long = matches!(f.kind, FastenerKind::Bolt | FastenerKind::Dowel) || f.length <= 0.0;
     let m1 = s.member1.t;
     let m2 = s.member2.map(|m| m.t).unwrap_or(0.0);
@@ -46,7 +47,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t2 = if long {
                 m2
             } else {
-                (f.length - m1).clamp(0.0, m2)
+                (f.length - m1).min(m2).max(0.0)
             };
             Thick {
                 cfg_t1: m1,
@@ -59,7 +60,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t1 = if long {
                 m1
             } else {
-                (f.length - m1 - m2).clamp(0.0, m1)
+                (f.length - m1 - m2).min(m1).max(0.0)
             };
             Thick {
                 cfg_t1: t1,
@@ -72,7 +73,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t1 = if long {
                 m1
             } else {
-                (f.length - plate_t).clamp(0.0, m1)
+                (f.length - plate_t).min(m1).max(0.0)
             };
             Thick {
                 cfg_t1: t1,

@@ -46,6 +46,19 @@ fn case(n: f64) -> JointCase {
     }
 }
 
+/// O grosime negativă scăpată în date nu oprește programul (înainte: panică în `clamp`).
+#[test]
+fn a_negative_thickness_does_not_panic() {
+    let mut s = spec();
+    s.fastener = Fastener::new(FastenerKind::NailSmooth, 4.0, 100.0, 600.0);
+    s.member1.t = -40.0;
+    s.member2 = Some(c24(-100.0, 180.0));
+    for joint in [JointType::TimberSingle, JointType::TimberDouble] {
+        s.joint = joint;
+        let _ = check_joint(&s, &[case(10.0)]);
+    }
+}
+
 #[test]
 fn double_shear_bolts_capacity() {
     let s = spec();
