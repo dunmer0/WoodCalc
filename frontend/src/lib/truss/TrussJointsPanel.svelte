@@ -41,12 +41,12 @@
       {:else}
         <label><span>Lungimea cea mai mare pe o bară [mm]</span><input type="number" step="10" min="40" bind:value={joints.node.max_length} /></label>
       {/if}
-      <label class="inline"><input type="checkbox" bind:checked={joints.slip} /> Lunecarea în îmbinări (K<sub>ser</sub>) în săgeată</label>
+      <label class="inline"><input type="checkbox" bind:checked={joints.slip} /> <span>Lunecarea în îmbinări (K<sub>ser</sub>) în săgeată</span></label>
       {#if !punched}<label class="inline"><input type="checkbox" bind:checked={joints.seismic} /> Îmbinări disipative (NP 005)</label>{/if}
     </div>
     {#if joints.node.kind === "punched_plates"}
       {@const pl = joints.node.plate}
-      <div class="grid">
+      <div class="grid plate">
         <label class="wide"><span>Placa (denumirea producătorului)</span><input bind:value={pl.name} /></label>
         <label><span>Grosime t [mm]</span><input type="number" step="0.1" min="0.5" bind:value={pl.t} /></label>
         <label><span>f<sub>a,0,0,k</sub> [N/mm²]</span><input type="number" step="0.05" min="0" bind:value={pl.f_a00} /></label>
@@ -109,6 +109,8 @@
 {/if}
 
 <style>
+  fieldset { min-width: 0; }
+  .grid.plate { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-flow: row; }
   tr.active td { background: #eef4fb; }
   .sub { font-size: 14px; margin: 14px 0 6px; }
 </style>
