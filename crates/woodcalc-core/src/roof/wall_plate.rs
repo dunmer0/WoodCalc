@@ -13,10 +13,12 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
+use wc_common::math::argmax_by;
 use wc_common::units::{in_kn, in_knm, kn, knm, m, mm};
 use wc_ec5::{check_member, Bearing, DesignForces, MemberDesign, Stability};
-use wc_statics::{solve, BeamLoad, BeamModel, LoadDirection, Stiffness, SupportKind};
+use wc_statics::{solve, BeamModel, Stiffness, SupportKind};
 
+use super::purlin_lateral::unit_rafter_loads;
 use crate::workflows::{CombinationResult, ElementReport};
 
 /// Rezultatul verificării unei cosoroabe.
@@ -88,15 +90,7 @@ fn unit_case(
             inertia: member.section.i_y(),
         })
         .ok()?;
-    let loads: Vec<BeamLoad> = rafters
-        .iter()
-        .filter(|&&x| (0.0..=length).contains(&x))
-        .map(|&x| BeamLoad::Point {
-            p: kn(1.0),
-            x: m(x),
-            direction: LoadDirection::GravityLength,
-        })
-        .collect();
+    let loads = unit_rafter_loads(rafters, length);
     let lc = model.load_case(&loads).ok()?;
     let r = solve(&frame, &lc).ok()?;
     let st = r.members.iter().flat_map(|mr| mr.stations.iter());
@@ -199,15 +193,7 @@ pub fn check_wall_plate(
             }
         })
         .collect();
-    let governing = results
-        .iter()
-        .enumerate()
-        .max_by(|a, b| {
-            a.1.report
-                .max_utilization
-                .total_cmp(&b.1.report.max_utilization)
-        })
-        .map(|(i, _)| i);
+    let governing = argmax_by(&results, |r| r.report.max_utilization);
     let max_utilization = governing
         .map(|g| results[g].report.max_utilization)
         .unwrap_or(0.0);

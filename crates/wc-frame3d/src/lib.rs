@@ -331,21 +331,7 @@ fn solve_inner(
         adj[s.na].push(s.nb);
         adj[s.nb].push(s.na);
     }
-    let has_bar: Vec<bool> = adj.iter().map(|a| !a.is_empty()).collect();
-    let panels: Vec<PanelB> = model
-        .panels
-        .iter()
-        .map(|p| panel_b(model, p, &|n| n < nn && has_bar[n]))
-        .collect();
-    for p in &panels {
-        for (a, _) in &p.nodes {
-            adj[*a].extend(p.nodes.iter().map(|x| x.0).filter(|b| b != a));
-        }
-    }
-    for a in adj.iter_mut() {
-        a.sort_unstable();
-        a.dedup();
-    }
+    let panels = panels_with_adjacency(model, &mut adj);
     let order = rcm(&adj);
     let mut supported = vec![[false; 6]; nm];
     // reazemul elastic: gradul rămâne liber, cu un arc pe diagonală

@@ -2,6 +2,7 @@
 //! pline dintre goluri, capacitatea lor și ancorarea la capete.
 
 use wc_actions::ActionKind;
+use wc_common::math::argmax_by;
 use wc_common::{v, CheckResult};
 use wc_connections::panel::{
     panel_fastener_capacity, panel_fastener_design, panel_fastener_rules, sheet_ci, sheet_counts,
@@ -119,12 +120,7 @@ pub(super) fn sheathing_racking(cx: &WallCtx, out: &mut WallParts) -> Result<(),
     // ancorarea la capete și compresiunea în montantul de capăt, pe acțiuni
     // (panoul cu raportul share·h/L cel mai mare)
     let k_t = |g: &RackingSegment| g.share * h / (g.x2 - g.x1);
-    let worst = segments
-        .iter()
-        .enumerate()
-        .max_by(|a, b| k_t(a.1).total_cmp(&k_t(b.1)))
-        .map(|(i, _)| i)
-        .unwrap_or(0);
+    let worst = argmax_by(&segments, k_t).unwrap_or(0);
     let kt = k_t(&segments[worst]);
     let end_trib = s / 2.0;
     let n_end: Vec<f64> = (0..na)

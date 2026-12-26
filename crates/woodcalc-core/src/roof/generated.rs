@@ -272,8 +272,8 @@ mod tests {
     use wc_ec5::Stability;
     use wc_materials::{RectSection, StrengthClass};
 
-    #[test]
-    fn l_shaped_house() {
+    /// O casă în L (corp de 12 × 8 m cu o aripă de 6 × 6 m), cu pantele date pe pereți.
+    fn l_shaped(slopes: Vec<Option<f64>>) -> PurlinRoofInput {
         let mut g = geom();
         g.slope_deg = 35.0;
         g.overhang = 0.5;
@@ -290,7 +290,7 @@ mod tests {
                 [12.0, 14.0],
                 [0.0, 14.0],
             ],
-            slopes: vec![],
+            slopes,
             hip: MemberDesign {
                 material: StrengthClass::C24,
                 section: RectSection::mm(120.0, 220.0),
@@ -300,6 +300,12 @@ mod tests {
                 bearing: None,
             },
         });
+        inp
+    }
+
+    #[test]
+    fn l_shaped_house() {
+        let inp = l_shaped(vec![]);
         let a = analyze_purlin_roof(&inp).unwrap();
         let gr = a.generated.expect("acoperișul generat");
         // căpriorul cel mai lung: apa de 4 m → deschiderea echivalentă 8 m
@@ -327,33 +333,8 @@ mod tests {
 
     #[test]
     fn gables_and_steeper_wing() {
-        let mut g = geom();
-        g.slope_deg = 35.0;
-        g.overhang = 0.5;
-        g.rafter_spacing = 0.9;
-        g.purlin_x = Some(2.0);
-        g.post_height_ridge = None;
-        let mut inp = input(g);
-        inp.outline = Some(RoofOutline {
-            points: vec![
-                [0.0, 0.0],
-                [6.0, 0.0],
-                [6.0, 6.0],
-                [12.0, 6.0],
-                [12.0, 14.0],
-                [0.0, 14.0],
-            ],
-            // aripa în fronton, peretele din dreapta al corpului principal la 45°
-            slopes: vec![Some(90.0), None, None, Some(45.0), None, None],
-            hip: MemberDesign {
-                material: StrengthClass::C24,
-                section: RectSection::mm(120.0, 220.0),
-                service_class: ServiceClass::SC2,
-                k_sys: 1.0,
-                stability: Stability::default(),
-                bearing: None,
-            },
-        });
+        // aripa în fronton, peretele din dreapta al corpului principal la 45°
+        let inp = l_shaped(vec![Some(90.0), None, None, Some(45.0), None, None]);
         let a = analyze_purlin_roof(&inp).unwrap();
         let gr = a.generated.expect("acoperișul generat");
         assert_eq!(gr.roof.slopes[0], 90.0);

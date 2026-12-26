@@ -151,6 +151,34 @@ impl Frame {
         knee
     }
 
+    /// Grinda continuă de pe un șir de stâlpi (la `y`, cota `z`), cu noduri în dreptul
+    /// căpriorilor `raf_x` și la capetele contrafișelor `bx`, plus contrafișele din lungul ei.
+    fn braced_beam(
+        &mut self,
+        name: &str,
+        raf_x: &[f64],
+        bx: &[(f64, f64)],
+        (y, z): (f64, f64),
+        br: f64,
+        l: f64,
+    ) {
+        let xs = sorted_unique(
+            raf_x
+                .iter()
+                .copied()
+                .chain(bx.iter().map(|b| b.1))
+                .collect(),
+            0.0,
+            l,
+        );
+        let ids: Vec<usize> = xs.iter().map(|&x| self.b.node(x, y, z)).collect();
+        self.b.chain(name, &ids, 1, false);
+        for &(x, xx) in bx {
+            let (a, c) = (self.b.node(x, y, z - br), self.b.node(xx, y, z));
+            self.braces.push((a, c));
+        }
+    }
+
     fn done(
         mut self,
         section: usize,
@@ -346,21 +374,7 @@ pub fn carport(p: &CarportParams) -> Result<TemplateModel, String> {
             let n = f.b.node(x, yy, z(yy));
             f.braces.push((knee, n));
         }
-        let xs = sorted_unique(
-            raf_x
-                .iter()
-                .copied()
-                .chain(bx.iter().map(|b| b.1))
-                .collect(),
-            0.0,
-            l,
-        );
-        let ids: Vec<usize> = xs.iter().map(|&x| f.b.node(x, y, z(y))).collect();
-        f.b.chain(&format!("Grindă {letter}"), &ids, 1, false);
-        for &(x, xx) in &bx {
-            let (a, c) = (f.b.node(x, y, z(y) - br), f.b.node(xx, y, z(y)));
-            f.braces.push((a, c));
-        }
+        f.braced_beam(&format!("Grindă {letter}"), &raf_x, &bx, (y, z(y)), br, l);
     }
     for (k, &x) in raf_x.iter().enumerate() {
         let mut ys = vec![low, 0.0, w, high];
@@ -436,21 +450,7 @@ pub fn mansard(p: &MansardParams) -> Result<TemplateModel, String> {
         for (k, &x) in frames.iter().enumerate() {
             f.post(&format!("Stâlp {letter}{}", k + 1), (x, y, hb), br);
         }
-        let xs = sorted_unique(
-            raf_x
-                .iter()
-                .copied()
-                .chain(bx.iter().map(|b| b.1))
-                .collect(),
-            0.0,
-            l,
-        );
-        let ids: Vec<usize> = xs.iter().map(|&x| f.b.node(x, y, hb)).collect();
-        f.b.chain(&format!("Pană {letter}"), &ids, 1, false);
-        for &(x, xx) in &bx {
-            let (a, c) = (f.b.node(x, y, hb - br), f.b.node(xx, y, hb));
-            f.braces.push((a, c));
-        }
+        f.braced_beam(&format!("Pană {letter}"), &raf_x, &bx, (y, hb), br, l);
     }
     for (k, &x) in raf_x.iter().enumerate() {
         let ridge = f.b.node(x, w / 2.0, hr);

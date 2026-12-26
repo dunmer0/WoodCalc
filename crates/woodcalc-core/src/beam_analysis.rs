@@ -3,6 +3,7 @@
 //! stație, săgeți SLS și verificarea reazemelor.
 
 use wc_actions::combinations;
+use wc_common::math::argmax_by;
 use wc_common::units::{clean, in_m, kn, m};
 use wc_statics::{solve, BeamLoad, FrameResult, LoadDirection};
 
@@ -126,15 +127,7 @@ pub fn analyze_prepared(
         .into_iter()
         .map(|c| checks::combo_analysis(&sv, c, &mut chords))
         .collect();
-    let governing = out
-        .iter()
-        .enumerate()
-        .max_by(|a, b| {
-            a.1.report
-                .max_utilization
-                .total_cmp(&b.1.report.max_utilization)
-        })
-        .map(|(i, _)| i);
+    let governing = argmax_by(&out, |c| c.report.max_utilization);
     // SLS
     let sls: Vec<PartSls> = parts
         .iter()

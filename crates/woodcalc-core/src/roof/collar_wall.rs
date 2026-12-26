@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
+use wc_common::math::argmax_by;
 use wc_common::units::{in_kg_m3, in_mm, in_n_mm2, kn, knm};
 use wc_connections::{check_joint, Fastener, JointMember, JointSpec, JointType};
 use wc_ec5::{DesignForces, MemberDesign, Stability};
@@ -237,12 +238,7 @@ pub fn analyze_collar_wall(
             }
             c.utilization = c.checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
         }
-        report.governing = report
-            .cases
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.utilization.total_cmp(&b.1.utilization))
-            .map(|(i, _)| i);
+        report.governing = argmax_by(&report.cases, |c| c.utilization);
         report.max_utilization = report
             .cases
             .iter()

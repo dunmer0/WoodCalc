@@ -108,7 +108,39 @@ struct Ctx<'a> {
     axial: AxialCapacity,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    /// Densitățile, grosimile de calcul și capacitatea axială a tijei pentru alcătuirea `s`.
+    fn new(s: &'a JointSpec) -> Self {
+        let p1 = s.member1.material.props();
+        let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
+        let rho2 = if s.joint.is_steel() { None } else { s.member2 }
+            .map(|m| wc_common::units::in_kg_m3(m.material.props().rho_k))
+            .unwrap_or(rho1);
+        let th = thicknesses(s);
+        let (rho_point, rho_head) = match s.joint {
+            JointType::TimberSingle => (rho2, rho1),
+            JointType::TimberDouble => (rho1, rho1),
+            _ => (rho1, 1e6),
+        };
+        let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
+        let axial = axial_capacity(
+            &s.fastener,
+            rho_point,
+            rho_head,
+            th.t_pen,
+            th.t_head,
+            90.0,
+            fc90,
+        );
+        Ctx {
+            s,
+            th,
+            rho1,
+            rho2,
+            axial,
+        }
+    }
+
     fn shear(&self, a1: f64, a2: f64) -> (ShearCapacity, f64, f64) {
         let f = &self.s.fastener;
         let fh1 = f_h_k(f, self.rho1, a1);
@@ -151,29 +183,8 @@ pub struct FastenerShear {
 
 /// Capacitatea Johansen a unei tije din îmbinarea `s`, la unghiurile α1 (piesa 1) și α2 (piesa 2).
 pub fn fastener_shear(s: &JointSpec, alpha1: f64, alpha2: f64) -> FastenerShear {
-    let f = &s.fastener;
-    let p1 = s.member1.material.props();
-    let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
-    let steel = s.joint.is_steel();
-    let rho2 = if steel { None } else { s.member2 }
-        .map(|m| wc_common::units::in_kg_m3(m.material.props().rho_k))
-        .unwrap_or(rho1);
-    let th = thicknesses(s);
-    let (rho_point, rho_head) = match s.joint {
-        JointType::TimberSingle => (rho2, rho1),
-        JointType::TimberDouble => (rho1, rho1),
-        _ => (rho1, 1e6),
-    };
-    let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
-    let axial = axial_capacity(f, rho_point, rho_head, th.t_pen, th.t_head, 90.0, fc90);
-    let (t1, t2) = (th.cfg_t1, th.cfg_t2);
-    let ctx = Ctx {
-        s,
-        th,
-        rho1,
-        rho2,
-        axial,
-    };
+    let ctx = Ctx::new(s);
+    let (t1, t2) = (ctx.th.cfg_t1, ctx.th.cfg_t2);
     let (cap, fh1, fh2) = ctx.shear(alpha1, alpha2);
     FastenerShear {
         cap,
@@ -209,28 +220,11 @@ pub fn positions(rows: usize, per_row: usize, a1: f64, a2: f64) -> Vec<(f64, f64
 pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
     let f = &s.fastener;
     let p1 = s.member1.material.props();
-    let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
     let steel = s.joint.is_steel();
     let m2 = if steel { None } else { s.member2 };
     let p2 = m2.map(|m| m.material.props());
-    let rho2 = p2
-        .map(|p| wc_common::units::in_kg_m3(p.rho_k))
-        .unwrap_or(rho1);
-    let th = thicknesses(s);
-    let (rho_point, rho_head) = match s.joint {
-        JointType::TimberSingle => (rho2, rho1),
-        JointType::TimberDouble => (rho1, rho1),
-        _ => (rho1, 1e6),
-    };
-    let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
-    let axial = axial_capacity(f, rho_point, rho_head, th.t_pen, th.t_head, 90.0, fc90);
-    let ctx = Ctx {
-        s,
-        th,
-        rho1,
-        rho2,
-        axial,
-    };
+    let ctx = Ctx::new(s);
+    let (rho1, rho2) = (ctx.rho1, ctx.rho2);
     let planes = s.joint.shear_planes();
     let faces = if s.both_faces { 2 } else { 1 };
     let rows = s.rows.max(1);

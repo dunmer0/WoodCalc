@@ -6,7 +6,7 @@
 //! o rigiditate fictivă mică. În reperul global, aceleași componente se rotesc cu matricea plăcii.
 #![allow(clippy::needless_range_loop)]
 
-use crate::fe::{E_STEEL, NU_STEEL};
+use crate::fe::{Skyline, E_STEEL, NU_STEEL};
 use crate::geometry::P2;
 
 /// Funcțiile de formă pătratice ale triunghiului cu 6 noduri (4 pe latura 2-3, 5 pe 3-1, 6 pe
@@ -223,10 +223,71 @@ impl Triplets {
     }
 }
 
+/// Blocurile condensării statice: primele `nb` grade de libertate se elimină, restul se păstrează.
+pub(crate) struct Blocks {
+    /// K_BB, nefactorizată
+    pub kbb: Skyline,
+    /// K_IB: pe fiecare grad păstrat, termenii (grad eliminat, valoare)
+    pub kib: Vec<Vec<(usize, f64)>>,
+    /// K_II, plină
+    pub kii: Vec<Vec<f64>>,
+}
+
+impl Triplets {
+    /// Împarte matricea în blocurile condensării: `nb` grade eliminate, apoi `m` păstrate.
+    pub fn blocks(&self, nb: usize, m: usize) -> Blocks {
+        let mut first: Vec<usize> = (0..nb).collect();
+        let mut kib: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
+        let mut kii = vec![vec![0.0; m]; m];
+        for &(i, j, _) in &self.t {
+            if i < nb {
+                first[i] = first[i].min(j);
+            }
+        }
+        let mut kbb = Skyline::new(first);
+        for &(i, j, v) in &self.t {
+            if i < nb {
+                kbb.add(i, j, v);
+            } else if j < nb {
+                kib[i - nb].push((j, v));
+            } else {
+                kii[i - nb][j - nb] += v;
+                if i != j {
+                    kii[j - nb][i - nb] += v;
+                }
+            }
+        }
+        Blocks { kbb, kib, kii }
+    }
+}
+
+/// Matricea condensată K_II − K_IB·X, simetrizată; `x[a]` = K_BB⁻¹·(coloana `a` din K_BI).
+pub(crate) fn condensed(
+    kii: Vec<Vec<f64>>,
+    kib: &[Vec<(usize, f64)>],
+    x: &[Vec<f64>],
+) -> Vec<Vec<f64>> {
+    let m = kii.len();
+    let mut s = kii;
+    for a in 0..m {
+        for b in 0..m {
+            let d: f64 = kib[b].iter().map(|&(j, v)| v * x[a][j]).sum();
+            s[b][a] -= d;
+        }
+    }
+    for a in 0..m {
+        for b in 0..a {
+            let v = 0.5 * (s[a][b] + s[b][a]);
+            s[a][b] = v;
+            s[b][a] = v;
+        }
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fe::Skyline;
 
     fn tri() -> [P2; 3] {
         [[3.0, 1.0], [17.0, 4.0], [6.0, 12.0]]

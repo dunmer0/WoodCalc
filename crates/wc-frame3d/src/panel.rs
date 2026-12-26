@@ -27,7 +27,29 @@ pub(super) struct PanelB {
     pub(super) nodes: Vec<(usize, V3)>,
 }
 
-pub(super) fn panel_b(m: &Model, p: &ShearPanel, active: &dyn Fn(usize) -> bool) -> PanelB {
+/// Diafragmele pregătite pentru asamblare. `adj` vine cu vecinii prin bare ai fiecărui nod și
+/// primește vecinii prin diafragme; la ieșire listele sunt sortate și fără repetiții.
+pub(super) fn panels_with_adjacency(model: &Model, adj: &mut [Vec<usize>]) -> Vec<PanelB> {
+    let nn = model.nodes.len();
+    let has_bar: Vec<bool> = adj.iter().map(|a| !a.is_empty()).collect();
+    let panels: Vec<PanelB> = model
+        .panels
+        .iter()
+        .map(|p| panel_b(model, p, &|n| n < nn && has_bar[n]))
+        .collect();
+    for p in &panels {
+        for (a, _) in &p.nodes {
+            adj[*a].extend(p.nodes.iter().map(|x| x.0).filter(|b| b != a));
+        }
+    }
+    for a in adj.iter_mut() {
+        a.sort_unstable();
+        a.dedup();
+    }
+    panels
+}
+
+fn panel_b(m: &Model, p: &ShearPanel, active: &dyn Fn(usize) -> bool) -> PanelB {
     let mut nodes: Vec<usize> = p.nodes.iter().copied().filter(|&n| active(n)).collect();
     nodes.sort_unstable();
     nodes.dedup();

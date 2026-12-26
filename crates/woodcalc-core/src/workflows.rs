@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, Combination};
+use wc_common::math::argmax_by;
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,15 +77,7 @@ pub fn check_element_with_actions(
             }
         })
         .collect();
-    let governing = results
-        .iter()
-        .enumerate()
-        .max_by(|a, b| {
-            a.1.report
-                .max_utilization
-                .total_cmp(&b.1.report.max_utilization)
-        })
-        .map(|(i, _)| i);
+    let governing = argmax_by(&results, |r| r.report.max_utilization);
     Ok(ElementReport { results, governing })
 }
 

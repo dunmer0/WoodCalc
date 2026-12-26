@@ -8,6 +8,7 @@
 //! orizontal.
 
 use serde::{Deserialize, Serialize};
+use wc_common::math::argmax_by;
 use wc_common::units::{in_kn, in_knm, in_m, kn, knm, m};
 use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport};
 use wc_statics::{solve, BeamLoad, BeamModel, LoadDirection, Stiffness, SupportKind};
@@ -67,15 +68,7 @@ fn unit_case(
             inertia: member.section.i_z(),
         })
         .ok()?;
-    let loads: Vec<BeamLoad> = rafters
-        .iter()
-        .filter(|&&x| (0.0..=length).contains(&x))
-        .map(|&x| BeamLoad::Point {
-            p: kn(1.0),
-            x: m(x),
-            direction: LoadDirection::GravityLength,
-        })
-        .collect();
+    let loads = unit_rafter_loads(rafters, length);
     let r = solve(&frame, &model.load_case(&loads).ok()?).ok()?;
     let mut pts = Vec::new();
     for part in model.parts() {
@@ -178,16 +171,7 @@ pub fn apply_lateral(
             combo.governing_v = gp.v;
         }
     }
-    analysis.governing = analysis
-        .combos
-        .iter()
-        .enumerate()
-        .max_by(|a, b| {
-            a.1.report
-                .max_utilization
-                .total_cmp(&b.1.report.max_utilization)
-        })
-        .map(|(i, _)| i);
+    analysis.governing = argmax_by(&analysis.combos, |c| c.report.max_utilization);
     let uls = analysis
         .combos
         .iter()
@@ -206,6 +190,20 @@ pub fn apply_lateral(
         h_d,
         post_top_d,
     })
+}
+
+/// Câte o forță de 1 kN în dreptul fiecărui căprior de pe grindă: din ele ies momentul și
+/// forța tăietoare pe unitatea de forță adusă de un căprior.
+pub(super) fn unit_rafter_loads(rafters: &[f64], length: f64) -> Vec<BeamLoad> {
+    rafters
+        .iter()
+        .filter(|&&x| (0.0..=length).contains(&x))
+        .map(|&x| BeamLoad::Point {
+            p: kn(1.0),
+            x: m(x),
+            direction: LoadDirection::GravityLength,
+        })
+        .collect()
 }
 
 #[cfg(test)]

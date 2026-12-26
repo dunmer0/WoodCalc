@@ -293,9 +293,9 @@ mod tests {
         assert!((in_mm(w) - 9.0909).abs() < 1e-3, "{w:?}");
     }
 
-    #[test]
-    fn final_deflection_formula() {
-        let inp = DeflectionInput {
+    /// Căprior C24 100×200 cu deschiderea de 4 m, clasa de exploatare 1.
+    fn rafter_4m() -> DeflectionInput {
+        DeflectionInput {
             material: StrengthClass::C24,
             service_class: ServiceClass::SC1,
             section: RectSection::mm(100.0, 200.0),
@@ -305,7 +305,12 @@ mod tests {
             provisional: false,
             precamber: mm(0.0),
             inst_limit: None,
-        };
+        }
+    }
+
+    #[test]
+    fn final_deflection_formula() {
+        let inp = rafter_4m();
         let actions = vec![
             Action::new("G", ActionKind::Permanent),
             Action::new("S", ActionKind::Snow),
@@ -323,17 +328,7 @@ mod tests {
     /// O acțiune variabilă care ridică elementul nu micșorează săgeata verificată: poate lipsi.
     #[test]
     fn a_favourable_variable_action_is_left_out() {
-        let inp = DeflectionInput {
-            material: StrengthClass::C24,
-            service_class: ServiceClass::SC1,
-            section: RectSection::mm(100.0, 200.0),
-            scheme: BeamScheme::SimplySupported,
-            span: m(4.0),
-            category: DeflectionCategory::RaftersAndPurlins,
-            provisional: false,
-            precamber: mm(0.0),
-            inst_limit: None,
-        };
+        let inp = rafter_4m();
         let limit = 4000.0 / 300.0;
         // doar vânt de sucțiune: rămâne săgeata din permanente
         let lift = vec![

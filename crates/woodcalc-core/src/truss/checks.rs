@@ -2,6 +2,7 @@
 //! tălpii inferioare (SLS).
 
 use wc_actions::{Action, Combination};
+use wc_common::math::argmax_by;
 use wc_common::units::{in_kn, in_knm, in_m, in_mm, kn, m, mm};
 use wc_common::CheckResult;
 use wc_ec5::sls::{check_deflection_with_slip, BeamScheme, DeflectionInput};
@@ -35,11 +36,7 @@ pub(super) fn check_uls(
 ) -> Uls {
     let designs = bar_designs(inp, t);
     let (out_combos, worst, n_env) = combine(t, combos, results, &designs, action_reactions);
-    let governing = out_combos
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.max_utilization.total_cmp(&b.1.max_utilization))
-        .map(|(i, _)| i);
+    let governing = argmax_by(&out_combos, |c| c.max_utilization);
 
     let bars: Vec<TrussBarResult> = t
         .bars
