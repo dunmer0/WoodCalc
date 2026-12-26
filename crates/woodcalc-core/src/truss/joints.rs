@@ -4,7 +4,7 @@ use crate::joints::{envelope_cases, size_truss_group, TrussNodeGroup};
 use wc_actions::Combination;
 use wc_common::units::in_kn;
 use wc_connections::JointCase;
-use wc_statics::{Frame, FrameResult};
+use wc_statics::{solve, Frame, FrameResult, LoadCase};
 use wc_truss::{Role, TrussLayout};
 
 use super::*;
@@ -183,4 +183,30 @@ pub(super) fn truss_joints(
         }
     }
     (out, compliance)
+}
+
+/// Lunecarea îmbinărilor: aceleași bare cu rigiditatea axială redusă (L/EA + Σ 1/Kser la capete),
+/// calculate din nou pe fiecare acțiune. `None` dacă lunecarea nu se ia în calcul.
+pub(super) fn slip_results(
+    inp: &TrussInput,
+    t: &TrussLayout,
+    frame: &Frame,
+    lcs: &[LoadCase],
+    compliance: &[f64],
+) -> Result<Option<Vec<FrameResult>>, TrussAnalysisError> {
+    if !(inp.joints.enabled && inp.joints.slip && compliance.iter().any(|c| *c > 0.0)) {
+        return Ok(None);
+    }
+    let mut fs = frame.clone();
+    for (bi, mb) in fs.members.iter_mut().enumerate() {
+        let l = t.bar_length(bi) * 1000.0;
+        let ea = wc_common::units::in_n_mm2(mb.e) * wc_common::units::in_mm2(mb.area);
+        let base = l / ea;
+        mb.area *= base / (base + compliance[bi]);
+    }
+    let results = lcs
+        .iter()
+        .map(|lc| solve(&fs, lc))
+        .collect::<Result<_, _>>()?;
+    Ok(Some(results))
 }
