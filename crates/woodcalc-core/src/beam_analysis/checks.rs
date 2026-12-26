@@ -143,6 +143,46 @@ fn combo_diagrams(sv: &Solved, c: &Combination) -> Vec<Vec<DiagramPoint>> {
     diagrams
 }
 
+/// Verificarea la foc: toate combinațiile de incendiu, în fiecare stație; rămâne cea mai
+/// solicitată. Legăturile laterale se consideră aceleași ca la rece.
+pub(super) fn fire_analysis(sv: &Solved, fd: wc_ec5::FireDesign) -> FireAnalysis {
+    let mut best: Option<(wc_ec5::FireReport, DiagramPoint, Combination)> = None;
+    let mut combos = Vec::new();
+    for c in wc_actions::combinations::fire(sv.actions, fd.frequent_leading) {
+        let mut top = 0.0f64;
+        for pt in combo_diagrams(sv, &c).iter().flatten() {
+            let f = DesignForces {
+                n: pt.n,
+                m_y: pt.m,
+                v_z: pt.v,
+                ..Default::default()
+            };
+            let rep = wc_ec5::check_member_fire(&sv.el.member, &fd, &f);
+            let u = rep.report.max_utilization;
+            top = top.max(u);
+            if best
+                .as_ref()
+                .is_none_or(|(b, ..)| u > b.report.max_utilization)
+            {
+                best = Some((rep, *pt, c.clone()));
+            }
+        }
+        combos.push((c.name, top));
+    }
+    let (report, pt, combination) = best.expect("cel puțin o combinație și o stație");
+    FireAnalysis {
+        design: fd,
+        combination,
+        governing_x: pt.x,
+        governing_n: pt.n,
+        governing_m: pt.m,
+        governing_v: pt.v,
+        max_utilization: report.report.max_utilization,
+        report,
+        combos,
+    }
+}
+
 /// Verificarea EC5 într-o stație: secțiunea simplă, grinda compusă cu placă OSB sau tălpile
 /// panoului Vierendeel (caz în care se ține minte și talpa cea mai solicitată).
 fn station_report(

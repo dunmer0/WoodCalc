@@ -111,6 +111,7 @@ fn group_name(k: CombinationKind) -> &'static str {
     match k {
         CombinationKind::UlsFundamental => "SLU fundamentală",
         CombinationKind::UlsSeismic => "SLU seismică",
+        CombinationKind::Fire => "incendiu",
         CombinationKind::SlsCharacteristic => "SLS caracteristică",
         CombinationKind::SlsFrequent => "SLS frecventă",
         CombinationKind::SlsQuasiPermanent => "SLS cvasipermanentă",

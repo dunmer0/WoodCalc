@@ -37,7 +37,7 @@
   import { autoRecalc } from "./lib/ui/recalc.svelte";
   import { projectActions } from "./lib/util";
   import ModelIcon from "./lib/model/Icon.svelte";
-  import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
+  import { fireName, fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
   let backendError = $state("");
@@ -46,6 +46,7 @@
   let selectedCombo = $state<number | null>(null);
   let tab: "diagrams" | "data" | "combos" | "nm" = $state("diagrams");
   let directChecks: CheckResult[] = $state([]);
+  let directFire: { title: string; checks: CheckResult[] } | null = $state(null);
 
   const el = $derived(store.view.kind === "element" ? store.project.elements[store.view.index] : undefined);
   const total = $derived(analysis ? analysis.parts.reduce((a, p) => a + p.projected, 0) : 0);
@@ -123,6 +124,7 @@
     reset: () => {
       analysis = null;
       directChecks = [];
+      directFire = null;
     },
     run: async (stale) => {
       const current = el!;
@@ -143,7 +145,7 @@
 
   const groups = $derived.by(() => {
     if (!el) return [];
-    if (el.mode === "direct") return [{ title: "SLU", checks: directChecks }];
+    if (el.mode === "direct") return [{ title: "SLU", checks: directChecks }, ...(directFire ? [directFire] : [])];
     if (!analysis) return [];
     const uls = combo ? combo.report.checks : [];
     const sls = analysis.sls.flatMap((s) => {
@@ -154,6 +156,7 @@
     return [
       { title: combo ? `SLU · ${combo.combination.name} · x = ${fmtNum(combo.governing_x)} m` : "SLU", checks: uls },
       { title: "SLS · săgeți", checks: sls },
+      ...(analysis.fire ? [{ title: `Foc ${fireName(analysis.fire.design)} · ${analysis.fire.combination.name} · x = ${fmtNum(analysis.fire.governing_x)} m`, checks: analysis.fire.report.report.checks }] : []),
     ];
   });
 
@@ -274,14 +277,14 @@
         </div>
 
         {#if el.mode === "direct"}
-          <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} />
+          <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} bind:fireGroup={directFire} />
         {:else}
           <Tabs bind:value={tab} tabs={[{ id: "diagrams", label: "Rezultate" }, { id: "data", label: "Date" }, { id: "nm", label: "Interacțiune N–M" }, { id: "combos", label: `Combinații (${analysis?.combos.length ?? 0})` }]} />
 
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 
           {#if tab === "data"}
-            <ElementData bind:element={store.project.elements[store.view.index].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} />
+            <ElementData bind:element={store.project.elements[store.view.index].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} fire={analysis?.fire ?? null} wallWind={analysis?.wall_wind ?? null} snowDrift={analysis?.snow_drift ?? null} />
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}

@@ -1,7 +1,7 @@
 //! Verificările barelor: elementele continue cu deschiderile lor, starea de eforturi
 //! determinantă a fiecărei bare la SLU (EC5 cap. 6) și săgețile la SLS.
 
-use wc_actions::{Action, Combination};
+use wc_actions::{Action, Combination, CombinationKind};
 use wc_common::geom::{dot3, sub3};
 use wc_common::units::{kn, knm, m};
 use wc_common::CheckResult;
@@ -225,6 +225,7 @@ pub(super) fn bar_check(cx: &BarCtx, b: usize) -> BarCheck {
     );
     let (u, ci, v, st, rep) = governing_state(cx, b, &md);
     let sls = bar_sls(cx, b, &md);
+    let fire = fire_state(cx, b, &md);
     BarCheck {
         length: cx.lengths[b],
         element: ke,
@@ -232,7 +233,7 @@ pub(super) fn bar_check(cx: &BarCtx, b: usize) -> BarCheck {
         l_z: md.stability.l_ef_z.map_or(0.0, wc_common::units::in_m),
         l_ltb: md.stability.l_ef_ltb.map(wc_common::units::in_m),
         sls_span: sls.span,
-        max_utilization: u,
+        max_utilization: u.max(fire.as_ref().map_or(0.0, |f| f.max_utilization)),
         combo: ci,
         sway: sol.so.as_ref().map(|_| SWAYS[v].2.to_string()),
         stations: (sol.so.is_some() || sol.combo_results.is_some())
@@ -244,7 +245,41 @@ pub(super) fn bar_check(cx: &BarCtx, b: usize) -> BarCheck {
         sls_utilization: sls.utilization,
         sls_x: sls.x,
         cantilever: sls.cantilever,
+        fire,
     }
+}
+
+/// Situația de incendiu: bara se verifică pe secțiunea rămasă, în toate combinațiile de incendiu
+/// și în fiecare stație. Barele din piese distanțate sau prinse cu tije nu se verifică la foc.
+fn fire_state(cx: &BarCtx, b: usize, md: &MemberDesign) -> Option<BarFire> {
+    let BarCtx {
+        inp, sol, combos, ..
+    } = *cx;
+    let fd = inp.sections[inp.bars[b].section].fire?;
+    if cx.mem.columns[b].is_some() {
+        return None;
+    }
+    let mut best: Option<BarFire> = None;
+    for (ci, v) in states(combos.len(), sol.variants()) {
+        if combos[ci].kind != CombinationKind::Fire {
+            continue;
+        }
+        for st in sol.stations(combos, b, ci, v) {
+            let forces = forces_of(&st);
+            let report = wc_ec5::check_member_fire(md, &fd, &forces);
+            let u = report.report.max_utilization;
+            if best.as_ref().is_none_or(|x| u > x.max_utilization + 1e-12) {
+                best = Some(BarFire {
+                    combo: ci,
+                    x: st.x,
+                    forces,
+                    report,
+                    max_utilization: u,
+                });
+            }
+        }
+    }
+    best
 }
 
 /// SLU: starea de eforturi determinantă a barei, căutată printre stațiile cele mai solicitate
@@ -300,6 +335,10 @@ fn governing_state(
     };
     let mut cands: Vec<(f64, usize, usize, Station)> = Vec::new();
     for (ci, v) in states(combos.len(), sol.variants()) {
+        // combinațiile de incendiu se verifică separat, pe secțiunea rămasă
+        if combos[ci].kind == CombinationKind::Fire {
+            continue;
+        }
         let st = sol.stations(combos, b, ci, v);
         let mut cand: Vec<usize> = Vec::new();
         let mut push_max = |f: &dyn Fn(&Station) -> f64| {

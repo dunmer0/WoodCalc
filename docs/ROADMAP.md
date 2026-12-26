@@ -35,9 +35,13 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Interfață după macheta A: arbore de elemente, schemă, diagrame M/V/N/săgeată, verificări colorate
 - [x] Salvare automată și export / import proiect (JSON)
 - [x] Zăpadă CR 1-1-3/2012: γIs, Ce, Ct, μ1/μ2, cazurile (i)–(iii) pentru acoperiș în două ape, parazăpezi (crate `wc-loads`, încărcare „Zăpadă CR 1-1-3” pe element)
-- [ ] Aglomerări de zăpadă la acoperișuri cu mai multe deschideri / lângă obstacole sau clădiri mai înalte (μ2, μ3 …); nu apar la acoperișul simplu în două ape
+- [x] Aglomerări de zăpadă pe element și pe căpriorii șarpantei: dolie între două ape (CR 1-1-3 5.3), lângă o construcție mai înaltă (5.5) sau un parapet (6.1), ca ipoteză de zăpadă separată „S (aglomerată)”
 - [x] Vânt CR 1-1-4/2012: qp(z) din qb și categoria de teren, γIw, cpe pe zone F–J (acoperiș cu una/două pante, cpe,1/cpe,10 după arie), cpi +0,2/−0,3, aplicat automat ca W+ / W−
-- [ ] Vânt: direcția θ = 90°, pereți verticali (zonele A–E, pentru stâlpii de timberframe), orografie, presiune interioară cu deschidere dominantă
+- [x] Vânt: direcția θ = 90° pe element (Tabel 4.3b / 4.4b), elemente de perete (zonele A–E, presiunea din D și suctiunea zonei alese)
+- [ ] Vânt: orografie, presiune interioară cu deschidere dominantă
+- [x] Foc, SR EN 1995-1-2, metoda secțiunii reduse (R30 / R60 / altă durată): grinzi, căpriori, stâlpi, piesele șarpantei, barele din Structuri 3D, eforturi directe; gruparea de incendiu cu ψ1 sau ψ2; în breviar. Fără panourile PAECO, îmbinări și protecții
+- [x] LVL (EN 14374) ca material: clasele LVL 32 P … 50 P, 32 C, 36 C, pe cant (k_h cu exponentul s, k_l la întindere, γM = 1,2)
+- [x] Torsiune cu k_shape din amendamentul A2:2014: min(1 + 0,05·h/b; 1,3)
 - [x] Încărcări pe porțiuni și trapezoidale / triunghiulare din interfață
 - [ ] Salvare prin dialogul nativ Tauri
 
@@ -67,8 +71,8 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
       de pe ambele ape, ciungii calculați fiecare, popii din colțul penelor și de la capătul coamei aripii; plan și breviar
 - [x] Popul de coamă pe clești puțin deasupra penelor intermediare (scaun dublu cu pop central): cleștele prins de căpriori, cadru plan al scaunului (clește tirant N + M), popii intermediari și căpriorul scaunului reverificați, nodul clește–căprior verificat (EC5 cap. 8) cu forța din clește, forța de la căpriorul scaunului pe cosoroabă și pe ancoră
 - [x] Vântul pe zonele acoperișului în patru ape (CR 1-1-4 Tabel 4.5, F … N): căpriori, ciungi (+ fâșiile L, J de lângă muchie), fronturi, contur generat
-- [ ] Acoperiș în patru ape / dolie: zăpada aglomerată
-      în dolie, încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
+- [x] Dolie: zăpada aglomerată pe ciungii de dolie (μ2 la dolie, CR 1-1-3 5.3)
+- [ ] Acoperiș în patru ape / dolie: încovoierea oblică a căpriorului de colț din vânt pe o singură apă, aripă cu altă pantă
 - [x] Generarea automată a șarpantei pe un contur neregulat (coame, căpriori de colț, dolii la 45° după regulile de desen) — crate `wc-roofgen` (schelet drept, pante egale), plan + vedere 3D, breviar
 - [x] Contur generat: pantă pe fiecare perete și frontoane (schelet drept ponderat), muchiile înclinate din interior calculate (porțiunea reală, ciungi acoperitori, pop la capătul de jos), căpriorul curent pe apa cea mai adâncă a fiecărei pante
 - [ ] Contur generat: colțuri care nu sunt drepte (căpriorii de colț se calculează acum ca la colț drept), ciungii dintre dolie și muchia din interior cu lungimea lor reală

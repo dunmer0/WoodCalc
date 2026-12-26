@@ -9,10 +9,14 @@ export const listMaterials = () => invoke<MaterialEntry[]>("list_materials");
 export const checkMemberForces = (member: MemberDesign, forces: DesignForces, duration: LoadDuration) =>
   invoke<MemberReport>("check_member_forces", { member, forces, duration });
 
-export const checkElementWithActions = (member: MemberDesign, actions: Action[], forces: DesignForces[]) =>
-  invoke<ElementReport>("check_element_with_actions", { input: { member, actions, forces } });
+export const checkElementWithActions = (member: MemberDesign, actions: Action[], forces: DesignForces[], fire: FireDesign | null = null) =>
+  invoke<ElementReport>("check_element_with_actions", { input: { member, actions, forces, fire } });
 
-import type { BeamAnalysis, BeamElement, RoofAnalysis, RoofSpec, TrussAnalysis, TrussSpec, RoofShape, SeismicSite, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind } from "./types";
+/** Verificarea la foc cu eforturile din gruparea de incendiu date direct */
+export const checkMemberFire = (member: MemberDesign, fire: FireDesign, forces: DesignForces) =>
+  invoke<FireReport>("check_member_fire", { member, fire, forces });
+
+import type { FireDesign, FireReport, BeamAnalysis, BeamElement, RoofAnalysis, RoofSpec, TrussAnalysis, TrussSpec, RoofShape, SeismicSite, SnowCaseLoad, SnowSite, WindRoof, WindSite, ZoneWind } from "./types";
 
 export const analyzeBeam = (element: BeamElement, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null = null) =>
   invoke<BeamAnalysis>("analyze_beam", { input: { element, actions, snow, wind, seismic } });

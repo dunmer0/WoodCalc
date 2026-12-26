@@ -1,6 +1,6 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
-import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
+import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberFire, checkMemberForces, nmDiagram } from "../api";
 import { analyzeNode, memberSize } from "../nodes/nodes";
 import { plateText } from "../nodes/plateSetup";
 import { analyzeShoe, type Anchors } from "../nodes/shoe";
@@ -11,7 +11,7 @@ import {
   type Action, type BeamAnalysis, type BeamElement, type CheckResult, type ElementLoad, type JointReport, type JointSpec, type MemberDesign,
   type GeneratedResult, type HipResult, type HipRoof, type ValleyResult, type ValleyRoof, type MemberReport, type RoofAnalysis, type RoofGeometry, type RoofLayout, type PurlinResult, type TrussAnalysis, type TrussLayout,
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
-  type NmDiagram, type NmPoint, eaveText,
+  type NmDiagram, type NmPoint, type FireDesign, type FireReport, eaveText,
 } from "../types";
 import { panelGroups, panelSummary } from "../element/panel";
 import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structure/structureShell";
@@ -36,7 +36,14 @@ export type Fig =
   | { kind: "seat"; spec: SeatSpec; geometry: SeatGeometry }
   | { kind: "nm"; diagram: NmDiagram; points: NmPoint[]; trajectory: { n: number; m: number }[]; caption: string };
 
-export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport }
+export interface CheckGroup { title: string; checks: CheckResult[]; report?: MemberReport; /** Grup de foc: carbonizarea și secțiunea rămasă */ fire?: FireReport }
+/** Grupul verificărilor la foc, pe secțiunea rămasă. */
+const fireGroup = (minutes: number, where: string, fr: FireReport): CheckGroup => ({ title: `Foc R${f2(minutes, 0)} · ${where}`, checks: fr.report.checks, report: fr.report, fire: fr });
+const fireData = (f: FireDesign, extra = ""): [string, string] => {
+  const e = f.exposure ?? { top: false, bottom: true, left: true, right: true };
+  const faces = [e.bottom && "jos", e.top && "sus", e.left && e.right ? "lateralele" : (e.left || e.right) && "o laterală"].filter(Boolean).join(", ");
+  return ["Foc SR EN 1995-1-2", `R${f2(f.minutes, 0)}, metoda secțiunii reduse (4.2.2), lemn neprotejat, fețe expuse: ${faces}; gruparea de incendiu Σ G_k + ${f.frequent_leading === false ? "ψ_{2,1}" : "ψ_{1,1}"}·Q_{k,1} + Σ ψ_{2,i}·Q_{k,i}${extra}`];
+};
 export interface Block { title: string; info?: string; util: number; lines: string[]; groups: CheckGroup[]; figs: Fig[] }
 export interface Table { title: string; head: string[]; rows: string[][]; wide?: boolean }
 export interface JointItem { title: string; description?: string; spec?: JointSpec | null; report: JointReport }
@@ -112,6 +119,7 @@ function beamBlock(title: string, member: MemberDesign | null, a: BeamAnalysis, 
     const name = part.kind === "span" ? `deschiderea ${a.parts.filter((p) => p.kind === "span").indexOf(part) + 1} (L = ${f2(part.projected)} m)` : `consola (L = ${f2(part.projected)} m)`;
     groups.push({ title: `SLS · ${name}`, checks: stripLead(s.checks) });
   }
+  if (a.fire) groups.push(fireGroup(a.fire.design.minutes, `${a.fire.combination.name}, la x = ${f2(a.fire.governing_x)} m: N = ${f2(a.fire.governing_n)} kN · M = ${f2(a.fire.governing_m)} kNm · V = ${f2(a.fire.governing_v)} kN`, a.fire.report));
   return {
     title, info: member ? memberText(member) : undefined, util: a.max_utilization, lines, groups,
     figs: diagrams && c && a.governing !== null ? [{ kind: "diagrams", a, combo: a.governing, n: withN }] : [],
@@ -132,6 +140,7 @@ function panelChecks(pr: PanelResult): CheckGroup[] {
 function axialBlock(title: string, member: MemberDesign | null, r: ElementReport, util: number, lines: string[] = []): Block {
   const c = r.governing !== null ? r.results[r.governing] : null;
   const groups: CheckGroup[] = c ? [{ title: `SLU · ${c.combination.name} · ${forcesText(c.forces)}`, checks: c.report.checks, report: c.report }] : [];
+  if (r.fire) groups.push(fireGroup(r.fire.report.charring.minutes, `${r.fire.combination.name} · ${forcesText(r.fire.forces)}`, r.fire.report));
   return { title, info: member ? memberText(member) : undefined, util, lines, groups, figs: [] };
 }
 
@@ -159,8 +168,17 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
       const d = await nmDiagram({ ...m, bearing: null }, el.direct.duration, "y", Math.abs(f.m_z));
       figs.push({ kind: "nm", diagram: d, points: [{ n: f.n, m: f.m_y, label: "eforturi de calcul", main: true }], trajectory: [], caption: "Diagrama de interacțiune N–M_y (EC5 6.2–6.3), cu punctul de calcul" });
     }
-    s.blocks.push({ title: b.name, util: r.max_utilization, lines: [], groups: [{ title: "SLU · eforturi directe", checks: r.checks, report: r }], figs });
-    s.util = r.max_utilization;
+    const groups: CheckGroup[] = [{ title: "SLU · eforturi directe", checks: r.checks, report: r }];
+    let util = r.max_utilization;
+    if (b.fire) {
+      const k = el.direct.eta_fi ?? 0.6;
+      const fr = await checkMemberFire(m, b.fire, { n: f.n * k, m_y: f.m_y * k, m_z: f.m_z * k, v_z: f.v_z * k, v_y: f.v_y * k, m_x: (f.m_x ?? 0) * k });
+      s.data.push(fireData(b.fire).map((t) => t.replace(/; gruparea de incendiu.*/, `; eforturile la foc E_{d,fi} = η_{fi}·E_d, η_{fi} = ${f2(k)} (2.4.2)`)) as [string, string]);
+      groups.push(fireGroup(b.fire.minutes, `η_fi = ${f2(k)}`, fr));
+      util = Math.max(util, fr.report.max_utilization);
+    }
+    s.blocks.push({ title: b.name, util, lines: [], groups, figs });
+    s.util = util;
     return s;
   }
   const actions = actionsOf(p);
@@ -177,6 +195,15 @@ async function beamSection(p: Project, el: ElementState, o: { diagrams: boolean 
   s.data.push(["Greutate proprie", b.self_weight ? `inclusă automat, ${f2(a.self_weight, 3)} kN/m` : "neinclusă"]);
   s.data.push(["Flambaj / deversare", stabilityText(m)]);
   s.data.push(["Limita de săgeată", DEFLECTION_CATEGORIES.find((c) => c.id === b.sls.category)?.label ?? b.sls.category]);
+  if (b.fire) s.data.push(fireData(b.fire));
+  if (a.snow_drift) {
+    const d = a.snow_drift, c = b.snow_drift?.cause;
+    s.data.push(["Zăpadă aglomerată CR 1-1-3", `${c?.type === "valley" ? "dolie (5.3)" : c?.obstacle.type === "building" ? `construcție mai înaltă cu h = ${f2(c.h)} m (5.5)` : `parapet cu h = ${f2(c?.type === "obstacle" ? c.h : 0)} m (6.1)`}, la ${b.snow_drift?.at_end ? "capătul din dreapta" : "capătul din stânga"}: μ = ${f2(d.mu_near)} → ${f2(d.mu_far)} pe l_s = ${f2(d.length)} m${d.mu_s !== null && d.mu_w !== null ? ` (μ_s = ${f2(d.mu_s)}, μ_w = ${f2(d.mu_w)})` : ""} → ${f2(d.q_near)} … ${f2(d.q_far)} kN/m, ca ipoteză de zăpadă separată`]);
+  }
+  if (a.wall_wind) {
+    const w = a.wall_wind;
+    s.data.push(["Vânt pe perete CR 1-1-4", `q_p(z) = ${f2(w.pressure.profile.qp, 3)} kPa, h/d = ${f2(w.pressure.h_over_d)}, A = ${f2(w.area)} m²: zona D c_{pe} = ${f2(w.pressure.cpe)} → presiune ${f2(w.q_pressure)} kN/m; zona ${w.suction.zone} c_{pe} = ${f2(w.suction.cpe)} → suctiune ${f2(w.q_suction)} kN/m`]);
+  }
   for (const sd of a.snow) s.data.push(["Zăpadă CR 1-1-3", `s = γ_{Is}·μ_1·C_e·C_t·s_k = ${f2(sd.gamma_is)}·${f2(sd.mu)}·${f2(sd.c_e)}·${f2(sd.c_t)}·${f2(sd.s_k)} = ${f2(sd.s)} kN/m² (α = ${f2(sd.alpha_deg, 1)}°) → ${f2(sd.q)} kN/m`]);
   if (a.wind) s.data.push(["Vânt CR 1-1-4", `zona ${a.wind.zone}, q_p(z) = ${f2(a.wind.wind.profile.qp, 3)} kPa, c_{pe} = ${f2(a.wind.wind.cpe.cpe_neg)} / ${f2(a.wind.wind.cpe.cpe_pos)} → presiune ${f2(a.wind.q_pressure)} kN/m, suctiune ${f2(a.wind.q_suction)} kN/m`]);
   const lt = loadsTable("Încărcări caracteristice pe element", b.loads, actions);
@@ -229,6 +256,8 @@ async function roofSection(p: Project, rs: RoofState, o: { diagrams: boolean }):
   s.data.push(["Contrafișe", g.brace_offset !== null ? `la ${f2(g.brace_offset)} m de pop, ${g.brace_angle_deg}°` : "fără"]);
   s.data.push(["Învelitoare (G)", `${f2(roof.dead_load)} kN/m² pe pantă`]);
   s.data.push(["Zăpadă / vânt", `${roof.auto_snow ? "zăpada din proiect" : "fără zăpadă automată"} · ${roof.wind_all_zones ? "vânt pe toate zonele F–J (înfășurătoare)" : roof.wind_zone ? `vânt zona ${roof.wind_zone}` : "fără vânt"}`]);
+  if (roof.fire && !roof.panel) s.data.push(fireData(roof.fire, "; căpriorii pe fețele date, panele, popii, contrafișele și cleștii pe toate fețele"));
+  if (a.rafter.snow_drift) s.data.push(["Zăpadă aglomerată CR 1-1-3", `pe căpriori, la ${roof.snow_drift?.at_end ? "coamă" : "streașină"}: μ = ${f2(a.rafter.snow_drift.mu_near)} → ${f2(a.rafter.snow_drift.mu_far)} pe l_s = ${f2(a.rafter.snow_drift.length)} m, ca ipoteză de zăpadă separată`]);
   const mem = roof.members;
   const rows: [string, MemberDesign | undefined][] = [["Căprior", mem.rafter], ["Pană", mem.purlin], ["Pop", mem.post], ["Contrafișă", mem.brace], ["Clește", g.collar || (g.ridge_post_on_collar && g.purlin_x !== null && g.ridge_purlin) ? mem.collar : undefined], ["Cosoroabă", mem.wall_plate], ["Talpă sub pop", g.post_sills ? mem.sill : undefined]];
   s.tables.push({ title: "Secțiuni", head: ["Element", "Material", "b × h [mm]", "Clasa de serviciu", "Flambaj / deversare"], rows: rows.filter((r) => r[1]).map(([n, m]) => [n, m!.material, `${m!.section.b} × ${m!.section.h}`, m!.service_class.slice(2), stabilityText(m!)]) });
@@ -562,10 +591,11 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
   s.tables.push(...shellTables(p, st, a));
   s.figs.push({ kind: "structure", spec, a });
   const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));
+  const anyFire = a.bars.some((b) => b.fire);
   s.tables.push({
     title: "Barele, după utilizare", wide: true,
-    head: ["Bara", "Secțiunea", "L [m]", "N [kN]", "M_y [kNm]", "M_z [kNm]", "Combinația determinantă", "SLU", "SLS"],
-    rows: order.map(({ b, i }) => [barName(spec, i), spec.sections[spec.bars[i].section]?.name ?? "", f2(b.length), f2(b.forces.n), f2(b.forces.m_y), f2(b.forces.m_z ?? 0), a.combos[b.combo]?.name ?? "", `${Math.round(b.max_utilization * 100)}%`, b.sls.length ? `${Math.round(b.sls_utilization * 100)}%` : "—"]),
+    head: ["Bara", "Secțiunea", "L [m]", "N [kN]", "M_y [kNm]", "M_z [kNm]", "Combinația determinantă", "SLU", "SLS", ...(anyFire ? ["Foc"] : [])],
+    rows: order.map(({ b, i }) => [barName(spec, i), spec.sections[spec.bars[i].section]?.name ?? "", f2(b.length), f2(b.forces.n), f2(b.forces.m_y), f2(b.forces.m_z ?? 0), a.combos[b.combo]?.name ?? "", `${Math.round((b.fire ? b.report.max_utilization : b.max_utilization) * 100)}%`, b.sls.length ? `${Math.round(b.sls_utilization * 100)}%` : "—", ...(anyFire ? [b.fire ? `${Math.round(b.fire.max_utilization * 100)}%` : "—"] : [])]),
   });
   const q = ["F_x", "F_y", "F_z", "M_x", "M_y", "M_z"];
   const rng = (r: Structure3dAnalysis["reactions"][number], k: number) => (Math.abs(r.max[k]) < 0.005 && Math.abs(r.min[k]) < 0.005 ? "—" : `${f2(r.min[k])} … ${f2(r.max[k])}`);
@@ -575,6 +605,8 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     head: ["Nod", ...actions.map((x) => `${x.name}: F_x / F_y / F_z`)],
     rows: a.reactions.map((r) => [String(r.node + 1), ...actions.map((_, k) => (r.per_action[k] ?? [0, 0, 0]).slice(0, 3).map((v) => f2(v)).join(" / "))]),
   });
+  const fired = spec.sections.filter((g) => g.fire);
+  if (fired.length) s.data.push(fireData(fired.find((g) => g.fire!.frequent_leading !== false)?.fire ?? fired[0].fire!, `; grupele verificate: ${fired.map((g) => `${g.name} R${f2(g.fire!.minutes, 0)}`).join(", ")}`));
   for (const [g, sec] of spec.sections.entries()) {
     const list = order.filter(({ i }) => spec.bars[i].section === g);
     if (!list.length) continue;
@@ -582,6 +614,7 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     const bar = spec.bars[i];
     const groups: CheckGroup[] = [{ title: `SLU · ${a.combos[b.combo]?.name ?? ""}`, checks: b.report.checks, report: b.report }];
     if (b.sls.length) groups.push({ title: `SLS · săgeata${b.cantilever ? " (consolă)" : ""}, deschidere ${f2(b.sls_span)} m, la x = ${f2(b.sls_x)} m`, checks: stripLead(b.sls) });
+    if (b.fire) groups.push(fireGroup(b.fire.report.charring.minutes, `${a.combos[b.fire.combo]?.name ?? ""}, la x = ${f2(b.fire.x)} m: ${forcesText(b.fire.forces)}`, b.fire.report));
     s.blocks.push({
       title: `${sec.name} – bara cea mai solicitată: ${barName(spec, i)}`, info: `${groupLabel(sec)} · clasa de serviciu ${sec.member.service_class.slice(2)}`,
       util: Math.max(b.max_utilization, b.sls.length ? b.sls_utilization : 0),

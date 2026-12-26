@@ -1,5 +1,6 @@
-//! Materiale: lemn masiv de rășinoase (SR EN 338:2016, clase C) și
-//! lemn lamelat încleiat (SR EN 14080:2013, clase GL..h / GL..c).
+//! Materiale: lemn masiv de rășinoase (SR EN 338:2016, clase C), lemn lamelat încleiat
+//! (SR EN 14080:2013, clase GL..h / GL..c) și lemn stratificat din furnire, LVL (SR EN 14374,
+//! clasele de rezistență europene LVL .. P / LVL .. C, din rășinoase).
 //!
 //! Mărimile sunt tipizate (`uom`); în JSON apar în N/mm² și kg/m³.
 
@@ -14,6 +15,21 @@ pub enum MaterialKind {
     Solid,
     /// Lemn lamelat încleiat (EN 14080)
     Glulam,
+    /// Lemn stratificat din furnire, LVL (EN 14374), așezat pe cant: furnirele sunt paralele cu
+    /// înălțimea h a secțiunii
+    Lvl,
+}
+
+/// Valorile unei clase LVL care nu au pereche la lemnul masiv: încovoierea și forfecarea pe lat
+/// (în jurul axei slabe a secțiunii așezate pe cant) și exponentul efectului de scară.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LvlProps {
+    /// Exponentul s al efectului de scară (EC5 3.4)
+    pub s: f64,
+    /// f_m,0,flat,k [N/mm²]
+    pub f_m_flat_k: f64,
+    /// f_v,0,flat,k [N/mm²]
+    pub f_v_flat_k: f64,
 }
 
 /// Valori caracteristice ale unei clase de rezistență.
@@ -81,6 +97,31 @@ macro_rules! classes {
     };
 }
 
+// Clasele LVL: valorile de pe cant (edge) intră în `MaterialProps`; f_c,0,k este cel pentru
+// clasa de exploatare 2 (în clasa 1 tabelul dă cu 20% mai mult, rezervă care nu se folosește).
+// Sursa: clasele de rezistență europene pentru LVL (Studiengemeinschaft Holzleimbau, „Merkblatt
+// Furnierschichtholz, neue europäische Festigkeitsklassen”, 2020; aceleași ca în „LVL Handbook
+// Europe”). LVL 48 P corespunde produselor de tip Kerto-S, LVL 36 C celor de tip Kerto-Q.
+impl StrengthClass {
+    /// Valorile proprii LVL; `None` la lemn masiv și lamelat.
+    pub fn lvl(self) -> Option<LvlProps> {
+        let (f_m_flat_k, f_v_flat_k) = match self {
+            StrengthClass::Lvl32P => (32.0, 2.0),
+            StrengthClass::Lvl35P => (35.0, 2.3),
+            StrengthClass::Lvl48P => (48.0, 2.3),
+            StrengthClass::Lvl50P => (50.0, 3.2),
+            StrengthClass::Lvl32C => (32.0, 1.3),
+            StrengthClass::Lvl36C => (36.0, 1.3),
+            _ => return None,
+        };
+        Some(LvlProps {
+            s: 0.15,
+            f_m_flat_k,
+            f_v_flat_k,
+        })
+    }
+}
+
 // EN 338:2016 Tabel 1 (rășinoase). G05 nu e dat în EN 338; se ia G05 = Gmean·E0,05/E0,mean.
 // EN 14080:2013 Tabel 5 (omogen) și Tabel 4 (combinat), G_g,05 = 540 N/mm².
 classes! {
@@ -104,6 +145,12 @@ classes! {
     GL24c => "GL24c", Glulam, [24, 17.0, 0.5, 21.5, 2.5, 3.5, 11000, 9100, 650, 540, 365, 400];
     GL28c => "GL28c", Glulam, [28, 19.5, 0.5, 24, 2.5, 3.5, 12500, 10400, 650, 540, 390, 420];
     GL32c => "GL32c", Glulam, [32, 19.5, 0.5, 24.5, 2.5, 3.5, 13500, 11200, 650, 540, 400, 440];
+    Lvl32P => "LVL 32 P", Lvl, [27, 22.0, 0.5, 21, 4.0, 3.2, 9600, 8000, 500, 300, 410, 440];
+    Lvl35P => "LVL 35 P", Lvl, [30, 22.0, 0.5, 25, 6.0, 3.2, 12000, 10000, 500, 350, 480, 510];
+    Lvl48P => "LVL 48 P", Lvl, [44, 35.0, 0.8, 29, 6.0, 4.2, 13800, 11600, 600, 400, 480, 510];
+    Lvl50P => "LVL 50 P", Lvl, [46, 36.0, 0.9, 35, 8.5, 4.8, 15200, 12600, 650, 450, 550, 580];
+    Lvl32C => "LVL 32 C", Lvl, [28, 18.0, 5.0, 15, 9.0, 4.5, 10000, 8300, 600, 400, 480, 510];
+    Lvl36C => "LVL 36 C", Lvl, [32, 22.0, 5.0, 21, 9.0, 4.5, 10500, 8800, 600, 400, 480, 510];
 }
 
 impl std::fmt::Display for StrengthClass {
@@ -123,6 +170,19 @@ mod tests {
         assert_eq!(p.e0_05, n_mm2(7400.0));
         assert_eq!(StrengthClass::C24.kind(), MaterialKind::Solid);
         assert_eq!(StrengthClass::GL24h.kind(), MaterialKind::Glulam);
+    }
+
+    #[test]
+    fn lvl_values() {
+        let p = StrengthClass::Lvl48P.props();
+        assert_eq!(StrengthClass::Lvl48P.kind(), MaterialKind::Lvl);
+        assert_eq!(p.f_m_k, n_mm2(44.0));
+        assert_eq!(p.e0_mean, n_mm2(13800.0));
+        assert_eq!(p.rho_k, kg_m3(480.0));
+        let l = StrengthClass::Lvl48P.lvl().unwrap();
+        assert_eq!((l.s, l.f_m_flat_k, l.f_v_flat_k), (0.15, 48.0, 2.3));
+        assert!(StrengthClass::C24.lvl().is_none());
+        assert_eq!(StrengthClass::Lvl36C.name(), "LVL 36 C");
     }
 
     #[test]

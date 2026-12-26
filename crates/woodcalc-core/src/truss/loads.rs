@@ -252,6 +252,9 @@ fn load_cases(
         };
         let prep = prepare_beam(&BeamAnalysisInput {
             element: BeamElement {
+                wall_wind: None,
+                snow_drift: None,
+                fire: None,
                 name: format!("{} · {}", inp.name, bar.name),
                 member: inp.members.of(bar.role).clone(),
                 beam: beam.clone(),

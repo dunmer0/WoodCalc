@@ -69,6 +69,9 @@ pub(super) fn vierendeel_panel(
             .into(),
     );
     let el = BeamElement {
+        wall_wind: None,
+        snow_drift: None,
+        fire: None,
         name: format!("Panou ({n} piese pe fiecare față la îmbinare)"),
         member: top.widened(n),
         beam: beam.clone(),
@@ -159,6 +162,9 @@ pub(super) fn joist_groups(
             });
         }
         let el = BeamElement {
+            wall_wind: None,
+            snow_drift: None,
+            fire: None,
             name: name.clone(),
             member: md.widened(*n),
             beam: beam.clone(),
@@ -179,6 +185,9 @@ pub(super) fn joist_groups(
         if along_template.is_none() {
             // grinda de sub un perete paralel: tot interaxul pe o singură linie de grinzi
             along_template = Some(BeamElement {
+                wall_wind: None,
+                snow_drift: None,
+                fire: None,
                 tributary_width: Some(m(s)),
                 member: md.widened(*n),
                 ..el.clone()

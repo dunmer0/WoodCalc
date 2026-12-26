@@ -98,6 +98,7 @@ pub(crate) fn roof_section(
     sls: Option<DeflectionCategory>,
 ) -> SectionGroup {
     SectionGroup {
+        fire: None,
         name: name.into(),
         member: MemberDesign {
             stability: Stability::default(),
@@ -112,6 +113,7 @@ pub(crate) fn roof_section(
 
 pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>) -> SectionGroup {
     SectionGroup {
+        fire: None,
         name: name.into(),
         member: MemberDesign {
             material: StrengthClass::C24,

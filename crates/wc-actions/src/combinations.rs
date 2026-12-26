@@ -2,6 +2,7 @@
 //!
 //! - SLU, gruparea fundamentală (Tabel 7.2): 1,35·Gk,sup / 1,0·Gk,inf + 1,5·Qk,1 + Σ 1,5·ψ0,i·Qk,i
 //! - SLU, gruparea seismică (6.4.3.4): Σ Gk,j + AEd + Σ ψ2,i·Qk,i (AEd conține deja γI,e)
+//! - situația de incendiu, grupare accidentală (6.4.3.3): Σ Gk,j + (ψ1,1 sau ψ2,1)·Qk,1 + Σ ψ2,i·Qk,i
 //! - SLS: caracteristică, frecventă, cvasipermanentă (cap. 7.3)
 //! - ψ0, ψ1, ψ2 din Tabelul 7.1
 //!
@@ -125,6 +126,8 @@ impl Action {
 pub enum CombinationKind {
     UlsFundamental,
     UlsSeismic,
+    /// Situația de incendiu (grupare accidentală)
+    Fire,
     SlsCharacteristic,
     SlsFrequent,
     SlsQuasiPermanent,
@@ -300,6 +303,45 @@ pub fn uls_seismic(actions: &[Action]) -> Vec<Combination> {
     out
 }
 
+/// Situația de incendiu, grupare accidentală (CR 0-2012 6.4.3.3, SR EN 1991-1-2 4.3.1):
+/// Σ Gk,j + ψ·Qk,1 + Σ ψ2,i·Qk,i, fără acțiunea seismică. Variabila predominantă se ia cu
+/// valoarea frecventă ψ1,1 (`frequent_leading`, acoperitor) sau cu cea cvasipermanentă ψ2,1
+/// (valoarea recomandată în SR EN 1991-1-2).
+pub fn fire(actions: &[Action], frequent_leading: bool) -> Vec<Combination> {
+    let mut out = Vec::new();
+    for set in variable_subsets(actions) {
+        for leading in leaders(&set) {
+            let factors: Vec<f64> = actions
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let psi = a.kind.psi();
+                    if a.kind.is_permanent() {
+                        1.0
+                    } else if !set.contains(&i) {
+                        0.0
+                    } else if Some(i) == leading && frequent_leading {
+                        psi.psi1
+                    } else {
+                        psi.psi2
+                    }
+                })
+                .collect();
+            push_unique(
+                &mut out,
+                Combination {
+                    name: format!("Foc: {}", label(actions, &factors)),
+                    kind: CombinationKind::Fire,
+                    duration: duration_of(actions, &factors),
+                    leading,
+                    factors,
+                },
+            );
+        }
+    }
+    out
+}
+
 /// Toate combinațiile SLU: gruparea fundamentală și, dacă există acțiuni seismice, cea seismică.
 pub fn uls(actions: &[Action]) -> Vec<Combination> {
     let mut out = uls_fundamental(actions);
@@ -339,7 +381,9 @@ pub fn sls(actions: &[Action], kind: CombinationKind) -> Vec<Combination> {
                                 }
                             }
                             CombinationKind::SlsQuasiPermanent => psi.psi2,
-                            CombinationKind::UlsFundamental | CombinationKind::UlsSeismic => {
+                            CombinationKind::UlsFundamental
+                            | CombinationKind::UlsSeismic
+                            | CombinationKind::Fire => {
                                 unreachable!()
                             }
                         }
@@ -407,6 +451,24 @@ mod tests {
         assert_eq!(gs.duration, LoadDuration::ShortTerm);
         let gw = c.iter().find(|x| x.factors[2] > 0.0).unwrap();
         assert_eq!(gw.duration, LoadDuration::Instantaneous);
+    }
+
+    #[test]
+    fn fire_combinations() {
+        let a = roof_actions();
+        let has = |c: &[Combination], f: &[f64]| c.iter().any(|x| x.factors == f);
+        // ψ1 la predominantă: zăpadă 0,5 (vânt ψ2 = 0), vânt 0,2 + zăpadă 0,4
+        let c = fire(&a, true);
+        assert!(has(&c, &[1.0, 0.0, 0.0, 0.0]));
+        assert!(has(&c, &[1.0, 0.5, 0.0, 0.0]));
+        assert!(has(&c, &[1.0, 0.4, 0.2, 0.0]));
+        assert!(has(&c, &[1.0, 0.4, 0.0, 0.2]));
+        assert!(c.iter().all(|x| x.kind == CombinationKind::Fire));
+        assert!(c.iter().all(|x| x.name.starts_with("Foc: ")));
+        // ψ2 peste tot: rămân doar G și G + 0,4·S
+        let c = fire(&a, false);
+        assert_eq!(c.len(), 2);
+        assert!(has(&c, &[1.0, 0.4, 0.0, 0.0]));
     }
 
     #[test]
