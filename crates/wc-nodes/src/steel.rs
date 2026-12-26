@@ -371,7 +371,7 @@ pub fn anchor_rd(d: f64, a: &AnchorDesign, f_ck: f64) -> AnchorRd {
                 a.tau_rk
             };
             let psi_sus = a.psi_sus();
-            (t > 0.0).then(|| psi_sus * t * psi_c * std::f64::consts::PI * d * a.h_ef / 1000.0)
+            (t > 0.0).then_some(psi_sus * t * psi_c * std::f64::consts::PI * d * a.h_ef / 1000.0)
         }
     };
     let n_rd_s = n_rk_s / g_ms_n;

@@ -243,7 +243,7 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
     let mut c_web_in = None;
     let mut c_web_mv = None;
     let torsion_e = (sec.shape == crate::profiles::Shape::Channel && !b.torsion_restrained)
-        .then(|| sec.dims.b / 2.0 - sec.shear_centre);
+        .then_some(sec.dims.b / 2.0 - sec.shear_centre);
     let mut c_tor: Option<SteelCheck> = None;
     let mut c_tor_v = None;
     let mut c_tor_tau = None;

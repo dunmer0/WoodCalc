@@ -404,7 +404,7 @@ impl WindCtx<'_> {
                 .fold((0.0, 0.0), |x, f| {
                     (x.0 + f.tr.area * f.slope, x.1 + f.tr.area)
                 });
-            let alpha_w = (st > 0.0).then(|| sa / st);
+            let alpha_w = (st > 0.0).then_some(sa / st);
             let alpha_of = |f: &Face| {
                 if self.kind == RoofType::Hipped {
                     alpha_w.unwrap_or(f.slope)
