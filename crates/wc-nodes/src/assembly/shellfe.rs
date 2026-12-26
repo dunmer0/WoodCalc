@@ -29,6 +29,17 @@ struct Tie {
     pos: V3,
 }
 
+/// Tensiunile pe cele două fețe ale fiecărui triunghi al fiecărei plăci.
+type FaceStress = Vec<Vec<[[f64; 3]; 2]>>;
+
+/// Centrul unui triunghi al rețelei.
+fn centre(mesh: &PlateMesh, t3: &[usize; 3]) -> P2 {
+    [
+        (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
+        (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
+    ]
+}
+
 pub(super) struct ShellModel {
     pub meshes: Vec<PlateMesh>,
     /// Offsetul gradelor de libertate ale fiecărei plăci (NONE = fixă sau fără rețea)
@@ -53,8 +64,10 @@ pub(super) struct ShellModel {
     ties: Vec<Tie>,
     kp: f64,
     kr: f64,
-    /// Zonele găurilor (centru, rază) pe fiecare placă: excluse din verificarea tensiunilor
-    pub holes: Vec<Vec<(P2, f64)>>,
+    /// Triunghiurile (după centrul lor) și nodurile fiecărei plăci din afara zonelor găurilor
+    /// (cercurile din jurul tijelor și ancorelor): doar ele intră în verificarea tensiunilor
+    pub free_tri: Vec<Vec<bool>>,
+    free_node: Vec<Vec<bool>>,
     /// Factorul rigidității secante a fiecărui triunghi (1 = elastic; < 1 = curs, oțel
     /// elastic-perfect plastic prin metoda secantei)
     pub ef: Vec<Vec<f64>>,
@@ -696,6 +709,21 @@ impl ShellModel {
             Some(e) => e.to_vec(),
             None => meshes.iter().map(|m| vec![1.0; m.tris.len()]).collect(),
         };
+        let outside = |pl: usize, p: P2| {
+            !holes[pl]
+                .iter()
+                .any(|(h, r): &(P2, f64)| (p[0] - h[0]).hypot(p[1] - h[1]) < *r)
+        };
+        let free_tri = meshes
+            .iter()
+            .enumerate()
+            .map(|(pl, m)| m.tris.iter().map(|t3| outside(pl, centre(m, t3))).collect())
+            .collect();
+        let free_node = meshes
+            .iter()
+            .enumerate()
+            .map(|(pl, m)| m.nodes.iter().map(|&p| outside(pl, p)).collect())
+            .collect();
         Ok(ShellModel {
             meshes,
             off,
@@ -712,7 +740,8 @@ impl ShellModel {
             ties,
             kp,
             kr,
-            holes,
+            free_tri,
+            free_node,
             ef,
             kbb,
             map,
@@ -737,9 +766,8 @@ impl ShellModel {
 
     /// von Mises (maximul celor două fețe) pe fiecare triunghi al fiecărei plăci [N/mm²],
     /// cu rigiditatea secantă (tensiunea reală în curgere).
-    pub fn stresses(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<Vec<f64>> {
-        self.face_stress(sp, pr, u)
-            .iter()
+    fn stresses(&self, fs: &FaceStress) -> Vec<Vec<f64>> {
+        fs.iter()
             .enumerate()
             .map(|(pl, v)| {
                 v.iter()
@@ -758,9 +786,12 @@ impl ShellModel {
         pr: &Prepared,
         u: &[f64],
     ) -> Vec<Vec<(f64, f64)>> {
+        self.state_of(sp, &self.face_stress(sp, pr, u))
+    }
+
+    fn state_of(&self, sp: &AssemblySpec, fs: &FaceStress) -> Vec<Vec<(f64, f64)>> {
         let fyd = sp.f_y / GAMMA_M0;
-        self.face_stress(sp, pr, u)
-            .iter()
+        fs.iter()
             .enumerate()
             .map(|(pl, v)| {
                 v.iter()
@@ -952,7 +983,7 @@ impl ShellModel {
     }
 
     /// Tensiunile pe cele două fețe ale fiecărui triunghi, cu rigiditatea elastică (E·ε).
-    fn face_stress(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<Vec<[[f64; 3]; 2]>> {
+    fn face_stress(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> FaceStress {
         let mut out = vec![Vec::new(); sp.plates.len()];
         for (pl, mesh) in self.meshes.iter().enumerate() {
             if self.off[pl] == NONE {
@@ -1064,13 +1095,10 @@ impl ShellModel {
             .collect()
     }
 
-    /// Verificările oțelului din FE: tensiunea von Mises în fiecare placă (în afara zonelor
-    /// găurilor) și sudurile din forțele legăturilor.
     /// Eroarea estimată a tensiunilor (Zienkiewicz–Zhu) pe fiecare placă, în afara găurilor,
     /// și von Mises maxim din tensiunile netezite (proiecția L², pe ambele fețe). Tensiunile
     /// elastice (E·ε), ca estimatorul să arate calitatea rețelei, nu curgerea.
-    pub fn zz_plates(&self, sp: &AssemblySpec, pr: &Prepared, u: &[f64]) -> Vec<(f64, f64)> {
-        let fs = self.face_stress(sp, pr, u);
+    fn zz_plates(&self, fs: &FaceStress) -> Vec<(f64, f64)> {
         self.meshes
             .iter()
             .enumerate()
@@ -1078,30 +1106,19 @@ impl ShellModel {
                 if fs[pl].is_empty() {
                     return (0.0, 0.0);
                 }
-                let in_hole = |p: P2| {
-                    self.holes[pl]
-                        .iter()
-                        .any(|(h, r)| (p[0] - h[0]).hypot(p[1] - h[1]) < *r)
-                };
-                let cen = |t3: &[usize; 3]| {
-                    [
-                        (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
-                        (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
-                    ]
-                };
                 let (mut e2, mut s2, mut vm) = (0.0f64, 0.0f64, 0.0f64);
                 for face in 0..2 {
                     let el: Vec<[f64; 3]> = fs[pl].iter().map(|f| f[face]).collect();
                     let nod = l2_project(&mesh.nodes, &mesh.tris, &el);
                     let z = zz_estimate(&mesh.nodes, &mesh.tris, &el, &nod);
-                    for (k, t3) in mesh.tris.iter().enumerate() {
-                        if !in_hole(cen(t3)) {
+                    for k in 0..mesh.tris.len() {
+                        if self.free_tri[pl][k] {
                             e2 += z.per_element[k].powi(2);
                             s2 += z.norm_element[k].powi(2);
                         }
                     }
-                    for (p, sn) in mesh.nodes.iter().zip(&nod) {
-                        if !in_hole(*p) {
+                    for (n, sn) in nod.iter().enumerate() {
+                        if self.free_node[pl][n] {
                             vm = vm.max(von_mises(*sn));
                         }
                     }
@@ -1111,16 +1128,21 @@ impl ShellModel {
             .collect()
     }
 
+    /// Verificările oțelului din FE: tensiunea von Mises în fiecare placă (în afara zonelor
+    /// găurilor) și sudurile din forțele legăturilor. Pe lângă verificări întoarce von Mises
+    /// pe triunghiuri și mărimile mici de care au nevoie pașii următori (`FeDigest`).
     pub fn steel_checks(
         &self,
         sp: &AssemblySpec,
         pr: &Prepared,
         u: &[f64],
-    ) -> (Vec<CheckResult>, Vec<Vec<f64>>) {
+    ) -> (Vec<CheckResult>, Vec<Vec<f64>>, FeDigest) {
         let fyd = sp.f_y / GAMMA_M0;
-        let vm = self.stresses(sp, pr, u);
-        let st = self.plastic_state(sp, pr, u);
-        let zz = self.zz_plates(sp, pr, u);
+        // tensiunile se scot o singură dată din deplasări
+        let fs = self.face_stress(sp, pr, u);
+        let vm = self.stresses(&fs);
+        let st = self.state_of(sp, &fs);
+        let zz = self.zz_plates(&fs);
         let mut ch = Vec::new();
         for &pl in &pr.order {
             if vm[pl].is_empty() {
@@ -1129,16 +1151,9 @@ impl ShellModel {
             let mesh = &self.meshes[pl];
             let (mut best, mut phi, mut eps) = (0.0f64, 0.0f64, 0.0f64);
             let mut yielded = false;
-            for (ti, t3) in mesh.tris.iter().enumerate() {
-                let c = [
-                    (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0,
-                    (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0,
-                ];
+            for ti in 0..mesh.tris.len() {
                 yielded |= self.ef[pl][ti] < 1.0;
-                if self.holes[pl]
-                    .iter()
-                    .any(|(h, r)| (c[0] - h[0]).hypot(c[1] - h[1]) < *r)
-                {
+                if !self.free_tri[pl][ti] {
                     continue;
                 }
                 best = best.max(vm[pl][ti]);
@@ -1213,7 +1228,29 @@ impl ShellModel {
                 ],
             ));
         }
-        (ch, vm)
+        let digest = FeDigest {
+            ran: !u.is_empty(),
+            phi_free: self.phi_free(&st),
+            phi_any: st
+                .iter()
+                .flatten()
+                .fold(f64::NEG_INFINITY, |m, s| m.max(s.0)),
+            zz,
+        };
+        (ch, vm, digest)
+    }
+
+    /// φ maxim (Ilyushin) pe triunghiurile din afara găurilor.
+    fn phi_free(&self, st: &[Vec<(f64, f64)>]) -> f64 {
+        let mut best = 0.0f64;
+        for (pl, v) in st.iter().enumerate() {
+            for (ti, s) in v.iter().enumerate() {
+                if self.free_tri[pl][ti] {
+                    best = best.max(s.0);
+                }
+            }
+        }
+        best
     }
 
     /// Betonul și ancorele plăcii de bază din FE.
@@ -1341,45 +1378,12 @@ pub(super) fn buckling_cases(
     out: &mut [AsmCaseResult],
     notes: &mut Vec<String>,
 ) {
-    let phi_of = |m: &ShellModel, u: &[f64]| -> f64 {
-        let st = m.plastic_state(sp, pr, u);
-        let mut best = 0.0f64;
-        for (pl, mesh) in m.meshes.iter().enumerate() {
-            for (ti, t3) in mesh.tris.iter().enumerate() {
-                let cx = (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0;
-                let cy = (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0;
-                if m.holes[pl]
-                    .iter()
-                    .any(|(h, r)| (cx - h[0]).hypot(cy - h[1]) < *r)
-                {
-                    continue;
-                }
-                if let Some(s) = st.get(pl).and_then(|v| v.get(ti)) {
-                    best = best.max(s.0);
-                }
-            }
-        }
-        best
-    };
+    // φ maxim al fiecărei ipoteze a rămas din calculul ei (cu modelul ei, elastic sau curs)
     let mut rank: Vec<(usize, f64)> = out
         .iter()
         .enumerate()
-        .filter(|(_, r)| !r.fe_u.is_empty() && !r.mechanism)
-        .map(|(i, r)| {
-            let m_own;
-            let m = if r.fe_ef.is_empty() {
-                el
-            } else {
-                match ShellModel::build_with(sp, pr, &contact_points(sp, pr), Some(&r.fe_ef)) {
-                    Ok(x) => {
-                        m_own = x;
-                        &m_own
-                    }
-                    Err(_) => el,
-                }
-            };
-            (i, phi_of(m, &r.fe_u))
-        })
+        .filter(|(_, r)| r.fe.ran && !r.mechanism)
+        .map(|(i, r)| (i, r.fe.phi_free))
         .collect();
     rank.sort_by(|a, b| b.1.total_cmp(&a.1));
     // + ipoteza determinantă (cea afișată implicit), dacă nu e deja printre ele
@@ -1564,33 +1568,13 @@ pub(super) fn plastic_case(
     let Some(elastic) = pr.shell.as_ref() else {
         return r;
     };
-    if r.fe_u.is_empty() {
+    // nicio placă nu curge: rezultatul elastic rămâne (φ maxim e păstrat din calculul ipotezei)
+    let yields = r.fe.phi_any > 1.0 + TOL;
+    if r.fe_u.is_empty() || !yields {
         return r;
     }
     let st0 = elastic.plastic_state(sp, pr, &r.fe_u);
-    if !st0.iter().flatten().any(|s| s.0 > 1.0 + TOL) {
-        return r;
-    }
-    // triunghiurile din afara găurilor
-    let free: Vec<Vec<bool>> = elastic
-        .meshes
-        .iter()
-        .enumerate()
-        .map(|(pl, mesh)| {
-            mesh.tris
-                .iter()
-                .map(|t3| {
-                    let cx =
-                        (mesh.nodes[t3[0]][0] + mesh.nodes[t3[1]][0] + mesh.nodes[t3[2]][0]) / 3.0;
-                    let cy =
-                        (mesh.nodes[t3[0]][1] + mesh.nodes[t3[1]][1] + mesh.nodes[t3[2]][1]) / 3.0;
-                    !elastic.holes[pl]
-                        .iter()
-                        .any(|(h, rr)| (cx - h[0]).hypot(cy - h[1]) < *rr)
-                })
-                .collect()
-        })
-        .collect();
+    let free = &elastic.free_tri;
     let cps = contact_points(sp, pr);
     let mut ef = elastic.ef.clone();
     let mut st = st0;

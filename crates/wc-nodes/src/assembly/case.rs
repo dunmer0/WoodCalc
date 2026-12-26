@@ -987,13 +987,15 @@ pub(super) fn run_case_with(
     let mut plate_vm = Vec::new();
     let mut plate_u = Vec::new();
     let mut fe_u = Vec::new();
+    let mut fe = FeDigest::default();
     if let Some(s) = sh {
         let u_fe = s.recover(&q[ndof..]);
         plate_u = s.node_disp(&u_fe);
-        let (ch, vm) = s.steel_checks(sp, pr, &u_fe);
+        let (ch, vm, digest) = s.steel_checks(sp, pr, &u_fe);
         steel_checks.extend(ch);
         plate_vm = vm;
         fe_u = u_fe;
+        fe = digest;
     }
     if !steel_checks.is_empty() {
         groups.push(("Plăcile și sudurile".into(), steel_checks));
@@ -1078,6 +1080,7 @@ pub(super) fn run_case_with(
             .collect(),
         fe_u,
         fe_ef: Vec::new(),
+        fe,
         alpha_cr: None,
         plate_buckle: Vec::new(),
     }

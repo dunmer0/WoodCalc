@@ -201,6 +201,20 @@ pub struct AsmFastenerResult {
     pub plastic: bool,
 }
 
+/// Ce rămâne din calculul FE al oțelului într-o ipoteză după ce deplasările ei nu mai sunt
+/// ținute: destul pentru alegerea ipotezelor de flambaj, pentru iterația plastică și pentru
+/// rafinarea rețelei, fără să se mai scoată o dată tensiunile.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FeDigest {
+    /// Oțelul a fost calculat în element finit în această ipoteză
+    pub ran: bool,
+    /// φ maxim (Ilyushin) în afara găurilor, respectiv pe toată placa
+    pub phi_free: f64,
+    pub phi_any: f64,
+    /// Pe fiecare placă: eroarea ZZ și von Mises maxim netezit
+    pub zz: Vec<(f64, f64)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AsmCaseResult {
     pub name: String,
@@ -233,6 +247,9 @@ pub struct AsmCaseResult {
     /// Factorii secanți ai triunghiurilor după curgere (gol = elastic)
     #[serde(skip)]
     pub(crate) fe_ef: Vec<Vec<f64>>,
+    /// Mărimile mici rămase din calculul FE al oțelului
+    #[serde(skip)]
+    pub(crate) fe: FeDigest,
     /// Multiplicatorul critic de flambaj local al plăcilor (LBA), dacă s-a calculat
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_cr: Option<f64>,

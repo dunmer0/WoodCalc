@@ -631,11 +631,8 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
             let Some(sh) = prep.shell.as_ref() else { break };
             let np = sp.plates.len();
             let mut worst = vec![0.0f64; np];
-            for r in &out {
-                if r.fe_u.is_empty() {
-                    continue;
-                }
-                for (pl, (z, _)) in sh.zz_plates(sp, &prep, &r.fe_u).into_iter().enumerate() {
+            for r in out.iter().filter(|r| r.fe.ran) {
+                for (pl, &(z, _)) in r.fe.zz.iter().enumerate() {
                     worst[pl] = worst[pl].max(z);
                 }
             }
