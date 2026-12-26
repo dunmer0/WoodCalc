@@ -1,0 +1,10 @@
+[package]
+name = "wc-files"
+description = "Fișierele proiectului pe disc: scriere sigură, fișiere recente, copii de siguranță"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
