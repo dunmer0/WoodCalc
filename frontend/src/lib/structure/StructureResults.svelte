@@ -14,11 +14,11 @@
   import type { ShellItem, ShellMode } from "./shellMesh";
   import StructureJoints from "./StructureJoints.svelte";
   import { DECK_KINDS, deckState, hasShell, wallAnalysisOf, wallLen, wallState, WALL_KINDS, type ShellCalc } from "./structureShell";
-  import { applyWallLinks, barName, barStations, reactionsCsv, round, type BarCheck, type Structure3dAnalysis, type StructureSpec, type StructureState } from "./structure3d";
+  import { applyWallLinks, barName, reactionsCsv, RESULT_SETS, resultNames, resultsCsv, round, shownDisplacement, shownReaction, shownStations, type BarCheck, type ResultSet, type Shown, type Structure3dAnalysis, type StructureSpec, type StructureState } from "./structure3d";
 
   let {
-    st, spec, analysis, factors, shell, shellMode, shellCalc, shownBar, openWall, openPiece, selNodes, selWalls, selDecks, barsAt,
-    selection = $bindable(), display = $bindable(), combo = $bindable(), showValues = $bindable(),
+    st, spec, analysis, factors, shown, shell, shellMode, shellCalc, shownBar, openWall, openPiece, selNodes, selWalls, selDecks, barsAt,
+    selection = $bindable(), display = $bindable(), combo = $bindable(), resultSet = $bindable(), showValues = $bindable(),
     wallMode, pick, openPick, openShell, pickPiece, openSaf,
   }: {
     st: StructureState;
@@ -42,8 +42,11 @@
     barsAt: (n: number) => number[];
     selection: Pick[];
     display: Display;
-    /** Combinația aleasă; null = cea determinantă a barei */
+    /** Ce se arată: combinația SLU, ipoteza sau combinația SLS aleasă */
+    shown: Shown | null;
+    /** Combinația sau ipoteza aleasă din set; null = cea determinantă a barei (la SLU) sau prima */
     combo: number | null;
+    resultSet: ResultSet;
     /** Valorile pe diagrame / deformată (etichete) */
     showValues: boolean;
     /** Alegerea felului în care se văd pereții */
@@ -70,12 +73,12 @@
   const barDiag = $derived.by(() => {
     if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return null;
     const b = analysis.bars[shownBar];
-    const c = combo ?? b.combo;
-    const f = analysis.combos[c]?.factors;
-    if (!f) return null;
-    const st = barStations(analysis, c, shownBar);
+    // la SLU, fără o combinație aleasă, fiecare bară cu combinația ei determinantă
+    const sh: Shown | null = resultSet === "uls" && combo === null && analysis.combos[b.combo] ? { set: "uls", index: b.combo, name: analysis.combos[b.combo].name, factors: analysis.combos[b.combo].factors, cases: analysis.cases } : shown;
+    if (!sh) return null;
+    const st = shownStations(analysis, sh, shownBar);
     const ser = (g: (s: (typeof st)[number]) => number) => [st.map((s) => ({ x: s.x, y: g(s) }))];
-    return { combo: analysis.combos[c].name, L: b.length, n: ser((s) => s.n), vz: ser((s) => s.vz), vy: ser((s) => s.vy), my: ser((s) => s.my), mz: ser((s) => s.mz), t: ser((s) => s.t), w: ser((s) => Math.hypot(s.w[0], s.w[1])) };
+    return { combo: sh.name, L: b.length, n: ser((s) => s.n), vz: ser((s) => s.vz), vy: ser((s) => s.vy), my: ser((s) => s.my), mz: ser((s) => s.mz), t: ser((s) => s.t), w: ser((s) => Math.hypot(s.w[0], s.w[1])) };
   });
 
   const barDiags = $derived(
@@ -90,6 +93,18 @@
         ].map((d) => ({ ...d, nz: d.v[0].some((p) => Math.abs(p.y) > 0.005) }))
       : [],
   );
+
+  /** Modelul cu rezultatele de bază ale setului arătat (la ipoteze și SLS, cu rigiditățile de serviciu) */
+  const drawn = $derived(analysis && shown && shown.cases !== analysis.cases ? { ...analysis, cases: shown.cases } : analysis);
+  const names = $derived(analysis ? resultNames(analysis, resultSet) : []);
+  /** Deplasarea cea mai mare a unui nod în ce se arată [mm] */
+  const maxMove = $derived.by(() => {
+    if (!shown || !spec) return null;
+    let best = { node: -1, u: [0, 0, 0], d: 0 };
+    spec.nodes.forEach((_, n) => { const u = shownDisplacement(shown, n); const d = Math.hypot(u[0], u[1], u[2]); if (d > best.d) best = { node: n, u, d }; });
+    return best.node < 0 ? null : best;
+  });
+  function setSet(s: ResultSet) { if (s !== resultSet) { resultSet = s; combo = null; } }
 
   function setWallLink(node: number, wall: string) {
     if (!spec) return;
@@ -114,15 +129,18 @@
   {#if analysis && display !== "util" && display !== "section"}<label class="inline small"><input type="checkbox" bind:checked={showValues} /> valori</label>{/if}
   {@render wallMode()}
   {#if analysis && display !== "util"}
-    <label><span>Combinația</span>
-      <select value={combo ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
-        <option value={-1}>a barei celei mai solicitate</option>
-        {#each analysis.combos as c, i}<option value={i}>{c.name}</option>{/each}
+    <div role="group" aria-label="Rezultatele arătate" class="segmented">
+      {#each RESULT_SETS as r}<button class:active={resultSet === r.id} aria-pressed={resultSet === r.id} title={r.hint} disabled={r.id === "sls" && !analysis.sls_combos?.length} onclick={() => setSet(r.id)}>{r.label}</button>{/each}
+    </div>
+    <label><span>{resultSet === "case" ? "Ipoteza" : "Combinația"}</span>
+      <select aria-label={resultSet === "case" ? "Ipoteza arătată" : "Combinația arătată"} value={combo ?? (resultSet === "uls" ? -1 : 0)} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
+        {#if resultSet === "uls"}<option value={-1}>a barei celei mai solicitate</option>{/if}
+        {#each names as c, i}<option value={i}>{c}</option>{/each}
       </select>
     </label>
   {/if}
 </div>
-<Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {shell} {shellMode} {showValues} onpick={pick} ondblpick={openPick} />
+<Frame3D {spec} analysis={drawn} {display} {factors} {selection} showSurfaces={false} showNodes={true} {shell} {shellMode} {showValues} onpick={pick} ondblpick={openPick} />
 {#if openWall}
   <div class="panel small nodebox">
     <div class="row"><strong>{openWall.name}</strong><span class="spacer"></span><button class="outline small" onclick={() => openShell(selection[0])}>Deschide calculul complet</button><button class="ghost small" onclick={() => (selection = [])}>Închide piesele</button></div>
@@ -157,13 +175,26 @@
       {#each barDiags.filter((d) => d.nz) as d}<Diagram title={d.t} unit={d.u} color={d.c} fill={d.f} invert={d.inv} total={barDiag.L} supports={[]} series={d.v} />{/each}
     </div>
     {#if barDiags.some((d) => !d.nz)}<p class="muted small">≈ 0 pe bară: {barDiags.filter((d) => !d.nz).map((d) => d.t).join(", ")}.</p>{/if}
-    <p class="muted small">Pe combinația {combo === null ? "determinantă a barei" : "aleasă sus"}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
+    <p class="muted small">{resultSet === "case" ? "Pe ipoteza aleasă sus, cu valorile caracteristice" : resultSet === "sls" ? "Pe combinația SLS aleasă sus" : `Pe combinația ${combo === null ? "determinantă a barei" : "aleasă sus"}`}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
   </section>
+{/if}
+{#if analysis?.assumptions?.length}
+  <details id="assumptions">
+    <summary>Ipoteze de calcul ({analysis.assumptions.length})</summary>
+    <table class="small assume">
+      <tbody>
+        {#each analysis.assumptions as x}
+          <tr><th scope="row">{x.topic}</th><td>{x.text}{#if x.reference}{" "}<span class="muted">({x.reference})</span>{/if}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="muted small">Lista e scrisă din modelul de acum și se schimbă odată cu el. Apare și în breviar, la capitolul structurii. Ce se poate schimba: articulațiile și legăturile semi-rigide (la bară), β și legăturile laterale (la bară), barele purtătoare (la suprafață), zonele de vânt, zăpada aglomerată și ordinul 2 (în „Date”).</p>
+  </details>
 {/if}
 {#if st}<StructureJoints {st} />{/if}
 <p class="muted small">
   {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
-  {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).
+  {:else if display === "deformed"}Deformata exagerată, {resultSet === "uls" ? "pe combinația aleasă (SLU, deci cu factorii parțiali)" : resultSet === "case" ? "pe ipoteza aleasă (valori caracteristice, deplasări instantanee)" : "pe combinația SLS aleasă (deplasări instantanee, fără fluaj)"}.{#if maxMove && maxMove.d > 0.005}{" "}Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1}.{/if}
   {:else if display === "n"}Albastru = întindere, roșu = compresiune.
   {:else}Diagrama pe fibra întinsă, în planul {display === "my" || display === "vz" ? "lui h (z local)" : "lui b (y local)"}.{/if}
   {#if analysis?.stability && display !== "util"}Pe model, eforturile sunt de ordinul 1; diagramele barei selectate au și ordinul 2.{/if}
@@ -194,6 +225,24 @@
       </tbody>
     </table>
   </details>
+  {#if shown}
+    <details>
+      <summary>Reacțiuni și deplasări pe {shown.set === "case" ? "ipoteza" : "combinația"} „{shown.name}”</summary>
+      <table class="small mono">
+        <thead><tr><th>Nod</th><th>Fx</th><th>Fy</th><th>Fz</th><th>Mx</th><th>My</th><th>Mz</th></tr></thead>
+        <tbody>
+          {#each analysis.reactions as r, si}
+            {@const f = shownReaction(shown, si)}
+            <tr><td>{r.node + 1}</td>{#each f as v}<td>{Math.abs(v) < 0.005 ? "—" : fmtNum(v)}</td>{/each}</tr>
+          {/each}
+          <tr><td>Suma</td>{#each [0, 1, 2] as q}<td>{fmtNum(analysis.reactions.reduce((t, _, si) => t + shownReaction(shown, si)[q], 0))}</td>{/each}<td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+      <p class="muted">kN și kNm, în axele globale; Fz pozitiv = reazemul împinge în sus. {#if shown.set === "uls"}Valori de calcul, cu factorii parțiali{#if analysis.stability || analysis.combo_slack?.length}, de ordinul 1 prin suprapunerea ipotezelor (verificările folosesc calculul complet){/if}.{:else}Valori caracteristice{#if analysis.cases_sls}, cu rigiditățile de serviciu ale îmbinărilor (Kser){/if}.{/if}{#if maxMove && maxMove.d > 0.005}{" "}Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1} (ux {fmtNum(maxMove.u[0], 1)}, uy {fmtNum(maxMove.u[1], 1)}, uz {fmtNum(maxMove.u[2], 1)}).{/if}</p>
+      <button class="small outline" onclick={() => downloadCsv(`Rezultate pe ipoteze ${spec.name}.csv`, resultsCsv(spec, analysis!))}>Export toate ipotezele și combinațiile (CSV)</button>
+      <span class="muted small">Reacțiunile, eforturile extreme și deplasările fiecărei bare, pe fiecare ipoteză și combinație: pentru comparația cu alt program.</span>
+    </details>
+  {/if}
   <details>
     <summary>Reacțiuni (înfășurătoarea SLU, kN / kNm) și legătura cu pereții</summary>
     <table class="small mono">
@@ -244,6 +293,8 @@
 
 <style>
   .spacer { flex: 1; }
+  .assume th { text-align: left; vertical-align: top; white-space: nowrap; padding-right: 10px; font-weight: 600; }
+  .assume td { white-space: normal; }
   .bar-detail { padding: 10px 12px; margin-top: 8px; }
   .bar-detail h3 { margin: 0 0 6px; font-size: 14px; }
   .diags { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }

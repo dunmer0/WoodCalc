@@ -50,6 +50,10 @@ pub struct StructWall {
     /// Capătul de sus e ținut perpendicular pe perete (planșeu, acoperiș, pereți transversali)
     #[serde(default = "wc_common::defaults::yes")]
     pub hold_out: bool,
+    /// Rigiditatea peretelui în planul lui, la talpa de sus [kN/mm] (plăcile cu lunecarea
+    /// tijelor); `None` = rigid. Se ia în seamă doar dacă peretele preia forțe orizontale.
+    #[serde(default)]
+    pub k_plane: Option<f64>,
 }
 
 /// Forța dintr-un nod al structurii care stă pe perete.
@@ -181,7 +185,68 @@ pub(crate) fn with_supports(inp: &Structure3dInput) -> Cow<'_, Structure3dInput>
             }
         }
     }
+    flexible_walls(inp, &mut out);
     Cow::Owned(out)
+}
+
+/// Pereții cu rigiditatea dată în planul lor (`k_plane`): nodurile de pe talpa de sus primesc, în
+/// lungul peretelui, câte un arc cu rigiditatea peretelui împărțită la numărul lor (talpa de sus
+/// le leagă între ele). Arcul înlocuiește și ținerea dată de un perete perpendicular din același
+/// nod (colțul se sprijină pe peretele din planul forței). Reazemele puse de utilizator rămân.
+/// Doar la pereții paraleli cu X sau cu Y; cei oblici rămân rigizi.
+fn flexible_walls(inp: &Structure3dInput, out: &mut Structure3dInput) {
+    let on = wall_nodes(inp);
+    for (w, nodes) in inp.walls.iter().zip(&on) {
+        let Some(k) = w.k_plane.filter(|k| w.racking && *k > 0.0) else {
+            continue;
+        };
+        let d = w.dir();
+        let Some(q) = (0..2).find(|&q| d[q].abs() > 0.999) else {
+            continue;
+        };
+        if nodes.is_empty() {
+            continue;
+        }
+        // alți pereți flexibili paraleli prin același nod își adună rigiditățile
+        let share = k / nodes.len() as f64;
+        for &(n, _) in nodes {
+            let given = inp
+                .supports
+                .iter()
+                .any(|s| s.node == n && s.dofs()[q] && s.k[q].is_none_or(|k| k > K_SOFT));
+            // un perete rigid paralel, în același nod, îl ține oricum
+            let rigid = inp.walls.iter().zip(&on).any(|(o, v)| {
+                o.racking
+                    && o.k_plane.is_none_or(|k| k <= 0.0)
+                    && o.dir()[q].abs() > 1e-3
+                    && v.iter().any(|x| x.0 == n)
+            });
+            if given || rigid {
+                continue;
+            }
+            let Some(s) = out.supports.iter_mut().find(|s| s.node == n) else {
+                continue;
+            };
+            let first = inp
+                .walls
+                .iter()
+                .zip(&on)
+                .take_while(|(o, _)| !std::ptr::eq(*o, w))
+                .any(|(o, v)| {
+                    o.racking
+                        && o.k_plane.is_some_and(|k| k > 0.0)
+                        && o.dir()[q].abs() > 0.999
+                        && v.iter().any(|x| x.0 == n)
+                });
+            let dofs = [&mut s.ux, &mut s.uy];
+            *dofs.into_iter().nth(q).unwrap() = true;
+            s.k[q] = Some(if first {
+                s.k[q].unwrap_or(0.0) + share
+            } else {
+                share
+            });
+        }
+    }
 }
 
 /// Barele care trec peste un perete fără să aibă nod pe el.

@@ -16,6 +16,7 @@
 //! pe drepte distincte (căpriorii, dacă sunt cel puțin 3), altfel toate barele din plan (de ex. la un foișor, fața
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
+pub mod assumptions;
 pub mod climate;
 pub mod elements;
 pub mod faces;
@@ -157,6 +158,7 @@ pub fn analyze_structure3d(
     let snow_drifts = climate::drift_info(inp);
     let Solution {
         results,
+        results_sls,
         stability,
         combo_slack,
         case_slack,
@@ -164,12 +166,30 @@ pub fn analyze_structure3d(
         ..
     } = sol;
     let Members { els, sway, .. } = mem;
-    let results = if actions.len() > na {
+    let many = actions.len() > na;
+    let results = if many {
         results.into_iter().map(rounded).collect()
     } else {
         results
     };
+    let round_all = |v: Vec<CaseResult>| -> Vec<CaseResult> {
+        if many {
+            v.into_iter().map(rounded).collect()
+        } else {
+            v
+        }
+    };
+    let mut sls_combos =
+        wc_actions::combinations::sls(&actions, wc_actions::CombinationKind::SlsCharacteristic);
+    sls_combos.extend(wc_actions::combinations::sls(
+        &actions,
+        wc_actions::CombinationKind::SlsQuasiPermanent,
+    ));
+    let assumptions = assumptions::assumptions(inp, stability.as_ref());
     Ok(Structure3dAnalysis {
+        assumptions,
+        cases_sls: results_sls.map(round_all),
+        sls_combos,
         actions,
         seismic,
         stability,

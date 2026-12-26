@@ -12,6 +12,7 @@
 //! iar planșeul se verifică la vibrații după EC5 7.3.3 (clădiri de locuit).
 
 pub mod deck;
+pub mod diaphragm;
 use wc_actions::Action;
 use wc_common::units::m;
 use wc_ec5::MemberDesign;
@@ -169,9 +170,14 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         );
     }
 
+    let diaphragm = inp
+        .diaphragm
+        .as_ref()
+        .map(|d| diaphragm::check_diaphragm(inp, d));
     let max_utilization = groups
         .iter()
         .map(|g| g.analysis.max_utilization)
+        .chain(diaphragm.iter().map(|d| d.max_utilization))
         .chain(
             vibration
                 .iter()
@@ -183,6 +189,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
         reactions,
         vibration,
         deck: deck_model,
+        diaphragm,
         notes,
         ok: max_utilization <= 1.0,
         max_utilization,

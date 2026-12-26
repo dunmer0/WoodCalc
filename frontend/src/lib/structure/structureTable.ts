@@ -2,8 +2,7 @@
 // Excel, lipirea lui în tabel și construirea structurii dintr-o listă de noduri și bare.
 import {
   addBarConnected, barLength, barSense, defaultJoining, endMode, groupLabel, joinedOf, newBar, newMember, nodeOnStructure, nodeV, norm, removeBars, removeNode, round, setBarSense, spacedOf, setEndMode,
-  setSupportPreset, sub, supportPreset, type BarSense, type Dir, type EndMode, type SBar, type SectionGroup, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type V3,
-} from "./structure3d";
+  setSupportPreset, sub, supportPreset, type BarSense, type Dir, type EndMode, type SBar, type SectionGroup, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type V3, groupMaterial } from "./structure3d";
 import type { Action } from "../types";
 import { numText, parseNum, plain } from "../util";
 
@@ -138,7 +137,7 @@ export function sectionFromText(s: StructureSpec, text: string, materials: strin
   const want = (m[4] ?? "C24").replace(/\s/g, "");
   const material = materials.find((x) => x.toLowerCase() === want.toLowerCase() || x.toLowerCase() === `${want}h`.toLowerCase());
   if (!material) return `clasa de lemn „${want}” nu există`;
-  const same = s.sections.findIndex((g) => g.member.section.b === b && g.member.section.h === h && g.member.material === material && (g.pieces ?? 1) === pieces && !spacedOf(g) && (pieces < 2 || !!joinedOf(g)));
+  const same = s.sections.findIndex((g) => !g.steel && g.member.section.b === b && g.member.section.h === h && g.member.material === material && (g.pieces ?? 1) === pieces && !spacedOf(g) && (pieces < 2 || !!joinedOf(g)));
   if (same >= 0) return same;
   const g: SectionGroup = { name: "", member: newMember(b, h, material), sls: sls(), pieces };
   if (pieces > 1) g.joined = defaultJoining(g);
@@ -563,7 +562,7 @@ export function matchBars(s: StructureSpec, a: Structure3dAnalysis | null, f: Ba
     const [cx, cy, cz] = d.map((v) => Math.abs(v) / L);
     if (f.name.trim() && !plain(b.name || `Bara ${k + 1}`).includes(plain(f.name))) return;
     if (f.section !== null && b.section !== f.section) return;
-    if (f.material !== null && s.sections[b.section]?.member.material !== f.material) return;
+    if (f.material !== null && (s.sections[b.section] ? groupMaterial(s.sections[b.section]) : null) !== f.material) return;
     const flat = cz < 0.01, up = cz > 0.99;
     if (f.dir === "vertical" && !up) return;
     if (f.dir.startsWith("horizontal") && !flat) return;

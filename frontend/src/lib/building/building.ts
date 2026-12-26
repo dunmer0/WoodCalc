@@ -393,7 +393,8 @@ export const beamUtil = (p: Project, pb: PlanBeam): number | null | undefined =>
 export const beamExists = (p: Project, pb: PlanBeam) => !!pb.steel || !!elementOf(p, pb);
 
 /** Catalogul de profile: [nume, h, b] (mm). */
-export type SteelProfile = [string, number, number];
+/** Profil din catalog: numele, h și b [mm], masa [kg/m] */
+export type SteelProfile = [string, number, number, number];
 let profilesCache: Promise<SteelProfile[]> | null = null;
 export const steelProfiles = () => (profilesCache ??= invoke<SteelProfile[]>("steel_profiles"));
 

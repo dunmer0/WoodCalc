@@ -587,7 +587,10 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     ];
   });
   if (parts.length) s.tables.push({ title: "Goluri și încărcări locale pe suprafețe", head: ["Suprafața", "Ce este", "Poziția, din colțul de jos [m]", "Valoarea"], rows: parts });
-  if (spec.walls?.length) s.data.push(["Pereți", "barele care ating talpa superioară a unui perete reazemă pe el: vertical și în planul lui (peretele e considerat rigid în plan); perpendicular doar unde capătul de sus e ținut de planșeu, acoperiș sau pereți transversali"]);
+  if (a.assumptions?.length) s.tables.push({
+    title: "Ipoteze de calcul", wide: true, head: ["Subiect", "Ce s-a considerat", "Referință"],
+    rows: a.assumptions.map((x) => [x.topic, x.text, x.reference ?? "—"]),
+  });
   s.tables.push(...shellTables(p, st, a));
   s.figs.push({ kind: "structure", spec, a });
   const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));
@@ -915,6 +918,14 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
       title: "Vibrații – EC5 7.3.3", util: v.checks.reduce((m, c) => Math.max(m, c.utilization), 0),
       lines: [`m = ${f2(v.mass, 0)} kg/m² · (EI)_l = ${f2(v.ei_l / 1000, 0)} kNm²/m · f₁ = ${f2(v.f1, 1)} Hz${v.f1_plate ? ` (placă ortotropă rezemată pe contur, fără torsiune: f₁₁ = ${f2(v.f1_plate, 1)} Hz, ${v.n40_plate} moduri sub 40 Hz)` : ""} · w/F = ${f2(v.w)} mm/kN (k_dist = ${f2(v.k_dist)})`],
       groups: [{ title: "Vibrații", checks: v.checks }], figs: [],
+    });
+  }
+  if (a.diaphragm) {
+    const d = a.diaphragm;
+    s.blocks.push({
+      title: "Diafragmă orizontală – EC5 9.2.3.2", util: d.max_utilization,
+      lines: [`q_d = ${f2(d.q_ed)} kN/m (${d.combination}) · v = q·ℓ/(2·b) = ${f2(d.v_ed)} kN/m · v_Rd = ${f2(d.v_rd)} kN/m · N = q·ℓ²/(8·b) = ${f2(d.chord_n)} kN în grinzile de margine · ${f2(d.reaction)} kN pe fiecare perete de capăt`, ...d.notes],
+      groups: [{ title: "Diafragmă", checks: d.checks }], figs: [],
     });
   }
   s.tables.push({ title: "Reacțiuni caracteristice pe reazeme [kN/m]", head: ["Acțiune", "stânga", "dreapta"], rows: a.reactions.map((r) => [r.action.name, f2(r.left), f2(r.right)]) });

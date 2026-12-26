@@ -163,7 +163,9 @@ pub(super) fn sheathing_racking(cx: &WallCtx, out: &mut WallParts) -> Result<(),
     anchorage(cx, &n_end, &t_end, per_anchor_h, out);
 
     let max_u = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
+    let stiffness = racking_stiffness(cx, &faces, &segments);
     out.racking = Some(RackingResult {
+        stiffness,
         facade_pressure: facade.0,
         facade_force: facade.1,
         wind_action: facade_action,
@@ -181,6 +183,33 @@ pub(super) fn sheathing_racking(cx: &WallCtx, out: &mut WallParts) -> Result<(),
         max_utilization: max_u,
     });
     Ok(())
+}
+
+/// Rigiditatea peretelui la forța orizontală de la talpa de sus [kN/mm]. Fiecare placă b × h care
+/// contribuie e un câmp de forfecare cu 1/(G·t)ef = 1/(G·t) + 2·(b + h)·s/(Kser·b·h) (placa în
+/// serie cu lunecarea tijelor de pe contur, ca la plăcile din structura 3D); rigiditatea ei e
+/// (G·t)ef·b/h, iar plăcile și fețele se adună. Ancorajele și strivirea tălpilor nu sunt cuprinse.
+fn racking_stiffness(cx: &WallCtx, faces: &[Face], segments: &[RackingSegment]) -> f64 {
+    let h = cx.h;
+    let rho = wc_common::units::in_kg_m3(cx.st.material.props().rho_mean);
+    faces
+        .iter()
+        .map(|(panel, spacing, _)| {
+            let ks = wc_connections::slip::k_ser(&panel.fastener, rho, Some(rho));
+            let sheet = 1.0 / (panel.kind.g_mean() * panel.t);
+            segments
+                .iter()
+                .flat_map(|g| &g.panels)
+                .filter(|p| p.counts && p.b > 1e-6)
+                .map(|p| {
+                    // spacing în m → mm
+                    let slip = 2.0 * (p.b + h) * spacing * 1e3 / (ks * p.b * h * 1e3);
+                    p.b / h / (sheet + slip)
+                })
+                .sum::<f64>()
+        })
+        .sum::<f64>()
+        / 1e3
 }
 
 /// Fețele placate, cu capacitatea tijelor; `cap2` doar dacă a doua față e altfel decât prima.

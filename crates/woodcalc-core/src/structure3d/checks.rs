@@ -223,9 +223,17 @@ pub(super) fn bar_check(cx: &BarCtx, b: usize) -> BarCheck {
         len(sp.ltb[q]),
         cx.held[b],
     );
-    let (u, ci, v, st, rep) = governing_state(cx, b, &md);
-    let sls = bar_sls(cx, b, &md);
-    let fire = fire_state(cx, b, &md);
+    let steel = inp.sections[inp.bars[b].section].steel_profile();
+    let (u, ci, v, st, rep) = match &steel {
+        Some((p, grade)) => steel_state(cx, b, &md, p, *grade),
+        None => governing_state(cx, b, &md),
+    };
+    let sls = bar_sls(cx, b, &md, steel.is_some());
+    let fire = if steel.is_some() {
+        None
+    } else {
+        fire_state(cx, b, &md)
+    };
     BarCheck {
         length: cx.lengths[b],
         element: ke,
@@ -401,6 +409,76 @@ fn governing_state(
     }
 }
 
+/// SLU pentru o bară de oțel (SR EN 1993-1-1): toate stațiile din toate combinațiile, cu
+/// lungimile de flambaj și de deversare ale elementului din care face parte.
+fn steel_state(
+    cx: &BarCtx,
+    b: usize,
+    md: &MemberDesign,
+    profile: &wc_steel::ISection,
+    grade: wc_steel::SteelGrade,
+) -> (f64, usize, usize, Station, MemberReport) {
+    use wc_steel::member::{c1_from_moments, SteelForces, SteelLengths, SteelMember};
+    let BarCtx { sol, combos, .. } = *cx;
+    let len = |l: Option<wc_common::units::Length>| l.map(wc_common::units::in_m);
+    let (l_y, l_z) = (
+        len(md.stability.l_ef_y).unwrap_or(cx.lengths[b]),
+        len(md.stability.l_ef_z).unwrap_or(cx.lengths[b]),
+    );
+    // la o legătură laterală continuă (l_z = 0) nu există flambaj pe z-z
+    let l_ltb = len(md.stability.l_ef_ltb).filter(|l| *l > 1e-6);
+    let member = |c1: f64| {
+        SteelMember::new(
+            profile.clone(),
+            grade,
+            SteelLengths {
+                l_y: l_y.max(1e-3),
+                l_z: l_z.max(1e-3),
+                l_ltb,
+                c1,
+            },
+        )
+    };
+    // raportul gol (rezistențele lemnului nu se folosesc), cu verificările oțelului
+    let blank = |checks: Vec<CheckResult>, dur| {
+        let mut r = check_member(md, &DesignForces::default(), dur);
+        r.max_utilization = checks.iter().map(|k| k.utilization).fold(0.0, f64::max);
+        r.ok = r.max_utilization <= 1.0 + 1e-9;
+        r.checks = checks;
+        r
+    };
+    let mut best: Option<(f64, usize, usize, Station, MemberReport)> = None;
+    for (ci, v) in states(combos.len(), sol.variants()) {
+        let st = sol.stations(combos, b, ci, v);
+        // C1 din forma momentului pe bară doar când bara e tot tronsonul dintre legături
+        let whole = l_ltb.is_some_and(|l| (l - cx.lengths[b]).abs() < 1e-6);
+        let c1 = if whole {
+            c1_from_moments(&st.iter().map(|s| s.my).collect::<Vec<_>>())
+        } else {
+            1.0
+        };
+        let m = member(c1);
+        for s in &st {
+            let checks = m.check(&SteelForces {
+                n: s.n,
+                vy: s.vy,
+                vz: s.vz,
+                t: s.t,
+                my: s.my,
+                mz: s.mz,
+            });
+            let u = checks.iter().map(|k| k.utilization).fold(0.0, f64::max);
+            if best.as_ref().is_none_or(|x| u > x.0 + 1e-12) {
+                best = Some((u, ci, v, *s, blank(checks, combos[ci].duration)));
+            }
+        }
+    }
+    best.unwrap_or_else(|| {
+        let rep = blank(Vec::new(), wc_common::LoadDuration::Permanent);
+        (0.0, 0, 0, Station::default(), rep)
+    })
+}
+
 /// Săgețile unei bare la SLS.
 struct BarSls {
     checks: Vec<CheckResult>,
@@ -414,7 +492,7 @@ struct BarSls {
 
 /// SLS: săgeata barei față de coarda dintre reazemele elementului (sau față de capătul ținut,
 /// la consolă), pe cele două direcții ale secțiunii, în fiecare stație și în ambele sensuri.
-fn bar_sls(cx: &BarCtx, b: usize, md: &MemberDesign) -> BarSls {
+fn bar_sls(cx: &BarCtx, b: usize, md: &MemberDesign, steel: bool) -> BarSls {
     let BarCtx { inp, sol, mem, .. } = *cx;
     let (ke, q) = cx.place[b];
     let (el, sp) = (&mem.els[ke], &mem.spans[ke]);
@@ -423,7 +501,12 @@ fn bar_sls(cx: &BarCtx, b: usize, md: &MemberDesign) -> BarSls {
     let (mut sls, mut sls_u, mut sls_x) = (Vec::new(), 0.0, 0.0);
     let (mut cantilever, mut sls_span) = (false, cx.lengths[b]);
     if let Some(cat) = inp.sections[inp.bars[b].section].sls {
-        let kdef = coef::k_def(md.material.kind(), md.service_class);
+        // oțelul nu are fluaj
+        let kdef = if steel {
+            0.0
+        } else {
+            coef::k_def(md.material.kind(), md.service_class)
+        };
         let r = model_axes(cx.model, b);
         // bara e parcursă în sensul elementului?
         let forward = el.nodes[q] == inp.bars[b].i;

@@ -561,6 +561,10 @@ pub struct RackingResult {
     pub f_v_rd: f64,
     pub checks: Vec<CheckResult>,
     pub max_utilization: f64,
+    /// Rigiditatea peretelui în planul lui, la talpa de sus [kN/mm]: plăcile care contribuie,
+    /// cu lunecarea tijelor de pe conturul lor (Kser); fără deformația ancorajelor
+    #[serde(default)]
+    pub stiffness: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -2,11 +2,12 @@
 // alături când nu sunt în plan), plăci și feronerie. De aici ies extrasul, planșele și IFC-ul.
 import { invoke, orElse } from "../invoke";
 import { analyzeRoof, analyzeTruss, analyzeWall } from "../api";
-import { analyzePlanSteelBeam, beamName, elementOf, topLevel, wallLength, type PlanBeam } from "../building/building";
+import { analyzePlanSteelBeam, beamName, elementOf, steelProfiles, topLevel, wallLength, type PlanBeam, type SteelProfile } from "../building/building";
 import { roofFrame, structureFromBuilding, trussStructure } from "../building/buildingStructure";
 import { seismicSite, wallAnalysisInput, type ElementState, type FloorState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import { settings } from "../report/settings.svelte";
 import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure/structure3d";
+import { pieces } from "../structure/cuts";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
 import { hasShell, wallFrame } from "../structure/structureShell";
@@ -35,7 +36,23 @@ function source(id: string, kind: SourceKind, name: string, over: Partial<Collec
   return { id, kind, name, count: 1, proposed: 1, placed: false, storey: "", elevation: 0, parts: [], panels: [], hardware: [], notes: [], ...over };
 }
 
-function structureSources(p: Project): Collected[] {
+/** Barele de oțel ale unei structuri 3D: câte o poziție pe profil și lungime, cu masa din catalog */
+function steelBars(s: StructureSpec, profiles: SteelProfile[]): Source["hardware"] {
+  const rows = new Map<string, { name: string; count: number; mass: number | null }>();
+  for (const pc of pieces(s)) {
+    const st = s.sections[s.bars[pc.bars[0]].section]?.steel;
+    if (!st) continue;
+    const L = Math.ceil(pc.length * 100 - 1e-6) / 100;
+    const kg = profiles.find((x) => x[0] === st.profile)?.[3] ?? null;
+    const name = `Profil ${st.profile} ${st.grade}, L = ${L.toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
+    const r = rows.get(name) ?? { name, count: 0, mass: kg === null ? null : kg * L };
+    r.count++;
+    rows.set(name, r);
+  }
+  return [...rows.values()].map((r) => ({ kind: "connector" as const, name: r.name, count: r.count, mass: r.mass, place: s.name }));
+}
+
+function structureSources(p: Project, profiles: SteelProfile[]): Collected[] {
   const tl = topLevel(p);
   return (p.structures ?? []).map((st) => {
     const s = snap(st.spec);
@@ -43,7 +60,8 @@ function structureSources(p: Project): Collected[] {
     const out = source(st.id, "structure", s.name, { placed, ...(hasShell(s) ? { group: st.id } : {}) });
     if (placed && tl) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
     out.parts = structureParts(s);
-    out.hardware = packHardware(s);
+    out.hardware = [...packHardware(s), ...steelBars(s, profiles)];
+    if (s.sections.some((g) => g.steel)) out.notes.push("barele de oțel sunt în extras la feronerie; nu apar în planșe și în IFC");
     const roof = s.source?.kind === "roof" ? p.roofs.find((r) => r.id === s.source!.id)?.roof : null;
     if (roof) {
       const plates = structurePlates(snap(roof), s);
@@ -248,7 +266,8 @@ export async function collect(p: Project): Promise<Collected[]> {
   const rest = await Promise.all(jobs.map(async ([id, kind, name, run]) => {
     try { return await run(); } catch (e) { return source(id, kind, name, { count: 0, proposed: 0, error: String(e instanceof Error ? e.message : e) }); }
   }));
-  const all = [...structureSources(p), ...rest];
+  const profiles = (p.structures ?? []).some((st) => st.spec.sections.some((g) => g.steel)) ? await steelProfiles().catch(() => [] as SteelProfile[]) : [];
+  const all = [...structureSources(p, profiles), ...rest];
   layAside(all);
   return all;
 }

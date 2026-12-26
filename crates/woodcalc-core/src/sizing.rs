@@ -188,8 +188,9 @@ impl DesignModel {
                 v
             }
             DesignModel::Structure(i) => {
+                // profilele de oțel nu se dimensionează aici
                 let used: Vec<bool> = (0..i.sections.len())
-                    .map(|k| i.bars.iter().any(|b| b.section == k))
+                    .map(|k| i.sections[k].steel.is_none() && i.bars.iter().any(|b| b.section == k))
                     .collect();
                 i.sections
                     .iter_mut()

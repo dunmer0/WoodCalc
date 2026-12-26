@@ -44,6 +44,7 @@
 "ok.sections[].pieces": [1.0,1.0,1.0,1.0,1.0,1.0],
 "ok.sections[].sls": ["null","rafters_and_purlins","rafters_and_purlins","rafters_and_purlins","rafters_and_purlins","null"],
 "ok.sections[].spacing": ["null","null","null","null","null","null"],
+"ok.sections[].steel": ["null","null","null","null","null","null"],
 "ok.supports[].compression_only": {"hash":"7ee4c2e887efa925","texts":56},
 "ok.supports[].k[]": {"hash":"d78b7a79c684c3e5","texts":336},
 "ok.supports[].node": {"abs":4164.0,"max":107.0,"min":0.0,"n":56,"sum":4164.0},

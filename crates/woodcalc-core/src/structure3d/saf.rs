@@ -215,6 +215,12 @@ fn sections(inp: &Structure3dInput, kept: &[bool], out: &mut saf::Model, notes: 
         if !used(k) {
             continue;
         }
+        if let Some(st) = &g.steel {
+            notes.push(format!(
+                "Secțiunea „{}” e profil de oțel ({}): în fișier apare ca dreptunghi de lemn cu gabaritul profilului. Schimb-o în programul celălalt cu profilul adevărat.",
+                g.name, st.profile
+            ));
+        }
         let class = g.member.material;
         if !out.materials.iter().any(|m| m.name == class.name()) {
             let p = class.props();

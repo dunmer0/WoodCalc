@@ -3,6 +3,7 @@
 
 pub mod beam;
 pub mod ec3;
+pub mod member;
 pub mod profiles;
 pub mod tubes;
 

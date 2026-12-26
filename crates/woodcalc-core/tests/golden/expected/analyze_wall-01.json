@@ -266,6 +266,7 @@
 "ok.racking.segments[].sum_bc": [1.57407407407,2.31481481481],
 "ok.racking.segments[].x1": [0.0,3.2],
 "ok.racking.segments[].x2": [2.0,6.0],
+"ok.racking.stiffness": [2.58491164979],
 "ok.racking.wind_action": [7.0],
 "ok.rules[].reference": ["EC5 8.3.1.2(1)","NP 005 5.3.1.2(3)","NP 005 5.3.1.2(4)","EC5 9.2.4.2(11)","EC5 10.8.2(1)"],
 "ok.rules[].title": ["Pătrunderea tijei în montant","Distanța dintre montanți ≤ 65 cm","Dimensiunea minimă a montanților și tălpilor ≥ 45 mm","Voalarea plăcii din forfecare: b_net / t ≤ 100","Distanța dintre tije pe marginile plăcii"],

@@ -1,0 +1,24 @@
+# garaj nou
+list_materials 44136fa355b3678a
+steel_profiles 44136fa355b3678a
+structure3d_garage 83d41258d264a2ff
+analyze_structure3d 79b9f26747b266e1
+# fila model
+# bara aleasa din meniu
+# o singura bara
+# sectiune si capete schimbate
+analyze_structure3d 035e303c299c01c9
+# imparte la mijloc
+structure3d_node_planes 47e8cc8d0bd38896
+analyze_structure3d 6adaeebcf346e861
+# reazem pe nodul nou
+analyze_structure3d 7df3a9cc2ace3e4b
+# ascunde si arata tot
+# sterge bara
+analyze_structure3d fa84f332f23f5d4a
+# anuleaza si reface
+analyze_structure3d 7df3a9cc2ace3e4b
+analyze_structure3d 6adaeebcf346e861
+analyze_structure3d 7df3a9cc2ace3e4b
+# verificarea modelului
+# date si inapoi

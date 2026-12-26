@@ -63,6 +63,44 @@ pub(super) fn uls_model(m: &Model, plates: &[panels::Prepared]) -> Model {
     o
 }
 
+/// Modelul pentru calculul de ordinul 2: rigiditățile de calcul, E_d = E_mean / γM și
+/// G_d = G_mean / γM (EC5 2.2.2(3) și 2.4.1(2)), iar la îmbinări și la plăcile prinse cu tije
+/// K_u / γM. Reazemele elastice rămân cum au fost date.
+pub(super) fn design_model(inp: &Structure3dInput, uls: &Model) -> Model {
+    let gc = wc_materials::coefficients::GAMMA_M_CONNECTIONS;
+    let kd = |e: EndSprings| {
+        let f = |k: Option<f64>| k.map(|k| k / gc);
+        EndSprings {
+            ux: f(e.ux),
+            uy: f(e.uy),
+            uz: f(e.uz),
+            rx: f(e.rx),
+            ry: f(e.ry),
+            rz: f(e.rz),
+        }
+    };
+    let mut o = uls.clone();
+    for (b, sb) in o.bars.iter_mut().zip(&inp.bars) {
+        // oțelul intră cu E nominal (SR EN 1993-1-1 5.2.1, γM1 = 1,0)
+        let gm = inp.sections.get(sb.section).map_or(gc, |g| {
+            if g.steel.is_some() {
+                1.0
+            } else {
+                wc_materials::coefficients::gamma_m(g.member.material.kind())
+            }
+        });
+        b.e /= gm;
+        b.g /= gm;
+        b.shear_y /= gc;
+        b.end_i = kd(b.end_i);
+        b.end_j = kd(b.end_j);
+    }
+    for p in o.panels.iter_mut() {
+        p.gt /= gc;
+    }
+    o
+}
+
 /// Modelul FE (fără încărcări) pentru structura dată, cu rigiditățile de serviciu (Kser).
 pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
     let mut bars = Vec::with_capacity(inp.bars.len());
@@ -78,17 +116,46 @@ pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
         let s = g.design().section;
         let piece = g.member.section;
         let p = g.member.material.props();
+        if let Some(st) = &g.steel {
+            if g.steel_profile().is_none() {
+                return Err(Structure3dError::UnknownProfile {
+                    section: g.name.clone(),
+                    profile: st.profile.clone(),
+                });
+            }
+        }
+        // (E, G, A, Iy, Iz, It, κ)
+        let stiff = match g.steel_profile() {
+            Some((pr, _)) => [
+                wc_materials::steel::E_STEEL,
+                wc_materials::steel::G_STEEL,
+                pr.a,
+                pr.iy,
+                pr.iz,
+                pr.it,
+                (pr.av_z / pr.a).clamp(0.05, 1.0),
+            ],
+            None => [
+                wc_common::units::in_n_mm2(p.e0_mean),
+                wc_common::units::in_n_mm2(p.g_mean),
+                wc_common::units::in_mm2(s.area()),
+                wc_common::units::in_mm4(s.i_y()),
+                wc_common::units::in_mm4(s.i_z()),
+                // piesele alăturate se răsucesc fiecare în parte
+                wc_common::units::in_mm4(piece.i_tor()) * g.pieces.max(1) as f64,
+                5.0 / 6.0,
+            ],
+        };
         bars.push(wc_frame3d::Bar {
             i: b.i,
             j: b.j,
-            e: wc_common::units::in_n_mm2(p.e0_mean),
-            g: wc_common::units::in_n_mm2(p.g_mean),
-            area: wc_common::units::in_mm2(s.area()),
-            iy: wc_common::units::in_mm4(s.i_y()),
-            iz: wc_common::units::in_mm4(s.i_z()),
-            // piesele alăturate se răsucesc fiecare în parte
-            it: wc_common::units::in_mm4(piece.i_tor()) * g.pieces.max(1) as f64,
-            kappa: 5.0 / 6.0,
+            e: stiff[0],
+            g: stiff[1],
+            area: stiff[2],
+            iy: stiff[3],
+            iz: stiff[4],
+            it: stiff[5],
+            kappa: stiff[6],
             shear_y: 0.0,
             hinge_i: b.hinge_i,
             hinge_j: b.hinge_j,

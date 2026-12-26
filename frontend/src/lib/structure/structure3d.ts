@@ -51,19 +51,25 @@ export interface PieceSpacing { gap: number; pack: number; step: number; joint: 
 export interface PieceJoining { fastener: Fastener; rows: number; step: number }
 /** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b: distanțate (`spacing`), alăturate și prinse cu tije
  *  (`joined`) sau, fără niciuna din ele, lipite (secțiune n·b × h) */
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null; /** Verificarea la foc a barelor din grup (SR EN 1995-1-2) */ fire?: FireDesign | null }
+export type SteelGrade = "S235" | "S275" | "S355";
+export const STEEL_GRADES: SteelGrade[] = ["S235", "S275", "S355"];
+/** Profil de oțel în locul lemnului: `member.section` e atunci dreptunghiul care cuprinde profilul */
+export interface SteelSection { profile: string; grade: SteelGrade }
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null; steel?: SteelSection | null; /** Verificarea la foc a barelor din grup (SR EN 1995-1-2) */ fire?: FireDesign | null }
+/** Materialul grupei, cum se scrie în liste: clasa lemnului sau profilul și marca oțelului */
+export const groupMaterial = (g: SectionGroup) => (g.steel ? `${g.steel.profile} ${g.steel.grade}` : g.member.material);
 /** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
-export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
+export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && !g.steel && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
 /** Prinderea cu tije, dacă piesele sunt cel puțin două și stau alăturate */
-export const joinedOf = (g: SectionGroup | undefined): PieceJoining | null => (g?.joined && (g.pieces ?? 1) > 1 && !spacedOf(g) ? g.joined : null);
+export const joinedOf = (g: SectionGroup | undefined): PieceJoining | null => (g?.joined && !g.steel && (g.pieces ?? 1) > 1 && !spacedOf(g) ? g.joined : null);
 /** Lățimea totală a secțiunii, cu distanțele dintre piese [mm] */
 export const groupB = (g: SectionGroup | undefined) => {
   if (!g) return 100;
-  const n = Math.max(1, g.pieces ?? 1);
+  const n = g.steel ? 1 : Math.max(1, g.pieces ?? 1);
   return g.member.section.b * n + (n - 1) * (spacedOf(g)?.gap ?? 0);
 };
 /** Eticheta scurtă: „50×200 C24”, „2×50×200 prinse C24”, „2×50×200 lipite C24”, „2×60×160 dist. 60 C24” */
-export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${(g.pieces ?? 1) < 2 ? "" : spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : joinedOf(g) ? " prinse" : " lipite"} ${g.member.material}`;
+export const groupLabel = (g: SectionGroup) => (g.steel ? groupMaterial(g) : `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${(g.pieces ?? 1) < 2 ? "" : spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : joinedOf(g) ? " prinse" : " lipite"} ${g.member.material}`);
 /** Câmpurile dintre fururi pe o piesă de lungime L [m] (aceeași regulă ca în woodcalc-core: cel puțin trei, EC5 C.3.1(2)) */
 export function packBays(s: PieceSpacing, L: number): number {
   const run = Math.max(L * 1000 - s.pack, 0);
@@ -135,6 +141,10 @@ export interface SWall {
   racking: boolean;
   /** capătul de sus e ținut ⟂ pe perete (planșeu, acoperiș, pereți transversali) */
   hold_out: boolean;
+  /** rigiditatea în planul lui [kN/mm], din calculul peretelui (plăcile cu lunecarea tijelor); null = rigid */
+  k_plane?: number | null;
+  /** ales de utilizator: peretele rămâne rigid în planul lui, orice rigiditate ar avea */
+  rigid?: boolean;
   /** aria de fațadă pentru vântul din planul peretelui, împărțită automat */
   facade: boolean;
 }
@@ -292,6 +302,10 @@ export interface Structure3dAnalysis {
   overhangs?: { surface: number; gable: boolean; width: number }[];
   combos: Combination[];
   cases: CaseResult[];
+  /** Rezultatele pe acțiuni cu rigiditățile de la SLS (Kser), când diferă de cele de la SLU */
+  cases_sls?: CaseResult[] | null;
+  /** Combinațiile SLS: caracteristice, apoi cvasipermanente */
+  sls_combos?: Combination[];
   bars: BarCheck[];
   /** Bare coliniare legate rigid, verificate ca o singură piesă */
   elements: { bars: number[]; nodes: number[]; at: number[] }[];
@@ -312,6 +326,8 @@ export interface Structure3dAnalysis {
   panels?: PanelResult[];
   /** Forțele date pereților din model, în ordinea din `walls` */
   walls?: WallReaction[];
+  /** Ipotezele de calcul ale modelului (rigidități, legături, împărțirea încărcărilor, lungimi de flambaj, săgeți) */
+  assumptions?: { topic: string; text: string; reference: string | null }[];
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) => ({
@@ -359,7 +375,7 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const old = spec.sections;
   m.sections = m.sections.map((g) => {
     const had = old.find((o) => o.name === g.name);
-    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null, joined: had.joined ?? null } : g;
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null, joined: had.joined ?? null, steel: had.steel ?? null } : g;
   });
   spec.nodes = m.nodes;
   spec.bars = m.bars;
@@ -457,6 +473,68 @@ export function barStations(a: Structure3dAnalysis, c: number, bar: number): Sta
   const b = a.bars[bar];
   if (!b?.stations || b.combo !== c || b.stations.length !== sup.length) return sup;
   return b.stations.map((s, k) => ({ ...s, u: sup[k].u, w: sup[k].w }));
+}
+
+/** Ce rezultate se arată: combinațiile SLU, fiecare ipoteză singură (valori caracteristice) sau combinațiile SLS. */
+export type ResultSet = "uls" | "case" | "sls";
+export const RESULT_SETS: { id: ResultSet; label: string; hint: string }[] = [
+  { id: "uls", label: "SLU", hint: "Combinațiile de calcul, cu factorii parțiali" },
+  { id: "case", label: "Ipoteze", hint: "Fiecare ipoteză de încărcare singură, cu valorile caracteristice" },
+  { id: "sls", label: "SLS", hint: "Combinațiile de serviciu: deformata are deplasările reale, instantanee" },
+];
+/** Ce se arată din setul ales. */
+export interface Shown { set: ResultSet; index: number; name: string; factors: number[]; cases: CaseResult[] }
+
+/** Numele elementelor unui set (combinații sau ipoteze), în ordine. */
+export function resultNames(a: Structure3dAnalysis, set: ResultSet): string[] {
+  if (set === "case") return a.actions.map((x) => x.name);
+  return (set === "sls" ? a.sls_combos ?? [] : a.combos).map((c) => c.name);
+}
+
+/** Factorii pe acțiuni și rezultatele de bază ale elementului `i` din set; `null` la SLU = combinația barei celei mai solicitate.
+ *  Ipotezele și combinațiile SLS folosesc rigiditățile de serviciu (Kser la îmbinările semi-rigide). */
+export function shownResults(a: Structure3dAnalysis, set: ResultSet, i: number | null): Shown | null {
+  const sls = a.cases_sls ?? a.cases;
+  if (set === "case") {
+    const k = i ?? 0;
+    if (!a.actions[k]) return null;
+    return { set, index: k, name: a.actions[k].name, factors: a.actions.map((_, q) => (q === k ? 1 : 0)), cases: sls };
+  }
+  if (set === "sls") {
+    const c = a.sls_combos?.[i ?? 0];
+    return c ? { set, index: i ?? 0, name: c.name, factors: c.factors, cases: sls } : null;
+  }
+  const k = i ?? a.bars[a.governing_bar ?? 0]?.combo ?? 0;
+  const c = a.combos[k];
+  return c ? { set, index: k, name: c.name, factors: c.factors, cases: a.cases } : null;
+}
+
+/** Reacțiunea reazemului `si` (Fx, Fy, Fz, Mx, My, Mz) în ce se arată. */
+export function shownReaction(sh: Shown, si: number): number[] {
+  const o = [0, 0, 0, 0, 0, 0];
+  sh.cases.forEach((c, k) => {
+    const f = sh.factors[k] ?? 0;
+    const r = c.reactions[si]?.f;
+    if (f && r) for (let q = 0; q < 6; q++) o[q] += f * r[q];
+  });
+  return o;
+}
+
+/** Deplasarea nodului `n` (ux, uy, uz [mm]) în ce se arată. */
+export function shownDisplacement(sh: Shown, n: number): number[] {
+  const o = [0, 0, 0];
+  sh.cases.forEach((c, k) => {
+    const f = sh.factors[k] ?? 0;
+    const u = c.displacements[n];
+    if (f && u) for (let q = 0; q < 3; q++) o[q] += f * u[q];
+  });
+  return o;
+}
+
+/** Stațiile barei în ce se arată (prin suprapunerea acțiunilor). */
+export function shownStations(a: Structure3dAnalysis, sh: Shown, bar: number): Station[] {
+  if (sh.set === "uls") return barStations(a, sh.index, bar);
+  return combined(sh.cases === a.cases ? a : { ...a, cases: sh.cases }, sh.factors, bar);
 }
 
 /** Stația combinată pe acțiuni (factori), pentru diagrame / deformată. */
@@ -1005,6 +1083,51 @@ export function applyWallLinks(walls: { id: string; structure?: string; wall: { 
 }
 
 /** Reacțiunile pe acțiuni și înfășurătoarea, pentru fundații (CSV cu „;” și virgulă zecimală). */
+/** Rezultatele pe fiecare ipoteză, pe combinațiile SLS și pe combinațiile SLU, pentru comparația cu alt program:
+ *  reacțiunile pe reazeme, apoi eforturile extreme și deplasarea maximă pe fiecare bară. */
+export function resultsCsv(spec: StructureSpec, a: Structure3dAnalysis): string {
+  // fără „-0,000”
+  const num = (x: number | null | undefined, d = 3) => csvNum(x != null && Math.abs(x) < 0.5 * 10 ** -d ? 0 : x, d);
+  const sets: { set: ResultSet; label: string }[] = [
+    { set: "case", label: "ipoteză (caracteristic)" }, { set: "sls", label: "SLS" }, { set: "uls", label: "SLU" },
+  ];
+  const all: { label: string; sh: Shown }[] = [];
+  for (const { set, label } of sets) resultNames(a, set).forEach((_, i) => { const sh = shownResults(a, set, i); if (sh) all.push({ label, sh }); });
+  const rows: string[] = [];
+  rows.push(`Structura;${spec.name}`);
+  if (a.stability || a.combo_slack?.length) rows.push("Notă;Valorile pe combinațiile SLU de aici sunt de ordinul 1, prin suprapunerea ipotezelor; verificările folosesc calculul complet (ordinul 2, bare care lucrează într-un singur sens)");
+  rows.push("");
+  rows.push("REACȚIUNI");
+  rows.push(["Fel", "Ipoteza / combinația", "Nod", "x [m]", "y [m]", "z [m]", "Fx [kN]", "Fy [kN]", "Fz [kN]", "Mx [kNm]", "My [kNm]", "Mz [kNm]"].join(";"));
+  for (const { label, sh } of all) {
+    const sum = [0, 0, 0];
+    a.reactions.forEach((r, si) => {
+      const n = spec.nodes[r.node];
+      const f = shownReaction(sh, si);
+      for (let q = 0; q < 3; q++) sum[q] += f[q];
+      rows.push([label, sh.name, String(r.node + 1), num(n.x), num(n.y), num(n.z), ...f.map((v) => num(v))].join(";"));
+    });
+    rows.push([label, sh.name, "suma", "", "", "", ...sum.map((v) => num(v)), "", "", ""].join(";"));
+  }
+  rows.push("");
+  rows.push("BARE: eforturi extreme și deplasarea maximă");
+  rows.push(["Fel", "Ipoteza / combinația", "Bara", "Nod i", "Nod j", "Secțiunea", "L [m]", "N min [kN]", "N max [kN]", "Vz min [kN]", "Vz max [kN]", "My min [kNm]", "My max [kNm]", "Vy min [kN]", "Vy max [kN]", "Mz min [kNm]", "Mz max [kNm]", "T max [kNm]", "deplasare max [mm]", "săgeată față de coardă [mm]"].join(";"));
+  for (const { label, sh } of all) {
+    const base = sh.cases === a.cases ? a : { ...a, cases: sh.cases };
+    spec.bars.forEach((b, k) => {
+      const st = combined(base, sh.factors, k);
+      if (!st.length) return;
+      const mm = (g: (s: Station) => number) => [Math.min(...st.map(g)), Math.max(...st.map(g))];
+      const ext = [mm((s) => s.n), mm((s) => s.vz), mm((s) => s.my), mm((s) => s.vy), mm((s) => s.mz)].flat();
+      const t = Math.max(...st.map((s) => Math.abs(s.t)));
+      const u = Math.max(...st.map((s) => Math.hypot(s.u[0], s.u[1], s.u[2])));
+      const w = Math.max(...st.map((s) => Math.hypot(s.w[0], s.w[1])));
+      rows.push([label, sh.name, barName(spec, k), String(b.i + 1), String(b.j + 1), spec.sections[b.section]?.name ?? "", num(a.bars[k]?.length), ...ext.map((v) => num(v)), num(t), num(u, 2), num(w, 2)].join(";"));
+    });
+  }
+  return "\ufeff" + rows.join("\r\n") + "\r\n";
+}
+
 export function reactionsCsv(spec: StructureSpec, a: Structure3dAnalysis, actionNames: string[]): string {
   const num = csvNum;
   const q = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];

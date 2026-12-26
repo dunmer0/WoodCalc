@@ -1,0 +1,28 @@
+# garaj nou
+list_materials 44136fa355b3678a
+steel_profiles 44136fa355b3678a
+structure3d_garage 83d41258d264a2ff
+analyze_structure3d 79b9f26747b266e1
+# fila model
+# stalp cu varf schimbat
+analyze_structure3d 15b083629c4fd744
+# grinda la nivel
+analyze_structure3d 0f48c2e5afd6410b
+# bara articulata
+analyze_structure3d 0165496a35e25829
+# anuleaza de doua ori
+analyze_structure3d 0f48c2e5afd6410b
+analyze_structure3d 15b083629c4fd744
+# copiere de doua ori cu legaturi
+analyze_structure3d 4e05c79d80363e25
+# oglindire cu original
+analyze_structure3d c4344abcf19b84f8
+# rotire cu unghi tastat
+analyze_structure3d 91ee9d8f9dd46cfc
+# masurare pastrata
+analyze_structure3d c250f179b7302a1a
+# plan de lucru si pas
+analyze_structure3d 40aa38737cb5932a
+# incarcari afisate
+# meniul din dreapta
+# rezultate si inapoi

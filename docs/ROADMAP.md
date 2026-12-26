@@ -161,7 +161,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Editor vizual al peretelui: montanți și goluri trase cu mouse-ul, cote între montanți, distanța de calcul = cea mai mare
 - [ ] Plăci din gips-carton (după agrement)
 - [ ] Pereți pe mai multe niveluri (încărcări de la planșee calculate, platform / balon), seism (NP 005 / P100-1)
-- [ ] Planșee ca diafragme (9.2.3)
+- [x] Planșee ca diafragme, analiza simplificată EC5 9.2.3.2: tijele de pe marginile foilor, grinzile de margine, forța dusă la pereții de capăt (`floor::diaphragm`)
 - [ ] Talpă superioară dublă (două rânduri suprapuse, cu înnădirile decalate) și opțiunea „căpriori / ferme peste montanți”
       (încărcarea trece direct în montant, fără încovoierea tălpii)
 
@@ -273,7 +273,13 @@ Applications* (Larson & Bengzon, 2013).
       elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
 - [x] Piesele peretelui în Model 3D (`wallPieces.ts`): dublu click deschide peretele pe piese și arată verificarea celei alese (montanți, tălpi, buiandrugi, șipci, diagonale), „Pereți: ca piese” le arată la toți; „Creează toate îmbinările” și din fila „Model 3D”
 - [x] Interfața Model 3D pe toată fereastra (`frontend/src/lib/model/`): bară de pictograme cu grupe și explicații, opțiunile uneltei peste model, acțiuni lângă selecție, căutare de comenzi (Spațiu sau Ctrl+K), un singur panou în dreapta (proprietăți și verificări EC5), bară de stare jos. O comandă nouă se adaugă în `commands.ts`
-- [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
+- [x] Rigiditatea reală a pereților în planul lor în modelul cu bare: resorturi din placă și lunecarea tijelor (`wall::racking`, `structure3d::walls`); pereții oblici și cei marcați „rigid” rămân rigizi
+- [x] Ordinul 2 cu rigiditățile de calcul E_mean/γM, G_mean/γM, K_u/γM (EC5 2.2.2(3), 2.4.1)
+- [x] Rezultate pe ipoteze de încărcare și pe combinații SLS, reacțiuni și deplasări pe fiecare caz, export CSV
+- [x] Ipotezele de calcul ale modelului, în Rezultate și în breviar (`structure3d::assumptions`)
+- [x] Bare din profile de oțel în structura 3D, verificate după SR EN 1993-1-1 (6.2, 6.3.1, 6.3.2, 6.3.3 cu Anexa B; `wc-steel::member`)
+- [ ] Oțel în 3D: secțiuni de clasa 4, coeficienți C_m reali (acum 1,0), îmbinări oțel–lemn, profilele în planșe și IFC
+- [x] Scenarii automate pentru fila Model 3D (`frontend/scenarios`), opțiunile uneltelor într-un singur obiect (`modelOptions.svelte.ts`)
 - [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d::spaced`)
 - [x] Piese alăturate prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2 și Anexa B; `wc-ec5::joined`), cu rigiditatea lor reală în structura 3D și verificarea tijelor
 - [x] Piese distanțate în îmbinări, cu golul real (`wc-nodes::plies`): grinda trece printre piesele stâlpului sau le cuprinde, cu buloane prin tot

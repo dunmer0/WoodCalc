@@ -42,6 +42,18 @@ pub struct SectionGroup {
     /// secțiunile dintr-o singură piesă sau din piese lipite
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire: Option<wc_ec5::FireDesign>,
+    /// Profil de oțel în locul lemnului (SR EN 1993-1-1); `member.section` e atunci dreptunghiul
+    /// care cuprinde profilul (pentru desen), iar materialul lemnului nu se folosește
+    #[serde(default)]
+    pub steel: Option<SteelSection>,
+}
+
+/// Profilul de oțel al unei grupe de bare.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SteelSection {
+    /// Numele din catalog: IPE, HEA, HEB, UPN, UPE, țevi RHS / SHS / CHS
+    pub profile: String,
+    pub grade: wc_steel::SteelGrade,
 }
 
 fn one_piece() -> usize {
@@ -49,17 +61,29 @@ fn one_piece() -> usize {
 }
 
 impl SectionGroup {
+    /// Profilul de oțel din catalog, dacă grupa e din oțel și profilul există
+    pub fn steel_profile(&self) -> Option<(wc_steel::ISection, wc_steel::SteelGrade)> {
+        let st = self.steel.as_ref()?;
+        Some((wc_steel::profile(&st.profile)?, st.grade))
+    }
+    /// Greutatea pe metru [kN/m]
+    pub fn weight_per_m(&self) -> f64 {
+        match self.steel_profile() {
+            Some((p, _)) => p.mass * wc_common::GRAVITY / 1000.0,
+            None => self.design().weight_per_m(),
+        }
+    }
     /// Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate
     pub fn spaced(&self) -> Option<&PieceSpacing> {
         self.spacing
             .as_ref()
-            .filter(|s| self.pieces > 1 && s.gap > 0.0)
+            .filter(|s| self.steel.is_none() && self.pieces > 1 && s.gap > 0.0)
     }
     /// Tijele dintre piesele alăturate, dacă sunt cel puțin două, nedistanțate
     pub fn joined(&self) -> Option<&PieceJoining> {
         self.joined
             .as_ref()
-            .filter(|_| self.pieces > 1 && self.spaced().is_none())
+            .filter(|_| self.steel.is_none() && self.pieces > 1 && self.spaced().is_none())
     }
     /// Lățimea totală pe direcția lui b [mm], cu distanțele dintre piese
     pub fn overall_b(&self) -> f64 {
@@ -71,7 +95,11 @@ impl SectionGroup {
     /// mecanic, doar pentru arie, greutate și direcția lui h)
     pub fn design(&self) -> MemberDesign {
         let mut md = self.member.clone();
-        md.section.b *= self.pieces.max(1) as f64;
+        match self.steel_profile() {
+            // dreptunghiul care cuprinde profilul
+            Some((p, _)) => md.section = wc_materials::RectSection::mm(p.dims.b, p.dims.h),
+            None => md.section.b *= self.pieces.max(1) as f64,
+        }
         md
     }
 }
@@ -449,6 +477,14 @@ pub struct Structure3dAnalysis {
     /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
     pub cases: Vec<CaseResult>,
+    /// Rezultatele pe acțiuni cu rigiditățile de la SLS (Kser), când diferă de cele de la SLU:
+    /// pentru rezultatele pe ipoteze și pe combinațiile SLS
+    #[serde(default)]
+    pub cases_sls: Option<Vec<CaseResult>>,
+    /// Combinațiile SLS (caracteristice, apoi cvasipermanente), pentru afișare; factorii merg
+    /// după `actions`
+    #[serde(default)]
+    pub sls_combos: Vec<Combination>,
     pub bars: Vec<BarCheck>,
     /// Elementele continue (bare coliniare legate rigid), verificate ca o singură piesă
     #[serde(default)]
@@ -480,6 +516,9 @@ pub struct Structure3dAnalysis {
     /// Forțele date pereților, în ordinea din date
     #[serde(default)]
     pub walls: Vec<WallReaction>,
+    /// Ipotezele de calcul ale modelului, pentru afișare și breviar
+    #[serde(default)]
+    pub assumptions: Vec<assumptions::Assumption>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -493,11 +532,23 @@ pub struct DrawnLoad {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Structure3dError {
+    /// Profilul de oțel al unei grupe nu e în catalog
+    UnknownProfile {
+        section: String,
+        profile: String,
+    },
     Empty,
     NoActions,
-    BadSection { bar: usize },
-    BadAction { what: String },
-    BadSurface { surface: usize, why: String },
+    BadSection {
+        bar: usize,
+    },
+    BadAction {
+        what: String,
+    },
+    BadSurface {
+        surface: usize,
+        why: String,
+    },
     Frame(String),
 }
 
@@ -505,6 +556,10 @@ impl std::fmt::Display for Structure3dError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Structure3dError::Empty => write!(f, "structura nu are bare"),
+            Structure3dError::UnknownProfile { section, profile } => write!(
+                f,
+                "secțiunea „{section}”: profilul de oțel „{profile}” nu e în catalog"
+            ),
             Structure3dError::NoActions => write!(
                 f,
                 "proiectul nu are nicio acțiune; adaugă cel puțin încărcarea permanentă"
