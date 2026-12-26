@@ -1,0 +1,19 @@
+{
+"ok.checks[].reference": ["EC5 6.1.4 (6.2)","EC5 6.3.2 (6.23)","EC5 6.3.2 (6.24)","EC5 6.3.3 (6.35)","EC5 6.1.7 (6.13)","EC5 6.1.7 (6.13)","EC5 6.1.7 (combinare după DIN EN 1995-1-1/NA)"],
+"ok.checks[].title": ["Compresiune paralelă cu fibrele","Flambaj față de axa y-y (cu încovoiere)","Flambaj față de axa z-z (cu încovoiere)","Deversare cu compresiune","Forfecare (Vz)","Forfecare (Vy)","Forfecare pe două direcții (Vy + Vz)"],
+"ok.checks[].utilization": [0.0696428571429,0.668915880323,0.518081570047,0.294655356812,0.409281716418,0.318330223881,0.26884565483],
+"ok.checks[].values[].symbol": {"hash":"3876f679bb196a89","texts":38},
+"ok.checks[].values[].unit": {"hash":"40db6ba3ad904bad","texts":38},
+"ok.checks[].values[].value": {"abs":505.319044284,"max":206.142857143,"min":0.318330223881,"n":38,"sum":505.319044284},
+"ok.duration": ["medium_term"],
+"ok.max_utilization": [0.668915880323],
+"ok.ok": ["true"],
+"ok.strengths.f_c0_d": [12.9230769231],
+"ok.strengths.f_c90_d": [1.53846153846],
+"ok.strengths.f_m_y_d": [14.7692307692],
+"ok.strengths.f_m_z_d": [16.0168138515],
+"ok.strengths.f_t0_d": [8.92307692308],
+"ok.strengths.f_v_d": [2.46153846154],
+"ok.strengths.gamma_m": [1.3],
+"ok.strengths.k_mod": [0.8]
+}

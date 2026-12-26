@@ -1,0 +1,1 @@
+{"cmd":"structure3d_carport","args":{"params":{"length":5.5,"width":3,"height":2.3,"slope_deg":6,"overhang_low":0.4,"overhang_high":0.6,"post_spacing":2.75,"rafter_spacing":0.7,"brace":0.6,"roof_dead":0.2,"on_wall":false,"actions":{"dead":0,"snow":1,"imposed":4,"wind":[[2,0.3],[3,-0.6]]}}}}

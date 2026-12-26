@@ -1,0 +1,1 @@
+{"cmd":"check_member_forces","args":{"member":{"material":"C24","section":{"b":100,"h":200},"service_class":"SC1","k_sys":1,"stability":{"l_ef_y":4.2,"l_ef_z":1.4,"l_ef_ltb":1.4},"bearing":null},"forces":{"n":-18,"m_y":4.5,"m_z":0.6,"v_z":9,"v_y":7},"duration":"medium_term"}}

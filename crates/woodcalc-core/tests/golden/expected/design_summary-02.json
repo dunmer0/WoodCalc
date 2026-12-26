@@ -1,0 +1,17 @@
+{
+"ok.area": [16.2],
+"ok.max_utilization": [1.0],
+"ok.members_utilization": [0.531609231807],
+"ok.other_utilization": [1.0],
+"ok.scope": ["total"],
+"ok.slots[].b": [45.0,145.0,145.0,90.0],
+"ok.slots[].h": [145.0,45.0,45.0,240.0],
+"ok.slots[].key": ["stud","top_plate","bottom_plate","lintel"],
+"ok.slots[].label": ["Montanți","Talpa superioară","Talpa inferioară","Buiandrugi"],
+"ok.slots[].material": ["GL28h","GL28h","GL28h","GL28h"],
+"ok.slots[].mode": ["keep_b","fixed","fixed","keep_b"],
+"ok.slots[].pieces": [1.0,1.0,1.0,1.0],
+"ok.slots[].utilization": [0.329040784889,0.452179758035,0.0,0.531609231807],
+"ok.slots[].volume": [0.2564325,0.03915,0.03915,0.027864],
+"ok.volume": [0.3625965]
+}

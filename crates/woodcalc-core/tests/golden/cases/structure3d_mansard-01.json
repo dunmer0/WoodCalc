@@ -1,0 +1,1 @@
+{"cmd":"structure3d_mansard","args":{"params":{"length":10,"span":8,"break_height":2.6,"lower_slope_deg":70,"upper_slope_deg":30,"rafter_spacing":0.8,"frame_spacing":3.5,"brace":0.7,"roof_dead":0.7,"ceiling_dead":0.3,"actions":{"dead":0,"snow":1,"imposed":4,"wind":[[2,0.7],[3,-0.7]]}}}}

@@ -1,0 +1,19 @@
+{
+"ok.cases[].checks[].reference": ["EC5 6.2.2 (6.16)","EC5 6.2.2 (6.16)","EC5 6.1.7 (6.13)"],
+"ok.cases[].checks[].title": ["Compresiune pe fața pragului, piesa comprimată","Compresiune pe fața pragului, piesa care primește","Forfecarea lemnului din fața pragului"],
+"ok.cases[].checks[].utilization": [0.611671800998,0.611671800998,0.254073746695],
+"ok.cases[].checks[].values[].symbol": {"hash":"e3590ccfa3b6817e","texts":10},
+"ok.cases[].checks[].values[].unit": {"hash":"ba23874cd458af71","texts":10},
+"ok.cases[].checks[].values[].value": [4.26776695297,6.97721710565,22.5,4.26776695297,6.97721710565,22.5,0.703588837002,2.76923076923,67.0,300.0],
+"ok.cases[].max_utilization": [0.611671800998],
+"ok.cases[].n": [20.0],
+"ok.cases[].name": ["Ipoteza 1"],
+"ok.geometry[].reference": ["DIN EN 1995-1-1/NA NCI NA.12.1"],
+"ok.geometry[].title": ["Adâncimea pragului"],
+"ok.geometry[].utilization": [0.8],
+"ok.geometry[].values[].symbol": ["t_v","t_v,max","h","α"],
+"ok.geometry[].values[].unit": ["mm","mm","mm","°"],
+"ok.geometry[].values[].value": [40.0,50.0,200.0,45.0],
+"ok.governing": [0.0],
+"ok.max_utilization": [0.8]
+}
