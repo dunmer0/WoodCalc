@@ -159,6 +159,7 @@ export interface DiagramPoint { x: number; n: number; v: number; m: number }
 export interface SupportReaction { x: number; fz: number; fx: number; my: number }
 export interface ComboAnalysis {
   combination: Combination;
+  /** în răspunsul șarpantei: gol la combinațiile care nu sunt determinante (ca și `report.checks`) */
   diagrams: DiagramPoint[][];
   reactions: SupportReaction[];
   report: MemberReport;

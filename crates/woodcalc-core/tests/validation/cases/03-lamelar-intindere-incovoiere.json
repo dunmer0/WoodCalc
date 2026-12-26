@@ -1,0 +1,142 @@
+{
+ "title": "Element din lemn lamelar încleiat: întindere cu încovoiere pe două axe",
+ "source": "SR EN 1995-1-1, 6.1.2, 6.2.3 relațiile (6.17) și (6.18), 3.3(3) pentru kh, 6.1.6(2) km = 0,7; GL24h după SR EN 14080",
+ "data": [
+  "Lemn lamelar GL24h: ft,0,k = 19,2 N/mm², fm,k = 24 N/mm²",
+  "Secțiune b × h = 120 × 240 mm, fără pericol de deversare",
+  "N_Ed = 60 kN întindere, M_y,Ed = 9,0 kNm, M_z,Ed = 1,5 kNm",
+  "Clasa de serviciu 1, durată permanentă (kmod = 0,6), γM = 1,25"
+ ],
+ "request": {
+  "cmd": "check_member_forces",
+  "args": {
+   "member": {
+    "material": "GL24h",
+    "section": {
+     "b": 120,
+     "h": 240
+    },
+    "service_class": "SC1",
+    "k_sys": 1,
+    "stability": {
+     "l_ef_y": 4.0,
+     "l_ef_z": 4.0,
+     "l_ef_ltb": 0.0
+    },
+    "bearing": null
+   },
+   "forces": {
+    "n": 60,
+    "m_y": 9.0,
+    "m_z": 1.5,
+    "v_z": 0,
+    "v_y": 0
+   },
+   "duration": "permanent"
+  }
+ },
+ "checks": [
+  {
+   "what": "σt,0,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.2 (6.1)"
+    },
+    "values",
+    {
+     "symbol": "σt,0,d"
+    },
+    "value"
+   ],
+   "hand": 2.083,
+   "calc": "60 000 / (120·240)"
+  },
+  {
+   "what": "ft,0,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.2 (6.1)"
+    },
+    "values",
+    {
+     "symbol": "ft,0,d"
+    },
+    "value"
+   ],
+   "hand": 10.1,
+   "calc": "kh = (600/240)^0,1 = 1,096 ≤ 1,1; 1,096·0,6·19,2 / 1,25"
+  },
+  {
+   "what": "σm,y,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.2.3 (6.17)/(6.18)"
+    },
+    "values",
+    {
+     "symbol": "σm,y,d"
+    },
+    "value"
+   ],
+   "hand": 7.812,
+   "calc": "9·10⁶ / (120·240²/6)"
+  },
+  {
+   "what": "σm,z,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.2.3 (6.17)/(6.18)"
+    },
+    "values",
+    {
+     "symbol": "σm,z,d"
+    },
+    "value"
+   ],
+   "hand": 2.604,
+   "calc": "1,5·10⁶ / (240·120²/6)"
+  },
+  {
+   "what": "fm,y,d",
+   "unit": "N/mm²",
+   "path": [
+    "strengths",
+    "f_m_y_d"
+   ],
+   "hand": 12.63,
+   "calc": "1,096·0,6·24 / 1,25"
+  },
+  {
+   "what": "fm,z,d",
+   "unit": "N/mm²",
+   "path": [
+    "strengths",
+    "f_m_z_d"
+   ],
+   "hand": 12.67,
+   "calc": "înălțime 120 mm: (600/120)^0,1 = 1,175, limitat la kh = 1,1; 1,1·0,6·24 / 1,25"
+  },
+  {
+   "what": "Grad de utilizare (6.17)/(6.18)",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.2.3 (6.17)/(6.18)"
+    },
+    "utilization"
+   ],
+   "hand": 0.9689,
+   "calc": "(6.17): 0,2063 + 0,6188 + 0,7·0,2055 = 0,9689; (6.18): 0,2063 + 0,7·0,6188 + 0,2055 = 0,8449; se ia maximul"
+  }
+ ],
+ "notes": []
+}

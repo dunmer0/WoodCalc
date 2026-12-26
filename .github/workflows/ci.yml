@@ -28,3 +28,24 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+
+  # Aplicația Tauri are cod doar pentru Windows (breviarul scris direct ca PDF prin WebView2),
+  # pe care verificările de pe Linux nu îl compilează.
+  windows-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-check
+      - name: Frontend
+        working-directory: frontend
+        run: npm ci && npm run build
+      - run: cargo clippy -p woodcalc-app -- -D warnings
+      - run: cargo test -p woodcalc-app -p wc-files -p wc-docx

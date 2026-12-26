@@ -25,6 +25,7 @@ pub mod nodes;
 pub mod overhang;
 pub mod panels;
 pub mod roof;
+pub mod saf;
 pub mod spaced;
 pub mod sway;
 pub mod templates;

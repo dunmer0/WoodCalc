@@ -229,9 +229,11 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
         }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;
-            to(serde_json::to_value(
+            let mut answer = to(serde_json::to_value(
                 analyze_purlin_roof(&i).map_err(|e| e.to_string())?,
-            ))
+            ))?;
+            crate::roof::answer::slim_answer(&mut answer);
+            Ok(answer)
         }
         "analyze_truss" => {
             let i: TrussInput = arg(args, "input")?;
@@ -346,6 +348,13 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             let t: String = arg(args, "stamp")?;
             let e: i64 = arg(args, "epoch")?;
             to(serde_json::to_value(crate::ifc::ifc(&i, s, &t, e)))
+        }
+        "export_saf" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            let info: crate::structure3d::saf::SafInfo = arg(args, "info")?;
+            to(serde_json::to_value(crate::structure3d::saf::export_saf(
+                &i, &info,
+            )?))
         }
         "export_sheets" => {
             let i: crate::drawing::sheet::SheetsRequest = arg(args, "request")?;

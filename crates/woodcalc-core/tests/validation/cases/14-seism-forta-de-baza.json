@@ -1,0 +1,202 @@
+{
+ "title": "Forța seismică de bază a unei clădiri mici, metoda forțelor laterale",
+ "source": "P100-1/2013, metoda forțelor seismice statice echivalente: F_b = γI·a_g·β0·λ/q · G_total pe palierul spectrului (T1 < T_C), perioada T1 = C_t·H^(3/4) cu C_t = 0,05; masa din G + Σψ2·Q cu ψ2 din CR 0-2012 (0,3 utilă de locuințe, 0,4 zăpadă)",
+ "data": [
+  "a_g = 0,20 g, clasa de importanță III (γI = 1,0), β0 = 2,5, λ = 1,0, factor de comportare q = 2,0, T_C = 0,7 s",
+  "Planșeu: G = 90 kN, utilă Q = 60 kN; acoperiș: G = 40 kN, zăpadă S = 80 kN",
+  "Înălțimea clădirii 5,60 m; rigiditatea laterală a pereților 20 kN/mm pe X și 12 kN/mm pe Y",
+  "Câte doi pereți egali pe fiecare direcție (10 m pe X, 6 m pe Y)"
+ ],
+ "request": {
+  "cmd": "analyze_building_seismic",
+  "args": {
+   "input": {
+    "site": {
+     "a_g": 0.2,
+     "importance": "III",
+     "q": 2.0
+    },
+    "masses": [
+     {
+      "name": "Planșeu",
+      "actions": [
+       {
+        "name": "G",
+        "kind": "permanent",
+        "duration": null,
+        "exclusive_group": null
+       },
+       {
+        "name": "S",
+        "kind": "snow",
+        "duration": null,
+        "exclusive_group": null
+       },
+       {
+        "name": "Q",
+        "kind": "imposed_residential",
+        "duration": null,
+        "exclusive_group": null
+       }
+      ],
+      "vertical": [
+       90,
+       0,
+       60
+      ],
+      "count": 1
+     },
+     {
+      "name": "Acoperiș",
+      "actions": [
+       {
+        "name": "G",
+        "kind": "permanent",
+        "duration": null,
+        "exclusive_group": null
+       },
+       {
+        "name": "S",
+        "kind": "snow",
+        "duration": null,
+        "exclusive_group": null
+       },
+       {
+        "name": "Q",
+        "kind": "imposed_residential",
+        "duration": null,
+        "exclusive_group": null
+       }
+      ],
+      "vertical": [
+       40,
+       80,
+       0
+      ],
+      "count": 1
+     }
+    ],
+    "walls": [
+     {
+      "name": "P1",
+      "direction": "X",
+      "length": 10,
+      "weight": 12
+     },
+     {
+      "name": "P2",
+      "direction": "X",
+      "length": 10,
+      "weight": 12
+     },
+     {
+      "name": "P3",
+      "direction": "Y",
+      "length": 6,
+      "weight": 8
+     },
+     {
+      "name": "P4",
+      "direction": "Y",
+      "length": 6,
+      "weight": 8
+     }
+    ],
+    "height": 5.6,
+    "stiffness_x": 20,
+    "stiffness_y": 12,
+    "t_c": 0.7
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "Greutatea planșeului la seism",
+   "unit": "kN",
+   "path": [
+    "masses",
+    {
+     "name": "Planșeu"
+    },
+    "weight"
+   ],
+   "hand": 108.0,
+   "calc": "G + ψ2·Q = 90 + 0,3·60"
+  },
+  {
+   "what": "Greutatea acoperișului la seism",
+   "unit": "kN",
+   "path": [
+    "masses",
+    {
+     "name": "Acoperiș"
+    },
+    "weight"
+   ],
+   "hand": 72.0,
+   "calc": "G + ψ2·S = 40 + 0,4·80"
+  },
+  {
+   "what": "Coeficientul seismic",
+   "unit": "",
+   "path": [
+    "coefficient"
+   ],
+   "hand": 0.25,
+   "calc": "γI·a_g·β0·λ/q = 1,0·0,20·2,5·1,0/2,0"
+  },
+  {
+   "what": "Forța de bază F_b",
+   "unit": "kN",
+   "path": [
+    "base_shear"
+   ],
+   "hand": 45.0,
+   "calc": "0,25·(108 + 72)"
+  },
+  {
+   "what": "T1 empiric",
+   "unit": "s",
+   "path": [
+    "period",
+    "empirical"
+   ],
+   "hand": 0.182,
+   "calc": "0,05·5,6^0,75"
+  },
+  {
+   "what": "T1 pe X din rigiditate",
+   "unit": "s",
+   "path": [
+    "period",
+    "x"
+   ],
+   "hand": 0.1903,
+   "calc": "m = 180/9,81 = 18,35 t; 2π·√(m/K) = 2π·√(18,35/20 000)"
+  },
+  {
+   "what": "T1 pe Y din rigiditate",
+   "unit": "s",
+   "path": [
+    "period",
+    "y"
+   ],
+   "hand": 0.2457,
+   "calc": "2π·√(18,35/12 000)"
+  },
+  {
+   "what": "Forța pe un perete de pe X",
+   "unit": "kN",
+   "path": [
+    "walls",
+    {
+     "name": "P1"
+    },
+    "force"
+   ],
+   "hand": 22.5,
+   "calc": "doi pereți de aceeași lungime: F_b/2"
+  }
+ ],
+ "notes": []
+}

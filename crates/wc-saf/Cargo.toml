@@ -1,0 +1,14 @@
+[package]
+name = "wc-saf"
+description = "Export SAF (Structural Analysis Format 2.0.0): modelul de bare ca fișier Excel, pentru SCIA Engineer, AxisVM, FEM-Design"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+rust_xlsxwriter = "0.107"
+
+[dev-dependencies]
+calamine = "0.41"
+serde_json.workspace = true
