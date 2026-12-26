@@ -2,7 +2,9 @@
   // Grupele de secțiuni ale unei structuri 3D: adaugă, editează, duplică, șterge (cu mutarea barelor).
   import Hint from "../ui/Hint.svelte";
   import FastenerForm from "../joints/FastenerForm.svelte";
-  import { defaultJoining, defaultPackFasteners, defaultSpacing, joinedOf, newMember, remapSections, spacedOf, type PackJoint, type SectionGroup, type StructureSpec } from "./structure3d";
+  import { onMount } from "svelte";
+  import { steelProfiles, type SteelProfile } from "../building/building";
+  import { defaultJoining, defaultPackFasteners, defaultSpacing, joinedOf, newMember, remapSections, spacedOf, STEEL_GRADES, type PackJoint, type SectionGroup, type SteelGrade, type StructureSpec } from "./structure3d";
   import { DEFLECTION_CATEGORIES, pct, utilClass, type MaterialEntry } from "../types";
 
   let { spec, materials, util = () => null }: {
@@ -16,6 +18,24 @@
 
   function add() {
     spec.sections.push({ name: `Secțiune ${spec.sections.length + 1}`, member: newMember(100, 200), sls: null, pieces: 1 });
+  }
+  // ---- profile de oțel ----
+  const FAMILIES = ["IPE", "HEA", "HEB", "UPN", "UPE", "RHS", "SHS", "CHS"];
+  let profiles = $state<SteelProfile[]>([]);
+  onMount(() => { steelProfiles().then((x) => (profiles = x)).catch(() => {}); });
+  /** Profilul ales: dreptunghiul care îl cuprinde ține locul secțiunii, pentru desen */
+  function setProfile(g: SectionGroup, name: string) {
+    const pr = profiles.find((x) => x[0] === name);
+    g.steel = { profile: name, grade: g.steel?.grade ?? "S235" };
+    if (pr) { g.member.section.h = pr[1]; g.member.section.b = pr[2]; }
+  }
+  /** Materialul: o clasă de lemn sau „oțel” */
+  function setMaterial(g: SectionGroup, id: string) {
+    if (id !== "steel") { g.steel = null; g.member.material = id; return; }
+    g.pieces = 1; g.spacing = null; g.joined = null;
+    // profilul cu înălțimea cea mai apropiată de a secțiunii de lemn
+    const near = profiles.filter((x) => x[0].startsWith("IPE")).sort((a, b) => Math.abs(a[1] - g.member.section.h) - Math.abs(b[1] - g.member.section.h))[0];
+    setProfile(g, near?.[0] ?? "IPE 200");
   }
   type Layout = "joined" | "glued" | "spaced";
   const layoutOf = (g: SectionGroup): Layout => (spacedOf(g) ? "spaced" : joinedOf(g) ? "joined" : "glued");
@@ -68,11 +88,25 @@
         <tr>
           <td><input class="name" bind:value={g.name} aria-label="Numele secțiunii" /></td>
           <td>
-            <select bind:value={g.member.material} aria-label="Materialul">
+            <select value={g.steel ? "steel" : g.member.material} onchange={(e) => setMaterial(g, e.currentTarget.value)} aria-label="Materialul">
               <optgroup label="Lemn masiv (EN 338)">{#each materials.filter((m) => m.kind === "solid") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
               <optgroup label="Lemn lamelat (EN 14080)">{#each materials.filter((m) => m.kind === "glulam") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
+              <optgroup label="Oțel (SR EN 1993-1-1)"><option value="steel">Profil de oțel</option></optgroup>
             </select>
           </td>
+          {#if g.steel}
+            <td colspan="4" class="steel">
+              <select value={g.steel.profile} onchange={(e) => setProfile(g, e.currentTarget.value)} aria-label="Profilul">
+                {#each FAMILIES as fam}<optgroup label={fam}>{#each profiles.filter((x) => x[0].startsWith(fam)) as pr}<option value={pr[0]}>{pr[0]}</option>{/each}</optgroup>{/each}
+                {#if !profiles.some((x) => x[0] === g.steel?.profile)}<option value={g.steel.profile}>{g.steel.profile}</option>{/if}
+              </select>
+              <select value={g.steel.grade} onchange={(e) => (g.steel!.grade = e.currentTarget.value as SteelGrade)} aria-label="Marca oțelului">
+                {#each STEEL_GRADES as gr}<option value={gr}>{gr}</option>{/each}
+              </select>
+              <span class="muted small">{g.member.section.b}×{g.member.section.h} mm{#if profiles.find((x) => x[0] === g.steel?.profile)}, {profiles.find((x) => x[0] === g.steel?.profile)![3].toLocaleString("ro-RO", { maximumFractionDigits: 1 })} kg/m{/if}</span>
+            </td>
+            <td class="muted">—</td>
+          {:else}
           <td><input class="n" type="number" min="1" max="6" step="1" value={g.pieces ?? 1} onchange={(e) => setPieces(g, Number(e.currentTarget.value))} aria-label="Numărul de piese" title="Piese puse una lângă alta pe direcția b" /></td>
           <td>
             {#if (g.pieces ?? 1) > 1}
@@ -86,6 +120,7 @@
           <td>
             <select bind:value={g.member.service_class} aria-label="Clasa de exploatare"><option value="SC1">1</option><option value="SC2">2</option><option value="SC3">3</option></select>
           </td>
+          {/if}
           <td>
             <select value={g.sls ?? ""} onchange={(e) => (g.sls = e.currentTarget.value || null)} aria-label="Limita săgeții">
               <option value="">fără</option>

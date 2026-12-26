@@ -238,6 +238,17 @@ fn keep_extremes(inp: &Structure3dInput, mut j: NodeFromModel) -> NodeFromModel 
 
 /// Nodul `n` al structurii, în planul cu normala `normal` (implicit planul cu cele mai multe
 /// bare), cu alcătuirea `kind`. Eforturile sunt cele de la capetele barelor, pe acțiuni.
+/// În nodul `n` ajunge o bară de oțel?
+pub(crate) fn has_steel(inp: &Structure3dInput, n: usize) -> bool {
+    inp.bars.iter().any(|b| {
+        (b.i == n || b.j == n)
+            && inp
+                .sections
+                .get(b.section)
+                .is_some_and(|g| g.steel.is_some())
+    })
+}
+
 pub fn node_from_structure(
     inp: &Structure3dInput,
     n: usize,
@@ -246,6 +257,12 @@ pub fn node_from_structure(
 ) -> Result<NodeFromModel, String> {
     if n >= inp.nodes.len() {
         return Err(format!("nodul {} nu există", n + 1));
+    }
+    // îmbinările de aici sunt între piese de lemn
+    if has_steel(inp, n) {
+        return Err(
+            "în nod ajunge o bară de oțel: îmbinarea ei cu lemnul nu se calculează aici".into(),
+        );
     }
     let planes = structure_node_planes(inp, n);
     let plane = match normal {

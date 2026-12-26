@@ -383,11 +383,12 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
                     .map_err(|e| e.to_string())?,
             ))
         }
+        // (numele, h, b [mm], masa [kg/m])
         "steel_profiles" => to(serde_json::to_value(
             crate::steel::catalog()
                 .into_iter()
-                .map(|p| p.name)
-                .collect::<Vec<String>>(),
+                .map(|p| (p.name, p.dims.h, p.dims.b, p.mass))
+                .collect::<Vec<(String, f64, f64, f64)>>(),
         )),
         "building_room_at" => {
             let p: crate::building::Pt = arg(args, "p")?;

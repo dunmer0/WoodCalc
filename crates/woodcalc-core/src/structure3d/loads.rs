@@ -63,7 +63,7 @@ fn add_self_weight(
         match inp.actions.iter().position(|a| a.kind.is_permanent()) {
             Some(g) => {
                 for (b, bar) in inp.bars.iter().enumerate() {
-                    let w = inp.sections[bar.section].design().weight_per_m() * (1.0 + packs[b]);
+                    let w = inp.sections[bar.section].weight_per_m() * (1.0 + packs[b]);
                     self_weight += w * lengths[b];
                     cases[g].bar_loads.push(BarLoad {
                         bar: b,

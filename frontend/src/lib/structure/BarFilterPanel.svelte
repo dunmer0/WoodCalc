@@ -1,6 +1,6 @@
 <script lang="ts">
   // Selecția barelor după proprietăți: secțiune, clasa lemnului, direcție, lungime, cotă, utilizare, capete.
-  import type { Structure3dAnalysis, StructureSpec } from "./structure3d";
+  import { groupMaterial, type Structure3dAnalysis, type StructureSpec } from "./structure3d";
   import { emptyFilter, matchBars, uniqueLabels, type BarFilter } from "./structureTable";
   import { numText, parseNum } from "../util";
 
@@ -14,7 +14,7 @@
   $effect(() => { if (f.section !== null && f.section >= spec.sections.length) f.section = null; });
   const found = $derived(matchBars(spec, analysis, f));
   const active = $derived(JSON.stringify(f) !== JSON.stringify(emptyFilter()));
-  const materials = $derived([...new Set(spec.sections.map((g) => g.member.material))]);
+  const materials = $derived([...new Set(spec.sections.map((g) => groupMaterial(g)))]);
   const sections = $derived(uniqueLabels(spec.sections.map((g) => g.name)));
   const bars = (n: number) => (n === 1 ? "o bară" : `${n} bare`);
 </script>

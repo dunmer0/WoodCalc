@@ -51,19 +51,25 @@ export interface PieceSpacing { gap: number; pack: number; step: number; joint: 
 export interface PieceJoining { fastener: Fastener; rows: number; step: number }
 /** Grupa de secțiuni: `member` = o piesă; `pieces` piese pe direcția b: distanțate (`spacing`), alăturate și prinse cu tije
  *  (`joined`) sau, fără niciuna din ele, lipite (secțiune n·b × h) */
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null }
+export type SteelGrade = "S235" | "S275" | "S355";
+export const STEEL_GRADES: SteelGrade[] = ["S235", "S275", "S355"];
+/** Profil de oțel în locul lemnului: `member.section` e atunci dreptunghiul care cuprinde profilul */
+export interface SteelSection { profile: string; grade: SteelGrade }
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null; steel?: SteelSection | null }
+/** Materialul grupei, cum se scrie în liste: clasa lemnului sau profilul și marca oțelului */
+export const groupMaterial = (g: SectionGroup) => (g.steel ? `${g.steel.profile} ${g.steel.grade}` : g.member.material);
 /** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
-export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
+export const spacedOf = (g: SectionGroup | undefined): PieceSpacing | null => (g?.spacing && !g.steel && (g.pieces ?? 1) > 1 && g.spacing.gap > 0 ? g.spacing : null);
 /** Prinderea cu tije, dacă piesele sunt cel puțin două și stau alăturate */
-export const joinedOf = (g: SectionGroup | undefined): PieceJoining | null => (g?.joined && (g.pieces ?? 1) > 1 && !spacedOf(g) ? g.joined : null);
+export const joinedOf = (g: SectionGroup | undefined): PieceJoining | null => (g?.joined && !g.steel && (g.pieces ?? 1) > 1 && !spacedOf(g) ? g.joined : null);
 /** Lățimea totală a secțiunii, cu distanțele dintre piese [mm] */
 export const groupB = (g: SectionGroup | undefined) => {
   if (!g) return 100;
-  const n = Math.max(1, g.pieces ?? 1);
+  const n = g.steel ? 1 : Math.max(1, g.pieces ?? 1);
   return g.member.section.b * n + (n - 1) * (spacedOf(g)?.gap ?? 0);
 };
 /** Eticheta scurtă: „50×200 C24”, „2×50×200 prinse C24”, „2×50×200 lipite C24”, „2×60×160 dist. 60 C24” */
-export const groupLabel = (g: SectionGroup) => `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${(g.pieces ?? 1) < 2 ? "" : spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : joinedOf(g) ? " prinse" : " lipite"} ${g.member.material}`;
+export const groupLabel = (g: SectionGroup) => (g.steel ? groupMaterial(g) : `${(g.pieces ?? 1) > 1 ? `${g.pieces}×` : ""}${g.member.section.b}×${g.member.section.h}${(g.pieces ?? 1) < 2 ? "" : spacedOf(g) ? ` dist. ${spacedOf(g)!.gap}` : joinedOf(g) ? " prinse" : " lipite"} ${g.member.material}`);
 /** Câmpurile dintre fururi pe o piesă de lungime L [m] (aceeași regulă ca în woodcalc-core: cel puțin trei, EC5 C.3.1(2)) */
 export function packBays(s: PieceSpacing, L: number): number {
   const run = Math.max(L * 1000 - s.pack, 0);
@@ -358,7 +364,7 @@ export async function applyTemplate(spec: StructureSpec, actions: Action[]) {
   const old = spec.sections;
   m.sections = m.sections.map((g) => {
     const had = old.find((o) => o.name === g.name);
-    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null, joined: had.joined ?? null } : g;
+    return had ? { ...g, member: { ...g.member, material: had.member.material, section: { ...had.member.section } }, pieces: had.pieces ?? g.pieces, spacing: had.spacing ?? null, joined: had.joined ?? null, steel: had.steel ?? null } : g;
   });
   spec.nodes = m.nodes;
   spec.bars = m.bars;

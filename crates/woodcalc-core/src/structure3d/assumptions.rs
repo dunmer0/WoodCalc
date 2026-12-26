@@ -49,6 +49,25 @@ pub fn assumptions(inp: &Structure3dInput, stability: Option<&StabilityInfo>) ->
         t += " Îmbinările semi-rigide, piesele prinse cu tije și plăcile intră cu Ku = 2/3·Kser la SLU și cu Kser la SLS.";
     }
     out.push(item("Model și rigidități", t, "EC5 2.2.2, 7.1"));
+    let steel = inp
+        .bars
+        .iter()
+        .filter(|b| {
+            inp.sections
+                .get(b.section)
+                .is_some_and(|g| g.steel.is_some())
+        })
+        .count();
+    if steel > 0 {
+        out.push(item(
+            "Bare de oțel",
+            format!(
+                "{} din profile de oțel: intră în model cu E = 210 000 N/mm² și cu caracteristicile profilului (fără reducere la ordinul 2) și se verifică după SR EN 1993-1-1, cu aceleași lungimi de flambaj și de deversare ca barele de lemn. Interacțiunea compresiune + încovoiere folosește Anexa B cu Cm = 1,0 (acoperitor), iar încărcarea se consideră în centrul de tăiere. Săgeata lor nu are fluaj. Îmbinările oțel–lemn din noduri nu se calculează.",
+                count(steel, "bară este", "bare sunt")
+            ),
+            "SR EN 1993-1-1 6.2, 6.3, Anexa B",
+        ));
+    }
 
     out.push(match stability {
         Some(s) => item(

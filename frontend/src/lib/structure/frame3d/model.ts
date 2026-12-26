@@ -152,7 +152,8 @@ function drawBars(d: Draw) {
     const L = Math.hypot(...sub(pj, pi));
     const bw = groupB(g) / 1000, hh = (g?.member.section.h ?? 100) / 1000;
     const util = analysis?.bars[k] ? Math.max(analysis.bars[k].max_utilization, analysis.bars[k].sls_utilization) : null;
-    const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
+    // oțelul, în gri-albastru
+    const color = display === "util" ? UTIL_COLOR(util) : g?.steel ? 0x6f8196 : SECTION_COLORS[b.section % SECTION_COLORS.length];
     // forma cu capetele tăiate (coamă, la fața barei, vertical la streașină)
     const shape = barShape(spec, k);
     const geo = shape ? prismGeometry(...(spacedOf(g) ? plyCorners(shape.corners, g) : [shape.corners])) : new THREE.BoxGeometry(L, bw, hh);

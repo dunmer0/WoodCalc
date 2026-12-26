@@ -216,6 +216,10 @@ pub fn structure_joints(
     let mut bases: Vec<f64> = Vec::new();
     let carriers = surface_carriers(inp);
     for n in 0..inp.nodes.len() {
+        // îmbinările de aici sunt între piese de lemn
+        if super::has_steel(inp, n) {
+            continue;
+        }
         let seats = on_purlin(inp, &carriers, n);
         for plane in detail_planes(inp, n, &seats) {
             let vertical = plane.normal[2].abs() < 1e-3;

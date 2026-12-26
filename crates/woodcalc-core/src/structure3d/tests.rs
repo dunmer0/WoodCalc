@@ -2284,3 +2284,142 @@ fn results_per_case_and_sls_combinations() {
     let s = analyze_structure3d(&semi).unwrap();
     assert_eq!(s.cases_sls.as_ref().map(|c| c.len()), Some(s.cases.len()));
 }
+
+/// Grindă de oțel IPE 240, S235, de 5 m, simplu rezemată, cu 6 kN/m din zăpadă.
+fn steel_beam5() -> Structure3dInput {
+    let mut inp = plain(
+        80.0,
+        200.0,
+        vec![[0.0, 0.0, 3.0], [5.0, 0.0, 3.0]],
+        &[(0, 1)],
+    );
+    inp.sections[0].steel = Some(SteelSection {
+        profile: "IPE 240".into(),
+        grade: wc_steel::SteelGrade::S235,
+    });
+    let mut s0 = Support::pinned(0);
+    s0.rx = true;
+    let mut s1 = Support::pinned(1);
+    s1.ux = false;
+    inp.supports = vec![s0, s1];
+    inp.bar_loads = vec![StructBarLoad {
+        action: 1,
+        bar: 0,
+        q1: -6.0,
+        q2: None,
+        a: 0.0,
+        b: None,
+        dir: Dir::Z,
+        projected: false,
+    }];
+    inp
+}
+
+#[test]
+fn steel_beam_in_structure_follows_ec3() {
+    let inp = steel_beam5();
+    let p = wc_steel::profile("IPE 240").unwrap();
+    let r = analyze_structure3d(&inp).unwrap();
+    // greutatea proprie din masa profilului: 30,7 kg/m
+    let g = p.mass * 9.81 / 1000.0;
+    assert!((r.self_weight - 5.0 * g).abs() < 0.02, "{}", r.self_weight);
+    assert!((g - 0.301).abs() < 0.005);
+    // verificările sunt cele de oțel, cu momentul 1,35·g + 1,5·q
+    let b = &r.bars[0];
+    assert!(b
+        .report
+        .checks
+        .iter()
+        .all(|c| c.reference.starts_with("EC3")));
+    let m = (1.35 * g + 1.5 * 6.0) * 25.0 / 8.0;
+    assert!((wc_common::units::in_knm(b.forces.m_y).abs() - m).abs() < 0.02 * m);
+    // deversarea pe 5 m e determinantă
+    let ltb = b
+        .report
+        .checks
+        .iter()
+        .find(|c| c.reference.contains("6.3.2.3"))
+        .expect("deversare");
+    assert!((b.max_utilization - ltb.utilization).abs() < 1e-9);
+    assert!(ltb.utilization > m / (p.wpl_y * 235.0 * 1e-6));
+    // săgeata elastică, fără fluaj: 5·q·L⁴/(384·E·I), din zăpadă
+    let w = 5.0 * 6.0 * 5000f64.powi(4) / (384.0 * 210_000.0 * p.iy);
+    let u = r.cases[1].bars[0]
+        .stations
+        .iter()
+        .map(|s| s.u[2].abs())
+        .fold(0.0, f64::max);
+    // în model intră și deformația din forța tăietoare
+    assert!(u >= w && u < 1.05 * w, "{u} {w}");
+    // legată lateral, rămâne încovoierea simplă
+    let mut held = inp.clone();
+    held.bars[0].ltb_braced = true;
+    let h = analyze_structure3d(&held).unwrap();
+    let hb = &h.bars[0];
+    assert!(
+        (hb.max_utilization - m / (p.wpl_y * 235.0 * 1e-6)).abs() < 0.01,
+        "{} {:?}",
+        hb.max_utilization,
+        hb.report.checks
+    );
+    // profil necunoscut
+    let mut bad = inp.clone();
+    bad.sections[0].steel.as_mut().unwrap().profile = "IPE 999".into();
+    assert!(matches!(
+        analyze_structure3d(&bad),
+        Err(Structure3dError::UnknownProfile { .. })
+    ));
+}
+
+#[test]
+fn steel_post_under_timber_beam_buckles_as_ec3() {
+    // stâlp HEB 100 de 3 m, articulat la capete, cu 100 kN din zăpadă
+    let mut inp = plain(
+        100.0,
+        100.0,
+        vec![[0.0, 0.0, 0.0], [0.0, 0.0, 3.0]],
+        &[(0, 1)],
+    );
+    inp.self_weight = false;
+    inp.sections[0].steel = Some(SteelSection {
+        profile: "HEB 100".into(),
+        grade: wc_steel::SteelGrade::S235,
+    });
+    let mut top = Support::pinned(1);
+    top.uz = false;
+    let mut base = Support::pinned(0);
+    base.rz = true;
+    inp.supports = vec![base, top];
+    inp.node_loads = vec![StructNodeLoad {
+        action: 1,
+        node: 1,
+        f: [0.0, 0.0, -100.0, 0.0, 0.0, 0.0],
+    }];
+    let r = analyze_structure3d(&inp).unwrap();
+    let p = wc_steel::profile("HEB 100").unwrap();
+    let m = wc_steel::member::SteelMember::new(
+        p,
+        wc_steel::SteelGrade::S235,
+        wc_steel::member::SteelLengths {
+            l_y: 3.0,
+            l_z: 3.0,
+            l_ltb: Some(3.0),
+            c1: 1.0,
+        },
+    );
+    assert!(
+        (r.max_utilization - 150.0 / m.bz.nb_rd).abs() < 1e-6,
+        "{}",
+        r.max_utilization
+    );
+    // la ordinul 2 oțelul intră cu E nominal: α_cr = Ncr,z / N
+    inp.second_order = true;
+    inp.segments = Some(12);
+    let so = analyze_structure3d(&inp).unwrap();
+    let a = so.stability.unwrap().alpha_cr.unwrap();
+    assert!(
+        (a * 150.0 / m.bz.ncr - 1.0).abs() < 0.02,
+        "{a} {}",
+        m.bz.ncr
+    );
+}

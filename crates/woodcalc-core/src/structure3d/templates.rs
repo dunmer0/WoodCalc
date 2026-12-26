@@ -107,6 +107,7 @@ pub(crate) fn roof_section(
         pieces: 1,
         spacing: None,
         joined: None,
+        steel: None,
     }
 }
 
@@ -125,6 +126,7 @@ pub(crate) fn group(name: &str, b: f64, h: f64, sls: Option<DeflectionCategory>)
         pieces: 1,
         spacing: None,
         joined: None,
+        steel: None,
     }
 }
 

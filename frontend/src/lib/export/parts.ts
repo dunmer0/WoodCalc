@@ -26,7 +26,8 @@ export function structureParts(s: StructureSpec): Part[] {
     const k0 = pc.bars[0], k1 = pc.bars[pc.bars.length - 1];
     const s0 = barShape(s, k0), s1 = barShape(s, k1);
     const g = s.sections[s.bars[k0].section];
-    if (!s0 || !s1 || !g) continue;
+    // profilele de oțel sunt în extras la feronerie, cu masa lor
+    if (!s0 || !s1 || !g || g.steel) continue;
     // capătul liber al primei și al ultimei bucăți din lanț
     const next = pc.bars[1];
     const shares = (n: number) => next !== undefined && (s.bars[next].i === n || s.bars[next].j === n);
