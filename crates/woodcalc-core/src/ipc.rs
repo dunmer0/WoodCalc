@@ -20,7 +20,31 @@ fn arg<T: serde::de::DeserializeOwned>(args: &Value, name: &str) -> Result<T, St
 
 /// Execută comanda `cmd` cu argumentele `args` (un obiect JSON cu numele din interfață,
 /// ca `alphaDeg`, `otherMoment`) și întoarce rezultatul ca JSON.
+///
+/// O greșeală de programare dintr-un calcul (panică) se întoarce tot ca eroare, cu mesajul ei:
+/// altfel interfața ar rămâne să aștepte un răspuns care nu mai vine.
 pub fn run(cmd: &str, args: &Value) -> Result<Value, String> {
+    guarded(cmd, || dispatch(cmd, args))
+}
+
+fn guarded(
+    cmd: &str,
+    f: impl FnOnce() -> Result<Value, String> + std::panic::UnwindSafe,
+) -> Result<Value, String> {
+    std::panic::catch_unwind(f).unwrap_or_else(|panic| {
+        let why = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("cauză necunoscută");
+        Err(format!(
+            "Eroare internă în calculul „{cmd}” ({why}). Verifică datele introduse; dacă sunt \
+             corecte, este o greșeală a programului."
+        ))
+    })
+}
+
+fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
     let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
     match cmd {
         "list_materials" => to(serde_json::to_value(catalog::materials())),
@@ -332,5 +356,25 @@ pub fn run(cmd: &str, args: &Value) -> Result<Value, String> {
             to(serde_json::to_value(crate::building::room_at(p, &refs)))
         }
         _ => Err(format!("comandă necunoscută: {cmd}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_comes_back_as_an_error() {
+        let r = guarded("calcul", || panic!("împărțire la zero"));
+        let msg = r.unwrap_err();
+        assert!(
+            msg.contains("calcul") && msg.contains("împărțire la zero"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn unknown_command_is_an_error() {
+        assert!(run("nu_exista", &Value::Null).is_err());
     }
 }
