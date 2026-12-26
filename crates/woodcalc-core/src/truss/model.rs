@@ -1,7 +1,6 @@
 //! Modelul de bare al fermei și împărțirea încărcărilor de pe tălpi pe barele lor.
 
 use crate::beam_analysis::{ElementLoad, LoadSpec};
-use wc_actions::{Action, ActionKind};
 use wc_common::units::m;
 use wc_statics::{Frame, Member, MemberLoad, Node, Support};
 use wc_truss::{layout, Role, SupportType, TrussLayout, TrussType};
@@ -108,16 +107,6 @@ pub(super) fn truss_frame(t: &TrussLayout, members: &TrussMembers, continuous: b
             })
             .collect(),
         segments: 6,
-    }
-}
-
-pub(super) fn find_or_add(actions: &mut Vec<Action>, kind: ActionKind, name: &str) -> usize {
-    match actions.iter().position(|a| a.kind == kind) {
-        Some(i) => i,
-        None => {
-            actions.push(Action::new(name, kind));
-            actions.len() - 1
-        }
     }
 }
 

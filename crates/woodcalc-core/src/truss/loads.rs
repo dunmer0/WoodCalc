@@ -1,6 +1,7 @@
 //! Încărcările fermei: ce primește fiecare bară (învelitoare, tavan, zăpadă, vânt, seism,
 //! încărcările utilizatorului, greutatea proprie), adus la un caz de încărcare pe fiecare acțiune.
 
+use wc_actions::lookup::{kind_or_add, position_named};
 use wc_actions::{Action, ActionKind};
 use wc_common::units::{kn, m};
 use wc_statics::{BeamModel, LoadCase, LoadDirection, MemberLoad, SupportKind};
@@ -34,7 +35,7 @@ pub(super) fn truss_loads(
     t: &TrussLayout,
 ) -> Result<TrussLoads, TrussAnalysisError> {
     let mut actions = inp.actions.clone();
-    let g_idx = find_or_add(&mut actions, ActionKind::Permanent, "G");
+    let g_idx = kind_or_add(&mut actions, ActionKind::Permanent, "G");
     for (i, l) in inp.top_loads.iter().chain(&inp.bottom_loads).enumerate() {
         if l.action >= actions.len() {
             return Err(AnalysisError::BadAction { load: i }.into());
@@ -153,7 +154,7 @@ fn auto_snow(
     actions: &mut Vec<Action>,
     per_bar: &mut [Vec<ElementLoad>],
 ) {
-    let si = find_or_add(actions, ActionKind::Snow, "S");
+    let si = kind_or_add(actions, ActionKind::Snow, "S");
     let sii = roof.then(|| {
         let group = actions[si]
             .exclusive_group
@@ -280,10 +281,8 @@ fn load_cases(
             seismic = prep.seismic;
         }
         for (la, a) in prep.actions.iter().enumerate() {
-            let ga = actions
-                .iter()
-                .position(|x| x.name == a.name)
-                .expect("acțiunile barei vin din lista fermei");
+            let ga =
+                position_named(actions, &a.name).expect("acțiunile barei vin din lista fermei");
             let lc = beam.load_case(&prep.per_action[la])?;
             for (_, ld) in lc.member_loads {
                 let ld = if mirrored { mirror_load(ld) } else { ld };

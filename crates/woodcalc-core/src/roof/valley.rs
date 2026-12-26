@@ -12,6 +12,7 @@
 //!   articulat pe pană, acoperitor pentru dolie), plus greutatea proprie.
 
 use serde::{Deserialize, Serialize};
+use wc_actions::lookup::named_or_add;
 use wc_common::units::{in_kn, in_kn_per_m, m};
 use wc_ec5::sls::DeflectionCategory;
 use wc_ec5::{MemberDesign, Stability};
@@ -21,7 +22,7 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, BeamAnalysis, BeamAnalysisInput, BeamElement, ElementLoad,
     LoadSpec, SlsOptions,
 };
-use crate::roof::hip::{action_index, base_actions, jack_analysis, HipSupport, JackInfo};
+use crate::roof::hip::{base_actions, jack_analysis, HipSupport, JackInfo};
 use crate::roof::{
     axial_member, first_permanent, geo_err, AxialMember, PurlinRoofInput, RoofError,
 };
@@ -186,7 +187,7 @@ pub(crate) fn valley_line_g(
                 if r.abs() < 1e-12 {
                     continue;
                 }
-                let idx = action_index(&mut actions, act);
+                let idx = named_or_add(&mut actions, act);
                 loads.push(ElementLoad {
                     action: idx,
                     load: LoadSpec::Point {

@@ -17,6 +17,7 @@ use crate::roof::PurlinRoofInput;
 use crate::structure3d::{ReactionEnvelope, Structure3dInput};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use wc_actions::lookup::position_like;
 use wc_actions::{Action, ActionKind};
 use wc_common::geom::{add3, dot3, norm3, scale3, sub3, V3};
 use wc_frame3d::{CaseResult, Support};
@@ -336,11 +337,7 @@ pub struct PanelLines {
 /// ridicare pe cea de sucțiune (semnul minus în nume, altfel a doua).
 fn on_project_actions(project: &[Action], r: &[(Action, f64)]) -> Vec<f64> {
     let mut out = vec![0.0; project.len()];
-    let same = |a: &Action| {
-        project
-            .iter()
-            .position(|x| x.name == a.name && x.kind == a.kind)
-    };
+    let same = |a: &Action| position_like(project, a);
     let (mut down, mut up) = (0.0_f64, 0.0_f64);
     for (a, q) in r {
         match same(a) {

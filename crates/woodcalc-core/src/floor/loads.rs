@@ -1,6 +1,7 @@
 //! Încărcările planșeului: pe suprafață, liniare (și din popii șarpantei care stau pe el) și
 //! din pereții de la etaj.
 
+use wc_actions::lookup::like_or_add;
 use wc_actions::Action;
 use wc_statics::LoadDirection;
 
@@ -126,16 +127,7 @@ fn post_line(
         if v.abs() < 1e-12 {
             continue;
         }
-        let idx = match actions
-            .iter()
-            .position(|x| x.name == a.name && x.kind == a.kind)
-        {
-            Some(i) => i,
-            None => {
-                actions.push(a.clone());
-                actions.len() - 1
-            }
-        };
+        let idx = like_or_add(actions, a);
         lines.push(FloorLineLoad {
             action: idx,
             x: fp.x,
@@ -161,16 +153,7 @@ fn wall_loads(inp: &FloorInput, actions: &mut Vec<Action>) -> Result<Vec<WallLoa
             if qa.abs() < 1e-9 {
                 continue;
             }
-            let k = match actions
-                .iter()
-                .position(|x| x.name == a.name && x.kind == a.kind)
-            {
-                Some(k) => k,
-                None => {
-                    actions.push(a.clone());
-                    actions.len() - 1
-                }
-            };
+            let k = like_or_add(actions, a);
             per.push((k, qa));
         }
         let clamp = |x: f64| x.clamp(0.0, total);

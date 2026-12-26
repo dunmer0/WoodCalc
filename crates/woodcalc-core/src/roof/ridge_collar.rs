@@ -4,6 +4,7 @@
 use crate::beam_analysis::{self_weight_of, AnalysisError, BeamAnalysis};
 use crate::joints::sill::check_post_on_sill;
 use crate::workflows::{check_element_with_actions, ElementWithActions};
+use wc_actions::lookup::position_named;
 use wc_common::units::{in_kn, in_kn_per_m, in_knm, in_mm, kn, m};
 use wc_ec5::{DesignForces, MemberDesign, Stability};
 
@@ -268,7 +269,7 @@ pub(super) fn ridge_collars(
             };
             let mut nn = post.n_per_action.clone();
             for (k, a) in ridge_actions.iter().enumerate() {
-                if let Some(j) = pa.iter().position(|b| b.name == a.name) {
+                if let Some(j) = position_named(&pa, &a.name) {
                     nn[j] -= p_a[k] * u.purlin_post;
                     if Some(k) == perm {
                         nn[j] -= sw * span / 2.0;

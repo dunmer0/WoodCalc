@@ -4,6 +4,7 @@
 //! reazem.
 
 use serde::{Deserialize, Serialize};
+use wc_actions::lookup::position_like;
 use wc_actions::Action;
 use wc_common::units::in_kn;
 use wc_statics::LoadDirection;
@@ -55,12 +56,6 @@ pub struct PlanBeamResult {
     pub notes: Vec<String>,
 }
 
-fn find(actions: &[Action], a: &Action) -> Option<usize> {
-    actions
-        .iter()
-        .position(|x| x.name == a.name && x.kind == a.kind)
-}
-
 /// Încărcările liniare din pereții și planșeele de pe grindă: (acțiune, q [kN/m], x1, x2).
 type RangeLoad = (usize, f64, f64, f64);
 
@@ -80,7 +75,7 @@ fn generated_loads(
         let (r, q) = base_loads(&w.wall)
             .map_err(|e| AnalysisError::Source(format!("peretele „{}”: {e}", w.wall.name)))?;
         for (a, qa) in r.actions.iter().zip(q) {
-            match find(actions, a) {
+            match position_like(actions, a) {
                 Some(k) => range(k, qa, w.x1.min(w.x2), w.x1.max(w.x2)),
                 None if qa.abs() > 1e-9 => notes.push(format!(
                     "Acțiunea „{}” de pe peretele „{}” nu e în proiect și nu s-a luat pe grindă.",
@@ -97,7 +92,7 @@ fn generated_loads(
     for f in floors {
         let rs = floor_support_reaction(&f.floor, f.support)?;
         for (a, q) in rs {
-            if let Some(k) = find(actions, &a) {
+            if let Some(k) = position_like(actions, &a) {
                 range(k, q, f.x1.min(f.x2), f.x1.max(f.x2));
             }
         }
@@ -137,17 +132,13 @@ pub fn analyze_plan_beam(inp: &PlanBeamInput) -> Result<PlanBeamResult, Analysis
         .actions
         .iter()
         .map(|a| {
-            analysis
-                .actions
-                .iter()
-                .position(|x| x.name == a.name && x.kind == a.kind)
-                .map_or((0.0, 0.0), |k| {
-                    let rs = &analysis.action_reactions[k];
-                    (
-                        rs.first().map_or(0.0, |r| in_kn(r.fz)),
-                        rs.last().map_or(0.0, |r| in_kn(r.fz)),
-                    )
-                })
+            position_like(&analysis.actions, a).map_or((0.0, 0.0), |k| {
+                let rs = &analysis.action_reactions[k];
+                (
+                    rs.first().map_or(0.0, |r| in_kn(r.fz)),
+                    rs.last().map_or(0.0, |r| in_kn(r.fz)),
+                )
+            })
         })
         .collect();
     Ok(PlanBeamResult {

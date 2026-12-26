@@ -1,5 +1,6 @@
 //! Cosoroabele șarpantei, îmbinările ei și cleștele prins în montanții pereților.
 
+use wc_actions::lookup::position_named;
 use wc_actions::Action;
 use wc_common::units::{in_kn, in_mm};
 
@@ -27,11 +28,7 @@ pub(super) fn wall_plates(
         let ra = &purlins.last()?.analysis.actions;
         let map = |v: &[f64]| -> Vec<f64> {
             acts.iter()
-                .map(|a| {
-                    ra.iter()
-                        .position(|b| b.name == a.name)
-                        .map_or(0.0, |k| v[k])
-                })
+                .map(|a| position_named(ra, &a.name).map_or(0.0, |k| v[k]))
                 .collect()
         };
         Some((map(&rc.wall_h_per_action), map(&rc.wall_v_per_action)))
@@ -126,11 +123,7 @@ pub(super) fn joints(
         let n: Vec<f64> = rafter
             .actions
             .iter()
-            .map(|a| {
-                ra.iter()
-                    .position(|b| b.name == a.name)
-                    .map_or(0.0, |k| rc.member.n_per_action[k])
-            })
+            .map(|a| position_named(ra, &a.name).map_or(0.0, |k| rc.member.n_per_action[k]))
             .collect();
         collar_n_one.push(("Clește sub popul de coamă (scaun)".into(), n));
     }

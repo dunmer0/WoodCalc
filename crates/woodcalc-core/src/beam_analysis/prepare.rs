@@ -2,6 +2,7 @@
 //! proprie, zăpadă, vânt, seism) și rigiditatea folosită la statică.
 
 use crate::panel::PanelModel;
+use wc_actions::lookup::kind_or_add;
 use wc_actions::{Action, ActionKind};
 use wc_common::units::{in_m, in_mm, kn, kn_per_m, m, LineLoad};
 use wc_common::GRAVITY;
@@ -118,13 +119,7 @@ pub fn prepare_beam(inp: &BeamAnalysisInput) -> Result<PreparedBeam, AnalysisErr
         (None, false) => kn_per_m(0.0),
     };
     if wc_common::units::in_kn_per_m(sw) > 0.0 {
-        let idx = match actions.iter().position(|a| a.kind == ActionKind::Permanent) {
-            Some(i) => i,
-            None => {
-                actions.push(Action::new("Greutate proprie", ActionKind::Permanent));
-                actions.len() - 1
-            }
-        };
+        let idx = kind_or_add(&mut actions, ActionKind::Permanent, "Greutate proprie");
         loads.push(ElementLoad {
             action: idx,
             load: LoadSpec::Line {

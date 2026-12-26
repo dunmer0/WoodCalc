@@ -20,6 +20,7 @@
 //!   cele două ape se echilibrează).
 
 use serde::{Deserialize, Serialize};
+use wc_actions::lookup::named_or_add;
 use wc_actions::{Action, ActionKind};
 use wc_common::units::{in_kn, in_kn_per_m, m};
 use wc_ec5::sls::DeflectionCategory;
@@ -315,16 +316,6 @@ fn jack_top(a: &BeamAnalysis) -> usize {
     a.support_x.len() - 1
 }
 
-pub(crate) fn action_index(list: &mut Vec<Action>, a: &Action) -> usize {
-    match list.iter().position(|b| b.name == a.name) {
-        Some(i) => i,
-        None => {
-            list.push(a.clone());
-            list.len() - 1
-        }
-    }
-}
-
 /// Un căprior de colț cu ciungii lui de pe cele două ape (apa lungă: proiecția `p.half`, latura
 /// până la colțul coamei `p.end_run`; frontul invers), rezemat în colț, în colțul penelor și sus.
 pub(crate) struct HipLine {
@@ -408,7 +399,7 @@ pub(crate) fn hip_line(
                 if v.abs() < 1e-12 {
                     continue;
                 }
-                let idx = action_index(&mut hip_actions, act);
+                let idx = named_or_add(&mut hip_actions, act);
                 hip_loads.push(ElementLoad {
                     action: idx,
                     load: LoadSpec::Point {

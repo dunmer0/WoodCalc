@@ -1,6 +1,7 @@
 //! Acțiunile peretelui: ce vine de la acoperiș sau de la peretele de sus, de la planșee, vântul pe
 //! perete și forțele orizontale din planul lui, aduse pe o singură listă de acțiuni.
 
+use wc_actions::lookup::position_like;
 use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_loads::wall_wind::{facade_pressure, wall_wind, wall_wind_zones, WallZoneWind};
 
@@ -48,11 +49,7 @@ impl Draft {
 
     /// Indicele acțiunii cu același nume și același fel; dacă lipsește, o adaugă fără încărcări.
     fn index_of(&mut self, a: &Action) -> usize {
-        match self
-            .actions
-            .iter()
-            .position(|x| x.name == a.name && x.kind == a.kind)
-        {
+        match position_like(&self.actions, a) {
             Some(i) => i,
             None => self.push(a.clone(), WallActionLoad::default()),
         }

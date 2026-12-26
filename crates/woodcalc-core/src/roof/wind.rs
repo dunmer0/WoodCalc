@@ -3,6 +3,7 @@
 
 use crate::beam_analysis::{AnalysisError, ElementLoad, LoadSpec};
 use serde::{Deserialize, Serialize};
+use wc_actions::lookup::{kind_or_add, WindSlots};
 use wc_actions::{Action, ActionKind};
 use wc_common::units::in_m;
 use wc_loads::wall_wind::{soffit_cpe, soffit_used, WallZone};
@@ -308,30 +309,7 @@ pub(crate) fn rafter_wind_cases(
     let area = length * w;
     let alpha = beam.slope_deg;
     let e = site.e_lengths();
-    let group = actions
-        .iter()
-        .find(|a| a.kind == ActionKind::Wind)
-        .and_then(|a| a.exclusive_group.clone())
-        .unwrap_or_else(|| "vânt".into());
-    let mut free: std::collections::VecDeque<usize> = actions
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.kind == ActionKind::Wind)
-        .map(|(i, _)| i)
-        .collect();
-    let mut take = |name: String, actions: &mut Vec<Action>| -> usize {
-        match free.pop_front() {
-            Some(i) => {
-                actions[i].name = name;
-                actions[i].exclusive_group = Some(group.clone());
-                i
-            }
-            None => {
-                actions.push(Action::new(&name, ActionKind::Wind).in_group(&group));
-                actions.len() - 1
-            }
-        }
-    };
+    let mut slots = WindSlots::new(actions);
     let mut out = Vec::new();
     let layouts = match inp.hipped_wind {
         Some(h) => hipped_layouts(e, total_x, h.near_hip),
@@ -366,7 +344,7 @@ pub(crate) fn rafter_wind_cases(
             if strips.iter().all(|s| q(s) == 0.0) && !(lone && under != 0.0) {
                 return None;
             }
-            let a = take(format!("W{sign} {code}"), actions);
+            let a = slots.take(format!("W{sign} {code}"), actions);
             for s in &strips {
                 if q(s) != 0.0 {
                     loads.push(ElementLoad {
@@ -414,13 +392,7 @@ pub(crate) fn pair_snow(
     loads_l: &mut Vec<ElementLoad>,
     loads_r: &mut Vec<ElementLoad>,
 ) -> (usize, usize) {
-    let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
-        Some(i) => i,
-        None => {
-            actions.push(Action::new("S", ActionKind::Snow));
-            actions.len() - 1
-        }
-    };
+    let si = kind_or_add(actions, ActionKind::Snow, "S");
     let group = actions[si]
         .exclusive_group
         .clone()
@@ -525,30 +497,7 @@ pub(crate) fn pair_wind_cases(
     } else {
         cases
     };
-    let group = actions
-        .iter()
-        .find(|a| a.kind == ActionKind::Wind)
-        .and_then(|a| a.exclusive_group.clone())
-        .unwrap_or_else(|| "vânt".into());
-    let mut free: std::collections::VecDeque<usize> = actions
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.kind == ActionKind::Wind)
-        .map(|(i, _)| i)
-        .collect();
-    let mut take = |name: String, actions: &mut Vec<Action>| -> usize {
-        match free.pop_front() {
-            Some(i) => {
-                actions[i].name = name;
-                actions[i].exclusive_group = Some(group.clone());
-                i
-            }
-            None => {
-                actions.push(Action::new(&name, ActionKind::Wind).in_group(&group));
-                actions.len() - 1
-            }
-        }
-    };
+    let mut slots = WindSlots::new(actions);
     let strips = |theta: u16, zones: &Z| -> Result<Vec<WindStrip>, RoofError> {
         let mut out = Vec::new();
         for &(zone, x1, x2) in zones {
@@ -604,7 +553,7 @@ pub(crate) fn pair_wind_cases(
         let any = |f: fn(&WindStrip) -> f64| sl.iter().chain(&sr).any(|s| f(s) != 0.0);
         let mut ap = None;
         if any(|s| s.q_pressure) {
-            let a = take(format!("W+ {code}"), actions);
+            let a = slots.take(format!("W+ {code}"), actions);
             sl.iter().for_each(|s| push(loads_l, a, s, s.q_pressure));
             sr.iter().for_each(|s| push(loads_r, a, s, s.q_pressure));
             push_eaves(loads_l, loads_r, a, &|e| e.q_pressure);
@@ -612,7 +561,7 @@ pub(crate) fn pair_wind_cases(
         }
         let mut asu = None;
         if any(|s| s.q_suction) || el.iter().chain(&er).any(|e| e.q_suction != 0.0) {
-            let a = take(format!("W− {code}"), actions);
+            let a = slots.take(format!("W− {code}"), actions);
             sl.iter().for_each(|s| push(loads_l, a, s, s.q_suction));
             sr.iter().for_each(|s| push(loads_r, a, s, s.q_suction));
             push_eaves(loads_l, loads_r, a, &|e| e.q_suction);
@@ -624,7 +573,7 @@ pub(crate) fn pair_wind_cases(
             let mut cpis = vec![cpi_p, cpi_s];
             cpis.dedup();
             for cpi in cpis {
-                let a = take(format!("W± {code} (cpi {cpi:+.1})"), actions);
+                let a = slots.take(format!("W± {code} (cpi {cpi:+.1})"), actions);
                 for s in &sl {
                     let q = s.wind.gamma_iw * s.wind.profile.qp * (s.wind.cpe.cpe_pos - cpi) * w;
                     push(loads_l, a, s, q);

@@ -1,6 +1,7 @@
 //! Căpriorul șarpantei: încărcările lui, cazurile de vânt și de zăpadă și calculul, fie ca un
 //! singur căprior rezemat pe pane, fie ca pereche de căpriori articulați la coamă, cu clești.
 
+use wc_actions::lookup::{kind_or_add, position_named};
 use wc_actions::{Action, ActionKind};
 use wc_common::units::m;
 use wc_ec5::sls::DeflectionCategory;
@@ -139,12 +140,7 @@ pub(super) fn analyze_rafters(
     // după nume
     let Rafters { rafter, wind, .. } = &mut out;
     for c in wind {
-        let remap = |i: usize| {
-            rafter
-                .actions
-                .iter()
-                .position(|a| a.name == actions[i].name)
-        };
+        let remap = |i: usize| position_named(&rafter.actions, &actions[i].name);
         c.action_pressure = c.action_pressure.and_then(remap);
         c.action_suction = c.action_suction.and_then(remap);
         c.actions_mixed = c.actions_mixed.iter().filter_map(|&i| remap(i)).collect();
@@ -294,13 +290,7 @@ fn single_rafter(
         .iter()
         .any(|l| matches!(l.load, LoadSpec::Snow { .. }));
     if let Some(p) = eave_snow_load(inp, 1.0).filter(|_| !manual_snow) {
-        let si = match actions.iter().position(|a| a.kind == ActionKind::Snow) {
-            Some(i) => i,
-            None => {
-                actions.push(Action::new("S", ActionKind::Snow));
-                actions.len() - 1
-            }
-        };
+        let si = kind_or_add(actions, ActionKind::Snow, "S");
         loads.push(eave_point(si, p));
     }
     let rafter = analyze_beam(&su.input(su.element("căprior", loads, true), actions))?;

@@ -1,6 +1,7 @@
 //! Penele șarpantei și ce le ține: fiecare pană primește reacțiunile căpriorilor, apoi se
 //! verifică popii și contrafișele de sub ea.
 
+use wc_actions::lookup::position_named;
 use wc_actions::Action;
 use wc_common::units::{in_kn, in_kn_per_m, m};
 use wc_ec5::sls::DeflectionCategory;
@@ -241,9 +242,7 @@ fn purlin_lateral(
         .actions
         .iter()
         .map(|a| {
-            src.actions
-                .iter()
-                .position(|b| b.name == a.name)
+            position_named(&src.actions, &a.name)
                 .map(|k| in_kn(src.action_reactions[k][idx].fx) * count)
                 .unwrap_or(0.0)
         })

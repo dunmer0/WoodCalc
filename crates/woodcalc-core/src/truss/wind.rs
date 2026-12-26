@@ -2,7 +2,8 @@
 
 use crate::beam_analysis::{AnalysisError, ElementLoad, LoadSpec};
 use crate::roof::{EaveWind, RafterWindCase};
-use wc_actions::{Action, ActionKind};
+use wc_actions::lookup::WindSlots;
+use wc_actions::Action;
 use wc_loads::wind::{duopitch_wind_90, roof_wind, RoofWind, RoofZone, WindRoof, WindSite};
 use wc_statics::LoadDirection;
 use wc_truss::{Role, TrussLayout};
@@ -70,30 +71,7 @@ pub(super) fn truss_wind(
     };
     let left_cases = zones(side_len[0], false);
     let right_cases = zones(side_len[1], true);
-    let group = actions
-        .iter()
-        .find(|a| a.kind == ActionKind::Wind)
-        .and_then(|a| a.exclusive_group.clone())
-        .unwrap_or_else(|| "vânt".into());
-    let mut free: std::collections::VecDeque<usize> = actions
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.kind == ActionKind::Wind)
-        .map(|(i, _)| i)
-        .collect();
-    let mut take = |name: String, actions: &mut Vec<Action>| -> usize {
-        match free.pop_front() {
-            Some(i) => {
-                actions[i].name = name;
-                actions[i].exclusive_group = Some(group.clone());
-                i
-            }
-            None => {
-                actions.push(Action::new(&name, ActionKind::Wind).in_group(&group));
-                actions.len() - 1
-            }
-        }
-    };
+    let mut slots = WindSlots::new(actions);
     let (cpi_p, cpi_s) = site.cpi();
     // pe fiecare bară și zonă: (bară, x1, x2 pe bară, presiunea pe zonă)
     type Piece = (usize, f64, f64, RoofWind);
@@ -194,14 +172,14 @@ pub(super) fn truss_wind(
             };
         let mut ap = None;
         if all().any(|p| qp(&p.3) != 0.0) {
-            let a = take(format!("W+ {code}"), actions);
+            let a = slots.take(format!("W+ {code}"), actions);
             all().for_each(|p| push(per_bar, a, p, qp(&p.3)));
             push_eaves(per_bar, a, &|e| e.q_pressure);
             ap = Some(a);
         }
         let mut asu = None;
         if all().any(|p| qs(&p.3) != 0.0) || el.iter().chain(&er).any(|e| e.q_suction != 0.0) {
-            let a = take(format!("W− {code}"), actions);
+            let a = slots.take(format!("W− {code}"), actions);
             all().for_each(|p| push(per_bar, a, p, qs(&p.3)));
             push_eaves(per_bar, a, &|e| e.q_suction);
             asu = Some(a);
@@ -211,7 +189,7 @@ pub(super) fn truss_wind(
             let mut cpis = vec![cpi_p, cpi_s];
             cpis.dedup();
             for cpi in cpis {
-                let a = take(format!("W± {code} (cpi {cpi:+.1})"), actions);
+                let a = slots.take(format!("W± {code} (cpi {cpi:+.1})"), actions);
                 for p in &pl {
                     let r = &p.3;
                     push(
