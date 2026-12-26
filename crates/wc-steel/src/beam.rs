@@ -164,7 +164,12 @@ pub fn analyze_steel_beam(inp: &SteelBeamInput) -> Result<SteelBeamResult, Steel
 
     let beam = Beam::new(b, &sec, &res, &xs);
     let mut gov = Governing::new(&xs);
-    let combos = uls(&actions);
+    // fără nicio acțiune nu e nimic de combinat
+    let combos = if actions.is_empty() {
+        Vec::new()
+    } else {
+        uls(&actions)
+    };
     for c in &combos {
         beam.combination(c, &eff, &mut gov);
     }
@@ -306,6 +311,9 @@ fn deflections(
     eff: &[ActionEffects],
     xs: &[f64],
 ) -> (Option<SteelCheck>, Option<SteelCheck>, Vec<(f64, f64)>) {
+    if actions.is_empty() {
+        return (None, None, Vec::new());
+    }
     let l = b.span;
     let sls_c = sls(actions, CombinationKind::SlsCharacteristic);
     let mut c_wt = None;
