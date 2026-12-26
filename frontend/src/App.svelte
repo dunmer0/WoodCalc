@@ -34,6 +34,8 @@
   import { checkForUpdate, installUpdate, updateState } from "./lib/app/updater.svelte";
   import FileMenu from "./lib/app/FileMenu.svelte";
   import { layout, ui } from "./lib/ui.svelte";
+  import { autoRecalc } from "./lib/ui/recalc.svelte";
+  import { projectActions } from "./lib/util";
   import ModelIcon from "./lib/model/Icon.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
@@ -86,38 +88,28 @@
   });
 
   // Recalcul automat (cu întârziere) la orice schimbare a elementului sau a acțiunilor
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!el || el.mode !== "loads") return;
-    const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-
-  async function recalc(key = JSON.stringify([el!.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic])) {
-    lastKey = key;
-    const current = el!;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
-      analysis = r;
-      analysisError = "";
-      selectedCombo = r.governing;
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      analysis = null;
-      analysisError = String(e);
-    }
-  }
-
-  $effect(() => {
+  const calc = autoRecalc({
+    key: () => (el && el.mode === "loads" ? JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]) : null),
     // la schimbarea elementului selectat, golim rezultatele vechi
-    store.view.kind; store.view.index;
-    analysis = null;
-    lastKey = "";
-    directChecks = [];
+    reset: () => {
+      analysis = null;
+      directChecks = [];
+    },
+    run: async (stale) => {
+      const current = el!;
+      try {
+        const r = await analyzeBeam($state.snapshot(current.beam), projectActions(store.project), $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+        if (stale()) return;
+        analysis = r;
+        analysisError = "";
+        selectedCombo = r.governing;
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        analysisError = String(e);
+      }
+    },
   });
 
   const groups = $derived.by(() => {
@@ -165,7 +157,7 @@
       {/if}
     </div>
     <div id="mode-slot"></div>
-    <FileMenu onrecalc={() => { lastKey = ""; if (el) recalc(); }} />
+    <FileMenu onrecalc={calc.now} />
     <button class="outline" onclick={() => openProject("loads")}>Date proiect</button>
     <div class="spacer"></div>
     {#if updateState.current && !layout.modeling}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}

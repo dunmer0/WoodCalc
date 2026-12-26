@@ -1,6 +1,6 @@
 <script lang="ts">
   // Schița ancorei de căprior: căpriorul pe cosoroabă / pană, banda în Z pe fețele lor, cuiele.
-  import { fmtNum, type JointSpec, type RafterTie } from "../types";
+  import { fmtNum, type RafterTie } from "../types";
 
   let { tie, slope, support, rafterH, supportB, supportH }: {
     tie: RafterTie; slope: number; support: string; rafterH: number; supportB: number; supportH: number;

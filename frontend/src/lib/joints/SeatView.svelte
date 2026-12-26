@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { autoRecalc } from "../ui/recalc.svelte";
   // Căpriorul așezat pe pană: secțiunea la scară, verificările EC5 pe combinații și datele.
   import ChecksPanel from "../element/ChecksPanel.svelte";
   import Crumb from "../ui/Crumb.svelte";
@@ -27,28 +28,24 @@
     return own ? [{ ...n, direct: [] }, $state.snapshot(actionList) as Action[]] : [{ ...n, forces: [], others: [] }, []];
   };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ss) return;
-    const key = JSON.stringify([js.id, ss.spec, ss.forces, ss.others, ss.direct, js.mode, actionList]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      lastKey = key;
+  autoRecalc({
+    key: () => (ss ? JSON.stringify([js.id, ss.spec, ss.forces, ss.others, ss.direct, js.mode, actionList]) : null),
+    delay: 200,
+    run: async (stale) => {
       const cur = js;
       try {
         const r = await analyzeSeat(...inputs(cur.mode === "actions"));
-        if (lastKey !== key) return; // a pornit între timp un calcul mai nou
+        if (stale()) return;
         report = r;
         cur.lastUtil = r.max_utilization;
         error = "";
         if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
       } catch (e) {
+        if (stale()) return;
         report = null;
         error = String(e);
       }
-    }, 200);
+    },
   });
 
   async function size() {

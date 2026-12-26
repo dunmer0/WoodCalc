@@ -5,7 +5,7 @@ import { setTemplateKind, templateParams, type CarportParams, type MansardParams
 import { invoke } from "../invoke";
 import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "../types";
 import type { NodeFromModel } from "../nodes/nodes";
-import { csvNum, roundTo } from "../util";
+import { csvNum, plainActions, roundTo } from "../util";
 
 export type V3 = [number, number, number];
 export type Dir = "x" | "y" | "z" | "local_x" | "local_y" | "local_z";
@@ -313,7 +313,7 @@ export interface Structure3dAnalysis {
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) => ({
-  ...spec, point_loads: [], segments: spec.segments ?? null, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow, wind,
+  ...spec, point_loads: [], segments: spec.segments ?? null, actions: plainActions(actions), snow, wind,
   seismic: spec.seismic_off ? null : seismic,
 });
 export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) =>

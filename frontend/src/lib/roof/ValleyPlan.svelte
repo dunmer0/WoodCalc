@@ -22,7 +22,6 @@
   const Y = (y: number) => PAD + (y + o) * scale;
   const s = $derived(Math.max(g.rafter_spacing, 0.2));
   const half = $derived(B / 2);
-  const yWall = $derived(B); // peretele principal dinspre aripă
   const col = (u: number | undefined) => (u === undefined ? "#555" : u > 1 ? "#c0392b" : u > 0.85 ? "#c98a00" : "#2e7d32");
 
   // ciungii: pentru dolia din stânga (colțul interior la (xw, B)); dreapta e simetrică dacă e

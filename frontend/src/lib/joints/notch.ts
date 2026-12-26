@@ -1,4 +1,5 @@
 // Chertarea (prag): tipurile, calculul (woodcalc-core::notch) și o chertare nouă.
+import { plainActions } from "../util";
 import { invoke } from "../invoke";
 import { newJoint, type JointState } from "../project.svelte";
 import type { Action, CheckResult, LoadDuration, ServiceClass } from "../types";
@@ -34,7 +35,7 @@ export interface NotchState {
 
 export const analyzeNotch = (n: NotchState, actions: Action[]) =>
   invoke<StepReport>("analyze_notch", {
-    input: { spec: n.spec, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), forces: n.forces, direct: n.direct },
+    input: { spec: n.spec, actions: plainActions(actions), forces: n.forces, direct: n.direct },
   });
 
 export function newNotch(name: string): JointState {

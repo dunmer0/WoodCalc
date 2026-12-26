@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plainActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
@@ -47,91 +49,81 @@
     for (const c of ns.direct) { while (c.forces.length < nm) c.forces.push(zeroForces()); if (c.forces.length > nm) c.forces.splice(nm); }
   });
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ns) return;
-    const key = JSON.stringify([ns.spec, js.mode, ns.forces, ns.others, ns.direct, actionList, ns.engine3d, ns.spacing]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 200);
-  });
-  $effect(() => {
-    store.view.index;
-    report = null;
-    asmReport = null;
-    asmSpec = null;
-    lastKey = "";
-    caseIdx = null;
-  });
-
   /** Calculele cu care se caută plăcuța după eforturi */
   function utils() {
     const n = $state.snapshot(ns!) as NonNullable<typeof ns>;
-    const actions = $state.snapshot(ns!.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+    const actions = plainActions(ns!.actions ?? store.project.actions);
     return nodeUtils({ actions: js.mode === "actions" ? actions : null, forces: n.forces, direct: n.direct, others: n.others, engine3d: n.engine3d, spacing: n.spacing });
   }
 
-  let seq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++seq;
-    const cur = js;
-    if (!cur?.node) return;
-    try {
-      const actions = $state.snapshot(cur.node.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const s = $state.snapshot(cur.node.spec);
-      // cu motorul 3D, calculul în plan dă doar desenul (fără ipoteze, e rapid)
-      const try3d = cur.node.engine3d !== false && !!s.plate && !s.members.some((m) => m.group?.link.kind === "timber");
-      const forces = $state.snapshot(cur.node.forces).slice(0, actions.length);
-      const direct = $state.snapshot(cur.node.direct);
-      const others = $state.snapshot(cur.node.others);
-      const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, [], others) : analyzeNode(s, [], [], direct);
-      let r = try3d ? await analyzeNode(s, [], [], []) : await full();
-      report = r;
-      error = "";
-      if (!try3d) {
-        cur.lastUtil = r.max_utilization;
-        if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
-      }
-      if (my !== seq) return; // a pornit între timp un calcul mai nou
-      if (try3d) {
-        try {
-          const conv = cur.mode === "actions"
-            ? await nodeToAssembly(s, forces, [], others)
-            : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
-          if (my !== seq) return;
-          conv.spec.spacing = cur.node.spacing ?? "all";
-          const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
-          if (my !== seq) return; // a pornit între timp un calcul mai nou
-          if (singular3d(a))
-            throw s.plate!.position === "outer_one"
-              ? "tijele unei piese sunt pe o singură linie, deci piesa se poate răsuci; pune cel puțin două rânduri, pentru că în plan nu intră excentricitatea plăcii de pe o față"
-              : "tijele unei piese sunt pe o singură linie, deci în 3D piesa se poate răsuci";
-          asmSpec = conv.spec;
-          asmReport = a;
-          asmNote = "";
-          cur.lastUtil = a.max_utilization;
-          if (caseIdx !== null && caseIdx >= a.cases.length) caseIdx = null;
-        } catch (e) {
+
+  autoRecalc({
+    key: () => (ns ? JSON.stringify([ns.spec, js.mode, ns.forces, ns.others, ns.direct, actionList, ns.engine3d, ns.spacing]) : null),
+    delay: 200,
+    reset: () => {
+      report = null;
+      asmReport = null;
+      asmSpec = null;
+      caseIdx = null;
+    },
+    run: async (stale) => {
+      const cur = js;
+      if (!cur?.node) return;
+      try {
+        const actions = plainActions(cur.node.actions ?? store.project.actions);
+        const s = $state.snapshot(cur.node.spec);
+        // cu motorul 3D, calculul în plan dă doar desenul (fără ipoteze, e rapid)
+        const try3d = cur.node.engine3d !== false && !!s.plate && !s.members.some((m) => m.group?.link.kind === "timber");
+        const forces = $state.snapshot(cur.node.forces).slice(0, actions.length);
+        const direct = $state.snapshot(cur.node.direct);
+        const others = $state.snapshot(cur.node.others);
+        const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, [], others) : analyzeNode(s, [], [], direct);
+        let r = try3d ? await analyzeNode(s, [], [], []) : await full();
+        report = r;
+        error = "";
+        if (!try3d) {
+          cur.lastUtil = r.max_utilization;
+          if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+        }
+        if (stale()) return; // a pornit între timp un calcul mai nou
+        if (try3d) {
+          try {
+            const conv = cur.mode === "actions"
+              ? await nodeToAssembly(s, forces, [], others)
+              : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
+            if (stale()) return;
+            conv.spec.spacing = cur.node.spacing ?? "all";
+            const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+            if (stale()) return; // a pornit între timp un calcul mai nou
+            if (singular3d(a))
+              throw s.plate!.position === "outer_one"
+                ? "tijele unei piese sunt pe o singură linie, deci piesa se poate răsuci; pune cel puțin două rânduri, pentru că în plan nu intră excentricitatea plăcii de pe o față"
+                : "tijele unei piese sunt pe o singură linie, deci în 3D piesa se poate răsuci";
+            asmSpec = conv.spec;
+            asmReport = a;
+            asmNote = "";
+            cur.lastUtil = a.max_utilization;
+            if (caseIdx !== null && caseIdx >= a.cases.length) caseIdx = null;
+          } catch (e) {
+            asmSpec = null;
+            asmReport = null;
+            asmNote = `Nodul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul în plan.`;
+            r = await full();
+            if (stale()) return;
+            report = r;
+            cur.lastUtil = r.max_utilization;
+          }
+        } else {
           asmSpec = null;
           asmReport = null;
-          asmNote = `Nodul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul în plan.`;
-          r = await full();
-          if (my !== seq) return;
-          report = r;
-          cur.lastUtil = r.max_utilization;
+          asmNote = "";
         }
-      } else {
-        asmSpec = null;
-        asmReport = null;
-        asmNote = "";
+      } catch (e) {
+        report = null;
+        error = String(e);
       }
-    } catch (e) {
-      report = null;
-      error = String(e);
-    }
-  }
+    },
+  });
 
   const shown = $derived(report ? (caseIdx ?? report.governing ?? 0) : 0);
   const result = $derived(report?.cases[shown] ?? null);

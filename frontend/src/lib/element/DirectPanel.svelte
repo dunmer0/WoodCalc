@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plainActions } from "../util";
   import Hint from "../ui/Hint.svelte";
   // Mod „eforturi directe”: eforturi caracteristice pe acțiuni (cu combinații CR 0)
   // sau direct eforturi de calcul pentru o singură clasă de durată.
@@ -29,7 +30,7 @@
     try {
       const member = $state.snapshot(el.beam.member);
       if (perAction) {
-        result = await checkElementWithActions(member, $state.snapshot(actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), $state.snapshot(forces));
+        result = await checkElementWithActions(member, plainActions(actions), $state.snapshot(forces));
         const g = result.governing !== null ? result.results[result.governing] : null;
         checks = g ? g.report.checks : [];
         el.lastUtil = g ? g.report.max_utilization : null;

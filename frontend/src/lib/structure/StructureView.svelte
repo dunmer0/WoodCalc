@@ -51,7 +51,7 @@
   import { tip } from "../model/tip";
   import ToolRail from "../model/ToolRail.svelte";
   import DesignTools from "../design/DesignTools.svelte";
-  import { imposedAction, seismicSite, store, select as openView } from "../project.svelte";
+  import { imposedAction, store, select as openView } from "../project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
     addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
@@ -59,7 +59,7 @@
     barLength, setBarSense, setSupportPreset, supportAt, supportPreset, withoutViews,
     type BarSense, type SBar, type SDeck, type SSupport, type SWall, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type SurfaceLoad,
   } from "./structure3d";
-  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "../types";
+  import { fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -969,7 +969,6 @@
   const setEcc = (b: SBar, key: "y" | "z", v: number) => { b.ecc = { y: b.ecc?.y ?? 0, z: b.ecc?.z ?? 0, calc: b.ecc?.calc ?? false, [key]: v || 0 }; };
 
   // ---- încărcări ----
-  const actionName = (i: number) => p.actions[i]?.name ?? "?";
   // ---- tabelul (lângă model și în „Date”) ----
   const materialIds = $derived(materials.map((m) => m.id));
   const picks = (kind: "bar" | "node", rows: number[]): Pick[] => rows.map((index) => ({ kind, index }));

@@ -1,10 +1,11 @@
 // Dimensionare automată și variante: orice element din proiect văzut ca piese cu secțiune, utilizare
 // și volum (calculul e în woodcalc-core::sizing).
+import { projectActions, snap } from "../util";
 import { invoke } from "../invoke";
 import { floorAnalysisInput, imposedAction, seismicSite, wallAnalysisInput, type ElementState, type FloorState, type Project, type RoofState, type TrussState, type ViewKind, type WallState } from "../project.svelte";
 import { applyTemplate, structureInput, type StructureSpec, type StructureState } from "../structure/structure3d";
 import { setTemplateSpacing, templateSpacing } from "../structure/templates3d";
-import type { Action, MemberDesign } from "../types";
+import type { MemberDesign } from "../types";
 
 /** Elementele care se pot dimensiona, compara și salva ca șablon. */
 export type DesignKind = Exclude<ViewKind, "building" | "joint">;
@@ -80,20 +81,18 @@ export function sizingBlocked(d: Design): string | null {
   return null;
 }
 
-const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-
 /** Datele complete de calcul, ca la comanda de analiză a elementului. */
 export function designModel(p: Project, d: Design): Model {
-  const actions: Action[] = plain(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  const site = { actions, snow: plain(p.snow), wind: plain(p.wind) };
+  const actions = projectActions(p);
+  const site = { actions, snow: snap(p.snow), wind: snap(p.wind) };
   const seismic = seismicSite(p);
   switch (d.kind) {
-    case "element": return { kind: d.kind, input: { element: plain(d.state.beam), ...site, seismic } };
-    case "roof": return { kind: d.kind, input: { ...plain(d.state.roof), ...site, seismic } };
-    case "truss": return { kind: d.kind, input: { ...plain(d.state.truss), ...site, seismic } };
+    case "element": return { kind: d.kind, input: { element: snap(d.state.beam), ...site, seismic } };
+    case "roof": return { kind: d.kind, input: { ...snap(d.state.roof), ...site, seismic } };
+    case "truss": return { kind: d.kind, input: { ...snap(d.state.truss), ...site, seismic } };
     case "wall": return { kind: d.kind, input: wallAnalysisInput(p, d.state) };
     case "floor": return { kind: d.kind, input: floorAnalysisInput(p, d.state) };
-    case "structure": return { kind: d.kind, input: structureInput(plain(d.state.spec), actions, site.snow, site.wind, seismic) };
+    case "structure": return { kind: d.kind, input: structureInput(snap(d.state.spec), actions, site.snow, site.wind, seismic) };
   }
 }
 
@@ -147,13 +146,13 @@ const geometryKey = (s: StructureSpec) => JSON.stringify([s.nodes, s.bars, s.sup
 /** Structura mai e exact cea din șablon (în afară de secțiuni)? Altfel interaxul nu se poate schimba. */
 export async function followsTemplate(p: Project, st: StructureState): Promise<boolean> {
   if (st.spec.source || templateSpacing(st.spec.template) === null) return false;
-  const fresh = plain(st.spec);
+  const fresh = snap(st.spec);
   try {
-    await applyTemplate(fresh, plain(p.actions));
+    await applyTemplate(fresh, snap(p.actions));
   } catch {
     return false;
   }
-  return geometryKey(plain(fresh)) === geometryKey(plain(st.spec));
+  return geometryKey(snap(fresh)) === geometryKey(snap(st.spec));
 }
 
 export async function setSpacing(p: Project, d: Design, v: number) {
@@ -168,7 +167,7 @@ export async function setSpacing(p: Project, d: Design, v: number) {
       if (templateSpacing(s.template) === v) break;
       if (s.template.kind === "terrace") imposedAction(p);
       setTemplateSpacing(s.template, v);
-      await applyTemplate(s, plain(p.actions));
+      await applyTemplate(s, snap(p.actions));
     }
   }
 }

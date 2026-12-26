@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { projectActions } from "../util";
   // Clădirea în plan: niveluri, pereți desenați pe axă, goluri puse direct în plan. Fiecare perete
   // din plan e un perete de calcul din proiect; click pe el arată datele, iar calculul complet
   // se deschide în pagina peretelui.
   import { onMount } from "svelte";
   import {
-    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, loadPathsInput, loadPathWarnings, addPlanBeam, addPlanSteelBeam, beamName, beamWidth, beamUtil, beamExists, analyzePlanSteelBeam, steelProfiles, removePlanBeam, syncBeam, elementOf, planBeamInput, analyzePlanBeam, applyPlanBeam, applyRoof, topLevel, buildingRoomAt, floorsInput, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
+    KIND_LABEL, addPlanFloor, addPlanWall, analyzeBuildingPlan, analyzeFloorFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, loadPathsInput, loadPathWarnings, addPlanBeam, addPlanSteelBeam, beamName, beamWidth, beamUtil, beamExists, analyzePlanSteelBeam, steelProfiles, removePlanBeam, elementOf, planBeamInput, analyzePlanBeam, applyPlanBeam, applyRoof, topLevel, buildingRoomAt, removePlanFloor, setFloorPanel, analyzeWallFor, defaultBuilding, distToWall, newLevel, planInput, planMemory,
     removePlanWall, snapPoint, stationOn, syncAll, syncWall, thickness, upgradeBuilding, wallLength,
     type LoadPaths, type PlanBeam, type PlanSteelBeamResult, type SteelProfile, type PlanAnalysis, type PlanFloor, type PlanWall, type PlanWallKind, type Pt, type SnapResult,
   } from "./building";
@@ -430,7 +431,7 @@
       (p.structures ??= []).push(st);
       useStructureAsRoof(p, st);
       // primul calcul, ca pereții să primească forțele chiar dacă structura nu se deschide
-      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+      const actions = projectActions(p);
       try {
         const r = await analyzeStructure3d($state.snapshot(st.spec), actions, $state.snapshot(p.snow), $state.snapshot(p.wind), seismicSite(p));
         st.lastUtil = r.max_utilization;

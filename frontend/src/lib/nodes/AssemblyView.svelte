@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plainActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
@@ -32,42 +34,34 @@
     for (const c of as.direct) while (c.forces.length < as.spec.members.length) c.forces.push(zeroAsm());
   });
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!as) return;
-    const key = JSON.stringify([as.spec, js.mode, as.forces, as.direct, actionList]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-  $effect(() => {
-    store.view.index;
-    report = null;
-    lastKey = "";
-    caseIdx = null;
-    selected = null;
-  });
-
-  async function recalc(key: string) {
-    lastKey = key;
-    const cur = js;
-    if (!cur?.assembly) return;
-    try {
-      const actions = $state.snapshot(cur.assembly.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const s = $state.snapshot(cur.assembly.spec);
-      const r = cur.mode === "actions"
-        ? await analyzeAssembly(s, actions, $state.snapshot(cur.assembly.forces).slice(0, actions.length), [])
-        : await analyzeAssembly(s, [], [], $state.snapshot(cur.assembly.direct));
-      report = r;
-      error = "";
-      cur.lastUtil = r.max_utilization;
-      if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
-    } catch (e) {
+  autoRecalc({
+    key: () => (as ? JSON.stringify([as.spec, js.mode, as.forces, as.direct, actionList]) : null),
+    reset: () => {
       report = null;
-      error = String(e);
-    }
-  }
+      caseIdx = null;
+      selected = null;
+    },
+    run: async (stale) => {
+      const cur = js;
+      if (!cur?.assembly) return;
+      try {
+        const actions = plainActions(cur.assembly.actions ?? store.project.actions);
+        const s = $state.snapshot(cur.assembly.spec);
+        const r = cur.mode === "actions"
+          ? await analyzeAssembly(s, actions, $state.snapshot(cur.assembly.forces).slice(0, actions.length), [])
+          : await analyzeAssembly(s, [], [], $state.snapshot(cur.assembly.direct));
+        if (stale()) return;
+        report = r;
+        error = "";
+        cur.lastUtil = r.max_utilization;
+        if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+      } catch (e) {
+        if (stale()) return;
+        report = null;
+        error = String(e);
+      }
+    },
+  });
 
   const shown = $derived(report ? (caseIdx ?? report.governing ?? 0) : 0);
   const result = $derived(report?.cases[shown] ?? null);

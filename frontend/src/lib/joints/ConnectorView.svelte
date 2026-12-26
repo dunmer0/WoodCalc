@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { projectActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
@@ -27,44 +29,32 @@
     for (const c of cs.direct) while (c.forces.length < nd) c.forces.push(0);
   });
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!cs) return;
-    const key = JSON.stringify([cs.spec, mode, cs.forces, cs.direct, store.project.actions]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 200);
-  });
-  $effect(() => {
-    store.view.index;
-    report = null;
-    lastKey = "";
-  });
-
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const cur = js;
-    if (!cur?.connector) return;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const s = $state.snapshot(cur.connector.spec);
-      const r = mode === "actions"
-        ? await analyzeConnector(s, actions, $state.snapshot(cur.connector.forces).slice(0, actions.length), [])
-        : await analyzeConnector(s, [], [], $state.snapshot(cur.connector.direct));
-      if (my !== reqSeq) return;
-      report = r;
-      error = "";
-      cur.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+  autoRecalc({
+    key: () => (cs ? JSON.stringify([cs.spec, mode, cs.forces, cs.direct, store.project.actions]) : null),
+    delay: 200,
+    reset: () => {
       report = null;
-      error = String(e);
-    }
-  }
+    },
+    run: async (stale) => {
+      const cur = js;
+      if (!cur?.connector) return;
+      try {
+        const actions = projectActions(store.project);
+        const s = $state.snapshot(cur.connector.spec);
+        const r = mode === "actions"
+          ? await analyzeConnector(s, actions, $state.snapshot(cur.connector.forces).slice(0, actions.length), [])
+          : await analyzeConnector(s, [], [], $state.snapshot(cur.connector.direct));
+        if (stale()) return;
+        report = r;
+        error = "";
+        cur.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        report = null;
+        error = String(e);
+      }
+    },
+  });
 
   function choose(model: string) {
     const p = CONNECTOR_PRODUCTS.find((x) => x.model === model);

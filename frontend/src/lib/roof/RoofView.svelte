@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { projectActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
   // Șarpanta pe scaune: parametri, secțiunea transversală și rezultatele pe elemente (căprior → pane → popi/contrafișe).
@@ -41,52 +43,40 @@
   let sel = $state("rafter");
   let genView = $state<"plan" | "3d">("plan");
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!rs) return;
-    const key = JSON.stringify([rs.roof, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-  $effect(() => {
-    store.view.index;
-    analysis = null;
-    lastKey = "";
-    sel = "rafter";
-  });
-
   // datele șarpantei pentru nodurile detaliate (aceleași ca la calcul)
   function roofSource() {
     const roof = $state.snapshot(rs.roof);
     if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
-    const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+    const actions = projectActions(store.project);
     return { kind: "roof" as const, input: { ...roof, actions, snow: $state.snapshot(store.project.snow), wind: $state.snapshot(store.project.wind), seismic: seismicSite(store.project) } };
   }
 
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const current = rs;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const roof = $state.snapshot(current.roof);
-      // înnădirea are sens doar cu pană intermediară și pană de coamă
-      if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
-      const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
-      if (my !== reqSeq) return;
-      analysis = r;
-      error = "";
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+
+  autoRecalc({
+    key: () => (rs ? JSON.stringify([rs.roof, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]) : null),
+    reset: () => {
       analysis = null;
-      error = String(e);
-    }
-  }
+      sel = "rafter";
+    },
+    run: async (stale) => {
+      const current = rs;
+      try {
+        const actions = projectActions(store.project);
+        const roof = $state.snapshot(current.roof);
+        // înnădirea are sens doar cu pană intermediară și pană de coamă
+        if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
+        const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+        if (stale()) return;
+        analysis = r;
+        error = "";
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        error = String(e);
+      }
+    },
+  });
 
   // Lista elementelor calculate
   type Item = { key: string; label: string; util: number; kind: "beam" | "axial" | "plate" | "stud" | "check"; check?: { title: string; checks: CheckResult[] }; beam?: BeamAnalysis; axial?: AxialMember; plate?: WallPlateResult; stud?: WallMemberResult; actions?: Action[] };

@@ -230,8 +230,6 @@ export function applyFloorLayouts(p: Project, layouts: FloorLayout[]) {
 }
 
 export const analyzeFloorFor = (p: Project, fs: FloorState) => {
-  const actions = JSON.parse(JSON.stringify(p.actions)).map((a: { exclusive_group: string | null }) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-  void actions;
   return invoke<FloorAnalysis>("analyze_floor", { input: floorAnalysisInput(p, fs) });
 };
 

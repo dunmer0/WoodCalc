@@ -1,5 +1,6 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
+import { projectActions } from "./util";
 import { packGeos, sweepGeos, unpackGeos } from "./backdrop/store";
 import { etaScrew, screwFromEta } from "./joints/screwsEta";
 import { ETA_FASTENERS, type EtaConnector } from "./joints/connectorsEta";
@@ -665,7 +666,7 @@ export const defaultSeismic = (): SeismicSettings => ({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0): any {
   if (!src || depth > 2) return null;
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
   if (src.kind === "posts") {
     const r = p.roofs.find((x) => x.id === src.id);
@@ -700,13 +701,13 @@ export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined,
 
 /** Datele de calcul complete ale unui perete (sursa de sus, planșeele, acțiunile proiectului). */
 export function wallAnalysisInput(p: Project, ws: WallState, depth = 0): any {
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   return { ...$state.snapshot(ws.wall), source: wallSourceInput(p, ws.source, depth), floor: wallFloorInput(p, ws.floor, depth), floors: wallFloorsInput(p, ws.floors, depth), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
 }
 
 /** Datele de calcul ale planșeului, cu pereții de la etaj care stau pe el. */
 export function floorAnalysisInput(p: Project, fs: FloorState, depth = 0): any {
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   const walls = depth > 2 ? [] : (fs.walls_on ?? []).flatMap((r) => {
     const up = p.walls.find((w) => w.id === r.wall);
     return up ? [{ wall: wallAnalysisInput(p, up, depth + 1), along: r.along, x: r.x, x1: r.x1, x2: r.x2 }] : [];

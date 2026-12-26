@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { projectActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
   // Pereți timberframe: date, elevație, montanți / tălpi / buiandrugi, diafragma și ancorajele.
@@ -18,7 +20,7 @@
   import WallEditor from "./WallEditor.svelte";
   import {
     DEFLECTION_CATEGORIES, PANEL_KINDS, WALL_ZONES, fmtNum, pct, utilClass,
-    type BracingMember, type PostLine, type CheckResult, type Fastener, type MaterialEntry, type WallActionValue, type WallAnalysis, type WallMemberResult,
+    type BracingMember, type PostLine, type Fastener, type MaterialEntry, type WallActionValue, type WallAnalysis,
   } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
@@ -52,41 +54,28 @@
   const p = $derived(store.project);
   const sourceInput = () => wallSourceInput(p, ws.source);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ws) return;
-    const key = JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), wallFloorsInput(p, ws.floors), p.actions, p.snow, p.wind]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-  $effect(() => {
-    store.view.index;
-    analysis = null;
-    lastKey = "";
-    sel = null;
-  });
-
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const current = ws;
-    try {
-      const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
-      if (my !== reqSeq) return;
-      analysis = r;
-      error = "";
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+  autoRecalc({
+    key: () => (ws ? JSON.stringify([ws.wall, ws.source, sourceInput(), wallFloorInput(p, ws.floor), wallFloorsInput(p, ws.floors), p.actions, p.snow, p.wind]) : null),
+    reset: () => {
       analysis = null;
-      error = String(e);
-    }
-  }
+      sel = null;
+    },
+    run: async (stale) => {
+      const current = ws;
+      try {
+        const actions = projectActions(p);
+        const r = await analyzeWall({ ...$state.snapshot(current.wall), source: sourceInput(), floor: wallFloorInput(p, ws.floor), floors: wallFloorsInput(p, ws.floors), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) });
+        if (stale()) return;
+        analysis = r;
+        error = "";
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        error = String(e);
+      }
+    },
+  });
 
   const rows = $derived(analysis ? wallRows(analysis) : []);
   const worstKey = $derived(worstRow(rows)?.key ?? null);

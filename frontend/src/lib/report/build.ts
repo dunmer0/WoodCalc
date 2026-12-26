@@ -19,7 +19,7 @@ import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES,
 import { analyzeNotch } from "../joints/notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../joints/seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building/building";
-import { projectActions, snap } from "../util";
+import { plainActions, projectActions, snap } from "../util";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -705,7 +705,7 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   const ns = js.node!;
   const s = empty(js.id, "joint", "Nod", js.name);
   const spec = snap(ns.spec);
-  const actions = ns.actions ? snap(ns.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = ns.actions ? plainActions(ns.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [], snap(ns.others))
     : await analyzeNode(spec, [], [], snap(ns.direct));
@@ -742,7 +742,7 @@ async function assemblySection(p: Project, js: JointState): Promise<Section> {
   const as = js.assembly!;
   const s = empty(js.id, "joint", "Piesă metalică", js.name);
   const spec = snap(as.spec);
-  const actions = as.actions ? snap(as.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = as.actions ? plainActions(as.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeAssembly(spec, actions, snap(as.forces).slice(0, actions.length), [])
     : await analyzeAssembly(spec, [], [], snap(as.direct));
@@ -767,7 +767,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
   const ss = js.shoe!;
   const s = empty(js.id, "joint", "Papuc metalic", js.name);
   const spec = snap(ss.spec);
-  const actions = ss.actions ? snap(ss.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = ss.actions ? plainActions(ss.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeShoe(spec, actions, snap(ss.forces).slice(0, actions.length), [])
     : await analyzeShoe(spec, [], [], snap(ss.direct));

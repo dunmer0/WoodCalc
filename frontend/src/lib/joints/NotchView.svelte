@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { autoRecalc } from "../ui/recalc.svelte";
   // Chertarea (prag): schița cu cotele, verificările EC5 pe combinații și datele.
   import ChecksPanel from "../element/ChecksPanel.svelte";
   import Crumb from "../ui/Crumb.svelte";
@@ -16,28 +17,25 @@
   let tab: "results" | "data" = $state("results");
   let caseIdx = $state<number | null>(null);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ns) return;
-    const key = JSON.stringify([ns.spec, ns.forces, ns.direct, js.mode, actionList]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      lastKey = key;
+  autoRecalc({
+    key: () => (ns ? JSON.stringify([ns.spec, ns.forces, ns.direct, js.mode, actionList]) : null),
+    delay: 200,
+    run: async (stale) => {
       const cur = js;
       try {
         const n = $state.snapshot(cur.notch!);
         const r = cur.mode === "actions" ? await analyzeNotch({ ...n, direct: [] }, $state.snapshot(actionList)) : await analyzeNotch({ ...n, forces: [] }, []);
+        if (stale()) return;
         report = r;
         cur.lastUtil = r.max_utilization;
         error = "";
         if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
       } catch (e) {
+        if (stale()) return;
         report = null;
         error = String(e);
       }
-    }, 200);
+    },
   });
 
   const shown = $derived(report ? caseIdx ?? report.governing : null);

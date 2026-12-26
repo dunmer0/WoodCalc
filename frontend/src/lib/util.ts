@@ -4,9 +4,12 @@ import type { Action } from "./types";
 /** Copie adâncă a datelor simple (fără proxy-urile Svelte), pentru trimis la Rust sau salvat. */
 export const snap = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-/** Acțiunile proiectului, gata de trimis la calcul (grupul exclusiv gol devine `null`). */
-export const projectActions = (p: { actions: Action[] }): Action[] =>
-  snap(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+/** O listă de acțiuni gata de trimis la calcul: copie simplă, cu grupul exclusiv gol făcut `null`. */
+export const plainActions = (actions: Action[]): Action[] =>
+  snap(actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+
+/** Acțiunile proiectului, gata de trimis la calcul. */
+export const projectActions = (p: { actions: Action[] }): Action[] => plainActions(p.actions);
 
 /** Grade → radiani */
 export const rad = (d: number) => (d * Math.PI) / 180;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plainActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
@@ -36,71 +38,60 @@
     while (ss.forces.length < actionList.length) ss.forces.push(zeroShoe());
   });
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ss) return;
-    const key = JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList, ss.engine3d, ss.spacing]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 200);
-  });
-  $effect(() => {
-    store.view.index;
-    report = null;
-    asmReport = null;
-    asmSpec = null;
-    lastKey = "";
-    caseIdx = null;
-  });
-
-  let seq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++seq;
-    const cur = js;
-    if (!cur?.shoe) return;
-    try {
-      const actions = $state.snapshot(cur.shoe.actions ?? store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const s = $state.snapshot(cur.shoe.spec);
-      const r = cur.mode === "actions"
-        ? await analyzeShoe(s, actions, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
-        : await analyzeShoe(s, [], [], $state.snapshot(cur.shoe.direct));
-      report = r;
-      error = "";
-      cur.lastUtil = r.max_utilization;
-      if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
-      if (my !== seq) return; // a pornit între timp un calcul mai nou
-      if (cur.shoe.engine3d !== false) {
-        try {
-          const conv = cur.mode === "actions"
-            ? await shoeToAssembly(s, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
-            : await shoeToAssembly(s, [], $state.snapshot(cur.shoe.direct));
-          conv.spec.fe = true;
-          conv.spec.fe_timber = true;
-          if (my !== seq) return;
-          conv.spec.spacing = cur.shoe.spacing ?? "all";
-          const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
-          if (my !== seq) return; // a pornit între timp un calcul mai nou
-          asmSpec = conv.spec;
-          asmReport = a;
-          asmNote = "";
-          cur.lastUtil = a.max_utilization;
-        } catch (e) {
+  autoRecalc({
+    key: () => (ss ? JSON.stringify([ss.spec, js.mode, ss.forces, ss.direct, actionList, ss.engine3d, ss.spacing]) : null),
+    delay: 200,
+    reset: () => {
+      report = null;
+      asmReport = null;
+      asmSpec = null;
+      caseIdx = null;
+    },
+    run: async (stale) => {
+      const cur = js;
+      if (!cur?.shoe) return;
+      try {
+        const actions = plainActions(cur.shoe.actions ?? store.project.actions);
+        const s = $state.snapshot(cur.shoe.spec);
+        const r = cur.mode === "actions"
+          ? await analyzeShoe(s, actions, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
+          : await analyzeShoe(s, [], [], $state.snapshot(cur.shoe.direct));
+        report = r;
+        error = "";
+        cur.lastUtil = r.max_utilization;
+        if (caseIdx !== null && caseIdx >= r.cases.length) caseIdx = null;
+        if (stale()) return; // a pornit între timp un calcul mai nou
+        if (cur.shoe.engine3d !== false) {
+          try {
+            const conv = cur.mode === "actions"
+              ? await shoeToAssembly(s, $state.snapshot(cur.shoe.forces).slice(0, actions.length), [])
+              : await shoeToAssembly(s, [], $state.snapshot(cur.shoe.direct));
+            conv.spec.fe = true;
+            conv.spec.fe_timber = true;
+            if (stale()) return;
+            conv.spec.spacing = cur.shoe.spacing ?? "all";
+            const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+            if (stale()) return; // a pornit între timp un calcul mai nou
+            asmSpec = conv.spec;
+            asmReport = a;
+            asmNote = "";
+            cur.lastUtil = a.max_utilization;
+          } catch (e) {
+            asmSpec = null;
+            asmReport = null;
+            asmNote = `Papucul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul simplificat.`;
+          }
+        } else {
           asmSpec = null;
           asmReport = null;
-          asmNote = `Papucul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul simplificat.`;
+          asmNote = "";
         }
-      } else {
-        asmSpec = null;
-        asmReport = null;
-        asmNote = "";
+      } catch (e) {
+        report = null;
+        error = String(e);
       }
-    } catch (e) {
-      report = null;
-      error = String(e);
-    }
-  }
+    },
+  });
 
   const shown = $derived(report ? (caseIdx ?? report.governing ?? 0) : 0);
   const result = $derived(report?.cases[shown] ?? null);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
   import { analyzeFloor } from "../api";
@@ -25,40 +26,27 @@
   let tab: "results" | "data" = $state("results");
   let sel = $state<string | null>(null);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!fs) return;
-    const key = JSON.stringify([floorAnalysisInput(p, fs), p.actions, p.snow, p.wind]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-  $effect(() => {
-    store.view.index;
-    analysis = null;
-    lastKey = "";
-    sel = null;
-  });
-
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const current = fs;
-    try {
-      const r = await analyzeFloor(floorAnalysisInput(p, current));
-      if (my !== reqSeq) return;
-      analysis = r;
-      error = "";
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+  autoRecalc({
+    key: () => (fs ? JSON.stringify([floorAnalysisInput(p, fs), p.actions, p.snow, p.wind]) : null),
+    reset: () => {
       analysis = null;
-      error = String(e);
-    }
-  }
+      sel = null;
+    },
+    run: async (stale) => {
+      const current = fs;
+      try {
+        const r = await analyzeFloor(floorAnalysisInput(p, current));
+        if (stale()) return;
+        analysis = r;
+        error = "";
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        error = String(e);
+      }
+    },
+  });
 
 
   function setKind(v: string) {

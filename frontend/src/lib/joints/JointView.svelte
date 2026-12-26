@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { projectActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
@@ -24,44 +26,32 @@
     while (js.forces.length < store.project.actions.length) js.forces.push({ n: 0, v: 0, m: 0, f_ax: 0 });
   });
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!js) return;
-    const key = JSON.stringify([js.spec, js.mode, js.forces, js.direct, store.project.actions]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 200);
-  });
-  $effect(() => {
-    store.view.index;
-    report = null;
-    lastKey = "";
-  });
-
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const cur = js;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const s = $state.snapshot(cur.spec);
-      if (s.joint.kind.startsWith("steel")) s.member2 = null;
-      const r = cur.mode === "actions"
-        ? await analyzeJoint(s, actions, $state.snapshot(cur.forces).slice(0, actions.length), [])
-        : await analyzeJoint(s, [], [], $state.snapshot(cur.direct));
-      if (my !== reqSeq) return;
-      report = r;
-      error = "";
-      cur.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+  autoRecalc({
+    key: () => (js ? JSON.stringify([js.spec, js.mode, js.forces, js.direct, store.project.actions]) : null),
+    delay: 200,
+    reset: () => {
       report = null;
-      error = String(e);
-    }
-  }
+    },
+    run: async (stale) => {
+      const cur = js;
+      try {
+        const actions = projectActions(store.project);
+        const s = $state.snapshot(cur.spec);
+        if (s.joint.kind.startsWith("steel")) s.member2 = null;
+        const r = cur.mode === "actions"
+          ? await analyzeJoint(s, actions, $state.snapshot(cur.forces).slice(0, actions.length), [])
+          : await analyzeJoint(s, [], [], $state.snapshot(cur.direct));
+        if (stale()) return;
+        report = r;
+        error = "";
+        cur.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        report = null;
+        error = String(e);
+      }
+    },
+  });
 
   const steel = $derived(js?.spec.joint.kind.startsWith("steel") ?? false);
   function setType(kind: JointType["kind"]) {

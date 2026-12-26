@@ -1,4 +1,5 @@
 // Căpriorul așezat pe pană (woodcalc-core::seat): crestătură în căprior și șuruburi de sus.
+import { plainActions } from "../util";
 import { invoke } from "../invoke";
 import { newJoint, type JointState } from "../project.svelte";
 import { ETA_SCREWS, screwFromEta } from "./screwsEta";
@@ -66,7 +67,7 @@ export interface SeatGroup { key: string; names: [string, string]; input: { spec
 export const NO_FORCES: SeatForces = { fv: 0, fh: 0, fl: 0, fh_mate: 0, n: 0, v1: 0, v2: 0, m: 0 };
 
 const seatInput = (s: SeatState, actions: Action[]) => ({
-  spec: s.spec, actions: actions.map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), forces: s.forces, others: s.others, direct: s.direct,
+  spec: s.spec, actions: plainActions(actions), forces: s.forces, others: s.others, direct: s.direct,
 });
 export const analyzeSeat = (s: SeatState, actions: Action[]) => invoke<SeatReport>("analyze_seat", { input: seatInput(s, actions) });
 

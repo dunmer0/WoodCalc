@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { projectActions } from "../util";
+  import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
   import { expandable } from "../ui/expandable";
   // Ferme de acoperiș și grinzi cu zăbrele: date, schemă cu eforturi, verificările fiecărei bare.
@@ -52,45 +54,32 @@
   let combo = $state<number | null>(null);
   let sel = $state<number | null>(null);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!ts) return;
-    const key = JSON.stringify([ts.truss, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-  $effect(() => {
-    store.view.index;
-    analysis = null;
-    lastKey = "";
-    sel = null;
-    combo = null;
-  });
-
-  // numărul cererii: un răspuns mai vechi (mai lent) nu îl suprascrie pe cel nou
-  let reqSeq = 0;
-  async function recalc(key: string) {
-    lastKey = key;
-    const my = ++reqSeq;
-    const current = ts;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
-      if (my !== reqSeq) return;
-      const keep = analysis && combo !== null && combo < r.combos.length && analysis.combos[combo]?.combination.name === r.combos[combo].combination.name;
-      analysis = r;
-      error = "";
-      if (!keep) combo = r.governing;
-      if (sel !== null && sel >= r.bars.length) sel = null;
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      if (my !== reqSeq) return;
+  autoRecalc({
+    key: () => (ts ? JSON.stringify([ts.truss, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]) : null),
+    reset: () => {
       analysis = null;
-      error = String(e);
-    }
-  }
+      sel = null;
+      combo = null;
+    },
+    run: async (stale) => {
+      const current = ts;
+      try {
+        const actions = projectActions(store.project);
+        const r = await analyzeTruss($state.snapshot(current.truss), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+        if (stale()) return;
+        const keep = analysis && combo !== null && combo < r.combos.length && analysis.combos[combo]?.combination.name === r.combos[combo].combination.name;
+        analysis = r;
+        error = "";
+        if (!keep) combo = r.governing;
+        if (sel !== null && sel >= r.bars.length) sel = null;
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        error = String(e);
+      }
+    },
+  });
 
   const t = $derived(ts?.truss.truss);
   const roof = $derived(t?.kind === "roof" || (t?.kind === "custom" && !!analysis && analysis.wind_cases.length + analysis.actions.filter((a) => a.name.endsWith("(ii)")).length > 0) || (t?.kind === "custom" && t.bars.some((b) => b.role === "top_chord" && Math.abs(t.nodes[b.j][1] - t.nodes[b.i][1]) > 0.05 * Math.abs(t.nodes[b.j][0] - t.nodes[b.i][0]))));
@@ -219,7 +208,7 @@
       {#if ts.truss.joints}
         <TrussJointsPanel bind:joints={ts.truss.joints} groups={analysis?.joints ?? []} bind:selected={selGroup} />
       {/if}
-      <NodeFromModel source={() => ({ kind: "truss", input: { ...$state.snapshot(ts.truss), actions: $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })), snow: $state.snapshot(store.project.snow), wind: $state.snapshot(store.project.wind), seismic: seismicSite(store.project) } })} />
+      <NodeFromModel source={() => ({ kind: "truss", input: { ...$state.snapshot(ts.truss), actions: projectActions(store.project), snow: $state.snapshot(store.project.snow), wind: $state.snapshot(store.project.wind), seismic: seismicSite(store.project) } })} />
     {:else if tab === "scheme"}
       {#if !analysis}
         <p class="muted">Se calculează…</p>
