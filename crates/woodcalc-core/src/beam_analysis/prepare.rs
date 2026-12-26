@@ -13,7 +13,6 @@ use wc_statics::{BeamLoad, LoadDirection, Stiffness};
 
 use super::*;
 
-/// Greutatea proprie a barei pe unitatea de lungime (din ρmean).
 /// Modelul panoului Vierendeel al elementului (calibrat pe cea mai lungă parte).
 pub fn panel_model_of(el: &BeamElement) -> Result<Option<PanelModel>, AnalysisError> {
     let Some(pg) = &el.panel else {
@@ -62,6 +61,7 @@ pub fn element_stiffness(el: &BeamElement) -> Result<Stiffness, AnalysisError> {
     })
 }
 
+/// Greutatea proprie a barei pe unitatea de lungime (din ρmean).
 pub fn self_weight_of(member: &MemberDesign) -> LineLoad {
     let p = member.material.props();
     // ρ [kg/m³] · g [m/s²] · A [m²] = N/m
