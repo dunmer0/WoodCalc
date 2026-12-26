@@ -1,0 +1,17 @@
+{
+"ok[].details": ["false","false","false","false","false"],
+"ok[].entities[].a[]": {"abs":350810.808618,"max":413.0,"min":7.0,"n":1938,"sum":350810.808618},
+"ok[].entities[].anchor": {"abs":73.5,"max":0.5,"min":0.0,"n":340,"sum":73.5},
+"ok[].entities[].angle": {"abs":6301.27019664,"max":90.0,"min":-63.4349488229,"n":340,"sum":4345.41214759},
+"ok[].entities[].b[]": {"abs":365876.274676,"max":413.0,"min":7.0,"n":1938,"sum":365876.274676},
+"ok[].entities[].h": {"abs":804.0,"max":3.5,"min":1.6,"n":340,"sum":804.0},
+"ok[].entities[].l": {"hash":"950b4e73882c3603","texts":1309},
+"ok[].entities[].p[]": {"abs":112787.436102,"max":384.064064606,"min":8.7,"n":680,"sum":112787.436102},
+"ok[].entities[].s": {"hash":"a1bf2be39210d65f","texts":340},
+"ok[].entities[].t": {"hash":"685d8c038f9a4538","texts":1309},
+"ok[].h": [297.0,297.0,297.0,297.0,297.0],
+"ok[].number": [1.0,2.0,3.0,4.0,5.0],
+"ok[].scale": [25.0,25.0,25.0,50.0,20.0],
+"ok[].title": ["Foișor S1","Foișor S1","Foișor S1","Ferme","Pereți"],
+"ok[].w": [420.0,420.0,420.0,420.0,420.0]
+}

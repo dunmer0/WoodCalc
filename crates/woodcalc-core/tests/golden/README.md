@@ -11,6 +11,9 @@ pică și arată calea din răspuns, valoarea veche și cea nouă.
   paginile aplicației cu exemplele ei implicite (căprior, șarpantă, fermă, perete, planșeu,
   structuri 3D din șabloane, îmbinări, noduri metalice); câteva sunt scrise de mână.
   Sunt date inventate: aici nu se pun proiecte reale.
+  Fiecare comandă din `ipc.rs` are cel puțin un caz, cu două excepții: `export_xlsx` și
+  `export_saf` întorc fișiere Excel (primul poartă ora scrierii), așa că au teste care deschid
+  fișierul: `tests/export_xlsx.rs` și `tests/saf.rs`. O comandă nouă primește un caz aici.
 - `expected/<același nume>.json`: rezumatul răspunsului, o cale pe rând. Grupurile de cel mult
   32 de numere se păstrează întregi; la cele mai mari se păstrează numărul de valori, suma,
   suma modulelor, minimul și maximul. Textele multe sau lungi se păstrează ca număr și amprentă.
@@ -40,3 +43,9 @@ trebuie să rămână sub un minut.
 
 Valorile sunt înregistrate pe Linux x86-64, ca în verificările automate, și comparate cu o
 toleranță relativă de 1e-9.
+
+## Legătura cu dosarul de validare
+
+Testele de aici păzesc rezultatele de schimbări nedorite, dar nu spun dacă sunt corecte: valorile
+păstrate vin tot din program. Corectitudinea o arată `tests/validation.rs`, cu exemple rezolvate
+de mână (`docs/validare.md`).

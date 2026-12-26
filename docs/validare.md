@@ -2,7 +2,7 @@
 
 Exemple rezolvate de mână, după normele citate la fiecare, comparate cu rezultatele programului. Fișierul este scris de testul `validation` din `woodcalc-core`: fiecare exemplu se rulează la fiecare versiune, iar o abatere peste toleranță face testele să pice. Valorile din coloana „WoodCalc” sunt cele ale versiunii curente.
 
-13 exemple, 103 mărimi comparate. Toleranța este de 0,1% dacă exemplul nu spune altfel (valorile de mână sunt scrise cu 4 cifre).
+14 exemple, 111 mărimi comparate. Toleranța este de 0,1% dacă exemplul nu spune altfel (valorile de mână sunt scrise cu 4 cifre).
 
 ## Cuprins
 
@@ -19,6 +19,7 @@ Exemple rezolvate de mână, după normele citate la fiecare, comparate cu rezul
 11. Stâlp încastrat la bază, în modelul 3D cu bare: deplasări, eforturi și verificarea la compresiune cu încovoiere
 12. Capră din doi căpriori cu coardă (grindă cu zăbrele elementară), în modelul 3D
 13. Planșeu din grinzi de lemn: frecvența proprie și săgeata sub 1 kN
+14. Forța seismică de bază a unei clădiri mici, metoda forțelor laterale
 
 ## 1. Stâlp comprimat centric, cu flambaj pe ambele axe
 
@@ -337,3 +338,28 @@ Comanda: `analyze_floor` · fișierul exemplului: `13-planseu-vibratii.json`
 | w/F [mm/kN] | o grindă singură: F·ℓ³/(48·E·I) = 3,636 mm; ×k_dist = 0,30 | 1,091 | 1,091 | -0,01% |
 
 Frecvența iese sub 8 Hz, deci exemplul arată și cazul în care programul cere investigații speciale (7.3.3(1)).
+
+## 14. Forța seismică de bază a unei clădiri mici, metoda forțelor laterale
+
+Referință: P100-1/2013, metoda forțelor seismice statice echivalente: F_b = γI·a_g·β0·λ/q · G_total pe palierul spectrului (T1 < T_C), perioada T1 = C_t·H^(3/4) cu C_t = 0,05; masa din G + Σψ2·Q cu ψ2 din CR 0-2012 (0,3 utilă de locuințe, 0,4 zăpadă)  
+Comanda: `analyze_building_seismic` · fișierul exemplului: `14-seism-forta-de-baza.json`
+
+**Date**
+
+- a_g = 0,20 g, clasa de importanță III (γI = 1,0), β0 = 2,5, λ = 1,0, factor de comportare q = 2,0, T_C = 0,7 s
+- Planșeu: G = 90 kN, utilă Q = 60 kN; acoperiș: G = 40 kN, zăpadă S = 80 kN
+- Înălțimea clădirii 5,60 m; rigiditatea laterală a pereților 20 kN/mm pe X și 12 kN/mm pe Y
+- Câte doi pereți egali pe fiecare direcție (10 m pe X, 6 m pe Y)
+
+**Calcul de mână și comparație**
+
+| Mărime | Calcul de mână | De mână | WoodCalc | Abatere |
+|---|---|---:|---:|---:|
+| Greutatea planșeului la seism [kN] | G + ψ2·Q = 90 + 0,3·60 | 108 | 108 | 0% |
+| Greutatea acoperișului la seism [kN] | G + ψ2·S = 40 + 0,4·80 | 72 | 72 | 0% |
+| Coeficientul seismic | γI·a_g·β0·λ/q = 1,0·0,20·2,5·1,0/2,0 | 0,25 | 0,25 | 0% |
+| Forța de bază F_b [kN] | 0,25·(108 + 72) | 45 | 45 | 0% |
+| T1 empiric [s] | 0,05·5,6^0,75 | 0,182 | 0,182 | 0,01% |
+| T1 pe X din rigiditate [s] | m = 180/9,81 = 18,35 t; 2π·√(m/K) = 2π·√(18,35/20 000) | 0,1903 | 0,1903 | 0,01% |
+| T1 pe Y din rigiditate [s] | 2π·√(18,35/12 000) | 0,2457 | 0,2457 | 0% |
+| Forța pe un perete de pe X [kN] | doi pereți de aceeași lungime: F_b/2 | 22,5 | 22,5 | 0% |
