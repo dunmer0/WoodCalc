@@ -70,11 +70,15 @@ pub(super) fn second_order_runs(
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(8);
+    let stop = wc_common::cancel::token();
     let work = |from: usize, list: &[LoadCase]| {
         let mut cache = Cache::default();
         let mut alpha: Option<(f64, usize)> = None;
         let mut out = Vec::with_capacity(list.len());
         for (k, c) in list.iter().enumerate() {
+            if stop.cancelled() {
+                break;
+            }
             let mut v = Vec::with_capacity(SWAYS.len());
             let sways = SWAYS.map(|s| [phi * s.0, phi * s.1]);
             for (q, st) in so
@@ -129,6 +133,7 @@ pub(super) fn second_order_runs(
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    stop.point();
     let mut out = Runs {
         runs: Vec::with_capacity(combos.len()),
         alpha: None,

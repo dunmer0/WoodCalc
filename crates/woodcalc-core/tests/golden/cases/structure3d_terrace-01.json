@@ -1,0 +1,1 @@
+{"cmd":"structure3d_terrace","args":{"params":{"length":6,"width":4,"height":1,"post_spacing":2.5,"beam_spacing":2.5,"joist_spacing":0.5,"brace":0.4,"dead":0.4,"live":3,"on_wall":false,"actions":{"dead":0,"snow":1,"imposed":4,"wind":[[2,0.3],[3,-0.6]]}}}}

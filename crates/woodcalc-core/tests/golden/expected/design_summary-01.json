@@ -1,0 +1,17 @@
+{
+"ok.area": [4.0],
+"ok.max_utilization": [1.23170963478],
+"ok.members_utilization": [1.23170963478],
+"ok.other_utilization": ["null"],
+"ok.scope": ["strip"],
+"ok.slots[].b": [50.0],
+"ok.slots[].h": [200.0],
+"ok.slots[].key": ["joist"],
+"ok.slots[].label": ["Dulapi"],
+"ok.slots[].material": ["C24"],
+"ok.slots[].mode": ["free"],
+"ok.slots[].pieces": [1.0],
+"ok.slots[].utilization": [1.23170963478],
+"ok.slots[].volume": [0.0666666666667],
+"ok.volume": [0.0666666666667]
+}

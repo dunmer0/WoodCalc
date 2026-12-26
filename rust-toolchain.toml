@@ -1,0 +1,8 @@
+# Versiunea de Rust cu care se compilează aplicația: pe calculatorul de lucru,
+# în verificările automate și la build-ul de Windows. Se schimbă doar aici.
+# După o schimbare se rulează `cargo fmt --all`, `cargo clippy` și testele,
+# fiindcă o versiune nouă poate aduce observații de stil noi.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

@@ -424,6 +424,23 @@ fn check_section(
             });
         }
     }
+    let torque = wc_common::units::in_knm(f.m_x).abs() * 1e6;
+    // Forfecare pe ambele direcții deodată. EC5 nu dă regula; se folosește forma pătratică
+    // din DIN EN 1995-1-1/NA (NCI la 6.1.7). Cu torsiune, cele două forfecări intră în
+    // interacțiunea de mai jos, deci verificarea aceasta ar fi o dublură.
+    let shear_ratio =
+        |vf| wc_common::units::in_kn(vf).abs() * 1e3 * 1.5 / in_mm2(a_ef) / in_n_mm2(d.f_v_d);
+    let (ty, tz) = (shear_ratio(f.v_y), shear_ratio(f.v_z));
+    let both_shears =
+        wc_common::units::in_kn(f.v_y).abs() > EPS && wc_common::units::in_kn(f.v_z).abs() > EPS;
+    if both_shears && torque <= EPS {
+        checks.push(CheckResult {
+            reference: "EC5 6.1.7 (combinare după DIN EN 1995-1-1/NA)".into(),
+            title: "Forfecare pe două direcții (Vy + Vz)".into(),
+            utilization: ty * ty + tz * tz,
+            values: vec![v("τy/fv", ty, "-"), v("τz/fv", tz, "-")],
+        });
+    }
 
     // Crestătura de la reazem (6.5.2): τ = 1,5·V/(b_ef·h_ef) ≤ k_v·f_v,d, b_ef = k_cr·b
     if let Some(n) = m.bearing.and_then(|b| b.notch) {
@@ -456,7 +473,7 @@ fn check_section(
     }
 
     // Torsiune (6.1.8) și interacțiunea cu forfecarea
-    let tq = wc_common::units::in_knm(f.m_x).abs() * 1e6;
+    let tq = torque;
     if tq > EPS {
         // piesele se răsucesc fiecare în parte
         let (one, share) = sp.map_or((s, 1.0), |c| (m.section, 1.0 / c.n() as f64));
@@ -475,8 +492,6 @@ fn check_section(
             ],
         });
         // EC5 nu dă interacțiunea; se folosește forma din DIN EN 1995-1-1/NA (NCI la 6.1.8)
-        let ty = (wc_common::units::in_kn(f.v_y).abs() * 1e3 * 1.5 / in_mm2(a_ef)) / fv;
-        let tz = (wc_common::units::in_kn(f.v_z).abs() * 1e3 * 1.5 / in_mm2(a_ef)) / fv;
         if ty + tz > EPS {
             checks.push(CheckResult {
                 reference: "EC5 6.1.7 + 6.1.8 (interacțiune după DIN EN 1995-1-1/NA)".into(),

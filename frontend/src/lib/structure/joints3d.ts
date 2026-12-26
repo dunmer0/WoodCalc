@@ -1,5 +1,6 @@
 // Îmbinările din nodurile structurii 3D, pentru desen: plăcile (după poziția lor: în fantă, pe o
 // față, pe ambele fețe), tijele (cuie, șuruburi, buloane) și culoarea după utilizare.
+import { wasStopped } from "../invoke";
 import type { JointState } from "../project.svelte";
 import { analyzeSeat, type SeatGeometry, type SeatSpec } from "../joints/seat";
 import { analyzeNode, overallB, type BoltInfo, type NodeMember, type NodeSpec, type P2 } from "../nodes/nodes";
@@ -26,7 +27,11 @@ export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
   let d = drawings.get(key);
   if (!d) {
     if (drawings.size > 300) drawings.clear();
-    d = analyzeNode(s, [], [], []).then((r) => ({ outline: r.outline, bolts: r.bolts }), () => null);
+    d = analyzeNode(s, [], [], []).then((r) => ({ outline: r.outline, bolts: r.bolts }), (e) => {
+      // un calcul oprit nu se ține minte ca „fără desen”
+      if (wasStopped(e)) drawings.delete(key);
+      return null;
+    });
     drawings.set(key, d);
   }
   return d;

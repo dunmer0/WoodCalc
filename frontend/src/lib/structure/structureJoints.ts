@@ -1,7 +1,7 @@
 // Toate îmbinările unei structuri 3D: nodurile identice (aceleași secțiuni și unghiuri, rotite sau
 // oglindite) fac o singură îmbinare, dimensionată la eforturile fiecărui nod din grup.
 import { nodeUtils } from "../nodes/assembly";
-import { invoke } from "../invoke";
+import { invoke, orElse } from "../invoke";
 import { criticalCases, type ForceSet, type MemberForces, type NodeCase, type NodeFromModel, type NodeSpec } from "../nodes/nodes";
 import { applySetup, fitPlate, passes, plateGroups, type PlateSetup } from "../nodes/plateSetup";
 import { newJoint, seismicSite, type JointState, type Project } from "../project.svelte";
@@ -97,7 +97,7 @@ async function growFasteners(spec: NodeSpec, quick: (s: NodeSpec) => Promise<num
   const complete = async (s: NodeSpec) => {
     const c = structuredClone(s);
     if (c.plate && spec.plate) c.plate.fe = spec.plate.fe;
-    const u = await full(c).catch(() => Infinity);
+    const u = await full(c).catch(orElse(Infinity));
     checked++;
     if (u < best.utilization || checked === 1) best = { spec: c, utilization: u };
   };
@@ -113,7 +113,7 @@ async function growFasteners(spec: NodeSpec, quick: (s: NodeSpec) => Promise<num
       }
       // la căutare placa e rigidă, ca să fie rapidă; verificarea finală e completă
       if (s.plate) s.plate.fe = false;
-      const u = await quick(s).catch(() => Infinity);
+      const u = await quick(s).catch(orElse(Infinity));
       seen.push({ s, u });
       if (!passes(u)) continue;
       await complete(s);
@@ -268,7 +268,11 @@ export class JointPlanner {
     const input = { actions: g.joint.input.actions, forces: first.forces, direct: [], others };
     const key = `${g.key} ${g.joint.input.spec.members.length} ${nodeList(loads.flatMap((l) => l.places), Infinity)}`;
     let few = this.critical.get(key);
-    if (!few) this.critical.set(key, (few = criticalCases(g.joint.input.spec, input)));
+    if (!few) {
+      this.critical.set(key, (few = criticalCases(g.joint.input.spec, input)));
+      // un calcul nereușit (sau oprit) nu se ține minte
+      few.catch(() => this.critical.delete(key));
+    }
     return { ...nodeUtils({ actions: null, forces: [], direct: await few }), all: nodeUtils(input).full };
   }
 
@@ -283,7 +287,7 @@ export class JointPlanner {
     const r = spec.plate?.perforated
       ? { utilization: (await fitPlate(spec, quick, full, 4)).utilization, spec }
       : await growFasteners(spec, quick, full);
-    if (passes(r.utilization)) r.utilization = await all(r.spec).catch(() => Infinity);
+    if (passes(r.utilization)) r.utilization = await all(r.spec).catch(orElse(Infinity));
     return { ...r, option: id };
   }
 
@@ -304,7 +308,7 @@ export class JointPlanner {
     const g = (await this.groups())[k];
     const [first, ...others] = setsOf(loads);
     const { full } = nodeUtils({ actions: g.joint.input.actions, forces: first.forces, direct: [], others, engine3d: j.node!.engine3d, spacing: j.node!.spacing });
-    return full(j.node!.spec).catch(() => Infinity);
+    return full(j.node!.spec).catch(orElse(Infinity));
   }
 
   /** Nodurile de care răspunde grupul: fără cele la care ai făcut deja tu o îmbinare în același plan */

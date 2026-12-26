@@ -65,6 +65,13 @@ npm run tauri dev                               # pornește aplicația
 
 Pe Linux, Tauri cere `libwebkit2gtk-4.1-dev`.
 
+Versiunea de Rust este fixată în `rust-toolchain.toml`; `rustup` o instalează singur.
+
+Testele includ o verificare de regresie pe rezultate: cererile din
+`crates/woodcalc-core/tests/golden/cases` sunt rulate, iar răspunsurile se compară cu cele
+păstrate. Când o schimbare de rezultate este dorită, vezi
+[README-ul testelor](crates/woodcalc-core/tests/golden/README.md).
+
 ## Installer Windows
 
 Workflow-ul `.github/workflows/build-windows.yml` construiește installerele (`.msi` și `.exe`) pe `windows-latest`:

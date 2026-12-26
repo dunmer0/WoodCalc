@@ -1,7 +1,7 @@
 // Comenzile din Model 3D: numele, tasta, explicația și pictograma, plus grupurile din bara din stânga.
 // O comandă nouă = un rând în COMMANDS, id-ul ei într-un grup din GROUPS (sau în RAIL_TOP / RAIL_END)
 // și, dacă nu e unealtă de desen, acțiunea ei în `actions` din StructureView.
-import type { Tool } from "../structure/Frame3D.svelte";
+import type { Tool } from "../structure/frame3d/types";
 import type { IconName } from "./icons";
 
 export type Command = {

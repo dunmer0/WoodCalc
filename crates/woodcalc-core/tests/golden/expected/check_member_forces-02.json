@@ -1,0 +1,19 @@
+{
+"ok.checks[].reference": ["EC5 6.1.2 (6.1)","EC5 6.2.3 (6.17)/(6.18)","EC5 6.3.3 (6.33)","EC5 6.1.7 (6.13)","EC5 6.1.7 (6.13)","EC5 6.1.8 (6.14), (6.15)","EC5 6.1.7 + 6.1.8 (interacțiune după DIN EN 1995-1-1/NA)"],
+"ok.checks[].title": ["Întindere paralelă cu fibrele","Întindere cu încovoiere","Deversare","Forfecare (Vz)","Forfecare (Vy)","Torsiune","Torsiune + forfecare"],
+"ok.checks[].utilization": [0.0181957256362,0.518578180631,0.500382454995,0.317291095543,0.0594920804143,0.0713799482559,0.175592895199],
+"ok.checks[].values[].symbol": {"hash":"245d7646213b52ec","texts":23},
+"ok.checks[].values[].unit": {"hash":"a449e2b612675c30","texts":23},
+"ok.checks[].values[].value": [0.267857142857,14.7208827069,0.267857142857,9.20758928571,0.0,3.0,124.365821537,0.439293825743,1.0,9.20758928571,0.67,0.799573560768,2.52,0.67,0.149920042644,2.52,0.4,0.241549744898,1.34285714286,2.52,0.0713799482559,0.0594920804143,0.317291095543],
+"ok.duration": ["short_term"],
+"ok.max_utilization": [0.518578180631],
+"ok.ok": ["true"],
+"ok.strengths.f_c0_d": [17.28],
+"ok.strengths.f_c90_d": [1.8],
+"ok.strengths.f_m_y_d": [18.4011033836],
+"ok.strengths.f_m_z_d": [19.008],
+"ok.strengths.f_t0_d": [14.7208827069],
+"ok.strengths.f_v_d": [2.52],
+"ok.strengths.gamma_m": [1.25],
+"ok.strengths.k_mod": [0.9]
+}

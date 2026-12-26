@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { wasStopped } from "../invoke";
   import CaseSelect from "../ui/CaseSelect.svelte";
   import Tabs from "../ui/Tabs.svelte";
   import { plainActions } from "../util";
@@ -68,7 +69,7 @@
       asmSpec = null;
       caseIdx = null;
     },
-    run: async (stale) => {
+    run: async (stale, own) => {
       const cur = js;
       if (!cur?.node) return;
       try {
@@ -79,7 +80,7 @@
         const forces = $state.snapshot(cur.node.forces).slice(0, actions.length);
         const direct = $state.snapshot(cur.node.direct);
         const others = $state.snapshot(cur.node.others);
-        const full = () => cur.mode === "actions" ? analyzeNode(s, actions, forces, [], others) : analyzeNode(s, [], [], direct);
+        const full = () => own(() => (cur.mode === "actions" ? analyzeNode(s, actions, forces, [], others) : analyzeNode(s, [], [], direct)));
         let r = try3d ? await analyzeNode(s, [], [], []) : await full();
         report = r;
         error = "";
@@ -95,7 +96,7 @@
               : await nodeToAssembly(s, [], $state.snapshot(cur.node.direct));
             if (stale()) return;
             conv.spec.spacing = cur.node.spacing ?? "all";
-            const a = await analyzeConverted(conv, cur.mode === "actions" ? actions : null);
+            const a = await own(() => analyzeConverted(conv, cur.mode === "actions" ? actions : null));
             if (stale()) return; // a pornit între timp un calcul mai nou
             if (singular3d(a))
               throw s.plate!.position === "outer_one"
@@ -107,6 +108,9 @@
             cur.lastUtil = a.max_utilization;
             if (caseIdx !== null && caseIdx >= a.cases.length) caseIdx = null;
           } catch (e) {
+            if (stale()) return;
+            // un calcul oprit nu e un nod care „nu se poate calcula”
+            if (wasStopped(e)) throw e;
             asmSpec = null;
             asmReport = null;
             asmNote = `Nodul nu se poate calcula cu motorul 3D (${String(e)}); s-a folosit calculul în plan.`;
@@ -121,6 +125,7 @@
           asmNote = "";
         }
       } catch (e) {
+        if (stale()) return;
         report = null;
         error = String(e);
       }

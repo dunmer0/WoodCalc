@@ -19,6 +19,7 @@ pub use types::*;
 use checks::{PanelChords, Solved};
 
 pub fn analyze_beam(inp: &BeamAnalysisInput) -> Result<BeamAnalysis, AnalysisError> {
+    wc_common::cancel::point();
     analyze_prepared(&inp.element, prepare_beam(inp)?)
 }
 

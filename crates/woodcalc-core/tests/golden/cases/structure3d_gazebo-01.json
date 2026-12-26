@@ -1,0 +1,1 @@
+{"cmd":"structure3d_gazebo","args":{"params":{"sides":6,"radius":2,"height":2.4,"slope_deg":30,"brace":0.5,"roof_dead":0.6,"actions":{"dead":0,"snow":1,"imposed":4,"wind":[[2,0.3],[3,-0.6]]}}}}

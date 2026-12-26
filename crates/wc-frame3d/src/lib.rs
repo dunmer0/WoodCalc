@@ -203,6 +203,7 @@ pub fn solve_unilateral(
         .collect();
     let mut out = Vec::with_capacity(cases.len());
     for c in cases {
+        wc_common::cancel::point();
         let mut inactive = vec![false; nb + ns];
         let mut it = 0;
         let mut converged = false;

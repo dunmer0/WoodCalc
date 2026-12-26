@@ -1,6 +1,7 @@
 <script lang="ts">
   // Fereastra „Extras și planșe”: ce elemente intră și de câte ori, extrasul de materiale (Excel),
   // planșele (PDF prin tipărire, DXF) și modelul IFC. Toate pleacă din aceleași piese.
+  import { orElse } from "../invoke";
   import { analyzeRoof } from "../api";
   import { snap } from "../util";
   import { seismicSite, store, type Project } from "../project.svelte";
@@ -87,7 +88,7 @@
     const p = snap(store.project) as Project, ids = new Set(on.map((s) => s.id));
     // îmbinările șarpantelor; ancora de căprior are două laturi ale aceleiași piese: ajunge una
     const roofs = await Promise.all(p.roofs.filter((r) => ids.has(r.id) || p.structures?.some((s) => ids.has(s.id) && s.spec.source?.id === r.id)).map(async (r) => {
-      const a = await analyzeRoof(r.roof, p.actions.map((x) => ({ ...x, exclusive_group: x.exclusive_group || null })), p.snow, p.wind, seismicSite(store.project)).catch(() => null);
+      const a = await analyzeRoof(r.roof, p.actions.map((x) => ({ ...x, exclusive_group: x.exclusive_group || null })), p.snow, p.wind, seismicSite(store.project)).catch(orElse(null));
       return (a?.joints ?? []).filter((j) => !j.name.endsWith("pe cosoroabă") && !j.name.endsWith("pe pană")).map((j) => ({ title: `${r.roof.name}: ${j.name}`, spec: j.spec }));
     }));
     const list = await jointDetails(p, ids, roofs.flat());

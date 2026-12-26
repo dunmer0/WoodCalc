@@ -1,0 +1,8 @@
+{
+"ok[].case": ["undrifted","drifted_left_half","drifted_right_half"],
+"ok[].label": ["(i) neaglomerată","(ii) aglomerată, 0,5 pe apa stângă","(iii) aglomerată, 0,5 pe apa dreaptă"],
+"ok[].mu_left": [0.666666666667,0.333333333333,0.666666666667],
+"ok[].mu_right": [0.8,0.8,0.4],
+"ok[].s_left": [1.33333333333,0.666666666667,1.33333333333],
+"ok[].s_right": [1.6,1.6,0.8]
+}

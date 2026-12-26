@@ -1,5 +1,5 @@
 // Ce faci cu unealta aleasă: rândul de explicații al vederii 3D.
-import type { Tool } from "../structure/Frame3D.svelte";
+import type { Tool } from "../structure/frame3d/types";
 
 const CHAIN = "Click = primul punct, apoi click pe fiecare punct următor (bara se continuă din ultimul). Shift = pe axa X / Y / Z, o cifră = lungimea exactă (Enter). Click dreapta sau Esc = termină lanțul.";
 const TEXT: Partial<Record<Tool, string>> = {

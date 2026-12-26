@@ -4,16 +4,12 @@
   // pornit dintr-un șablon (garaj / foișor), calculat cu element finit de bară; verificări EC5 pe
   // fiecare bară, diagrame și deformată în 3D.
   import { tick, untrack } from "svelte";
+  import { owned, stopCalculations, type Owned } from "../invoke";
   import ChecksPanel from "../element/ChecksPanel.svelte";
   import { wallGroups, wallRows, worstRow } from "../wall/wallResults";
   import Crumb from "../ui/Crumb.svelte";
-  import DataLayout from "../ui/DataLayout.svelte";
-  import DataSection from "../ui/DataSection.svelte";
-  import DxfImport from "./DxfImport.svelte";
-  import TemplateForm from "./TemplateForm.svelte";
   import SurfaceEditor from "./SurfaceEditor.svelte";
   import EndJoint from "./EndJoint.svelte";
-  import StructureClimate from "./StructureClimate.svelte";
   import NodeJoint3D from "../nodes/NodeJoint3D.svelte";
   import StructureJoints, { runOf } from "./StructureJoints.svelte";
   import SectionsEditor from "./SectionsEditor.svelte";
@@ -25,22 +21,23 @@
   import { barTable, DIRS, nodeTable, type TableKind } from "./structureTable";
   import { layout, saveUi, ui } from "../ui.svelte";
   import Modal from "../ui/Modal.svelte";
-  import Diagram from "../element/Diagram.svelte";
-  import { downloadCsv } from "../wall/wallBase";
-  import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
+  import Frame3D from "./Frame3D.svelte";
+  import type { Display, Pick, SnapPoint, Snaps, Tool, WorkPlane } from "./frame3d/types";
+  import CutListModal from "./CutListModal.svelte";
+  import StructureData from "./StructureData.svelte";
+  import StructureResults from "./StructureResults.svelte";
   import BackdropPanel from "../backdrop/BackdropPanel.svelte";
   import { getGeo } from "../backdrop/store";
   import type { BackdropItem } from "../backdrop/scene";
   import { defaultRoofTool, roofOnOutline } from "./roofTool";
   import { addOpening, carryOpenings, nextOpeningName, openingOf, rafterSection } from "./openingFrame";
   import { checkModel, type ModelIssue } from "./modelCheck";
-  import { cutList } from "./cuts";
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import StructureShell from "./StructureShell.svelte";
   import WallPieces from "../wall/WallPieces.svelte";
   import { shellItems, type ShellMode } from "./shellMesh";
-  import { addDeck, addWall, analyzeShell, DECK_KINDS, deckState, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallLen, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
+  import { addDeck, addWall, analyzeShell, hasShell, removeShell, shellKey, splitOnWalls, syncShell, transformShell, wallAnalysisOf, wallState, wallTop, WALL_KINDS, type ShellCalc } from "./structureShell";
   import { counted } from "../util";
   import Hint from "../ui/Hint.svelte";
   import CommandSearch from "../model/CommandSearch.svelte";
@@ -55,8 +52,8 @@
   import { imposedAction, store, select as openView } from "../project.svelte";
   import { editsText, modelKey, regenerate as regenerateFromSource, sourceName } from "./structureLink";
   import {
-    addBarConnected, addBraces, applyWallLinks, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
-    type V3, type XForm, barStations, climateDefaults, climateKind, connectAll, reactionsCsv, nodeOnStructure, sectionByName, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
+    addBarConnected, addBraces, barLike, barsAtPositions, fillBetween, mergeNodes, unit, xformFn, add, scale, dot, barAxes, eccOffset, groupB,
+    type V3, type XForm, climateDefaults, connectAll, nodeOnStructure, sectionByName, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     barLength, setBarSense, setSupportPreset, supportAt, supportPreset, withoutViews,
     type BarSense, type SBar, type SDeck, type SSupport, type SWall, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type SurfaceLoad,
   } from "./structure3d";
@@ -311,11 +308,6 @@
       .then((d) => { if (my === drawSeq) jointDrawings = Object.fromEntries(d); });
   });
   const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id, jointDrawings) : []);
-  const cuts = $derived(cutsOpen && spec ? cutList(spec) : []);
-  function cutsCsv() {
-    const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
-    downloadCsv(`${spec!.name} - debitare.csv`, rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\n"));
-  }
   /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
   function defaultSurfaceLoads(): SurfaceLoad[] {
     const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
@@ -718,12 +710,20 @@
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
 
   let calcSeq = 0;
+  // calculele structurii din rularea în lucru: se opresc când pornește alta sau se închide pagina
+  let calcOwned: Owned = new Set();
+  $effect(() => () => {
+    calcSeq++;
+    void stopCalculations(calcOwned);
+  });
   async function recalc(key: string) {
     lastKey = key;
     const cur = st!, my = ++calcSeq;
+    void stopCalculations(calcOwned);
+    const mine: Owned = (calcOwned = new Set());
     busy = true;
     try {
-      const r = await analyzeShell(p, cur, () => my === calcSeq);
+      const r = await analyzeShell(p, cur, () => my === calcSeq, (call) => owned(mine, call));
       if (!r) return;
       rawAnalysis = r.analysis;
       shellCalc = r;
@@ -770,8 +770,6 @@
   });
   const selBar = $derived(selection.find((s) => s.kind === "bar")?.index ?? null);
   const shownBar = $derived(selBar ?? analysis?.governing_bar ?? null);
-  const failing = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).filter(({ b }) => Math.max(b.max_utilization, b.sls_utilization) > 1 + 1e-9) : []);
-  const order = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).sort((a, c) => Math.max(c.b.max_utilization, c.b.sls_utilization) - Math.max(a.b.max_utilization, a.b.sls_utilization)) : []);
   const groupUtil = (g: number) => {
     if (!analysis || !spec) return null;
     let u: number | null = null;
@@ -829,42 +827,6 @@
     await tick();
     document.getElementById(x.kind === "bar" ? "bar-detail" : "node-detail")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-  /** Diagramele barei arătate, pe combinația ei determinantă (sau pe cea aleasă) */
-  const barDiag = $derived.by(() => {
-    if (!analysis || !spec || shownBar === null || !analysis.bars[shownBar]) return null;
-    const b = analysis.bars[shownBar];
-    const c = combo ?? b.combo;
-    const f = analysis.combos[c]?.factors;
-    if (!f) return null;
-    const st = barStations(analysis, c, shownBar);
-    const ser = (g: (s: (typeof st)[number]) => number) => [st.map((s) => ({ x: s.x, y: g(s) }))];
-    return { combo: analysis.combos[c].name, L: b.length, n: ser((s) => s.n), vz: ser((s) => s.vz), vy: ser((s) => s.vy), my: ser((s) => s.my), mz: ser((s) => s.mz), t: ser((s) => s.t), w: ser((s) => Math.hypot(s.w[0], s.w[1])) };
-  });
-
-  const barDiags = $derived(
-    barDiag
-      ? [
-          { t: "N", u: "kN", v: barDiag.n, c: "#b03a2e", f: "#f6dcd8", inv: false },
-          { t: "My", u: "kNm", v: barDiag.my, c: "#1d5fa8", f: "#dde9f7", inv: true },
-          { t: "Vz", u: "kN", v: barDiag.vz, c: "#b85c1a", f: "#fde7d6", inv: false },
-          { t: "Mz", u: "kNm", v: barDiag.mz, c: "#1d5fa8", f: "#dde9f7", inv: true },
-          { t: "Vy", u: "kN", v: barDiag.vy, c: "#b85c1a", f: "#fde7d6", inv: false },
-          { t: "T", u: "kNm", v: barDiag.t, c: "#6b4fa0", f: "#e8e1f4", inv: false },
-        ].map((d) => ({ ...d, nz: d.v[0].some((p) => Math.abs(p.y) > 0.005) }))
-      : [],
-  );
-
-  function setWallLink(node: number, wall: string) {
-    if (!spec) return;
-    const links = (spec.wall_links ?? []).filter((l) => l.node !== node);
-    if (wall) {
-      const w = p.walls.find((x) => x.id === wall);
-      links.push({ node, wall, x: round(Math.min(w?.wall.length ?? 0, 0.5 * (w?.wall.length ?? 0)), 2), studs: 2 });
-    }
-    spec.wall_links = links;
-    if (analysis && st) applyWallLinks(p.walls, st.id, spec, analysis);
-  }
-
   // ---- selecție și editare ----
   function pick(x: Pick | null, additive: boolean) {
     if (!x) { if (!additive) selection = []; return; }
@@ -1112,19 +1074,6 @@
     return out;
   });
 
-  const dataSections = $derived([
-    { id: "s3-tpl", label: "Șablon / DXF" },
-    { id: "s3-sec", label: "Secțiuni", count: spec?.sections.length ?? 0 },
-    { id: "s3-nodes", label: "Noduri și reazeme", count: spec?.nodes.length ?? 0 },
-    { id: "s3-bars", label: "Bare", count: spec?.bars.length ?? 0 },
-    { id: "s3-surf", label: "Suprafețe de încărcare", count: spec?.surfaces.length ?? 0 },
-    { id: "s3-loads", label: "Încărcări pe bare și noduri", count: (spec?.bar_loads.length ?? 0) + (spec?.node_loads.length ?? 0) },
-    { id: "s3-clim", label: "Vânt, zăpadă, seism, stabilitate" },
-    { id: "s3-opt", label: "Opțiuni" },
-  ]);
-  const DISPLAYS: { id: Display; label: string }[] = [
-    { id: "util", label: "Utilizare" }, { id: "n", label: "N" }, { id: "my", label: "My" }, { id: "mz", label: "Mz" }, { id: "vz", label: "Vz" }, { id: "deformed", label: "Deformata" },
-  ];
 
   /** β calculat pentru stâlpii cu capete deplasabile, rotunjit în sus la 0,05 */
   function applySwayBeta() {
@@ -1704,228 +1653,15 @@
 
     {@render climateNote()}
     {#if tab === "results"}
-      {#if analysis?.stability}
-        {@const s = analysis.stability}
-        <p class="small {s.unstable.length || (s.alpha_cr ?? 99) < 1 ? 'bad' : 'muted'}">Stabilitate: α_cr = {s.alpha_cr === null ? "peste 50" : fmtNum(s.alpha_cr, 1)}{s.combo !== null && s.alpha_cr !== null ? ` în ${analysis.combos[s.combo]?.name}` : ""}. Încărcarea ar putea crește de atâtea ori până la pierderea stabilității.</p>
-      {/if}
-      <div class="combo-pick">
-        <div role="group" aria-label="Ce se afișează" class="segmented">
-          {#each DISPLAYS as d}<button class:active={display === d.id} aria-pressed={display === d.id} onclick={() => (display = d.id)}>{d.label}</button>{/each}
-        </div>
-        {#if analysis && display !== "util" && display !== "section"}<label class="inline small"><input type="checkbox" bind:checked={showValues} /> valori</label>{/if}
-        {@render wallMode()}
-        {#if analysis && display !== "util"}
-          <label><span>Combinația</span>
-            <select value={combo ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); combo = v < 0 ? null : v; }}>
-              <option value={-1}>a barei celei mai solicitate</option>
-              {#each analysis.combos as c, i}<option value={i}>{c.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
-      </div>
-      <Frame3D {spec} {analysis} {display} {factors} {selection} showSurfaces={false} showNodes={true} {shell} {shellMode} {showValues} onpick={pick} ondblpick={openPick} />
-      {#if openWall}
-        <div class="panel small nodebox">
-          <div class="row"><strong>{openWall.name}</strong><span class="spacer"></span><button class="outline small" onclick={() => openShell(selection[0])}>Deschide calculul complet</button><button class="ghost small" onclick={() => (selection = [])}>Închide piesele</button></div>
-          <WallPieces pieces={openWall.pieces} piece={openPiece} analysis={wallAnalysisOf(spec.walls?.[openWall.index]?.id ?? "")} onselect={pickPiece} />
-        </div>
-      {/if}
-      {#if hasShell(spec)}
-        <details open>
-          <summary>Pereții și panourile</summary>
-          <table class="small">
-            <thead><tr><th>Element</th><th>Tip</th><th>Dimensiuni [m]</th><th>Util.</th></tr></thead>
-            <tbody>
-              {#each spec.walls ?? [] as w, k (w.id)}
-                {@const u = wallState(p, w)?.lastUtil}
-                <tr class:sel={selWalls.includes(k)}><td><button class="link" onclick={() => openShell({ kind: "wall", index: k })}>{w.name}</button></td><td>{WALL_KINDS.find((q) => q.id === w.kind)?.label}</td><td class="mono">{fmtNum(wallLen(w))} × {fmtNum(w.height)}</td><td class="mono {u == null ? 'bad' : utilClass(u)}">{u == null ? shellCalc?.errors[w.id] ?? "—" : pct(u)}</td></tr>
-              {/each}
-              {#each spec.decks ?? [] as d, k (d.id)}
-                {@const u = deckState(p, d)?.lastUtil}
-                <tr class:sel={selDecks.includes(k)}><td><button class="link" onclick={() => openShell({ kind: "deck", index: k })}>{d.name}</button></td><td>{DECK_KINDS.find((q) => q.id === d.kind)?.label}</td><td class="mono">{fmtNum(d.b[0] - d.a[0])} × {fmtNum(d.b[1] - d.a[1])}</td><td class="mono {u == null ? 'bad' : utilClass(u)}">{u == null ? shellCalc?.errors[d.id] ?? "—" : pct(u)}</td></tr>
-              {/each}
-            </tbody>
-          </table>
-        </details>
-      {/if}
-      {#if selNodes.length === 1 && selection.length === 1}
-        <div class="panel small nodebox" id="node-detail"><strong>Nodul {selNodes[0] + 1}</strong> · bare: {barsAt(selNodes[0]).map((k) => barName(spec, k)).join(", ") || "niciuna"}<NodeJoint3D {spec} node={selNodes[0]} structureId={st?.id ?? ""} /></div>
-      {/if}
-      {#if barDiag && shownBar !== null}
-        <section class="panel bar-detail" id="bar-detail">
-          <h3>{barName(spec, shownBar)} · {spec.sections[spec.bars[shownBar].section]?.name} · L = {fmtNum(barDiag.L)} m · {barDiag.combo}</h3>
-          <div class="diags">
-            {#each barDiags.filter((d) => d.nz) as d}<Diagram title={d.t} unit={d.u} color={d.c} fill={d.f} invert={d.inv} total={barDiag.L} supports={[]} series={d.v} />{/each}
-          </div>
-          {#if barDiags.some((d) => !d.nz)}<p class="muted small">≈ 0 pe bară: {barDiags.filter((d) => !d.nz).map((d) => d.t).join(", ")}.</p>{/if}
-          <p class="muted small">Pe combinația {combo === null ? "determinantă a barei" : "aleasă sus"}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
-        </section>
-      {/if}
-      {#if st}<StructureJoints {st} />{/if}
-      <p class="muted small">
-        {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
-        {:else if display === "deformed"}Deformata exagerată, pe combinația aleasă (SLU, deci cu factorii parțiali).
-        {:else if display === "n"}Albastru = întindere, roșu = compresiune.
-        {:else}Diagrama pe fibra întinsă, în planul {display === "my" || display === "vz" ? "lui h (z local)" : "lui b (y local)"}.{/if}
-        {#if analysis?.stability && display !== "util"}Pe model, eforturile sunt de ordinul 1; diagramele barei selectate au și ordinul 2.{/if}
-        Click pe o bară arată verificările ei în dreapta.
-      </p>
-      {#if analysis}
-        {#if failing.length}
-          <p class="bad">Nu trec: {#each failing.slice(0, 12) as f, k}{k ? ", " : ""}<button class="link" onclick={() => (selection = [{ kind: "bar", index: f.i }])}>{barName(spec, f.i)} ({pct(Math.max(f.b.max_utilization, f.b.sls_utilization))})</button>{/each}{failing.length > 12 ? ` și încă ${failing.length - 12}` : ""}</p>
-        {:else}
-          <p class="ok small">Toate barele trec (maxim {pct(analysis.max_utilization)}{analysis.governing_bar !== null ? `, ${barName(spec, analysis.governing_bar)}` : ""}).</p>
-        {/if}
-        <details>
-          <summary>Barele, după utilizare</summary>
-          <table class="small">
-            <thead><tr><th>Bara</th><th>Secțiune</th><th>L [m]</th><th>SLU</th><th>SLS</th><th>Combinația</th></tr></thead>
-            <tbody>
-              {#each order as { b, i }}
-                <tr class:sel={shownBar === i}>
-                  <td><button class="link" onclick={() => (selection = [{ kind: "bar", index: i }])}>{barName(spec, i)}</button></td>
-                  <td>{spec.sections[spec.bars[i].section]?.name}</td>
-                  <td class="mono">{fmtNum(b.length)}</td>
-                  <td class="mono {utilClass(b.max_utilization)}">{pct(b.max_utilization)}</td>
-                  <td class="mono {b.sls.length ? utilClass(b.sls_utilization) : ''}">{b.sls.length ? pct(b.sls_utilization) : "—"}</td>
-                  <td class="small">{analysis.combos[b.combo]?.name}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </details>
-        <details>
-          <summary>Reacțiuni (înfășurătoarea SLU, kN / kNm) și legătura cu pereții</summary>
-          <table class="small mono">
-            <thead><tr><th>Nod</th><th>Fx</th><th>Fy</th><th>Fz (apăsare / ridicare)</th><th>Mx</th><th>My</th><th>Mz</th><th>Stă pe peretele</th></tr></thead>
-            <tbody>
-              {#each analysis.reactions as r}
-                {@const link = (spec.wall_links ?? []).find((l) => l.node === r.node)}
-                <tr>
-                  <td>{r.node + 1}</td>
-                  {#each [0, 1, 2, 3, 4, 5] as q}<td>{Math.abs(r.max[q]) < 0.005 && Math.abs(r.min[q]) < 0.005 ? "—" : `${fmtNum(r.min[q])} … ${fmtNum(r.max[q])}`}</td>{/each}
-                  <td class="wl">
-                    <select aria-label="Peretele de sub reazem" value={link?.wall ?? ""} onchange={(e) => setWallLink(r.node, e.currentTarget.value)}>
-                      <option value="">—</option>
-                      {#each p.walls as w}<option value={w.id}>{w.wall.name}</option>{/each}
-                    </select>
-                    {#if link}<label class="inline">x <input class="num" type="number" step="0.05" min="0" bind:value={link.x} aria-label="Poziția pe perete [m]" /> m</label>{/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <p class="muted">Un reazem pus pe un perete trimite reacțiunea verticală (pe acțiuni) ca forță concentrată pe talpa de sus a peretelui, la x de la capătul lui din stânga; se actualizează la fiecare calcul. Forțele orizontale nu se transmit (doar le vezi aici și în CSV).</p>
-          <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${spec.name}.csv`, reactionsCsv(spec, analysis!, p.actions.map((a) => a.name)))}>Export CSV pentru fundații</button>
-        </details>
-        {#if analysis.panels?.length}
-          <details open>
-            <summary>Plăcile care contravântuiesc</summary>
-            <table class="small">
-              <thead><tr><th>Suprafața</th><th>v [kN/m]</th><th>v<sub>Rd</sub> [kN/m]</th><th>Combinația</th><th>Util.</th></tr></thead>
-              <tbody>
-                {#each analysis.panels as x}
-                  <tr><td>{spec.surfaces[x.surface]?.name}</td>{#if x.idle}<td colspan="4" class="warn">{x.idle}</td>{:else}<td>{fmtNum(x.v_ed)}</td><td>{fmtNum(x.v_rd)}</td><td>{analysis.combos[x.combo]?.name ?? ""}</td><td class={utilClass(x.utilization)}>{pct(x.utilization)}</td>{/if}</tr>
-                {/each}
-              </tbody>
-            </table>
-          </details>
-        {/if}
-        <details>
-          <summary>Suprafețele de încărcare</summary>
-          <ul class="small">
-            {#each analysis.surfaces as s, k}
-              <li>{spec.surfaces[k]?.name}: A = {fmtNum(s.area)} m², pantă {fmtNum(s.slope_deg, 1)}°{s.snow !== null ? `, zăpadă ${fmtNum(s.snow)} kN/m² pe proiecție` : ""}{s.qp !== null ? `, q_p = ${fmtNum(s.qp)} kN/m²` : ""} · purtătoare: {s.carriers.map((c) => barName(spec, c)).join(", ") || "niciuna"}</li>
-            {/each}
-          </ul>
-        </details>
-      {/if}
+      <StructureResults {st} {spec} {analysis} {factors} {shell} {shellMode} {shellCalc} {shownBar} {openWall} {openPiece} {selNodes} {selWalls} {selDecks} {barsAt} bind:selection bind:display bind:combo bind:showValues {wallMode} {pick} {openPick} {openShell} {pickPiece} />
     {:else}
-      <DataLayout sections={dataSections}>
-        <DataSection id="s3-tpl" n={1} title="Șablon sau import DXF">
-          <TemplateForm bind:template={spec.template} onkind={(from, to) => { if (spec!.wind_zones && climateKind(from) !== climateKind(to)) Object.assign(spec!, climateDefaults(climateKind(to))); }} />
-          {#if spec.template.kind !== "free"}
-          <button class="dark small" onclick={regenerate} disabled={tplBusy}>{spec.bars.length ? "Generează din nou din șablon" : "Generează din șablon"}</button>
-          {/if}
-          <h3 class="sub" id="s3-dxf">Import din DXF</h3>
-          <DxfImport {spec} surfaceLoads={defaultSurfaceLoads} onimported={() => { selection = []; }} />
-          <h3 class="sub">Listă de noduri și bare din Excel</h3>
-          <button class="outline small" onclick={() => (buildOpen = true)}>Construiește din Excel…</button>
-          <h3 class="sub">Axe și niveluri (grila de desenare)</h3>
-          {#if grid}
-            <div class="grid">
-              <label><span>Axe X [m]</span><input value={fmtList(grid.xs)} onchange={(e) => setGrid("xs", e.currentTarget.value)} /></label>
-              <label><span>Axe Y [m]</span><input value={fmtList(grid.ys)} onchange={(e) => setGrid("ys", e.currentTarget.value)} /></label>
-              <label><span>Niveluri Z [m]</span><input value={fmtList(grid.levels)} onchange={(e) => setGrid("levels", e.currentTarget.value)} /></label>
-            </div>
-          {/if}
-          <Hint>Valorile se despart cu spațiu (zecimale cu virgulă sau punct). Fără grilă dată, se iau coordonatele distincte ale nodurilor.</Hint>
-        </DataSection>
-
-        <DataSection id="s3-sec" n={2} title="Secțiuni">
-          <SectionsEditor {spec} {materials} util={groupUtil} />
-        </DataSection>
-
-        <DataSection id="s3-nodes" n={3} title="Noduri și reazeme">
-          {@render table(["nodes"], 300, true)}
-        </DataSection>
-
-        <DataSection id="s3-bars" n={4} title="Bare">
-          {@render table(["bars"], 340, true)}
-          <Hint>Barele coliniare legate rigid se verifică împreună, ca o singură piesă. Lungimea de flambaj = β × distanța dintre nodurile în care piesa e ținută lateral (β = 1 implicit); la fel deversarea și săgeata. Un nod ține piesa doar dacă restul structurii e destul de rigid acolo (EC5 9.2.5.2).</Hint>
-        </DataSection>
-
-        <DataSection id="s3-surf" n={5} title="Suprafețe de încărcare">
-          <Hint>Fiecare punct al suprafeței își dă încărcarea celei mai apropiate bare purtătoare din planul ei. Automat: barele paralele de pe cel puțin 3 drepte (căpriorii), altfel toate barele din plan (fețele unui foișor: căpriorii de colț și cosoroaba).</Hint>
-          {#each spec.surfaces as f, si}
-            <div class="surf panel">
-              <div class="row">
-                <input bind:value={f.name} aria-label="Numele suprafeței" />
-                <span class="muted small">noduri {f.nodes.map((n) => n + 1).join(", ")}{analysis?.surfaces[si] ? ` · A = ${fmtNum(analysis.surfaces[si].area)} m², ${fmtNum(analysis.surfaces[si].slope_deg, 1)}°` : ""}</span>
-                <button class="ghost small" onclick={() => spec.surfaces.splice(si, 1)} aria-label="Șterge suprafața">✕</button>
-              </div>
-              <SurfaceEditor {spec} index={si} onchange={() => (selection = [])} info={analysis?.surfaces[si] ?? null} plate={analysis?.panels?.find((x) => x.surface === si) ?? null} actions={p.actions} />
-            </div>
-          {:else}
-            <p class="muted small">Nicio suprafață. În „Model 3D”, selectează cu Shift nodurile conturului și apasă „Suprafață de încărcare din noduri”.</p>
-          {/each}
-        </DataSection>
-
-        <DataSection id="s3-loads" n={6} title="Încărcări pe bare și noduri">
-          {@render table(["bar_loads", "node_loads"], 240, true)}
-          <Hint>Valorile sunt caracteristice, pe acțiunile proiectului; combinațiile CR 0 se fac automat. Forța în jos pe Z se dă negativă.</Hint>
-        </DataSection>
-
-        <DataSection id="s3-clim" n={7} title="Vânt, zăpadă, seism, stabilitate">
-          <StructureClimate {spec} {analysis} snow={p.snow} wind={p.wind} seismicOn={!!p.seismic?.enabled} />
-        </DataSection>
-
-        <DataSection id="s3-opt" n={8} title="Opțiuni">
-          <label class="inline"><input type="checkbox" bind:checked={spec.self_weight} /> greutatea proprie a barelor (la prima acțiune permanentă)</label>
-          <label><span>Elemente finite pe bară</span><input type="number" min="2" max="40" step="1" value={spec.segments ?? 8} onchange={(e) => (spec.segments = Number(e.currentTarget.value))} /></label>
-          <Hint>Calcul elastic, cu deformația din forfecare; ordinul 2 se alege la secțiunea 7. Flambajul și deversarea se verifică pe bară, cu metoda coeficienților din EC5 6.3, pe lungimile de flambaj date.</Hint>
-        </DataSection>
-      </DataLayout>
+      <StructureData {spec} {analysis} {materials} {grid} {tplBusy} bind:selection bind:buildOpen {table} {groupUtil} {regenerate} {defaultSurfaceLoads} {fmtList} {setGrid} />
     {/if}
   </main>
   <ChecksPanel {groups} />
   {/if}
   {#if spec && cutsOpen}
-    <Modal bind:open={cutsOpen} title="Listă de debitare" width={900}>
-      <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). Fără adaosuri pentru chertări sau prelucrare.</p>
-      <table class="cuts">
-        <thead><tr><th>Secțiune</th><th>Buc.</th><th>Lungime [m]</th><th>Tăieturi</th><th>Bare</th></tr></thead>
-        <tbody>
-          {#each cuts as r}<tr><td>{r.section}</td><td class="mono">{r.count}</td><td class="mono">{fmtNum(r.length)}</td><td>{r.angles}</td><td class="small muted">{r.bars.join(", ")}</td></tr>{/each}
-        </tbody>
-        <tfoot>
-          {#each [...new Set(cuts.map((r) => r.section))] as sec}
-            <tr><td>{sec}</td><td class="mono">{cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count, 0)}</td><td class="mono">Σ {fmtNum(cuts.filter((r) => r.section === sec).reduce((a, r) => a + r.count * r.length, 0))} m</td><td colspan="2"></td></tr>
-          {/each}
-        </tfoot>
-      </table>
-      <button class="outline small" onclick={cutsCsv}>Exportă CSV</button>
-    </Modal>
+    <CutListModal {spec} bind:open={cutsOpen} />
   {/if}
   {#if spec && buildOpen}<Modal bind:open={buildOpen} title="Structura dintr-o listă din Excel" width={1080}><BuildFromTable {spec} materials={materialIds} ondone={(m) => { buildOpen = false; tab = "model"; selection = []; hiddenBars = []; toolMsg = m; }} /></Modal>{/if}
   {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}
@@ -1934,9 +1670,6 @@
 <style>
   .title-input { font: inherit; font-size: 22px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 0 4px; border-radius: 6px; min-width: 260px; }
   .title-input:hover, .title-input:focus { border-color: var(--line); }
-  table.cuts { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.85rem; }
-  table.cuts th, table.cuts td { border-bottom: 1px solid #e3e7ec; padding: 3px 6px; text-align: left; vertical-align: top; }
-  table.cuts tfoot td { font-weight: 600; border-bottom: none; }
   .grp { margin-top: 0.6rem; padding: 0.5rem 0.6rem; border: 1px solid #c9d7ea; border-radius: 6px; background: #f3f7fc; }
   .grp .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .cut { border-top: 1px solid var(--line); }
@@ -1963,24 +1696,14 @@
   .spacer { flex: 1; }
   .loadrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .loadrow select { max-width: 150px; }
-  h3.sub { font-size: 13px; margin: 10px 0 0; }
   .props h3 { margin: 4px 0 0; font-size: 13px; }
   .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .bar-detail { padding: 10px 12px; margin-top: 8px; }
-  .bar-detail h3 { margin: 0 0 6px; font-size: 14px; }
-  .diags { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
-  .wl { display: flex; gap: 4px; align-items: center; font-family: system-ui, sans-serif; }
-  .nodebox { padding: 8px 12px; margin-top: 8px; }
   .xyz.grid3 { grid-template-columns: 1fr; }
   .xyz input { width: 100%; }
   .dofs { display: flex; flex-wrap: wrap; gap: 4px 10px; }
   .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
   .num { width: 70px; }
   .danger { color: var(--bad) !important; }
-  .surf { display: flex; flex-direction: column; gap: 6px; }
-  tr.sel td { background: #eef4fc; }
-  table { border-collapse: collapse; }
-  td, th { padding: 3px 6px; text-align: left; }
   ul.warn { margin: 0; padding-left: 18px; }
   .link-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; margin: 4px 0 8px; border-radius: 6px; background: #eef4fb; }
   .link-bar.pending { background: #fff4e0; border: 1px solid #e6b45c; }

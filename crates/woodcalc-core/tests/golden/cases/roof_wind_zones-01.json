@@ -1,0 +1,1 @@
+{"cmd":"roof_wind_zones","args":{"site":{"q_b":0.5,"terrain":"III","z_e":8,"importance":"III","internal_pressure":true,"building":{"length":12,"width":10}},"roof":"duopitch","alphaDeg":35,"area":10}}

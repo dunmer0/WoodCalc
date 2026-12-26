@@ -1,0 +1,17 @@
+{
+"ok.bars[].hinge_i": {"hash":"3a82e12de9504561","texts":33},
+"ok.bars[].hinge_j": {"hash":"3a82e12de9504561","texts":33},
+"ok.bars[].i": {"abs":309.0,"max":17.0,"min":0.0,"n":33,"sum":309.0},
+"ok.bars[].j": {"abs":252.0,"max":17.0,"min":0.0,"n":33,"sum":252.0},
+"ok.bars[].name": {"hash":"afed25d596925584","texts":33},
+"ok.bars[].role": {"hash":"fb1235db5ad2efbc","texts":33},
+"ok.bottom[]": [8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0],
+"ok.height": [1.2],
+"ok.nodes[][]": {"abs":100.8,"max":10.0,"min":0.0,"n":36,"sum":100.8},
+"ok.overhang": [0.0],
+"ok.slope_deg": [0.0],
+"ok.span": [10.0],
+"ok.supports[].kind": ["pinned","roller"],
+"ok.supports[].node": [9.0,17.0],
+"ok.top_left[]": [0.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0]
+}

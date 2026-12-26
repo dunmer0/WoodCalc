@@ -189,3 +189,14 @@ fn self_weight_added_to_permanent() {
     assert!((r.reactions[0].0 - r.self_weight * 2.0).abs() < 1e-9);
     assert_eq!(r.actions.len(), 2);
 }
+
+#[test]
+fn no_actions_and_no_self_weight_is_an_unloaded_beam() {
+    let mut inp = beam("IPE 240", 5.0, vec![]);
+    inp.actions.clear();
+    let r = analyze_steel_beam(&inp).unwrap();
+    assert_eq!(r.checks.len(), 1);
+    assert_eq!(r.checks[0].name, "Fără încărcări");
+    assert_eq!(r.max_utilization, 0.0);
+    assert!(r.ok && r.reactions.is_empty() && r.deflection.is_empty());
+}

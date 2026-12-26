@@ -210,6 +210,7 @@ impl<'a> BarCtx<'a> {
 
 /// Verificarea unei bare: SLU în starea de eforturi determinantă și săgețile la SLS.
 pub(super) fn bar_check(cx: &BarCtx, b: usize) -> BarCheck {
+    wc_common::cancel::point();
     let BarCtx { inp, sol, mem, .. } = *cx;
     let (ke, q) = cx.place[b];
     let (el, sp) = (&mem.els[ke], &mem.spans[ke]);

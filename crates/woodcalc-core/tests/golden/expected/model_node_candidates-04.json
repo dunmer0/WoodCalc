@@ -1,0 +1,5 @@
+{
+"ok[].id": ["truss:0","truss:1","truss:2","truss:3","truss:4","truss:5","truss:6"],
+"ok[].label": ["Nodul 1 (0.00; 0.00 m): TS1, TS2, TI1","Nodul 2 (3.00; 0.00 m): TI1, TI2, D1, D2","Nodul 3 (6.00; 0.00 m): TI2, TI3, D3, D4","Nodul 4 (9.00; 0.00 m): TS6, TS5, TI3","Nodul 5 (2.25; 1.30 m): TS2, TS3, D1","Nodul 6 (4.50; 2.60 m): TS3, TS4, D2, D3","Nodul 7 (6.75; 1.30 m): TS5, TS4, D4"],
+"ok[].shoe": ["false","false","false","false","false","false","false"]
+}

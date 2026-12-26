@@ -7,7 +7,7 @@ import {
   analyzeFloorFor, analyzeWallFor, applyFloorLayouts, applyStacking, applyWallsOnFloors, buildingLoadPaths, thickness,
   type LoadPaths, type PlanFloor, type PlanWall,
 } from "../building/building";
-import { invoke } from "../invoke";
+import { invoke, wasStopped, type Own } from "../invoke";
 import {
   floorAnalysisInput, newFloor, newPaecoPartition, newPaecoRoof, newPaecoWall, newWall, seismicSite, wallAnalysisInput,
   type FloorState, type Project, type RoofState, type WallState,
@@ -469,6 +469,7 @@ async function connect(p: Project, st: StructureState) {
       // partea de pe bare intră în seismul structurii, cea de pe pereți se împarte aici
       mass.set(d.id, r.mass * (width.get(d.id) ?? 0) * (all > 1e-9 ? onWalls / all : 0));
     } catch (e) {
+      if (wasStopped(e)) throw e;
       warnings.push(`${d.name}: ${String(e)}`);
     }
   }
@@ -480,6 +481,7 @@ async function connect(p: Project, st: StructureState) {
       const r = await cached("structure3d_wall_lines", input, () => invoke<PanelLines>("structure3d_wall_lines", { input }));
       loads.push(...lineLoads(l, r.lines[0], o.x1, o.x2, o.upper));
     } catch (e) {
+      if (wasStopped(e)) throw e;
       warnings.push(`${ws.wall.name}: ${String(e)}`);
     }
   }
@@ -599,10 +601,11 @@ const analyses = new Map<string, WallAnalysis>();
 /** Ultimul calcul al peretelui, pentru panoul din dreapta */
 export const wallAnalysisOf = (id: string) => analyses.get(id) ?? null;
 
-/** Calculează structura, apoi pereții și panourile din ea. `alive` = nu a pornit între timp alt calcul */
-export async function analyzeShell(p: Project, st: StructureState, alive: () => boolean): Promise<ShellCalc | null> {
+/** Calculează structura, apoi pereții și panourile din ea. `alive` = nu a pornit între timp alt
+ *  calcul; `own` trece calculul structurii pe numele rulării, ca să poată fi oprit când e depășit */
+export async function analyzeShell(p: Project, st: StructureState, alive: () => boolean, own: Own = (call) => call()): Promise<ShellCalc | null> {
   const s = st.spec, warnings: string[] = [], errors: Record<string, string> = {};
-  const run = () => analyzeStructure3d(snap(s), projectActions(p), snap(p.snow), snap(p.wind), seismicSite(p));
+  const run = () => own(() => analyzeStructure3d(snap(s), projectActions(p), snap(p.snow), snap(p.wind), seismicSite(p)));
   let analysis: Structure3dAnalysis | null = null;
   syncShell(p, st);
   if (!hasShell(s)) {

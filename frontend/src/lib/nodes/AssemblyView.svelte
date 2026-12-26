@@ -44,15 +44,15 @@
       caseIdx = null;
       selected = null;
     },
-    run: async (stale) => {
+    run: async (stale, own) => {
       const cur = js;
       if (!cur?.assembly) return;
       try {
         const actions = plainActions(cur.assembly.actions ?? store.project.actions);
         const s = $state.snapshot(cur.assembly.spec);
-        const r = cur.mode === "actions"
-          ? await analyzeAssembly(s, actions, $state.snapshot(cur.assembly.forces).slice(0, actions.length), [])
-          : await analyzeAssembly(s, [], [], $state.snapshot(cur.assembly.direct));
+        const forces = $state.snapshot(cur.assembly.forces).slice(0, actions.length);
+        const direct = $state.snapshot(cur.assembly.direct);
+        const r = await own(() => (cur.mode === "actions" ? analyzeAssembly(s, actions, forces, []) : analyzeAssembly(s, [], [], direct)));
         if (stale()) return;
         report = r;
         error = "";

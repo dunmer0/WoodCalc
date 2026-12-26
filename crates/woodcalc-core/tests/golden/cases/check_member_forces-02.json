@@ -1,0 +1,1 @@
+{"cmd":"check_member_forces","args":{"member":{"material":"GL24h","section":{"b":140,"h":320},"service_class":"SC2","k_sys":1,"stability":{"l_ef_y":6,"l_ef_z":3,"l_ef_ltb":3},"bearing":null},"forces":{"n":12,"m_y":22,"m_z":0,"v_z":16,"v_y":3,"m_x":0.4},"duration":"short_term"}}

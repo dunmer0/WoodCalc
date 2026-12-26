@@ -1,0 +1,1 @@
+{"cmd":"analyze_notch","args":{"input":{"spec":{"kind":"front","strut":"C24","chord":"C24","b":100,"chord_h":200,"alpha_deg":45,"t_v":40,"l_v":300,"service_class":"SC2"},"actions":[],"forces":[],"direct":[{"name":"Ipoteza 1","duration":"short_term","n":20}]}}}
