@@ -10,12 +10,12 @@ use wc_connections::seat::{
 };
 use wc_connections::{Fastener, FastenerKind};
 
-use crate::critical::{critical_cases, keep_worst};
+use crate::joints::critical::{critical_cases, keep_worst};
+use crate::structure3d::nodes::{
+    bar_name, end_force, extreme_cases, first_order, incident, lay, pick, same_lay, Incident, Lay,
+};
 use crate::structure3d::{
     analyze_structure3d, surface_carriers, Structure3dAnalysis, Structure3dInput,
-};
-use crate::structure3d_nodes::{
-    bar_name, end_force, extreme_cases, first_order, incident, lay, pick, same_lay, Incident, Lay,
 };
 
 /// Forțele altui reazem cu aceeași îmbinare, pe aceleași acțiuni.

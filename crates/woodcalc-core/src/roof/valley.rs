@@ -21,7 +21,7 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, BeamAnalysis, BeamAnalysisInput, BeamElement, ElementLoad,
     LoadSpec, SlsOptions,
 };
-use crate::hip_roof::{action_index, base_actions, jack_analysis, HipSupport, JackInfo};
+use crate::roof::hip::{action_index, base_actions, jack_analysis, HipSupport, JackInfo};
 use crate::roof::{
     axial_member, first_permanent, geo_err, AxialMember, PurlinRoofInput, RoofError,
 };

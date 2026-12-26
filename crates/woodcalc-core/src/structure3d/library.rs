@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use wc_ec5::sls::DeflectionCategory;
 use wc_frame3d::Support;
 
-use crate::structure3d::{Surface, SurfaceLoad, ZonedLoad};
-use crate::structure3d_templates::{
+use crate::structure3d::templates::{
     group, roof_loads, sorted_unique, Builder, TemplateActions, TemplateModel,
 };
+use crate::structure3d::{Surface, SurfaceLoad, ZonedLoad};
 
 /// Terasă pe stâlpi: șiruri de grinzi pe X, grinzi secundare pe Y, contrafișe la stâlpi.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 //! Vântul pe zone, zăpada aglomerată, seismul și ordinul 2 în structura 3D.
 use super::*;
-use crate::structure3d_climate::*;
+use crate::structure3d::climate::*;
 use wc_loads::canopy::{canopy_cp, CanopyRoof, CanopyZone};
 use wc_loads::seismic::{DuctilityClass, SeismicSite};
 use wc_loads::snow::{mu2, SnowObstacle};
@@ -435,7 +435,7 @@ fn wind_zones_skip_openings() {
 /// Vântul pe fața de jos a streșinilor: presiunea zonei de perete de lângă ele (4.2.1(4))
 #[test]
 fn wall_pressure_under_overhangs() {
-    use crate::structure3d_overhang::Overhang;
+    use crate::structure3d::overhang::Overhang;
     let mut inp = duo(30.0);
     inp.wind_zones = zones(WindKind::Enclosed { dominant: None });
     let run = |inp: &mut Structure3dInput, o: Overhang| {
@@ -541,7 +541,7 @@ fn overhang_reaches_the_nearest_wall() {
     };
     assert!((max(&inp) - 0.8).abs() < 1e-6);
     // pereți de 0,2 m grosime, mai înăuntru decât stâlpii: streașina e până la ei
-    let wall = |x: f64| crate::structure3d_walls::StructWall {
+    let wall = |x: f64| crate::structure3d::walls::StructWall {
         name: String::new(),
         a: [x, 0.0],
         b: [x, 4.0],

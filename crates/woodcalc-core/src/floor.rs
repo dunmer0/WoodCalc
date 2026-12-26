@@ -11,6 +11,8 @@
 //! Fiecare grup de grinzi se calculează ca grindă (SLU, reazeme, săgeți EC5 / NB Tabel 7.3),
 //! iar planșeul se verifică la vibrații după EC5 7.3.3 (clădiri de locuit).
 
+pub mod deck;
+
 use serde::{Deserialize, Serialize};
 use wc_actions::Action;
 use wc_common::units::{in_kn, in_m, m};
@@ -143,7 +145,7 @@ pub struct FloorInput {
     pub vibration: Option<FloorVibration>,
     /// Placă OSB prinsă cu tije de dulapi, lucrând compus (EC5 Anexa B); doar la dulapi simpli
     #[serde(default)]
-    pub deck: Option<crate::deck::DeckComposite>,
+    pub deck: Option<crate::floor::deck::DeckComposite>,
     /// Pereți de la etaj care stau direct pe planșeu
     #[serde(default)]
     pub walls: Vec<FloorWallLoad>,
@@ -224,7 +226,7 @@ pub struct FloorAnalysis {
     pub vibration: Option<VibrationResult>,
     /// Modelul grinzii compuse dulap + OSB (dacă e dată placa)
     #[serde(default)]
-    pub deck: Option<crate::deck::DeckModel>,
+    pub deck: Option<crate::floor::deck::DeckModel>,
     pub notes: Vec<String>,
     pub max_utilization: f64,
     pub ok: bool,
@@ -420,7 +422,7 @@ pub fn analyze_floor(inp: &FloorInput) -> Result<FloorAnalysis, AnalysisError> {
     let deck_model = match (&inp.kind, &inp.deck) {
         (FloorKind::Joists, Some(d)) => {
             let spans: Vec<f64> = inp.spans.iter().map(|x| x * 1000.0).collect();
-            let dm = crate::deck::DeckModel::new(d, &inp.joist, s * 1000.0, &spans)
+            let dm = crate::floor::deck::DeckModel::new(d, &inp.joist, s * 1000.0, &spans)
                 .map_err(AnalysisError::Deck)?;
             notes.push(format!(
                 "Dulap + OSB {:.0} mm lucrând compus (EC5 Anexa B, metoda γ): b_ef = {:.0} mm, \
@@ -883,7 +885,7 @@ mod tests {
         use wc_connections::fastener::{Fastener, FastenerKind};
         let plain = analyze_floor(&floor(FloorKind::Joists, md(50.0, 200.0))).unwrap();
         let mut inp = floor(FloorKind::Joists, md(50.0, 200.0));
-        inp.deck = Some(crate::deck::DeckComposite {
+        inp.deck = Some(crate::floor::deck::DeckComposite {
             t: 18.0,
             fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
             spacing: 150.0,

@@ -9,8 +9,8 @@ use wc_ec5::MemberDesign;
 use wc_frame3d::CaseResult;
 use wc_nodes::{Link, MemberForces, NodeMember, NodePlate, NodeSpec, PlatePosition, PostRest};
 
-use crate::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
-use crate::seat::{on_purlin, OnPurlin};
+use crate::joints::nodes::{bolt_group, clear_ends, member, NodeAnalysisInput, NodeFromModel};
+use crate::joints::seat::{on_purlin, OnPurlin};
 use crate::structure3d::{
     analyze_structure3d, surface_carriers, SectionGroup, Structure3dAnalysis, Structure3dInput,
 };
@@ -795,7 +795,7 @@ pub struct JointGroup {
 
 /// Planele în care se detaliază nodul: întâi cele verticale, apoi cele cu mai multe bare, până
 /// când fiecare bară e prinsă într-unul. Barele `seated` (căpriori așezați pe pane) au îmbinarea
-/// lor (`crate::seat`) și nu intră aici.
+/// lor (`crate::joints::seat`) și nu intră aici.
 fn detail_planes(inp: &Structure3dInput, n: usize, seated: &OnPurlin) -> Vec<NodePlane> {
     let mut planes = structure_node_planes(inp, n);
     if seated.all().next().is_some() {

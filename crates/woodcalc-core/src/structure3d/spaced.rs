@@ -6,8 +6,8 @@
 //! mult `step`, cu cel puțin trei câmpuri (C.3.1(2)). La elementele scurte, câmpurile se reduc
 //! ca fururile să nu se suprapună.
 
+use crate::structure3d::elements::Element;
 use crate::structure3d::{SectionGroup, Structure3dInput};
-use crate::structure3d_elements::Element;
 use serde::{Deserialize, Serialize};
 use wc_common::units::{in_kg_m3, in_mm, in_n_mm2};
 use wc_common::{v, CheckResult, LoadDuration};

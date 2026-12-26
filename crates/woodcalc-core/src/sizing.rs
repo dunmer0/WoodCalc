@@ -16,8 +16,8 @@ use wc_sizing::{rectangles, Group, Limits, Rect};
 use crate::beam_analysis::{analyze_beam, BeamAnalysisInput};
 use crate::floor::{analyze_floor, FloorInput, FloorKind};
 use crate::roof::{analyze_purlin_roof, AxialMember, PurlinRoofInput};
+use crate::structure3d::templates::TemplateActions;
 use crate::structure3d::{analyze_structure3d, Structure3dInput};
-use crate::structure3d_templates::TemplateActions;
 use crate::truss::{analyze_truss, TrussInput};
 use crate::truss_geometry::Role;
 use crate::wall::{analyze_wall, WallFrame, WallInput};
@@ -584,7 +584,7 @@ fn evaluate_roof(i: &PurlinRoofInput, keys: &[String]) -> Result<Evaluation, Str
         .collect();
 
     // volumul din modelul spațial al șarpantei (piesele pe axe); nu există la panouri
-    let model = crate::structure3d_roof::from_purlin_roof(i, &TemplateActions::default()).ok();
+    let model = crate::structure3d::roof::from_purlin_roof(i, &TemplateActions::default()).ok();
     let special = i.outline.is_some() || i.hip.is_some() || i.valley.is_some();
     let volume = keys
         .iter()

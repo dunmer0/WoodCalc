@@ -14,6 +14,14 @@
 //!
 //! Combinațiile CR 0 se fac separat pentru fiecare element, cu aceleași acțiuni.
 
+pub mod collar_wall;
+pub mod generated;
+pub mod hip;
+pub mod pair;
+pub mod purlin_lateral;
+pub mod valley;
+pub mod wall_plate;
+
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, ActionKind};
 use wc_common::units::{in_kn, in_kn_per_m, in_knm, in_m, in_mm, kn, m};
@@ -31,9 +39,9 @@ use crate::beam_analysis::{
     analyze_beam, self_weight_of, AnalysisError, BeamAnalysis, BeamAnalysisInput, BeamElement,
     ElementLoad, ElementWind, LoadSpec, SlsOptions,
 };
-use crate::purlin_lateral::{apply_lateral, PurlinLateral};
-use crate::sill::{check_post_on_sill, SillResult};
-use crate::wall_plate::{check_wall_plate, WallPlateResult};
+use crate::joints::sill::{check_post_on_sill, SillResult};
+use crate::roof::purlin_lateral::{apply_lateral, PurlinLateral};
+use crate::roof::wall_plate::{check_wall_plate, WallPlateResult};
 use crate::workflows::{check_element_with_actions, ElementReport, ElementWithActions};
 
 fn default_brace_angle() -> f64 {
@@ -346,17 +354,17 @@ pub struct PurlinRoofInput {
     pub panel: Option<RoofPanel>,
     /// Cleștele e prins de montanții pereților, sub talpa de sus (cota cleștilor = 0)
     #[serde(default)]
-    pub collar_wall: Option<crate::collar_wall::CollarWall>,
+    pub collar_wall: Option<crate::roof::collar_wall::CollarWall>,
     /// Acoperiș în patru ape: fronturi înclinate, căpriori de colț și ciungi
     #[serde(default)]
-    pub hip: Option<crate::hip_roof::HipRoof>,
+    pub hip: Option<crate::roof::hip::HipRoof>,
     /// Dolie: o aripă cu aceeași pantă intră în acoperiș (L sau T)
     #[serde(default)]
-    pub valley: Option<crate::valley_roof::ValleyRoof>,
+    pub valley: Option<crate::roof::valley::ValleyRoof>,
     /// Șarpantă generată pe conturul pereților (pante egale, coame / căpriori de colț / dolii
     /// după regula de desen)
     #[serde(default)]
-    pub outline: Option<crate::generated_roof::RoofOutline>,
+    pub outline: Option<crate::roof::generated::RoofOutline>,
     /// Apa face parte dintr-un acoperiș în patru ape: vântul pe zonele F … N (Tabel 4.5), nu
     /// pe cele ale acoperișului în două ape. Se completează în calcul, nu vine din interfață.
     #[serde(skip)]
@@ -572,19 +580,19 @@ pub struct RoofAnalysis {
     pub joints: Vec<crate::joints::RoofJointResult>,
     /// Montantul peretelui în care e prins cleștele și prinderile lui
     #[serde(default)]
-    pub collar_wall: Option<crate::collar_wall::CollarWallResult>,
+    pub collar_wall: Option<crate::roof::collar_wall::CollarWallResult>,
     /// Acoperișul în patru ape (căpriori de colț, ciungi, apa frontului)
     #[serde(default)]
-    pub hip: Option<crate::hip_roof::HipResult>,
+    pub hip: Option<crate::roof::hip::HipResult>,
     /// Cleștele de sub popii de coamă (scaun dublu cu pop central pe clește)
     #[serde(default)]
     pub ridge_collar: Option<RidgeCollar>,
     /// Dolia (căpriorul de dolie și ciungii de dolie)
     #[serde(default)]
-    pub valley: Option<crate::valley_roof::ValleyResult>,
+    pub valley: Option<crate::roof::valley::ValleyResult>,
     /// Șarpanta generată pe contur: geometria și verificările muchiilor
     #[serde(default)]
-    pub generated: Option<crate::generated_roof::GeneratedResult>,
+    pub generated: Option<crate::roof::generated::GeneratedResult>,
 }
 
 /// O porțiune a căpriorului într-o zonă de vânt (x pe orizontală, de la capătul streașinii).
@@ -1519,7 +1527,7 @@ pub(crate) fn axial_member(
 
 pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofError> {
     if let Some(o) = &inp.outline {
-        return crate::generated_roof::analyze_generated(inp, o);
+        return crate::roof::generated::analyze_generated(inp, o);
     }
     // apele lungi ale acoperișului în patru ape: vântul pe zonele F … N
     if let (Some(h), None) = (&inp.hip, inp.hipped_wind) {
@@ -1648,7 +1656,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
             wind: inp.wind,
             seismic: inp.seismic,
         };
-        let out = crate::roof_pair::analyze_pair(
+        let out = crate::roof::pair::analyze_pair(
             input(rafter_el("căprior stânga", loads.clone(), false)),
             input(rafter_el("căprior dreapta", loads_r, false)),
             &g.collar_x()
@@ -2149,7 +2157,7 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
                 .map(|w| w.v_per_action.clone())
                 .unwrap_or_default();
             Some(
-                crate::collar_wall::analyze_collar_wall(
+                crate::roof::collar_wall::analyze_collar_wall(
                     cw,
                     &inp.members.collar,
                     &h,
@@ -2191,11 +2199,11 @@ pub fn analyze_purlin_roof(inp: &PurlinRoofInput) -> Result<RoofAnalysis, RoofEr
         )
         .fold(rafter.max_utilization, f64::max);
     let hip = match &inp.hip {
-        Some(h) => Some(crate::hip_roof::analyze_hip(inp, h)?),
+        Some(h) => Some(crate::roof::hip::analyze_hip(inp, h)?),
         None => None,
     };
     let valley = match &inp.valley {
-        Some(v) => Some(crate::valley_roof::analyze_valley(inp, v)?),
+        Some(v) => Some(crate::roof::valley::analyze_valley(inp, v)?),
         None => None,
     };
     let max_utilization = hip
@@ -3162,7 +3170,7 @@ pub(crate) mod tests {
         let sc = |d: f64, l: f64| {
             wc_connections::Fastener::new(wc_connections::FastenerKind::Screw, d, l, 800.0)
         };
-        inp.collar_wall = Some(crate::collar_wall::CollarWall {
+        inp.collar_wall = Some(crate::roof::collar_wall::CollarWall {
             stud: stud.clone(),
             stud_height: 1.2,
             depth: 0.4,
@@ -3188,11 +3196,12 @@ pub(crate) mod tests {
         assert!(top(&rf) < top(&r));
         // talpa a doua cu tije lungi în montant: cale în paralel, H se împarte după Kser
         let mut sp = inp.clone();
-        sp.collar_wall.as_mut().unwrap().second_plate = Some(crate::collar_wall::SecondPlate {
-            thickness: 50.0,
-            fastener: sc(6.0, 160.0),
-            count: 4,
-        });
+        sp.collar_wall.as_mut().unwrap().second_plate =
+            Some(crate::roof::collar_wall::SecondPlate {
+                thickness: 50.0,
+                fastener: sc(6.0, 160.0),
+                count: 4,
+            });
         let rs = analyze_purlin_roof(&sp).unwrap();
         let j = &rs.collar_wall.as_ref().unwrap().joints;
         assert_eq!(j.len(), 3);

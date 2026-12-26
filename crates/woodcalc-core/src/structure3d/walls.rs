@@ -208,7 +208,7 @@ pub(crate) fn warnings(inp: &Structure3dInput) -> Vec<String> {
             if w.on_top(add3(pi, scale3(v, t))).is_some() {
                 out.push(format!(
                     "{} trece peste peretele „{}” fără nod: nu reazemă pe el (împarte bara la perete).",
-                    crate::structure3d_nodes::bar_name(inp, k),
+                    crate::structure3d::nodes::bar_name(inp, k),
                     w.name
                 ));
             }

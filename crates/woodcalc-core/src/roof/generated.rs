@@ -19,11 +19,11 @@ use wc_ec5::MemberDesign;
 use wc_roofgen::{generate_slopes, GeneratedRoof, LineKind, GABLE};
 
 use crate::beam_analysis::BeamAnalysis;
-use crate::hip_roof::{hip_line, HipSupport, JackInfo, Plan};
+use crate::roof::hip::{hip_line, HipSupport, JackInfo, Plan};
+use crate::roof::valley::{valley_line_g, ValleyGeom};
 use crate::roof::{
     analyze_purlin_roof, geo_err, AxialMember, PurlinRoofInput, RoofAnalysis, RoofError,
 };
-use crate::valley_roof::{valley_line_g, ValleyGeom};
 
 /// Conturul pereților (sub cosoroabe), în plan [m], în orice sens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

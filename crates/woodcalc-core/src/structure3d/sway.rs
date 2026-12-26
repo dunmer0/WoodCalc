@@ -12,7 +12,7 @@
 //! - altfel, cu structura întreagă, N_cr ≈ α·N/1,2 (1,2 = 3/(π²/4), exact la consolă) și
 //!   β = π·√(E·I/N_cr)/L.
 
-use crate::structure3d_elements::{Demand, Element, Spans};
+use crate::structure3d::elements::{Demand, Element, Spans};
 use serde::{Deserialize, Serialize};
 use wc_common::geom::{norm3, sub3};
 use wc_frame3d::{LoadCase, Model, NodeLoad};

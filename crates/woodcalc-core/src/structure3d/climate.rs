@@ -11,7 +11,7 @@
 //! Copertinele (4.3) folosesc cp,net pe zonele A–D (Tab. 4.6 / 4.7), o apă încărcată și cealaltă
 //! nu, cf pe jumătatea din vânt la o pantă, plus frecarea și vântul pe bare. La construcțiile
 //! închise, pe fața de jos a streșinilor e presiunea zonei de perete de lângă ele
-//! ([`crate::structure3d_overhang`]), în locul presiunii interioare.
+//! ([`crate::structure3d::overhang`]), în locul presiunii interioare.
 //!
 //! **Zăpada (CR 1-1-3/2012).** Pe lângă cazul neaglomerat: 0,5·μ1 pe o apă (Fig. 5.3), μ2 în dolii
 //! (Fig. 5.4: scade liniar de la dolie la coamă) și aglomerarea lângă construcții mai înalte sau
@@ -30,10 +30,10 @@ use wc_loads::snow::{mu1, mu2, snow_drift, SnowDrift, SnowObstacle, SnowSite};
 use wc_loads::wall_wind::{soffit_used, wall_cpe, WallZone};
 use wc_loads::wind::{table_cpe, CpeTable, RoofZone, TableZone, WindSite};
 
+use crate::structure3d::overhang::{self as overhang, Overhang, OverhangInfo};
 use crate::structure3d::{
     bars_in_surface, Cell, DrawnLoad, Structure3dInput, SurfaceLoad, Tributary, BINS,
 };
-use crate::structure3d_overhang::{self as overhang, Overhang, OverhangInfo};
 
 /// O latură a structurii, după axele globale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

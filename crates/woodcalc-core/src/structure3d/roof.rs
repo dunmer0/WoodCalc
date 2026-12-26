@@ -19,10 +19,10 @@ use wc_ec5::sls::DeflectionCategory;
 use wc_frame3d::Support;
 
 use crate::roof::{roof_layout, PurlinRoofInput, RafterJoint};
-use crate::structure3d::Surface;
-use crate::structure3d_templates::{
+use crate::structure3d::templates::{
     roof_loads, roof_section, sorted_unique, Builder, TemplateActions, TemplateModel,
 };
+use crate::structure3d::Surface;
 
 /// Structura spațială a unei șarpante pe scaune (două ape).
 pub fn from_purlin_roof(
@@ -33,8 +33,8 @@ pub fn from_purlin_roof(
         return Err("deocamdată nu se transformă în structură 3D șarpanta din panouri sau cea cu clești pe pereți".into());
     }
     if let Some(v) = &inp.valley {
-        let (roof, purlins) = crate::structure3d_faces::valley_roof(inp)?;
-        return crate::structure3d_faces::from_generated(
+        let (roof, purlins) = crate::structure3d::faces::valley_roof(inp)?;
+        return crate::structure3d::faces::from_generated(
             &roof,
             inp,
             &v.valley,
@@ -42,14 +42,14 @@ pub fn from_purlin_roof(
             Some(&purlins),
         );
     }
-    if let Some(roof) = crate::structure3d_faces::generated_for(inp)? {
+    if let Some(roof) = crate::structure3d::faces::generated_for(inp)? {
         let hip = inp
             .outline
             .as_ref()
             .map(|o| &o.hip)
             .or(inp.hip.as_ref().map(|h| &h.hip))
             .unwrap_or(&inp.members.rafter);
-        return crate::structure3d_faces::from_generated(&roof, inp, hip, actions, None);
+        return crate::structure3d::faces::from_generated(&roof, inp, hip, actions, None);
     }
     let g = &inp.geometry;
     let lay = roof_layout(g).map_err(|e| e.to_string())?;

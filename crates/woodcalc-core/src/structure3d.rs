@@ -16,11 +16,24 @@
 //! pe drepte distincte (căpriorii, dacă sunt cel puțin 3), altfel toate barele din plan (de ex. la un foișor, fața
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
-use crate::structure3d_elements::{elements, spans, Demand, Element};
-use crate::structure3d_panels::{self as panels, PanelBracing, PanelResult};
-use crate::structure3d_spaced::{self as spaced, PieceJoining, PieceSpacing};
-use crate::structure3d_sway::{sway_posts, vertical, SwayPost};
-use crate::structure3d_walls::{self as walls, StructWall, WallReaction};
+pub mod climate;
+pub mod elements;
+pub mod faces;
+pub mod library;
+pub mod nodes;
+pub mod overhang;
+pub mod panels;
+pub mod roof;
+pub mod spaced;
+pub mod sway;
+pub mod templates;
+pub mod walls;
+
+use crate::structure3d::elements::{elements, spans, Demand, Element};
+use crate::structure3d::panels::{PanelBracing, PanelResult};
+use crate::structure3d::spaced::{PieceJoining, PieceSpacing};
+use crate::structure3d::sway::{sway_posts, vertical, SwayPost};
+use crate::structure3d::walls::{StructWall, WallReaction};
 use serde::{Deserialize, Serialize};
 use wc_actions::{Action, Combination};
 use wc_common::geom::{add3, cross3, dot3, inside, norm3, scale3, seg_dist, sub3, unit3, V3};
@@ -37,8 +50,6 @@ use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::{mu1, SnowSite};
 use wc_loads::wind::WindSite;
 use wc_materials::coefficients as coef;
-
-use crate::structure3d_climate as climate;
 
 /// O grupă de secțiuni (stâlpi, grinzi, contrafișe…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -447,7 +458,7 @@ pub struct Structure3dAnalysis {
     pub snow_drifts: Vec<wc_loads::snow::SnowDrift>,
     /// Streșinile cu vânt pe fața de jos (vânt pe zone, construcție închisă)
     #[serde(default)]
-    pub overhangs: Vec<crate::structure3d_overhang::OverhangInfo>,
+    pub overhangs: Vec<crate::structure3d::overhang::OverhangInfo>,
     pub combos: Vec<Combination>,
     /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)

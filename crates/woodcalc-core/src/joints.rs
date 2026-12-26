@@ -1,6 +1,12 @@
 //! Îmbinări: verificarea unei îmbinări independente și legarea îmbinărilor de șarpantă
 //! (ancorele cosoroabei, cleștii, înnădirea căpriorului).
 
+pub mod critical;
+pub mod nodes;
+pub mod notch;
+pub mod seat;
+pub mod sill;
+
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
 use wc_common::units::{in_kn, in_knm, in_m, in_mm};

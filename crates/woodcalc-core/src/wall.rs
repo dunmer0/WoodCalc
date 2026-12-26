@@ -24,6 +24,10 @@
 //! adaugă fiecărei ipoteze de vânt pe perete apăsarea maximă din vântul pe acoperiș (acoperitor),
 //! iar pentru ancorarea la răsturnare ridicarea maximă.
 
+pub mod base;
+pub mod links;
+pub mod vierendeel;
+
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action, ActionKind, Combination};
 use wc_common::units::{in_m, in_mm, kn, kn_per_m, knm, m, mm};
@@ -48,13 +52,13 @@ type RackingBest = (f64, String, f64, f64, f64, Vec<f64>, Vec<(f64, f64)>);
 use wc_materials::RectSection;
 
 use crate::floor::{floor_reaction, floor_support_reaction, FloorInput};
+use crate::joints::sill::{check_post_on_sill, SillResult};
 use crate::joints::{cases_from_actions, JointActionForces, RoofJointResult};
 pub use crate::roof::PostLine;
 use crate::roof::{analyze_purlin_roof, post_line_loads, PurlinRoofInput};
-use crate::sill::{check_post_on_sill, SillResult};
 use crate::truss::{analyze_truss, TrussInput};
-use crate::vierendeel::{analyze_vierendeel, VierendeelResult, VierendeelSpec};
-use crate::wall_base::{base_reactions, BaseCtx, BaseRacking, WallBaseReactions};
+use crate::wall::base::{base_reactions, BaseCtx, BaseRacking, WallBaseReactions};
+use crate::wall::vierendeel::{analyze_vierendeel, VierendeelResult, VierendeelSpec};
 
 use wc_common::GRAVITY;
 
@@ -406,7 +410,7 @@ pub struct WallInput {
     /// Module cu cadru dublu: șipcile care leagă fețele (montanții de la îmbinare lucrează
     /// împreună, ca grindă Vierendeel pe grosime); `None` = fețe independente
     #[serde(default)]
-    pub face_links: Option<crate::wall_links::FaceLinks>,
+    pub face_links: Option<crate::wall::links::FaceLinks>,
     /// Greutatea peretelui (plăci, izolație, finisaje, fără montanți) [kN/m² de perete]
     #[serde(default)]
     pub dead_load: f64,
@@ -615,7 +619,7 @@ pub struct WallAnalysis {
     pub members: Vec<WallMemberResult>,
     /// Montanții legați între fețe (cadru dublu cu șipci)
     #[serde(default)]
-    pub linked_studs: Option<crate::wall_links::LinkedStuds>,
+    pub linked_studs: Option<crate::wall::links::LinkedStuds>,
     pub bearings: Vec<WallBearing>,
     pub lintels: Vec<LintelResult>,
     #[serde(default)]
@@ -1594,7 +1598,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             })
             .collect();
         let q_total: Vec<f64> = loads.iter().map(|l| l.w * s).collect();
-        let (ls, stud_r, link_r, joint) = crate::wall_links::check_linked_studs(
+        let (ls, stud_r, link_r, joint) = crate::wall::links::check_linked_studs(
             links,
             &st_g,
             per_face,
@@ -1602,7 +1606,7 @@ pub fn analyze_wall(inp: &WallInput) -> Result<WallAnalysis, WallError> {
             h,
             l_z,
             &combos,
-            &crate::wall_links::LinkLoads {
+            &crate::wall::links::LinkLoads {
                 face_stations: &face_st,
                 n_total: &n_total,
                 q_total: &q_total,
@@ -3416,8 +3420,8 @@ mod tests {
         assert!((in_knm(r2.members[1].forces.m_y) - 1.35 * 20.0 * 0.75 / 8.0).abs() < 1e-9);
     }
 
-    pub(crate) fn paeco_links() -> crate::wall_links::FaceLinks {
-        crate::wall_links::FaceLinks {
+    pub(crate) fn paeco_links() -> crate::wall::links::FaceLinks {
+        crate::wall::links::FaceLinks {
             member: md(50.0, 50.0),
             spacing: None,
             fastener: Fastener::new(FastenerKind::Screw, 6.0, 100.0, 800.0),
@@ -3670,7 +3674,7 @@ mod tests {
     #[test]
     fn plan_beam_carries_upper_wall() {
         use crate::beam_analysis::{BeamElement, SlsOptions};
-        use crate::plan_beam::{analyze_plan_beam, BeamWallLoad, PlanBeamInput};
+        use crate::building::plan_beam::{analyze_plan_beam, BeamWallLoad, PlanBeamInput};
         use wc_statics::{BeamModel, SupportKind};
         let mut up = paeco();
         up.top_loads.clear();
@@ -3722,7 +3726,9 @@ mod tests {
 
     #[test]
     fn plan_steel_beam_carries_upper_wall() {
-        use crate::plan_beam::{analyze_plan_steel_beam, BeamWallLoad, PlanSteelBeamInput};
+        use crate::building::plan_beam::{
+            analyze_plan_steel_beam, BeamWallLoad, PlanSteelBeamInput,
+        };
         use wc_steel::beam::{LateralRestraint, SteelBeam};
         let mut up = paeco();
         up.top_loads.clear();
@@ -4012,7 +4018,7 @@ mod tests {
 
     #[test]
     fn paeco_opening_with_vierendeel_lintel() {
-        use crate::vierendeel::{VierendeelJoint, VierendeelScrews, VierendeelSpec};
+        use crate::wall::vierendeel::{VierendeelJoint, VierendeelScrews, VierendeelSpec};
         let mut w = paeco();
         w.length = 5.0;
         w.height = 3.0;
@@ -4061,7 +4067,7 @@ mod tests {
         let mut w2 = w.clone();
         if let Some(vs) = w2.openings[0].vierendeel.as_mut() {
             vs.depth = 0.4;
-            vs.upper_rows = vec![crate::vierendeel::VierendeelRow::new(0.35)];
+            vs.upper_rows = vec![crate::wall::vierendeel::VierendeelRow::new(0.35)];
         }
         let r2 = analyze_wall(&w2).unwrap();
         assert_eq!(r2.vierendeels[0].result.rows, 2);

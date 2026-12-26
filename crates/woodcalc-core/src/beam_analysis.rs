@@ -112,7 +112,7 @@ pub struct BeamElement {
     pub panel: Option<PanelGirder>,
     /// Placă OSB prinsă cu tije deasupra, lucrând compus (EC5 Anexa B); nu se combină cu `panel`
     #[serde(default)]
-    pub deck: Option<crate::deck::DeckComposite>,
+    pub deck: Option<crate::floor::deck::DeckComposite>,
 }
 
 /// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
@@ -278,7 +278,7 @@ pub struct BeamAnalysis {
     pub panel: Option<PanelResult>,
     /// Modelul secțiunii T dulap + OSB (EC5 Anexa B), dacă elementul are placă compusă
     #[serde(default)]
-    pub deck: Option<crate::deck::DeckModel>,
+    pub deck: Option<crate::floor::deck::DeckModel>,
     pub max_utilization: f64,
     pub ok: bool,
 }
@@ -373,7 +373,9 @@ pub fn panel_model_of(el: &BeamElement) -> Result<Option<PanelModel>, AnalysisEr
 }
 
 /// Modelul grinzii compuse cu placa OSB (dacă elementul are placă și nu e panou).
-pub fn deck_model_of(el: &BeamElement) -> Result<Option<crate::deck::DeckModel>, AnalysisError> {
+pub fn deck_model_of(
+    el: &BeamElement,
+) -> Result<Option<crate::floor::deck::DeckModel>, AnalysisError> {
     let Some(d) = &el.deck else {
         return Ok(None);
     };
@@ -382,7 +384,7 @@ pub fn deck_model_of(el: &BeamElement) -> Result<Option<crate::deck::DeckModel>,
     }
     let spans: Vec<f64> = el.beam.parts().iter().map(|p| in_mm(p.length)).collect();
     let trib = el.tributary_width.map_or(0.0, in_mm);
-    crate::deck::DeckModel::new(d, &el.member, trib, &spans)
+    crate::floor::deck::DeckModel::new(d, &el.member, trib, &spans)
         .map(Some)
         .map_err(AnalysisError::Deck)
 }
@@ -949,9 +951,9 @@ pub fn analyze_prepared(
                         ..Default::default()
                     };
                     match &deck_model {
-                        Some(dm) => {
-                            crate::deck::deck_member_report(dm, &member, &f, v_max, &c, &actions)
-                        }
+                        Some(dm) => crate::floor::deck::deck_member_report(
+                            dm, &member, &f, v_max, &c, &actions,
+                        ),
                         None => check_member(&member, &f, c.duration),
                     }
                 };
@@ -1196,7 +1198,7 @@ mod tests {
     #[test]
     fn single_beam_with_osb_deck_works_as_t_section() {
         use wc_connections::fastener::{Fastener, FastenerKind};
-        let mk = |deck: Option<crate::deck::DeckComposite>| {
+        let mk = |deck: Option<crate::floor::deck::DeckComposite>| {
             let mut el = element(BeamModel::simple(m(4.0)), vec![line(0, 0.6), line(1, 1.2)]);
             el.member.section = RectSection::mm(50.0, 200.0);
             el.tributary_width = Some(m(0.6));
@@ -1216,7 +1218,7 @@ mod tests {
         };
         let plain = mk(None);
         assert!(plain.deck.is_none());
-        let r = mk(Some(crate::deck::DeckComposite {
+        let r = mk(Some(crate::floor::deck::DeckComposite {
             t: 18.0,
             fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
             spacing: 150.0,

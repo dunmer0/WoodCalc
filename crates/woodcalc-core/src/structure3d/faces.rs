@@ -23,10 +23,10 @@ use wc_frame3d::{Node, Support};
 use wc_roofgen::{generate_slopes, GeneratedRoof, LineKind, RoofFace, RoofLine, GABLE};
 
 use crate::roof::{PurlinRoofInput, RoofGeometry};
-use crate::structure3d::Surface;
-use crate::structure3d_templates::{
+use crate::structure3d::templates::{
     roof_loads, roof_section, Builder, TemplateActions, TemplateModel,
 };
+use crate::structure3d::Surface;
 
 use wc_common::geom::{dist3, dot3, lerp3, sub3, V3 as P3};
 /// O linie frântă în plan (pana) [m]

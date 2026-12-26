@@ -36,8 +36,8 @@ use crate::beam_analysis::{
     LoadSpec, SlsOptions, SnowDetail,
 };
 use crate::joints::{envelope_cases, size_truss_group, TrussJoints, TrussNodeGroup};
+use crate::roof::pair::mirror_load;
 use crate::roof::{EaveWind, RafterWindCase, RoofError};
-use crate::roof_pair::mirror_load;
 use wc_connections::JointCase;
 
 fn truss_sls() -> DeflectionCategory {

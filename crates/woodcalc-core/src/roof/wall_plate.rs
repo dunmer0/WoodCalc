@@ -149,7 +149,7 @@ pub fn check_wall_plate(
     // cosoroaba e ținută pe toată lungimea de căpriori și de zid: fără flambaj / deversare
     mem.stability = Stability::default();
     // EC5 6.1.5(4): reazem continuu, căpriori la distanță ≥ 2h
-    let k_c90 = crate::sill::k_c90_continuous(member, rafter_spacing * 1000.0);
+    let k_c90 = crate::joints::sill::k_c90_continuous(member, rafter_spacing * 1000.0);
     let mut press_d = 0.0f64;
     let mut uplift_d = 0.0f64;
     let mut horizontal_d = 0.0f64;

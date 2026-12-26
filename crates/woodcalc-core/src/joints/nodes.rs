@@ -1,7 +1,7 @@
 //! Noduri cu mai multe piese (vezi crate-ul `wc-nodes`): eforturi caracteristice pe acțiuni,
 //! combinate după CR 0, sau ipoteze de calcul date direct.
 
-use crate::critical::{critical_cases, keep_worst};
+use crate::joints::critical::{critical_cases, keep_worst};
 use serde::{Deserialize, Serialize};
 use wc_actions::{combinations, Action};
 pub use wc_nodes::NodeCase;
@@ -716,13 +716,13 @@ mod tests {
     use super::*;
 
     fn truss() -> TrussInput {
-        serde_json::from_str(include_str!("../tests/fixtures/truss_fink.json")).unwrap()
+        serde_json::from_str(include_str!("../../tests/fixtures/truss_fink.json")).unwrap()
     }
     fn roof_braces() -> PurlinRoofInput {
-        serde_json::from_str(include_str!("../tests/fixtures/roof_braces.json")).unwrap()
+        serde_json::from_str(include_str!("../../tests/fixtures/roof_braces.json")).unwrap()
     }
     fn roof_collar() -> PurlinRoofInput {
-        serde_json::from_str(include_str!("../tests/fixtures/roof_collar.json")).unwrap()
+        serde_json::from_str(include_str!("../../tests/fixtures/roof_collar.json")).unwrap()
     }
 
     #[test]

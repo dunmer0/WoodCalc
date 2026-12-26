@@ -14,8 +14,8 @@
 use serde::{Deserialize, Serialize};
 use wc_common::geom::{dot, inside, sub, P2, V3};
 
+use crate::structure3d::climate::Face;
 use crate::structure3d::{Structure3dInput, Tributary};
-use crate::structure3d_climate::Face;
 
 /// O streașină mai lată nu se mai deduce singură (poate lipsi un perete din model) [m]
 pub const MAX_AUTO: f64 = 2.5;
