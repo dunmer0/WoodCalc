@@ -247,12 +247,12 @@ Applications* (Larson & Bengzon, 2013).
 
 ## Etapa 10 – modelare 3D, după comparația cu SCIA, AxisVM și FEM-Design
 
-- [x] Elemente continue: barele coliniare legate rigid se verifică împreună; flambajul, deversarea și săgeata între nodurile ținute lateral (EC5 9.2.5.2), nu între toate nodurile (`structure3d_elements`)
+- [x] Elemente continue: barele coliniare legate rigid se verifică împreună; flambajul, deversarea și săgeata între nodurile ținute lateral (EC5 9.2.5.2), nu între toate nodurile (`structure3d::elements`)
 - [x] Reazeme elastice și reazeme care nu țin la smulgere, bare doar comprimate
 - [x] Goluri și încărcări parțiale pe suprafețe, forțe concentrate pe suprafețe
-- [x] Panouri OSB / placaj în 3D: rigiditate la forfecare cu lunecarea tijelor, verificările EC5 9.2 (`structure3d_panels`)
-- [x] Vânt pe zonele CR 1-1-4 în structura 3D (`structure3d_climate`): tipul acoperișului recunoscut din suprafețe, patru direcții, construcții închise (Tabel 4.1–4.5, presiune interioară, latură cu goluri dominante) și copertine (Tabel 4.6 / 4.7, o parte încărcată, frecare, vânt pe barele descoperite)
-- [x] Vântul pe fața de jos a streșinilor în structura 3D (`structure3d_overhang`): presiunea zonei de perete alăturate (CR 1-1-4 4.2.1(4)), lățimea dedusă din pereți și reazeme sau dată; la fel în calculul 2D al șarpantei și al fermei (`roof::EaveWind`)
+- [x] Panouri OSB / placaj în 3D: rigiditate la forfecare cu lunecarea tijelor, verificările EC5 9.2 (`structure3d::panels`)
+- [x] Vânt pe zonele CR 1-1-4 în structura 3D (`structure3d::climate`): tipul acoperișului recunoscut din suprafețe, patru direcții, construcții închise (Tabel 4.1–4.5, presiune interioară, latură cu goluri dominante) și copertine (Tabel 4.6 / 4.7, o parte încărcată, frecare, vânt pe barele descoperite)
+- [x] Vântul pe fața de jos a streșinilor în structura 3D (`structure3d::overhang`): presiunea zonei de perete alăturate (CR 1-1-4 4.2.1(4)), lățimea dedusă din pereți și reazeme sau dată; la fel în calculul 2D al șarpantei și al fermei (`roof::EaveWind`)
 - [x] Zăpadă aglomerată în structura 3D: 0,5·μ1 pe o apă, dolii (μ2), lângă construcții mai înalte și parapete (CR 1-1-3 5.3, 5.5, 6.1)
 - [x] Ordinul 2 cu imperfecțiunea de înclinare (EC5 5.4.4) pe fiecare combinație SLU și factorul critic α_cr (`wc-frame3d::second_order`)
 - [x] Seism din masa modelului 3D: forțe laterale echivalente pe X și Y, 1,0 + 0,3, excentricitate accidentală (P100-1 4.5.3.2)
@@ -260,14 +260,14 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Plan de secțiune în vederea 3D (`section3d.ts`): pe X / Y / Z, prin două puncte sau felie la planul de lucru, cu fețele tăiate; se salvează în vederi
 - [x] Tabel lângă modelul 3D (noduri, bare, încărcări), cu copiere / lipire din Excel, modificare în bloc și structură construită dintr-o listă (`structureTable.ts`, `StructureTable.svelte`)
 - [x] Goluri care taie barele, cu juguri de bordaj, bare scurte laterale și margini dublate (`openingFrame.ts`)
-- [x] Streașină la acoperișurile în patru ape, cu dolii și pe contur trecute în 3D (`structure3d_faces::eave_tips`)
+- [x] Streașină la acoperișurile în patru ape, cu dolii și pe contur trecute în 3D (`structure3d::faces::eave_tips`)
 - [x] Selecția barelor după proprietăți și vederi salvate (camera și barele ascunse)
-- [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d_walls`):
+- [x] Pereți timberframe, compartimentări, panouri PAECO de perete, planșeu și acoperiș desenate în Model 3D (`structureShell.ts`, `structure3d::walls`):
       elemente normale ale proiectului, legate de structură; barele reazemă pe pereți și le dau reacțiunile, panourile încarcă pereții sau grinzile de sub ele
 - [x] Piesele peretelui în Model 3D (`wallPieces.ts`): dublu click deschide peretele pe piese și arată verificarea celei alese (montanți, tălpi, buiandrugi, șipci, diagonale), „Pereți: ca piese” le arată la toți; „Creează toate îmbinările” și din fila „Model 3D”
 - [x] Interfața Model 3D pe toată fereastra (`frontend/src/lib/model/`): bară de pictograme cu grupe și explicații, opțiunile uneltei peste model, acțiuni lângă selecție, căutare de comenzi (Spațiu sau Ctrl+K), un singur panou în dreapta (proprietăți și verificări EC5), bară de stare jos. O comandă nouă se adaugă în `commands.ts`
 - [ ] Rigiditatea reală a pereților în planul lor în modelul cu bare (acum: rigizi), cadre și pereți care lucrează împreună
-- [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d_spaced`)
+- [x] Stâlpi din 2–4 piese distanțate, cu fururi lipite, cuie sau buloane (EC5 Anexa C.3; `wc-ec5::spaced`, `structure3d::spaced`)
 - [x] Piese alăturate prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2 și Anexa B; `wc-ec5::joined`), cu rigiditatea lor reală în structura 3D și verificarea tijelor
 - [x] Piese distanțate în îmbinări, cu golul real (`wc-nodes::plies`): grinda trece printre piesele stâlpului sau le cuprinde, cu buloane prin tot
 - [ ] Restul Anexei C: plăcuțe în loc de fururi (C.3), stâlpi cu zăbrele (C.4)
@@ -279,6 +279,6 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Alegerea automată a secțiunilor sub un prag de utilizare, din liste de dimensiuni editabile (crate `wc-sizing`,
       `woodcalc-core::sizing`): elemente simple, șarpante, ferme, pereți, planșee, structuri 3D; îmbinările se raportează separat
 - [x] Comparație de variante: interax × clasă de lemn × secțiuni (automate sau scrise de mână), cu utilizarea, m³ și m³/m²
-- [x] Șabloane 3D noi: terasă, carport cu o apă, mansardă cu pante frânte (`structure3d_library`)
+- [x] Șabloane 3D noi: terasă, carport cu o apă, mansardă cu pante frânte (`structure3d::library`)
 - [x] Șabloanele utilizatorului, pe calculator, cu export / import
 - [ ] Dimensionarea îmbinărilor odată cu secțiunile
