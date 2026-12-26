@@ -28,7 +28,8 @@
   import Modal from "../ui/Modal.svelte";
   import Diagram from "../element/Diagram.svelte";
   import { downloadCsv } from "../wall/wallBase";
-  import Frame3D, { type Display, type Pick, type SnapPoint, type Snaps, type Tool, type WorkPlane } from "./Frame3D.svelte";
+  import Frame3D from "./Frame3D.svelte";
+  import type { Display, Pick, SnapPoint, Snaps, Tool, WorkPlane } from "./frame3d/types";
   import BackdropPanel from "../backdrop/BackdropPanel.svelte";
   import { getGeo } from "../backdrop/store";
   import type { BackdropItem } from "../backdrop/scene";
