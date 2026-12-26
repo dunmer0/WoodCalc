@@ -226,6 +226,7 @@ fn collar_members(
 ) -> (Option<AxialMember>, Option<AxialMember>) {
     let g = &inp.geometry;
     let ra = &out.left.actions;
+    let fire = crate::roof::fire_all_around(inp);
     let mut collar = None;
     let mut collar2 = None;
     if let (Some(n), Some(xc2)) = (out.collar_n.get(1), g.collar2_x()) {
@@ -235,6 +236,7 @@ fn collar_members(
             out.collar_length[1],
             ra,
             n.clone(),
+            fire,
         );
         am.x = xc2;
         collar2 = Some(am);
@@ -249,7 +251,14 @@ fn collar_members(
             }
             _ => n,
         };
-        let mut am = axial_member("Clește".into(), collar_member, out.collar_length[0], ra, n);
+        let mut am = axial_member(
+            "Clește".into(),
+            collar_member,
+            out.collar_length[0],
+            ra,
+            n,
+            fire,
+        );
         am.x = g.collar_x().unwrap_or(0.0);
         collar = Some(am);
     }

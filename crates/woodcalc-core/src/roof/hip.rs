@@ -530,7 +530,14 @@ pub(crate) fn hip_line(
         if let Some(pi) = perm {
             n[pi] -= post_sw * height;
         }
-        let mut am = axial_member(name.into(), &inp.members.post, height, &hip.actions, n);
+        let mut am = axial_member(
+            name.into(),
+            &inp.members.post,
+            height,
+            &hip.actions,
+            n,
+            crate::roof::fire_all_around(inp),
+        );
         am.x = xs[k];
         am
     };

@@ -1151,6 +1151,13 @@ fn drifted_snow_and_fire_reach_the_purlins() {
     assert_eq!((pf.report.b_fi, pf.report.h_fi), (88.0, 138.0));
     assert!(pf.combination.name.starts_with("Foc: "));
     assert!(r.max_utilization >= rf.max_utilization.max(pf.max_utilization));
+    // popii pe patru fețe: 150×150 → 88×88, cu gruparea de incendiu
+    let post = &r.purlins[0].posts[0];
+    let fp = post.report.fire.as_ref().expect("popul la foc");
+    assert_eq!((fp.report.b_fi, fp.report.h_fi), (88.0, 88.0));
+    assert!(fp.combination.name.starts_with("Foc: "));
+    assert!(post.max_utilization >= fp.max_utilization && fp.max_utilization > 0.0);
+    assert!(plain.purlins[0].posts[0].report.fire.is_none());
 }
 
 #[test]

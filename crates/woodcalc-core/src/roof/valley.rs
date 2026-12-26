@@ -336,7 +336,14 @@ pub(crate) fn valley_line_g(
         if let Some(pi) = perm {
             n[pi] -= post_sw * height;
         }
-        let mut am = axial_member(name.into(), &inp.members.post, height, &valley.actions, n);
+        let mut am = axial_member(
+            name.into(),
+            &inp.members.post,
+            height,
+            &valley.actions,
+            n,
+            crate::roof::fire_all_around(inp),
+        );
         am.x = xs[k];
         am
     };

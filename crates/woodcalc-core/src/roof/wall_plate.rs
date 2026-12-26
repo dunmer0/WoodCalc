@@ -216,7 +216,11 @@ pub fn check_wall_plate(
             press_d: sc_press,
             horizontal_d: sc_h,
         }),
-        report: ElementReport { results, governing },
+        report: ElementReport {
+            results,
+            governing,
+            fire: None,
+        },
         max_utilization,
     })
 }

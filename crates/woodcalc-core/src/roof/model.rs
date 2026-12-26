@@ -253,13 +253,23 @@ pub(crate) fn first_permanent(actions: &[Action]) -> Option<usize> {
     actions.iter().position(|a| a.kind == ActionKind::Permanent)
 }
 
-/// Verifică un element comprimat centric (pop, contrafișă) cu forțele pe acțiuni.
+/// Focul pe piesele libere pe toate fețele (pane, popi, contrafișe, clești).
+pub(crate) fn fire_all_around(inp: &PurlinRoofInput) -> Option<wc_ec5::FireDesign> {
+    inp.fire.map(|f| wc_ec5::FireDesign {
+        exposure: wc_ec5::FireExposure::FOUR,
+        ..f
+    })
+}
+
+/// Verifică un element comprimat centric (pop, contrafișă) cu forțele pe acțiuni; cu `fire`, și
+/// la foc, pe secțiunea rămasă.
 pub(crate) fn axial_member(
     name: String,
     member: &MemberDesign,
     length: f64,
     actions: &[Action],
     n_per_action: Vec<f64>,
+    fire: Option<wc_ec5::FireDesign>,
 ) -> AxialMember {
     let mut mem = member.clone();
     mem.stability = Stability {
@@ -279,12 +289,14 @@ pub(crate) fn axial_member(
         member: mem,
         actions: actions.to_vec(),
         forces,
+        fire,
     })
     .expect("aceleași dimensiuni");
     let max_utilization = report
         .governing
         .map(|g| report.results[g].report.max_utilization)
-        .unwrap_or(0.0);
+        .unwrap_or(0.0)
+        .max(report.fire.as_ref().map_or(0.0, |f| f.max_utilization));
     AxialMember {
         name,
         length,
