@@ -55,6 +55,7 @@ export const COMMANDS: Command[] = [
   { id: "joints", label: "Îmbinări", hint: "Creează sau arată îmbinările din toate nodurile", icon: "joints", also: "noduri plăci creează toate" },
   { id: "table", label: "Tabel", hint: "Noduri, bare și încărcări ca în Excel, sub model", icon: "table", also: "excel noduri bare" },
   { id: "cuts", label: "Listă de debitare", hint: "Bucățile, cu lungimile reale și unghiurile tăieturilor", icon: "cuts", also: "debitare tăieturi" },
+  { id: "saf", label: "Export SAF", hint: "Modelul de calcul ca fișier pentru FEM-Design, SCIA Engineer sau AxisVM", icon: "excel", also: "fem-design scia axisvm rfem export" },
   { id: "sections", label: "Secțiuni", hint: "Adaugă sau modifică secțiunile din model", icon: "sections", also: "material lemn" },
   { id: "template", label: "Șablon", hint: "Garaj, foișor, carport, terasă, mansardă", icon: "template", also: "garaj foișor carport terasă" },
   { id: "dxf", label: "Import DXF", hint: "Barele din linii DXF, pe straturi", icon: "dxf", also: "autocad dwg" },
@@ -78,7 +79,7 @@ export const GROUPS: Group[] = [
   { id: "loads", label: "Încărcări", icon: "load", ids: ["surface", "load", "climate"] },
   { id: "edit", label: "Modifică", icon: "move", ids: ["move", "copy", "rotate", "mirror", "stretch", "extend", "trim", "split", "align", "connect"] },
   { id: "source", label: "Import și șabloane", icon: "dxf", ids: ["template", "dxf", "excel", "backdrop"] },
-  { id: "check", label: "Verificare și liste", icon: "check", ids: ["check", "joints", "table", "cuts", "sizing", "variants"] },
+  { id: "check", label: "Verificare și liste", icon: "check", ids: ["check", "joints", "table", "cuts", "saf", "sizing", "variants"] },
 ];
 
 /** Unealta pentru o literă apăsată */

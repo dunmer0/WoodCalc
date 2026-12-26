@@ -4,6 +4,7 @@
   import { orElse } from "../invoke";
   import { analyzeRoof } from "../api";
   import { snap } from "../util";
+  import { download, safeFileName, XLSX_TYPE } from "../ui/download";
   import { seismicSite, store, type Project } from "../project.svelte";
   import { fmtNum } from "../types";
   import { countOf, collect, exportModel, type Collected } from "./collect";
@@ -104,13 +105,9 @@
   };
   const setAll = (k: SourceKind, on: boolean) => { for (const s of all) if (s.kind === k && !s.error) setCount(s, on ? Math.max(1, s.proposed) : 0); };
 
-  const fileName = (what: string, ext: string) => `${store.project.name || "Proiect"} - ${what}.${ext}`.replace(/[\\/:*?"<>|]/g, "-");
-  function download(bytes: BlobPart, type: string, name: string) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([bytes], { type }));
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  const fileName = (what: string, ext: string) => safeFileName(`${store.project.name || "Proiect"} - ${what}.${ext}`);
+  function save(bytes: BlobPart, type: string, name: string) {
+    download(name, bytes, type);
     saved = `S-a salvat „${name}” în dosarul de descărcări.`;
   }
   const run = (fn: () => Promise<void>) => async () => {
@@ -119,17 +116,17 @@
   };
   const saveXlsx = run(async () => {
     const b = await exportXlsx(exportModel(store.project, all, snap(o!)));
-    download(new Uint8Array(b), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName("Extras de materiale", "xlsx"));
+    save(new Uint8Array(b), XLSX_TYPE, fileName("Extras de materiale", "xlsx"));
   });
   const saveDxf = run(async () => {
     if (!request) return;
     // fiecare caracter e un octet (ANSI 1250)
     const s = await exportDxf(request);
-    download(Uint8Array.from(s, (c) => c.charCodeAt(0)), "application/dxf", fileName("Planșe", "dxf"));
+    save(Uint8Array.from(s, (c) => c.charCodeAt(0)), "application/dxf", fileName("Planșe", "dxf"));
   });
   const saveIfc = run(async () => {
     const s = await exportIfc(exportModel(store.project, all, snap(o!)), o!.schema);
-    download(s, "application/x-step", fileName("Structura de lemn", "ifc"));
+    save(s, "application/x-step", fileName("Structura de lemn", "ifc"));
   });
   function printPdf() {
     const old = document.title;

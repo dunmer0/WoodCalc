@@ -1,4 +1,5 @@
 // Reacțiunile la baza pereților: export CSV pentru aplicația de fundații.
+import { download } from "../ui/download";
 import { ACTION_KINDS, type Action, type WallAnalysis } from "../types";
 import { csvNum } from "../util";
 
@@ -57,10 +58,4 @@ export function baseCsv(walls: BaseExportWall[]): string {
   return "\ufeff" + out.join("\r\n") + "\r\n";
 }
 
-export function downloadCsv(name: string, csv: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  a.download = name.replace(/[\\/:*?"<>|]/g, "_");
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
+export const downloadCsv = (name: string, csv: string) => download(name, csv, "text/csv;charset=utf-8");
