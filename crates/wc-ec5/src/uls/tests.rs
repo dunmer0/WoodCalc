@@ -133,6 +133,38 @@ fn shear_c24() {
 }
 
 #[test]
+fn shear_on_both_axes_is_combined() {
+    // τz/fv = 1.1194/2.4615 = 0.45476 (ca mai sus); Vy = 8 kN: τy/fv = 0.36381
+    let f = DesignForces {
+        v_z: kn(10.0),
+        v_y: kn(8.0),
+        ..Default::default()
+    };
+    let r = check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm);
+    let both = r
+        .checks
+        .iter()
+        .find(|c| c.title.starts_with("Forfecare pe două direcții"))
+        .unwrap();
+    let (tz, ty) = (1.11940 / 2.46154, 0.8 * 1.11940 / 2.46154);
+    close(both.utilization, tz * tz + ty * ty);
+
+    // o singură forță tăietoare: verificarea combinată nu apare
+    let one = DesignForces {
+        v_z: kn(10.0),
+        ..Default::default()
+    };
+    let r = check_member(&beam(100.0, 200.0), &one, LoadDuration::MediumTerm);
+    assert!(!r.checks.iter().any(|c| c.title.contains("două direcții")));
+
+    // cu torsiune, forfecările intră în interacțiunea cu torsiunea, nu de două ori
+    let twisted = DesignForces { m_x: knm(0.2), ..f };
+    let r = check_member(&beam(100.0, 200.0), &twisted, LoadDuration::MediumTerm);
+    assert!(!r.checks.iter().any(|c| c.title.contains("două direcții")));
+    assert!(r.checks.iter().any(|c| c.title == "Torsiune + forfecare"));
+}
+
+#[test]
 fn column_buckling_c24() {
     // 100x100, l = 3 m, N = -30 kN: λrel = 1.7621, kc = 0.2846, util ≈ 0.8157
     let mut m = beam(100.0, 100.0);
