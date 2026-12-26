@@ -29,7 +29,10 @@
   import BackdropPanel from "../backdrop/BackdropPanel.svelte";
   import { getGeo } from "../backdrop/store";
   import type { BackdropItem } from "../backdrop/scene";
-  import { defaultRoofTool, roofOnOutline } from "./roofTool";
+  import { roofOnOutline } from "./roofTool";
+  import { ModelOptions } from "./modelOptions.svelte";
+  import ModelStatus from "./ModelStatus.svelte";
+  import ToolOptions from "./ToolOptions.svelte";
   import { addOpening, carryOpenings, nextOpeningName, openingOf, rafterSection } from "./openingFrame";
   import { checkModel, type ModelIssue } from "./modelCheck";
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
@@ -79,6 +82,8 @@
   const st = $derived((p.structures ?? [])[store.view.index]);
   const spec = $derived(st?.spec);
 
+  /** Opțiunile uneltelor și ale barei de stare din fila Model 3D */
+  const o = new ModelOptions();
   let tab: "results" | "model" | "data" = $state("results");
   let display: Display = $state("util");
   let combo = $state<number | null>(null);
@@ -173,54 +178,36 @@
 
   // ---- desenare ----
   let tool = $state<Tool>("select");
-  let planeKind = $state<WorkPlane["kind"]>("z");
-  let planeValue = $state(0);
   const grid = $derived(spec ? gridOf(spec) : null);
   // stâlpi și grinzi: nivelurile de jos și de sus (implicit cel mai jos / cel mai sus nivel al grilei)
-  let postBaseSet = $state<number | null>(null);
-  let postTopSet = $state<number | null>(null);
   const levels = $derived(grid?.levels ?? [0]);
-  const postBase = $derived(postBaseSet ?? levels[0]);
-  const postTop = $derived(postTopSet ?? (levels[levels.length - 1] > postBase + 0.1 ? levels[levels.length - 1] : round(postBase + 2.6, 3)));
+  const postBase = $derived(o.postBaseSet ?? levels[0]);
+  const postTop = $derived(o.postTopSet ?? (levels[levels.length - 1] > postBase + 0.1 ? levels[levels.length - 1] : round(postBase + 2.6, 3)));
   // panourile: implicit pe talpa celui mai înalt perete
-  let deckZSet = $state<number | null>(null);
-  const deckZ = $derived(deckZSet ?? (spec?.walls?.length ? Math.max(...spec.walls.map(wallTop)) : postTop));
-  const plane = $derived<WorkPlane>(tool === "post" ? { kind: "z", value: postBase } : tool === "wall" ? { kind: "z", value: postBase } : tool === "deck" ? { kind: "z", value: deckZ } : tool === "beam" ? { kind: "z", value: postTop } : { kind: planeKind, value: planeValue });
+  const deckZ = $derived(o.deckZSet ?? (spec?.walls?.length ? Math.max(...spec.walls.map(wallTop)) : postTop));
+  const plane = $derived<WorkPlane>(tool === "post" ? { kind: "z", value: postBase } : tool === "wall" ? { kind: "z", value: postBase } : tool === "deck" ? { kind: "z", value: deckZ } : tool === "beam" ? { kind: "z", value: postTop } : { kind: o.planeKind, value: o.planeValue });
   // pereți și panouri PAECO
   let shellCalc = $state.raw<ShellCalc | null>(null);
   let shellMode = $state<ShellMode>("solid");
-  let wallKind = $state<SWall["kind"]>("paeco");
-  let deckKind = $state<"panel" | "joists" | "roof">("panel");
   // și după fiecare calcul: utilizarea pieselor vine din rezultatele peretelui
   const shell = $derived.by(() => { void shellCalc; return spec ? shellItems(p, spec) : []; });
   function onWallDraw(a: V3, b: V3) {
     if (!st) return;
     if (postTop <= postBase + 0.3) { error = "Vârful peretelui trebuie să fie mai sus decât baza."; return; }
-    if (addWall(p, st, wallKind, [a[0], a[1]], [b[0], b[1]], postBase, postTop - postBase)) selection = [{ kind: "wall", index: spec!.walls!.length - 1 }];
+    if (addWall(p, st, o.wallKind, [a[0], a[1]], [b[0], b[1]], postBase, postTop - postBase)) selection = [{ kind: "wall", index: spec!.walls!.length - 1 }];
   }
   function onDeckDraw(a: V3, b: V3) {
     if (!st) return;
-    const kind: SDeck["kind"] = deckKind === "roof" ? "roof" : "floor";
-    if (addDeck(p, st, kind, [a[0], a[1]], [b[0], b[1]], a[2], deckKind === "panel")) selection = [{ kind: "deck", index: spec!.decks!.length - 1 }];
+    const kind: SDeck["kind"] = o.deckKind === "roof" ? "roof" : "floor";
+    if (addDeck(p, st, kind, [a[0], a[1]], [b[0], b[1]], a[2], o.deckKind === "panel")) selection = [{ kind: "deck", index: spec!.decks!.length - 1 }];
     else toolMsg = "Panoul are nevoie de două colțuri opuse, la cel puțin 0,3 m pe fiecare direcție.";
   }
-  let postSectionSet = $state<number | null>(null);
-  let beamSectionSet = $state<number | null>(null);
-  let braceSectionSet = $state<number | null>(null);
-  const postSection = $derived(spec ? postSectionSet ?? sectionByName(spec, "Stâlp") : 0);
-  const beamSection = $derived(spec ? beamSectionSet ?? sectionByName(spec, "Grind") : 0);
-  const braceSection = $derived(spec ? braceSectionSet ?? sectionByName(spec, "Contrafi") : 0);
-  let postSupport = $state<"pinned" | "fixed" | "free">("pinned");
-  let postHingeTop = $state(true);
-  let beamHinged = $state(true);
-  let braceLen = $state(0.6);
-  let lenText = $state("");
+  const postSection = $derived(spec ? o.postSectionSet ?? sectionByName(spec, "Stâlp") : 0);
+  const beamSection = $derived(spec ? o.beamSectionSet ?? sectionByName(spec, "Grind") : 0);
+  const braceSection = $derived(spec ? o.braceSectionSet ?? sectionByName(spec, "Contrafi") : 0);
   let showValues = $state(false);
   let lenEl = $state<HTMLInputElement | null>(null);
-  const planeValues = $derived(grid ? (planeKind === "z" ? grid.levels : planeKind === "x" ? grid.xs : grid.ys) : []);
-  let snapStep = $state(0.1);
-  let drawSection = $state(0);
-  let drawHinged = $state(false);
+  const planeValues = $derived(grid ? (o.planeKind === "z" ? grid.levels : o.planeKind === "x" ? grid.xs : grid.ys) : []);
   let frame = $state<ReturnType<typeof Frame3D> | null>(null);
 
   /** Nodul pentru un punct prins (o bară prinsă se împarte în punctul acela). */
@@ -241,9 +228,9 @@
     }
     const ib = resolvePoint(b);
     if (ia === ib) return ib;
-    if (tool === "beam") addBarConnected(spec!, newBar(beamSection, ia, ib, beamHinged));
-    else if (drawLike) addBarConnected(spec!, { ...structuredClone($state.snapshot(drawLike)), i: ia, j: ib });
-    else addBarConnected(spec!, newBar(Math.min(drawSection, spec!.sections.length - 1), ia, ib, drawHinged));
+    if (tool === "beam") addBarConnected(spec!, newBar(beamSection, ia, ib, o.beamHinged));
+    else if (o.drawLike) addBarConnected(spec!, { ...structuredClone($state.snapshot(o.drawLike)), i: ia, j: ib });
+    else addBarConnected(spec!, newBar(Math.min(o.drawSection, spec!.sections.length - 1), ia, ib, o.drawHinged));
     return ib;
   }
   /** Stâlpi verticali de la bază la vârf în punctele (x, y) */
@@ -254,32 +241,32 @@
       const a = nodeOnStructure(spec, [x, y, postBase]);
       const b = nodeOnStructure(spec, [x, y, postTop]);
       const bar = newBar(postSection, a, b, false);
-      bar.hinge_j = postHingeTop;
+      bar.hinge_j = o.postHingeTop;
       made.push(...addBarConnected(spec, bar));
-      if (postSupport !== "free" && !supportOf(a) && Math.abs(postBase - levels[0]) < 1e-6) setPreset(a, postSupport);
+      if (o.postSupport !== "free" && !supportOf(a) && Math.abs(postBase - levels[0]) < 1e-6) setPreset(a, o.postSupport);
     }
     error = "";
     selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
   function onBraceNode(n: number) {
-    const made = addBraces(spec!, n, braceLen, braceSection);
-    if (!made.length) { error = `Nodul ${n + 1}: contrafișele au nevoie de un stâlp sub nod și de cel puțin o grindă orizontală, amândouă mai lungi de ${fmtNum(braceLen)} m.`; return; }
+    const made = addBraces(spec!, n, o.braceLen, braceSection);
+    if (!made.length) { error = `Nodul ${n + 1}: contrafișele au nevoie de un stâlp sub nod și de cel puțin o grindă orizontală, amândouă mai lungi de ${fmtNum(o.braceLen)} m.`; return; }
     error = "";
     selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
   function onView(k: "iso" | "top" | "front" | "side") {
     if (k === "iso" || !grid) return;
     const kind: WorkPlane["kind"] = k === "top" ? "z" : k === "front" ? "y" : "x";
-    if (kind === planeKind) return;
-    planeKind = kind;
+    if (kind === o.planeKind) return;
+    o.planeKind = kind;
     const vals = kind === "z" ? grid.levels : kind === "x" ? grid.xs : grid.ys;
-    planeValue = vals[0] ?? 0;
+    o.planeValue = vals[0] ?? 0;
   }
   /** Valoarea tastată: „2,4” = lungimea pe direcția cursorului, „2,4<30” = lungimea la 30° în planul de lucru */
   function typeLength() {
-    const [a, b] = lenText.replace(/,/g, ".").split("<");
+    const [a, b] = o.lenText.replace(/,/g, ".").split("<");
     const L = Number(a), ang = b !== undefined && b.trim() !== "" ? Number(b) : null;
-    if (Number.isFinite(L) && (ang === null || Number.isFinite(ang)) && frame?.placeLength(L, ang)) lenText = "";
+    if (Number.isFinite(L) && (ang === null || Number.isFinite(ang)) && frame?.placeLength(L, ang)) o.lenText = "";
     lenEl?.blur();
   }
   function onNodeTool(sp: SnapPoint) {
@@ -293,8 +280,6 @@
     const have = new Set(selection.map(key));
     selection = [...selection, ...picks.filter((x) => !have.has(key(x)))];
   }
-  let loadActionPick = $state(0);
-  let shownLoads = $state<number | null>(null);
   let sectionsOpen = $state(false);
   /** Panoul deschis peste model, în stânga: observațiile, selecția după proprietăți, îmbinările sau vederile */
   let dock = $state<"check" | "filter" | "joints" | "views" | null>(null);
@@ -324,11 +309,11 @@
     selection = [{ kind: "surface", index: spec!.surfaces.length - 1 }];
   }
   function onLoadPick(pk: Pick) {
-    const a = Math.min(loadActionPick, p.actions.length - 1);
+    const a = Math.min(o.loadActionPick, p.actions.length - 1);
     if (pk.kind === "node") spec!.node_loads.push({ action: a, node: pk.index, f: [0, 0, -1, 0, 0, 0] });
     else if (pk.kind === "bar") spec!.bar_loads.push({ action: a, bar: pk.index, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false });
     selection = [pk];
-    shownLoads = a;
+    o.shownLoads = a;
   }
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
@@ -358,7 +343,7 @@
     }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall") && /^[0-9-]$/.test(e.key) && lenEl) { lenText = ""; lenEl.focus(); return; }
+      if ((tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall") && /^[0-9-]$/.test(e.key) && lenEl) { o.lenText = ""; lenEl.focus(); return; }
       if (e.key === "Enter" && tool === "roof") { frame?.finishSurface(); return; }
       if (k === "h" && e.shiftKey) { showAll(); return; }
       if (k === "h") { hideSel(); return; }
@@ -379,7 +364,6 @@
   }
 
   // ---- transformări ----
-  let tf = $state({ op: "move" as "move" | "copy" | "mirror" | "rotate", dx: 0, dy: 0, dz: 0, count: 1, link: false, linkSection: 1, axis: "x" as "x" | "y" | "z", at: 0, angle: 90, cx: 0, cy: 0, mirrorCopy: true, rotCopy: false, group: false });
   const selCenter = $derived.by(() => {
     if (!spec) return [0, 0, 0];
     const ns = selectionNodes(spec, selNodes, selBars);
@@ -409,26 +393,26 @@
   function runXf(f: (p: V3) => V3, copy: boolean, count: number, link: { section: number; hinged: boolean } | null) {
     const moved = xfShell(f, copy, count);
     if (!selNodes.length && !selBars.length) { selection = moved; return; }
-    if (copy && tf.group) { groupCopy(f, count); return; }
+    if (copy && o.tf.group) { groupCopy(f, count); return; }
     if (!copy) moveInstances(spec!, movedBars(), affineOf(f));
     const added = transformSelection(spec!, selNodes, selBars, f, { copy, count, link });
     selection = [...added.map((k) => ({ kind: "bar" as const, index: k })), ...moved];
   }
   function applyTransform() {
     if (!spec) return;
-    const link = tf.link && !tf.group ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
-    if (tf.op === "move") runXf(translate([tf.dx, tf.dy, tf.dz]), false, 1, null);
-    else if (tf.op === "copy") runXf(translate([tf.dx, tf.dy, tf.dz]), true, tf.count, link);
-    else if (tf.op === "mirror") runXf(mirror(tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2, tf.at), tf.mirrorCopy, 1, null);
-    else runXf(rotateZ(tf.angle, tf.cx, tf.cy), tf.rotCopy, tf.rotCopy ? tf.count : 1, null);
+    const link = o.tf.link && !o.tf.group ? { section: Math.min(o.tf.linkSection, spec.sections.length - 1), hinged: false } : null;
+    if (o.tf.op === "move") runXf(translate([o.tf.dx, o.tf.dy, o.tf.dz]), false, 1, null);
+    else if (o.tf.op === "copy") runXf(translate([o.tf.dx, o.tf.dy, o.tf.dz]), true, o.tf.count, link);
+    else if (o.tf.op === "mirror") runXf(mirror(o.tf.axis === "x" ? 0 : o.tf.axis === "y" ? 1 : 2, o.tf.at), o.tf.mirrorCopy, 1, null);
+    else runXf(rotateZ(o.tf.angle, o.tf.cx, o.tf.cy), o.tf.rotCopy, o.tf.rotCopy ? o.tf.count : 1, null);
   }
 
   // ---- transformări cu click-uri în vedere ----
   function onTransform(x: XForm) {
     if (!spec) return;
     const f = xformFn(x);
-    const copy = x.op === "copy" || (x.op === "mirror" && tf.mirrorCopy) || (x.op === "rotate" && tf.rotCopy);
-    const shellSel = xfShell(f, copy, x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count)));
+    const copy = x.op === "copy" || (x.op === "mirror" && o.tf.mirrorCopy) || (x.op === "rotate" && o.tf.rotCopy);
+    const shellSel = xfShell(f, copy, x.op === "mirror" ? 1 : Math.max(1, Math.round(o.tf.count)));
     if (!selNodes.length && !selBars.length) {
       selection = shellSel;
     } else if (!copy) {
@@ -440,9 +424,9 @@
       const nodes = nodesTo.map((q) => spec.nodes.findIndex((n) => Math.hypot(n.x - q[0], n.y - q[1], n.z - q[2]) < 1e-3)).filter((k) => k >= 0);
       selection = [...barsAtPositions(spec, segs).map((k) => ({ kind: "bar" as const, index: k })), ...nodes.map((k) => ({ kind: "node" as const, index: k })), ...shellSel];
     } else {
-      const count = x.op === "mirror" ? 1 : Math.max(1, Math.round(tf.count));
-      if (tf.group) { groupCopy(f, count); error = ""; tool = "select"; return; }
-      const link = x.op === "copy" && tf.link ? { section: Math.min(tf.linkSection, spec.sections.length - 1), hinged: false } : null;
+      const count = x.op === "mirror" ? 1 : Math.max(1, Math.round(o.tf.count));
+      if (o.tf.group) { groupCopy(f, count); error = ""; tool = "select"; return; }
+      const link = x.op === "copy" && o.tf.link ? { section: Math.min(o.tf.linkSection, spec.sections.length - 1), hinged: false } : null;
       const added = transformSelection(spec, selNodes, selBars, f, { copy: true, count, link });
       selection = [...added.map((k) => ({ kind: "bar" as const, index: k })), ...shellSel];
     }
@@ -473,12 +457,11 @@
     selection = barsAtPositions(spec, [[ni, nj]]).map((x) => ({ kind: "bar" as const, index: x }));
   }
 
-  let keepDim = $state(false);
   function onMeasure(a: V3, b: V3) {
     if (!spec) return;
     const d = sub(b, a);
     toolMsg = `Distanța: ${fmtNum(Math.hypot(...d))} m (Δx ${fmtNum(d[0])}, Δy ${fmtNum(d[1])}, Δz ${fmtNum(d[2])} m).`;
-    if (keepDim) { if (!spec.dims) spec.dims = []; spec.dims.push({ a, b }); }
+    if (o.keepDim) { if (!spec.dims) spec.dims = []; spec.dims.push({ a, b }); }
   }
   /** „Întinde”: nodurile prinse se mută, barele care ies din ele se lungesc */
   function onStretch(nodes: number[], d: V3) {
@@ -538,27 +521,22 @@
   }
 
   // ---- umplere între două bare ----
-  let fillSpacing = $state(0.6);
-  let fillEnds = $state(false);
-  let fillHinged = $state(true);
-  let fillSectionSet = $state<number | null>(null);
-  const fillSection = $derived(spec ? fillSectionSet ?? sectionByName(spec, "Grind") : 0);
+  const fillSection = $derived(spec ? o.fillSectionSet ?? sectionByName(spec, "Grind") : 0);
   function onFill(a: number, b: number) {
     if (!spec) return;
-    const proto = drawLike ? structuredClone($state.snapshot(drawLike)) : newBar(Math.min(fillSection, spec.sections.length - 1), 0, 0, fillHinged);
-    const made = fillBetween(spec, a, b, fillSpacing, proto, fillEnds);
+    const proto = o.drawLike ? structuredClone($state.snapshot(o.drawLike)) : newBar(Math.min(fillSection, spec.sections.length - 1), 0, 0, o.fillHinged);
+    const made = fillBetween(spec, a, b, o.fillSpacing, proto, o.fillEnds);
     toolMsg = made.length ? "" : "Între cele două bare nu încape nicio bară la interaxul ales (sau barele nu se suprapun pe lungime).";
     selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
 
   // ---- acoperiș pe contur ----
-  let roofOpt = $state(defaultRoofTool());
   let roofBusy = $state(false);
   async function onRoof(pts: V3[]) {
     if (!spec) return;
     roofBusy = true;
     try {
-      const r = await roofOnOutline(spec, pts, $state.snapshot(roofOpt), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind));
+      const r = await roofOnOutline(spec, pts, $state.snapshot(o.roofOpt), $state.snapshot(p.actions), $state.snapshot(p.snow), $state.snapshot(p.wind));
       selection = r.bars.map((k) => ({ kind: "bar" as const, index: k }));
       toolMsg = r.warnings.join(" ");
     } catch (e) {
@@ -569,18 +547,13 @@
   }
 
   // ---- goluri desenate pe suprafețe ----
-  let holeFrame = $state(true);
-  let holeGlazed = $state(true);
-  let holeSides = $state(true);
-  let holeDouble = $state(false);
   /** Secțiunea jugului; null = ca a căpriorilor tăiați */
-  let holeSection = $state<number | null>(null);
   function onOpening(k: number, r: { x: number; y: number; w: number; h: number }) {
     if (!spec) return;
     const f = spec.surfaces[k];
     try {
-      const section = holeSection !== null && spec.sections[holeSection] ? holeSection : rafterSection(spec, k);
-      const n = addOpening(spec, k, { name: nextOpeningName(f), ...r, glazed: holeGlazed }, holeFrame ? { section, sides: holeSides, double: holeDouble } : null);
+      const section = o.holeSection !== null && spec.sections[o.holeSection] ? o.holeSection : rafterSection(spec, k);
+      const n = addOpening(spec, k, { name: nextOpeningName(f), ...r, glazed: o.holeGlazed }, o.holeFrame ? { section, sides: o.holeSides, double: o.holeDouble } : null);
       error = "";
       toolMsg = n.join(" ");
       selection = [{ kind: "surface", index: k }];
@@ -614,36 +587,34 @@
   /** Doar barele din planul de lucru (cadrul x = …, y = … sau nivelul z = …) */
   function isolatePlane() {
     if (!spec) return;
-    const ax = planeKind === "x" ? "x" : planeKind === "y" ? "y" : "z";
+    const ax = o.planeKind === "x" ? "x" : o.planeKind === "y" ? "y" : "z";
     const on = (n: number) => Math.abs(spec.nodes[n][ax] - plane.value) < 1e-3;
     hiddenBars = spec.bars.filter((b) => !(on(b.i) && on(b.j)));
   }
   const showAll = () => (hiddenBars = []);
 
   // ---- „desenează la fel” și meniul de la click dreapta ----
-  let drawLike = $state<SBar | null>(null);
-  let drawLikeName = $state("");
-  $effect(() => { if (tool !== "bar" && tool !== "fill") untrack(() => { drawLike = null; }); });
+  $effect(() => { if (tool !== "bar" && tool !== "fill") untrack(() => { o.drawLike = null; }); });
   function drawLikeBar(k: number) {
     if (!spec) return;
     const b = spec.bars[k];
     const pi = nodeV(spec.nodes[b.i]), pj = nodeV(spec.nodes[b.j]), d = sub(pj, pi), L = Math.hypot(...d);
     if (L > 1e-6 && Math.abs(d[2]) / L > 0.999) {
       // stâlp: aceeași secțiune, aceleași cote
-      postSectionSet = b.section;
-      postBaseSet = Math.min(pi[2], pj[2]);
-      postTopSet = Math.max(pi[2], pj[2]);
-      postHingeTop = pi[2] > pj[2] ? b.hinge_i : b.hinge_j;
+      o.postSectionSet = b.section;
+      o.postBaseSet = Math.min(pi[2], pj[2]);
+      o.postTopSet = Math.max(pi[2], pj[2]);
+      o.postHingeTop = pi[2] > pj[2] ? b.hinge_i : b.hinge_j;
       tool = "post";
       return;
     }
-    drawLike = barLike($state.snapshot(b));
-    drawLikeName = barName(spec, k);
-    drawSection = b.section;
-    drawHinged = b.hinge_i && b.hinge_j;
-    if (Math.abs(d[2]) < 1e-3) { planeKind = "z"; planeValue = pi[2]; }
-    else if (Math.abs(d[0]) < 1e-3) { planeKind = "x"; planeValue = pi[0]; }
-    else if (Math.abs(d[1]) < 1e-3) { planeKind = "y"; planeValue = pi[1]; }
+    o.drawLike = barLike($state.snapshot(b));
+    o.drawLikeName = barName(spec, k);
+    o.drawSection = b.section;
+    o.drawHinged = b.hinge_i && b.hinge_j;
+    if (Math.abs(d[2]) < 1e-3) { o.planeKind = "z"; o.planeValue = pi[2]; }
+    else if (Math.abs(d[0]) < 1e-3) { o.planeKind = "x"; o.planeValue = pi[0]; }
+    else if (Math.abs(d[1]) < 1e-3) { o.planeKind = "y"; o.planeValue = pi[1]; }
     tool = "bar";
   }
   let menu = $state<{ x: number; y: number; pk: Pick | null } | null>(null);
@@ -660,7 +631,6 @@
     const sec = spec.bars[k].section;
     selection = spec.bars.map((b, q) => ({ b, q })).filter(({ b, q }) => b.section === sec && !hidden?.has(q)).map(({ q }) => ({ kind: "bar" as const, index: q }));
   }
-  let snaps = $state<Snaps>({ perp: true, par: true, ext: true, bg: true });
 
   // ---- fundalul de la arhitect: geometria celor vizibile, din memorie sau de pe disc ----
   let backItems = $state.raw<BackdropItem[]>([]);
@@ -841,25 +811,21 @@
   const selDecks = $derived(selection.filter((s) => s.kind === "deck").map((s) => s.index));
   const selSurface = $derived(selection.find((s) => s.kind === "surface")?.index ?? null);
 
-  let newNode = $state({ x: 0, y: 0, z: 0 });
-  let newSection = $state(0);
   // după ștergerea unei secțiuni, alegerile rămân în listă
   $effect(() => {
     const n = spec?.sections.length ?? 0;
-    if (drawSection >= n) drawSection = 0;
-    if (newSection >= n) newSection = 0;
+    if (o.drawSection >= n) o.drawSection = 0;
+    if (o.newSection >= n) o.newSection = 0;
   });
-  let newHinges = $state(true);
-  let splitAt = $state(0.5);
 
   function addNode() {
-    const n = nodeOnStructure(spec!, [round(newNode.x), round(newNode.y), round(newNode.z)]);
+    const n = nodeOnStructure(spec!, [round(o.newNode.x), round(o.newNode.y), round(o.newNode.z)]);
     selection = [{ kind: "node", index: n }];
   }
   function connect() {
     const [a, b] = selNodes;
     if (a === undefined || b === undefined || a === b) return;
-    const bar: SBar = { name: "", i: a, j: b, section: Math.min(newSection, spec!.sections.length - 1), hinge_i: newHinges, hinge_j: newHinges, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false };
+    const bar: SBar = { name: "", i: a, j: b, section: Math.min(o.newSection, spec!.sections.length - 1), hinge_i: o.newHinges, hinge_j: o.newHinges, roll_deg: 0, beta_y: 1, beta_z: 1, ltb_braced: false };
     const made = addBarConnected(spec!, bar);
     selection = made.map((k) => ({ kind: "bar" as const, index: k }));
   }
@@ -877,7 +843,7 @@
   }
   function doSplit() {
     if (selBar === null) return;
-    const n = splitBar(spec!, selBar, Math.min(Math.max(splitAt, 0.01), 0.99));
+    const n = splitBar(spec!, selBar, Math.min(Math.max(o.splitAt, 0.01), 0.99));
     selection = [{ kind: "node", index: n }];
   }
   const supportOf = (n: number) => supportAt(spec!, n);
@@ -938,10 +904,9 @@
   let buildOpen = $state(false);
 
   // ---- vederi salvate ----
-  let viewName = $state("");
   function saveView() {
     if (!spec || !frame) return;
-    const name = viewName.trim() || `Vederea ${(spec.views?.length ?? 0) + 1}`;
+    const name = o.viewName.trim() || `Vederea ${(spec.views?.length ?? 0) + 1}`;
     // același nume = vederea se rescrie
     const old = spec.views?.find((v) => v.name === name);
     const id = old?.id ?? crypto.randomUUID();
@@ -949,7 +914,7 @@
     if (old) Object.assign(old, v);
     else spec.views = [...(spec.views ?? []), v];
     tagHidden(id, hidden);
-    viewName = "";
+    o.viewName = "";
     toolMsg = `Am ${old ? "actualizat" : "salvat"} vederea „${name}”${hidden ? `, cu ${hidden.size} bare ascunse` : ""}.`;
   }
   /** Barele ascunse în vedere poartă id-ul ei, ca să rămână ascunse și după mutări sau împărțiri */
@@ -1160,97 +1125,13 @@
         <ToolRail bind:this={rail} {active} {disabled} {badges} onrun={run} />
         <div class="stage">
           <div class="vp">
-            <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} {snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} {snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} onhint={(t) => (hint = t)} onanchor={(a) => (anchor = a)} {tools}
-              loadAction={tool === "load" ? loadActionPick : shownLoads} />
+            <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} snapStep={o.snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} snaps={o.snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} onhint={(t) => (hint = t)} onanchor={(a) => (anchor = a)} {tools}
+              loadAction={tool === "load" ? o.loadActionPick : o.shownLoads} />
             {#if tool === "select" && anchor && selActions.length}<SelectionBar at={anchor} actions={selActions} minTop={topH ? topH + 20 : 8} />{/if}
             <div class="over">
               <div class="top" bind:clientHeight={topH}>
                 {#if tool !== "select"}
-                  <div class="opts panel">
-                    <span class="now"><Icon name={cmd.icon} size={18} />{cmd.label}</span>
-        {#if tool === "wall"}
-          <label class="inline small">Tip <select bind:value={wallKind}>{#each WALL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
-          <label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>
-          <label class="inline small">Vârf <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-        {:else if tool === "deck"}
-          <label class="inline small">Tip <select bind:value={deckKind}><option value="panel">planșeu din panouri PAECO</option><option value="joists">planșeu din dulapi</option><option value="roof">acoperiș din panouri PAECO</option></select></label>
-          <label class="inline small">Cota de reazem <input class="num" type="number" step="0.1" list="sv-levels" value={deckZ} onchange={(e) => (deckZSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-        {:else if tool === "post" || tool === "beam"}
-          {#if tool === "post"}<label class="inline small">Bază <input class="num" type="number" step="0.1" list="sv-levels" value={postBase} onchange={(e) => (postBaseSet = Number(e.currentTarget.value))} /> m</label>{/if}
-          <label class="inline small">{tool === "post" ? "Vârf" : "Nivel"} <input class="num" type="number" step="0.1" list="sv-levels" value={postTop} onchange={(e) => (postTopSet = Number(e.currentTarget.value))} /> m</label>
-          <datalist id="sv-levels">{#each levels as v}<option value={v}></option>{/each}</datalist>
-          {@const cur = tool === "post" ? postSection : beamSection}
-          <label class="inline small">Secțiune <select value={cur} onchange={(e) => { const v = Number(e.currentTarget.value); if (tool === "post") postSectionSet = v; else beamSectionSet = v; }}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
-          {#if tool === "post"}
-            <label class="inline small">Reazem la bază <select bind:value={postSupport}><option value="pinned">articulat</option><option value="fixed">încastrat</option><option value="free">niciunul</option></select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={postHingeTop} /> articulat sus</label>
-          {:else}
-            <label class="inline small"><input type="checkbox" bind:checked={beamHinged} /> articulată în punctele apăsate</label>
-          {/if}
-        {:else if tool === "brace"}
-          <label class="inline small">Distanța pe stâlp și pe grindă <input class="num" type="number" step="0.05" min="0.1" bind:value={braceLen} /> m</label>
-          <label class="inline small">Secțiune <select value={braceSection} onchange={(e) => (braceSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-        {/if}
-        {#if tool === "copy"}
-          <label class="inline small">Copii <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-          <label class="inline small" title="Modifici o copie și se schimbă toate"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>
-          {#if !tf.group}<label class="inline small"><input type="checkbox" bind:checked={tf.link} /> leagă copiile cu bare</label>{/if}
-        {:else if tool === "rotate"}
-          <label class="inline small"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază</label>
-          {#if tf.rotCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
-          {#if tf.rotCopy}<label class="inline small">de <input class="num" type="number" min="1" max="50" step="1" bind:value={tf.count} /> ori</label>{/if}
-        {:else if tool === "mirror"}
-          <label class="inline small"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul</label>
-          {#if tf.mirrorCopy}<label class="inline small"><input type="checkbox" bind:checked={tf.group} /> grup repetat</label>{/if}
-        {:else if tool === "roof"}
-          <label class="inline small">Pantă <input class="num" type="number" step="1" min="5" max="75" bind:value={roofOpt.slope} />°</label>
-          <label class="inline small">Interax căpriori <input class="num" type="number" step="0.05" min="0.2" bind:value={roofOpt.spacing} /> m</label>
-          <label class="inline small">Căpriori <select value={roofOpt.rafter ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); roofOpt.rafter = v < 0 ? null : v; }}><option value={-1}>noi (100×180)</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.purlin} /> pană intermediară la</label>
-          {#if roofOpt.purlin}<input class="num" type="number" step="0.1" min="0.2" bind:value={roofOpt.purlinX} aria-label="Distanța în plan de la streașină la pană" /><span class="small">m de streașină</span>{/if}
-          <label class="inline small"><input type="checkbox" bind:checked={roofOpt.ridge} /> pană de coamă</label>
-          <label class="inline small" title="Pe orizontală, în afara conturului; la frontoane nu iese">Streașină <input class="num" type="number" step="0.1" min="0" bind:value={roofOpt.overhang} /> m</label>
-          <label class="inline small">Popi la cel mult <input class="num" type="number" step="0.5" min="0.5" bind:value={roofOpt.frame} /> m</label>
-          <label class="inline small" title="Doar la un contur cu 4 colțuri"><input type="checkbox" bind:checked={roofOpt.gables} /> fronton pe laturile scurte</label>
-          {#if roofBusy}<span class="muted small">se generează…</span>{/if}
-        {:else if tool === "opening"}
-          <label class="inline small"><input type="checkbox" bind:checked={holeGlazed} /> cu fereastră (zăpada și vântul rămân)</label>
-          <label class="inline small"><input type="checkbox" bind:checked={holeFrame} /> taie barele și pune bordaj</label>
-          {#if holeFrame}
-            <label class="inline small">Juguri <select value={holeSection ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); holeSection = v < 0 ? null : v; }}><option value={-1}>ca barele tăiate</option>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={holeSides} /> bare scurte pe laterale</label>
-            <label class="inline small"><input type="checkbox" bind:checked={holeDouble} /> dublează barele de pe margini</label>
-          {/if}
-        {:else if tool === "measure"}
-          <label class="inline small"><input type="checkbox" bind:checked={keepDim} /> păstrează cota în model</label>
-        {:else if tool === "fill"}
-          <label class="inline small">Interax <input class="num" type="number" step="0.05" min="0.1" bind:value={fillSpacing} /> m</label>
-          {#if drawLike}
-            <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
-          {:else}
-            <label class="inline small">Secțiune <select value={fillSection} onchange={(e) => (fillSectionSet = Number(e.currentTarget.value))}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline small"><input type="checkbox" bind:checked={fillHinged} /> articulate la capete</label>
-          {/if}
-          <label class="inline small"><input type="checkbox" bind:checked={fillEnds} /> și la capete</label>
-        {/if}
-        {#if tool === "bar" && drawLike}
-          <span class="chip small">la fel ca {drawLikeName} <button class="ghost small" aria-label="Renunță" onclick={() => (drawLike = null)}>✕</button></span>
-        {:else if tool === "bar"}
-          <label class="inline small">Secțiune <select bind:value={drawSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-          <button class="small outline" onclick={() => (sectionsOpen = true)} title="Adaugă sau modifică secțiunile">Secțiuni…</button>
-          <label class="inline small"><input type="checkbox" bind:checked={drawHinged} /> articulată la capete</label>
-        {/if}
-        {#if tool === "bar" || tool === "beam" || tool === "move" || tool === "copy" || tool === "rotate" || tool === "stretch" || tool === "wall"}
-          <label class="inline small" title={tool === "rotate" ? "După centru, tastează unghiul [°] și apasă Enter" : "Tastează lungimea și apasă Enter: pe direcția cursorului; „2,4<30” = 2,4 m la 30° în planul de lucru"}>{tool === "rotate" ? "Unghi" : "L"} <input class="num" bind:this={lenEl} bind:value={lenText} placeholder={tool === "rotate" ? "°" : "m"} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); typeLength(); } else if (e.key === "Escape") { lenText = ""; lenEl?.blur(); } }} /></label>
-        {/if}
-        {#if tool === "load"}
-          <label class="inline small">Acțiunea <select bind:value={loadActionPick}>{#each p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}</select></label>
-        {/if}
-                    <button class="ghost small" aria-label="Gata" title="Înapoi la selecție (Esc)" onclick={() => (tool = "select")}>✕</button>
-                  </div>
+                  <ToolOptions {o} {tool} {cmd} {spec} actions={p.actions} {levels} {postBase} {postTop} {deckZ} {postSection} {beamSection} {braceSection} {fillSection} {roofBusy} bind:lenEl onsections={() => (sectionsOpen = true)} ontype={typeLength} onclose={() => (tool = "select")} />
                 {/if}
                 {#if error}<p class="note err small">{error} <button class="ghost small" aria-label="Închide" onclick={() => (error = "")}>✕</button></p>{/if}
                 {#if toolMsg}<p class="note small">{toolMsg} <button class="ghost small" aria-label="Închide" onclick={() => (toolMsg = "")}>✕</button></p>{/if}
@@ -1284,7 +1165,7 @@
             {#each spec.views ?? [] as v (v.id)}
               <div class="vrow"><button class="ghost small" onclick={() => openSavedView(v.id)}>{v.name}</button><button class="ghost small" aria-label="Șterge vederea {v.name}" onclick={() => dropView(v.id)}>✕</button></div>
             {:else}<span class="muted">Nicio vedere salvată. Rotește modelul, ascunde ce nu vrei să vezi și salvează vederea.</span>{/each}
-            <div class="vrow"><input bind:value={viewName} placeholder="de ex. Cadru ax 2" aria-label="Numele vederii" onkeydown={(e) => { if (e.key === "Enter") saveView(); }} /><button class="outline small" onclick={saveView}>Salvează</button></div>
+            <div class="vrow"><input bind:value={o.viewName} placeholder="de ex. Cadru ax 2" aria-label="Numele vederii" onkeydown={(e) => { if (e.key === "Enter") saveView(); }} /><button class="outline small" onclick={saveView}>Salvează</button></div>
           </div>
                   {/if}
                 </div>
@@ -1321,9 +1202,9 @@
             </Section>
             <Section id="node-new" title="Nod la coordonate" open={false}>
             <div class="xyz">
-              <label><span>x [m]</span><input type="number" step="0.05" bind:value={newNode.x} /></label>
-              <label><span>y [m]</span><input type="number" step="0.05" bind:value={newNode.y} /></label>
-              <label><span>z [m]</span><input type="number" step="0.05" bind:value={newNode.z} /></label>
+              <label><span>x [m]</span><input type="number" step="0.05" bind:value={o.newNode.x} /></label>
+              <label><span>y [m]</span><input type="number" step="0.05" bind:value={o.newNode.y} /></label>
+              <label><span>z [m]</span><input type="number" step="0.05" bind:value={o.newNode.z} /></label>
             </div>
             <button class="outline small" onclick={addNode}>Adaugă nodul</button>
             </Section>
@@ -1377,15 +1258,15 @@
                 </div>
               {/if}
             {/each}
-            <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
+            <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(o.loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
             </Section>
             {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if shown}{@const u = shownDisplacement(shown, n)}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
             <Section id="joint" title="Îmbinarea"><NodeJoint3D {spec} node={n} structureId={st?.id ?? ""} /></Section>
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
           {:else if selNodes.length === 2 && selection.length === 2}
             <h3>Bară nouă între nodurile {selNodes[0] + 1} și {selNodes[1] + 1}</h3>
-            <label><span>Secțiune</span><select bind:value={newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
-            <label class="inline"><input type="checkbox" bind:checked={newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
+            <label><span>Secțiune</span><select bind:value={o.newSection}>{#each spec.sections as g, k}<option value={k}>{g.name} · {groupLabel(g)}</option>{/each}</select></label>
+            <label class="inline"><input type="checkbox" bind:checked={o.newHinges} /> articulată la ambele capete (contrafișă, căprior)</label>
             <button class="dark small" onclick={connect}>Leagă cu o bară</button>
             <h3>Amândouă nodurile</h3>
             <BulkEdit model={nodeTable(spec)} rows={selNodes} {spec} actions={p.actions} onmsg={(t) => (toolMsg = t)} />
@@ -1438,7 +1319,7 @@
                 </div>
               {/if}
             {/each}
-            <button class="outline small" onclick={() => spec.bar_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), bar: k, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })}>+ Încărcare pe bară</button>
+            <button class="outline small" onclick={() => spec.bar_loads.push({ action: Math.min(o.loadActionPick, p.actions.length - 1), bar: k, q1: -1, q2: null, a: 0, b: null, dir: "z", projected: false })}>+ Încărcare pe bară</button>
             </Section>
             <Section id="buckling" title="Flambaj și deversare" open={false}>
             <div class="xyz">
@@ -1450,7 +1331,7 @@
             </Section>
             <Section id="split" title="Împarte bara" open={false}>
             <div class="row">
-              <label><span>Împarte la (0…1)</span><input type="number" step="0.05" min="0.05" max="0.95" bind:value={splitAt} /></label>
+              <label><span>Împarte la (0…1)</span><input type="number" step="0.05" min="0.05" max="0.95" bind:value={o.splitAt} /></label>
               <button class="outline small" onclick={doSplit}>Împarte bara</button>
             </div>
             </Section>
@@ -1515,37 +1396,37 @@
           {#if selection.length && selSurface === null}
             <Section id="xf" title="Transformă cu valori" note="mută, copiază, rotește" open={false}>
               <div role="group" class="segmented small-seg">
-                <button class:active={tf.op === "move"} onclick={() => (tf.op = "move")}>Mută</button>
-                <button class:active={tf.op === "copy"} onclick={() => (tf.op = "copy")}>Copiază</button>
-                <button class:active={tf.op === "mirror"} onclick={() => { tf.op = "mirror"; tf.at = selCenter[0]; }}>Oglindește</button>
-                <button class:active={tf.op === "rotate"} onclick={() => { tf.op = "rotate"; tf.cx = selCenter[0]; tf.cy = selCenter[1]; }}>Rotește</button>
+                <button class:active={o.tf.op === "move"} onclick={() => (o.tf.op = "move")}>Mută</button>
+                <button class:active={o.tf.op === "copy"} onclick={() => (o.tf.op = "copy")}>Copiază</button>
+                <button class:active={o.tf.op === "mirror"} onclick={() => { o.tf.op = "mirror"; o.tf.at = selCenter[0]; }}>Oglindește</button>
+                <button class:active={o.tf.op === "rotate"} onclick={() => { o.tf.op = "rotate"; o.tf.cx = selCenter[0]; o.tf.cy = selCenter[1]; }}>Rotește</button>
               </div>
-              {#if tf.op === "move" || tf.op === "copy"}
+              {#if o.tf.op === "move" || o.tf.op === "copy"}
                 <div class="xyz">
-                  <label><span>dx [m]</span><input type="number" step="0.1" bind:value={tf.dx} /></label>
-                  <label><span>dy [m]</span><input type="number" step="0.1" bind:value={tf.dy} /></label>
-                  <label><span>dz [m]</span><input type="number" step="0.1" bind:value={tf.dz} /></label>
+                  <label><span>dx [m]</span><input type="number" step="0.1" bind:value={o.tf.dx} /></label>
+                  <label><span>dy [m]</span><input type="number" step="0.1" bind:value={o.tf.dy} /></label>
+                  <label><span>dz [m]</span><input type="number" step="0.1" bind:value={o.tf.dz} /></label>
                 </div>
-                {#if tf.op === "copy"}
-                  <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={tf.count} /></label>
-                  <label class="inline"><input type="checkbox" bind:checked={tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
-                  {#if !tf.group}<label class="inline"><input type="checkbox" bind:checked={tf.link} /> leagă nodurile copiate cu bare</label>{/if}
-                  {#if tf.link && !tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
+                {#if o.tf.op === "copy"}
+                  <label><span>Număr de copii (în șir, la același pas)</span><input type="number" min="1" max="50" step="1" bind:value={o.tf.count} /></label>
+                  <label class="inline"><input type="checkbox" bind:checked={o.tf.group} /> grup repetat (modifici o copie, se schimbă toate)</label>
+                  {#if !o.tf.group}<label class="inline"><input type="checkbox" bind:checked={o.tf.link} /> leagă nodurile copiate cu bare</label>{/if}
+                  {#if o.tf.link && !o.tf.group}<label><span>Secțiunea legăturilor</span><select bind:value={o.tf.linkSection}>{#each spec.sections as g, k}<option value={k}>{g.name}</option>{/each}</select></label>{/if}
                 {/if}
-              {:else if tf.op === "mirror"}
+              {:else if o.tf.op === "mirror"}
                 <div class="row">
-                  <label><span>Planul</span><select bind:value={tf.axis} onchange={() => (tf.at = selCenter[tf.axis === "x" ? 0 : tf.axis === "y" ? 1 : 2])}><option value="x">x = const</option><option value="y">y = const</option><option value="z">z = const</option></select></label>
-                  <label><span>la [m]</span><input class="num" type="number" step="0.1" bind:value={tf.at} /></label>
+                  <label><span>Planul</span><select bind:value={o.tf.axis} onchange={() => (o.tf.at = selCenter[o.tf.axis === "x" ? 0 : o.tf.axis === "y" ? 1 : 2])}><option value="x">x = const</option><option value="y">y = const</option><option value="z">z = const</option></select></label>
+                  <label><span>la [m]</span><input class="num" type="number" step="0.1" bind:value={o.tf.at} /></label>
                 </div>
-                <label class="inline"><input type="checkbox" bind:checked={tf.mirrorCopy} /> păstrează originalul (copie în oglindă)</label>
+                <label class="inline"><input type="checkbox" bind:checked={o.tf.mirrorCopy} /> păstrează originalul (copie în oglindă)</label>
               {:else}
                 <div class="xyz">
-                  <label><span>unghi [°]</span><input type="number" step="15" bind:value={tf.angle} /></label>
-                  <label><span>centru x</span><input type="number" step="0.1" bind:value={tf.cx} /></label>
-                  <label><span>centru y</span><input type="number" step="0.1" bind:value={tf.cy} /></label>
+                  <label><span>unghi [°]</span><input type="number" step="15" bind:value={o.tf.angle} /></label>
+                  <label><span>centru x</span><input type="number" step="0.1" bind:value={o.tf.cx} /></label>
+                  <label><span>centru y</span><input type="number" step="0.1" bind:value={o.tf.cy} /></label>
                 </div>
-                <label class="inline"><input type="checkbox" bind:checked={tf.rotCopy} /> copiază (de câte ori:</label>
-                {#if tf.rotCopy}<input class="num" type="number" min="1" max="50" bind:value={tf.count} />{/if}
+                <label class="inline"><input type="checkbox" bind:checked={o.tf.rotCopy} /> copiază (de câte ori:</label>
+                {#if o.tf.rotCopy}<input class="num" type="number" min="1" max="50" bind:value={o.tf.count} />{/if}
                 <p class="muted">Rotire în jurul unei axe verticale (Z).</p>
               {/if}
               <button class="dark small" onclick={applyTransform}>Aplică</button>
@@ -1556,39 +1437,7 @@
           <div class="foot"><DesignTools bind:this={designTools} short /></div>
         </aside>
       </div>
-      <footer class="status small">
-        <span class="hint" title={hint}><strong>{cmd.label}:</strong> {hint}{busy ? " · se calculează…" : ""}</span>
-        {#if fixedPlane}<span class="muted" title="Planul vine din opțiunile uneltei">Plan z = {fmtNum(plane.value)} m</span>{:else}
-        <label class="inline small">Plan de lucru
-          <select bind:value={planeKind} onchange={() => (planeValue = planeValues[0] ?? 0)}>
-            <option value="z">nivel (z =)</option><option value="x">ax X (x =)</option><option value="y">ax Y (y =)</option>
-          </select>
-          <select value={planeValue} onchange={(e) => (planeValue = Number(e.currentTarget.value))} aria-label="Valoarea planului">
-            {#each planeValues as v}<option value={v}>{fmtNum(v)} m</option>{/each}
-            {#if !planeValues.includes(planeValue)}<option value={planeValue}>{fmtNum(planeValue)} m</option>{/if}
-          </select>
-          <input class="num" type="number" step="0.1" bind:value={planeValue} aria-label="Altă valoare a planului" />
-        </label>
-        {/if}
-        <label class="inline small">Pas <select bind:value={snapStep}><option value={0.01}>1 cm</option><option value={0.05}>5 cm</option><option value={0.1}>10 cm</option><option value={0.25}>25 cm</option><option value={0.5}>50 cm</option></select></label>
-        <details class="snaps small up">
-          <summary>Prinderi</summary>
-          <div class="pop">
-            <span class="muted">Mereu: nod, grilă, mijlocul barei, punct pe bară (la pas, de la capătul cel mai apropiat).</span>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.perp} /> perpendicular pe o bară</label>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.par} /> paralel cu o bară</label>
-            <label class="inline"><input type="checkbox" bind:checked={snaps.ext} /> prelungirea unei bare</label>
-            {#if st?.backdrops?.length}<label class="inline"><input type="checkbox" bind:checked={snaps.bg} /> liniile din fundal</label>{/if}
-          </div>
-        </details>
-        <label class="inline small">Încărcări afișate
-          <select value={shownLoads ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); shownLoads = v < 0 ? null : v; }}>
-            <option value={-1}>niciuna</option>
-            {#each analysis?.actions ?? p.actions as a, ai}<option value={ai}>{a.name}</option>{/each}
-          </select>
-        </label>
-        <button class="ghost small state" class:bad={issueErrors > 0} class:some={!issueErrors && issues.length > 0} onclick={() => toggleDock("check")} title="Noduri nelegate, bare suprapuse, zone instabile"><Icon name="check" size={16} />{issues.length ? (issues.length === 1 ? "o observație" : `${issues.length} observații`) : "model în regulă"}</button>
-      </footer>
+      <ModelStatus {o} label={cmd.label} {hint} {busy} {fixedPlane} planeZ={plane.value} {planeValues} backdrops={!!st?.backdrops?.length} actions={analysis?.actions ?? p.actions} issues={issues.length} errors={issueErrors} oncheck={() => toggleDock("check")} />
         {#if menu}
           {@const pk = menu?.pk ?? null}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1686,10 +1535,6 @@
   .ctx button:hover { background: #eef4fb !important; }
   .ctx button.danger { color: #b03a2e !important; }
   .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
-  .snaps { position: relative; }
-  .snaps summary { cursor: pointer; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; }
-  .snaps .pop { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 4px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; width: 260px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
-  .chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 12px; background: #e6f0fb; color: #1d4f8c; }
   .vrow { display: flex; gap: 4px; align-items: center; }
   .vrow > :first-child { flex: 1; min-width: 0; text-align: left; min-height: 0; }
   .vrow button.ghost:hover { color: var(--blue) !important; }
@@ -1728,11 +1573,7 @@
   .over { position: absolute; z-index: 8; top: 10px; left: 10px; right: 10px; max-height: calc(100% - 70px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; }
   .over > :global(*) { pointer-events: auto; max-width: 100%; margin: 0; }
   .over .top { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; flex: none; }
-  .over .top > * { pointer-events: auto; margin: 0; }
-  .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 8px 6px 12px; background: #fff; box-shadow: 0 2px 8px rgba(20, 40, 60, .08); }
-  .opts select, .status select { min-height: 0; padding: 3px 6px; }
-  .opts .num { width: 80px; min-height: 0; padding: 3px 6px; }
-  .now { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--blue); }
+  .over .top > :global(*) { pointer-events: auto; margin: 0; }
   .note { max-width: 560px !important; padding: 5px 10px; background: #fff7e6; border: 1px solid #f0d49a; border-radius: 8px; }
   .note.err { background: #fff5f4; border-color: #e8b4ae; color: var(--bad); }
   .note summary { cursor: pointer; }
@@ -1754,14 +1595,4 @@
   .props :global(.sec > .in > button) { align-self: flex-start; }
   .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .who strong { font-size: 14px; }
-  .status { flex: none; display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 3px 12px; border-top: 1px solid var(--line); }
-  .status .hint { flex: 1; min-width: 0; color: var(--muted); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .status .hint strong { color: var(--ink); }
-  .status > :not(.hint) { flex: none; }
-  .status :global(input.num), .status input { width: 58px; min-height: 0; padding: 3px 5px; }
-  .status input[type="checkbox"] { width: auto; }
-  .snaps.up .pop { top: auto; bottom: 100%; margin: 0 0 6px; }
-  .state { display: inline-flex; align-items: center; gap: 5px; color: var(--ok) !important; min-height: 0; padding: 4px 6px; }
-  .state.some { color: var(--warn) !important; }
-  .state.bad { color: var(--bad) !important; }
 </style>
