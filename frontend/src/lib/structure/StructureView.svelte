@@ -24,6 +24,7 @@
   import Frame3D from "./Frame3D.svelte";
   import type { Display, Pick, SnapPoint, Snaps, Tool, WorkPlane } from "./frame3d/types";
   import CutListModal from "./CutListModal.svelte";
+  import SafExportModal from "./SafExportModal.svelte";
   import StructureData from "./StructureData.svelte";
   import StructureResults from "./StructureResults.svelte";
   import BackdropPanel from "../backdrop/BackdropPanel.svelte";
@@ -297,6 +298,7 @@
   /** Panoul deschis peste model, în stânga: observațiile, selecția după proprietăți, îmbinările sau vederile */
   let dock = $state<"check" | "filter" | "joints" | "views" | null>(null);
   let cutsOpen = $state(false);
+  let safOpen = $state(false);
   /** Îmbinările făcute din nodurile acestei structuri, pentru desenul 3D */
   /** Plăcile și tijele la locul lor, din calculul nodului */
   let jointDrawings = $state.raw<Record<string, NodeDrawing | null>>({});
@@ -1026,6 +1028,7 @@
     joints: modelJoints,
     table: () => { ui.tableOpen = !ui.tableOpen; saveUi(); },
     cuts: () => (cutsOpen = true),
+    saf: () => (safOpen = true),
     sections: () => (sectionsOpen = true),
     template: () => showData("s3-tpl"),
     dxf: () => showData("s3-dxf"),
@@ -1653,7 +1656,7 @@
 
     {@render climateNote()}
     {#if tab === "results"}
-      <StructureResults {st} {spec} {analysis} {factors} {shell} {shellMode} {shellCalc} {shownBar} {openWall} {openPiece} {selNodes} {selWalls} {selDecks} {barsAt} bind:selection bind:display bind:combo bind:showValues {wallMode} {pick} {openPick} {openShell} {pickPiece} />
+      <StructureResults openSaf={() => (safOpen = true)} {st} {spec} {analysis} {factors} {shell} {shellMode} {shellCalc} {shownBar} {openWall} {openPiece} {selNodes} {selWalls} {selDecks} {barsAt} bind:selection bind:display bind:combo bind:showValues {wallMode} {pick} {openPick} {openShell} {pickPiece} />
     {:else}
       <StructureData {spec} {analysis} {materials} {grid} {tplBusy} bind:selection bind:buildOpen {table} {groupUtil} {regenerate} {defaultSurfaceLoads} {fmtList} {setGrid} />
     {/if}
@@ -1662,6 +1665,9 @@
   {/if}
   {#if spec && cutsOpen}
     <CutListModal {spec} bind:open={cutsOpen} />
+  {/if}
+  {#if spec && safOpen}
+    <SafExportModal {spec} bind:open={safOpen} />
   {/if}
   {#if spec && buildOpen}<Modal bind:open={buildOpen} title="Structura dintr-o listă din Excel" width={1080}><BuildFromTable {spec} materials={materialIds} ondone={(m) => { buildOpen = false; tab = "model"; selection = []; hiddenBars = []; toolMsg = m; }} /></Modal>{/if}
   {#if spec}<Modal bind:open={sectionsOpen} title="Secțiuni" width={980}><SectionsEditor {spec} {materials} util={groupUtil} /></Modal>{/if}

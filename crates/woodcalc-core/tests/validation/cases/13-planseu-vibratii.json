@@ -1,0 +1,121 @@
+{
+ "title": "Planșeu din grinzi de lemn: frecvența proprie și săgeata sub 1 kN",
+ "source": "SR EN 1995-1-1, 7.3.3: relația (7.5) pentru f1 și criteriul (7.3) w/F ≤ a; repartiția transversală a forței de 1 kN (k_dist) nu este dată de EN, programul folosește expresia din anexa națională britanică, cu limita inferioară 0,30",
+ "data": [
+  "Grinzi C24 de 50 × 200 mm la 0,60 m interax, deschidere 4,00 m, simplu rezemate",
+  "Încărcare permanentă 1,0 kN/m² (plus greutatea grinzilor, cu ρmean = 420 kg/m³), utilă 2,0 kN/m²",
+  "Lățimea planșeului 5,0 m, rigiditatea podinei (EI)_b = 4300 N·m²/m, a = 1,5 mm/kN"
+ ],
+ "request": {
+  "cmd": "analyze_floor",
+  "args": {
+   "input": {
+    "name": "Planșeu",
+    "kind": "joists",
+    "joist": {
+     "material": "C24",
+     "section": {
+      "b": 50,
+      "h": 200
+     },
+     "service_class": "SC1",
+     "k_sys": 1,
+     "stability": {
+      "l_ef_y": null,
+      "l_ef_z": null,
+      "l_ef_ltb": null
+     },
+     "bearing": null
+    },
+    "spans": [
+     4.0
+    ],
+    "spacing": 0.6,
+    "loads": [
+     {
+      "action": 0,
+      "value": 1.0
+     },
+     {
+      "action": 1,
+      "value": 2.0
+     }
+    ],
+    "sls": "floor_timber_finish",
+    "vibration": {
+     "width": 5,
+     "deck_ei": 4300,
+     "a": 1.5,
+     "damping": 0.01
+    },
+    "walls": [],
+    "actions": [
+     {
+      "name": "G",
+      "kind": "permanent",
+      "duration": null,
+      "exclusive_group": null
+     },
+     {
+      "name": "Q",
+      "kind": "imposed_residential",
+      "duration": null,
+      "exclusive_group": null
+     }
+    ],
+    "posts": null
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "(EI)_l",
+   "unit": "kN·m²/m",
+   "path": [
+    "vibration",
+    "checks",
+    0,
+    "values",
+    {
+     "symbol": "(EI)_l"
+    },
+    "value"
+   ],
+   "hand": 611.1,
+   "calc": "E·I/interax = 11 000·50·200³/12 / 0,6 (N·mm² pe metru, apoi în kN·m²)"
+  },
+  {
+   "what": "Masa m",
+   "unit": "kg/m²",
+   "path": [
+    "vibration",
+    "mass"
+   ],
+   "hand": 108.9,
+   "calc": "1000/9,81 + 420·0,05·0,20/0,6 = 101,9 + 7,0"
+  },
+  {
+   "what": "f1",
+   "unit": "Hz",
+   "path": [
+    "vibration",
+    "f1"
+   ],
+   "hand": 7.353,
+   "calc": "π/(2·ℓ²)·√((EI)_l/m) = π/32·√(611100/108,9)"
+  },
+  {
+   "what": "w/F",
+   "unit": "mm/kN",
+   "path": [
+    "vibration",
+    "w"
+   ],
+   "hand": 1.091,
+   "calc": "o grindă singură: F·ℓ³/(48·E·I) = 3,636 mm; ×k_dist = 0,30"
+  }
+ ],
+ "notes": [
+  "Frecvența iese sub 8 Hz, deci exemplul arată și cazul în care programul cere investigații speciale (7.3.3(1))."
+ ]
+}
