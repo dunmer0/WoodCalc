@@ -314,6 +314,8 @@ export interface Structure3dAnalysis {
   panels?: PanelResult[];
   /** Forțele date pereților din model, în ordinea din `walls` */
   walls?: WallReaction[];
+  /** Ipotezele de calcul ale modelului (rigidități, legături, împărțirea încărcărilor, lungimi de flambaj, săgeți) */
+  assumptions?: { topic: string; text: string; reference: string | null }[];
 }
 
 export const structureInput = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) => ({

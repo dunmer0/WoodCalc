@@ -469,6 +469,9 @@ pub struct Structure3dAnalysis {
     /// Forțele date pereților, în ordinea din date
     #[serde(default)]
     pub walls: Vec<WallReaction>,
+    /// Ipotezele de calcul ale modelului, pentru afișare și breviar
+    #[serde(default)]
+    pub assumptions: Vec<assumptions::Assumption>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

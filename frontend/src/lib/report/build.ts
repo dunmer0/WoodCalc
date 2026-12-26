@@ -557,7 +557,10 @@ async function structureSection(p: Project, st: StructureState): Promise<Section
     ];
   });
   if (parts.length) s.tables.push({ title: "Goluri și încărcări locale pe suprafețe", head: ["Suprafața", "Ce este", "Poziția, din colțul de jos [m]", "Valoarea"], rows: parts });
-  if (spec.walls?.length) s.data.push(["Pereți", "barele care ating talpa superioară a unui perete reazemă pe el: vertical și în planul lui (peretele e considerat rigid în plan); perpendicular doar unde capătul de sus e ținut de planșeu, acoperiș sau pereți transversali"]);
+  if (a.assumptions?.length) s.tables.push({
+    title: "Ipoteze de calcul", wide: true, head: ["Subiect", "Ce s-a considerat", "Referință"],
+    rows: a.assumptions.map((x) => [x.topic, x.text, x.reference ?? "—"]),
+  });
   s.tables.push(...shellTables(p, st, a));
   s.figs.push({ kind: "structure", spec, a });
   const order = a.bars.map((b, i) => ({ b, i })).sort((x, y) => Math.max(y.b.max_utilization, y.b.sls_utilization) - Math.max(x.b.max_utilization, x.b.sls_utilization));

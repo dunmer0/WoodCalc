@@ -13,6 +13,7 @@ fn wall(name: &str, a: [f64; 2], b: [f64; 2]) -> StructWall {
         thickness: 0.15,
         racking: true,
         hold_out: true,
+        k_plane: None,
     }
 }
 

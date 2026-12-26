@@ -173,6 +173,19 @@
     <p class="muted small">{resultSet === "case" ? "Pe ipoteza aleasă sus, cu valorile caracteristice" : resultSet === "sls" ? "Pe combinația SLS aleasă sus" : `Pe combinația ${combo === null ? "determinantă a barei" : "aleasă sus"}`}; verificările EC5 ale barei sunt în dreapta. Dublu click pe altă bară o aduce aici.</p>
   </section>
 {/if}
+{#if analysis?.assumptions?.length}
+  <details id="assumptions">
+    <summary>Ipoteze de calcul ({analysis.assumptions.length})</summary>
+    <table class="small assume">
+      <tbody>
+        {#each analysis.assumptions as x}
+          <tr><th scope="row">{x.topic}</th><td>{x.text}{#if x.reference} <span class="muted">({x.reference})</span>{/if}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="muted small">Lista e scrisă din modelul de acum și se schimbă odată cu el. Apare și în breviar, la capitolul structurii. Ce se poate schimba: articulațiile și legăturile semi-rigide (la bară), β și legăturile laterale (la bară), barele purtătoare (la suprafață), zonele de vânt, zăpada aglomerată și ordinul 2 (în „Date”).</p>
+  </details>
+{/if}
 {#if st}<StructureJoints {st} />{/if}
 <p class="muted small">
   {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
@@ -273,6 +286,8 @@
 
 <style>
   .spacer { flex: 1; }
+  .assume th { text-align: left; vertical-align: top; white-space: nowrap; padding-right: 10px; font-weight: 600; }
+  .assume td { white-space: normal; }
   .bar-detail { padding: 10px 12px; margin-top: 8px; }
   .bar-detail h3 { margin: 0 0 6px; font-size: 14px; }
   .diags { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }

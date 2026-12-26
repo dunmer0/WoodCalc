@@ -50,6 +50,10 @@ pub struct StructWall {
     /// Capătul de sus e ținut perpendicular pe perete (planșeu, acoperiș, pereți transversali)
     #[serde(default = "wc_common::defaults::yes")]
     pub hold_out: bool,
+    /// Rigiditatea peretelui în planul lui, la talpa de sus [kN/mm] (plăcile cu lunecarea
+    /// tijelor); `None` = rigid. Se ia în seamă doar dacă peretele preia forțe orizontale.
+    #[serde(default)]
+    pub k_plane: Option<f64>,
 }
 
 /// Forța dintr-un nod al structurii care stă pe perete.

@@ -16,6 +16,7 @@
 //! pe drepte distincte (căpriorii, dacă sunt cel puțin 3), altfel toate barele din plan (de ex. la un foișor, fața
 //! triunghiulară se împarte pe cei doi căpriori de colț și pe cosoroabă, ca la metoda plicului).
 
+pub mod assumptions;
 pub mod climate;
 pub mod elements;
 pub mod faces;
@@ -183,7 +184,9 @@ pub fn analyze_structure3d(
         &actions,
         wc_actions::CombinationKind::SlsQuasiPermanent,
     ));
+    let assumptions = assumptions::assumptions(inp, stability.as_ref());
     Ok(Structure3dAnalysis {
+        assumptions,
         cases_sls: results_sls.map(round_all),
         sls_combos,
         actions,

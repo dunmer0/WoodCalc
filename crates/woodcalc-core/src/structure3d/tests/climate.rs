@@ -551,6 +551,7 @@ fn overhang_reaches_the_nearest_wall() {
         thickness: 0.2,
         racking: false,
         hold_out: true,
+        k_plane: None,
     };
     inp.walls = vec![wall(1.5), wall(3.0), wall(5.0)];
     assert!((max(&inp) - 1.4).abs() < 1e-6);
