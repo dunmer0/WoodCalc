@@ -50,6 +50,7 @@ impl Setup<'_> {
     fn element(&self, name: &str, loads: Vec<ElementLoad>, auto: bool) -> BeamElement {
         let Setup { inp, envelope, .. } = *self;
         BeamElement {
+            fire: inp.fire,
             name: format!("{} · {name}", inp.name),
             member: self.member.clone(),
             beam: self.beam.clone(),

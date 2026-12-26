@@ -6,5 +6,5 @@ pub mod panels;
 pub mod section;
 pub mod steel;
 
-pub use material::{MaterialKind, MaterialProps, StrengthClass};
+pub use material::{LvlProps, MaterialKind, MaterialProps, StrengthClass};
 pub use section::RectSection;

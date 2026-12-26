@@ -38,6 +38,10 @@ pub struct SectionGroup {
     /// Piesele alăturate sunt prinse cu cuie, șuruburi sau buloane (EC5 Anexa C.2); `None` = lipite
     #[serde(default)]
     pub joined: Option<PieceJoining>,
+    /// Verificarea la foc a barelor din grupă (SR EN 1995-1-2, secțiunea redusă); doar la
+    /// secțiunile dintr-o singură piesă sau din piese lipite
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<wc_ec5::FireDesign>,
 }
 
 fn one_piece() -> usize {
@@ -389,6 +393,21 @@ pub struct BarCheck {
     pub sls_x: f64,
     /// Bară în consolă (un capăt liber): săgeata absolută față de capătul rezemat, limita la 2·l
     pub cantilever: bool,
+    /// Verificarea la foc, dacă grupa de secțiuni o cere; intră în `max_utilization`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<BarFire>,
+}
+
+/// Verificarea la foc a unei bare, în starea de eforturi determinantă din grupările de incendiu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BarFire {
+    /// Combinația de incendiu determinantă (indice în `combos`)
+    pub combo: usize,
+    /// Stația determinantă [m de la nodul i]
+    pub x: f64,
+    pub forces: DesignForces,
+    pub report: wc_ec5::FireReport,
+    pub max_utilization: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

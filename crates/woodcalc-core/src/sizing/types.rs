@@ -84,6 +84,26 @@ pub struct SizeList {
     pub heights: Vec<f64>,
 }
 
+impl SizingOptions {
+    /// Lista de dimensiuni a materialului.
+    pub fn sizes(&self, kind: wc_materials::MaterialKind) -> &SizeList {
+        match kind {
+            wc_materials::MaterialKind::Solid => &self.solid,
+            wc_materials::MaterialKind::Glulam => &self.glulam,
+            wc_materials::MaterialKind::Lvl => &self.lvl,
+        }
+    }
+}
+
+pub(crate) fn lvl_sizes() -> SizeList {
+    SizeList {
+        widths: vec![27.0, 33.0, 39.0, 45.0, 51.0, 57.0, 63.0, 75.0],
+        heights: vec![
+            200.0, 220.0, 240.0, 260.0, 300.0, 360.0, 400.0, 450.0, 500.0, 600.0,
+        ],
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SlotRule {
     pub key: String,
@@ -98,6 +118,9 @@ pub struct SizingOptions {
     pub target: f64,
     pub solid: SizeList,
     pub glulam: SizeList,
+    /// LVL: grosimi de placă și înălțimi uzuale, dacă interfața nu le trimite
+    #[serde(default = "lvl_sizes")]
+    pub lvl: SizeList,
     /// Regulile pieselor; o piesă fără regulă folosește modul implicit
     #[serde(default)]
     pub rules: Vec<SlotRule>,

@@ -767,6 +767,7 @@ fn plan_beam_carries_upper_wall() {
     up.length = 2.0;
     let (_, q) = base_loads(&up).unwrap();
     let el = BeamElement {
+        fire: None,
         name: "G1".into(),
         member: md(160.0, 240.0),
         beam: BeamModel {

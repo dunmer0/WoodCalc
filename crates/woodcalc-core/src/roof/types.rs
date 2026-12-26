@@ -264,6 +264,11 @@ pub struct PurlinRoofInput {
     #[serde(default)]
     pub wind_all_zones: bool,
     pub actions: Vec<Action>,
+    /// Verificarea la foc a lemnului aparent (SR EN 1995-1-2): căpriorii, căpriorii de colț și de
+    /// dolie cu fețele expuse date aici, panele pe toate cele patru fețe. Popii, contrafișele,
+    /// cleștii și îmbinările nu se verifică la foc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<wc_ec5::FireDesign>,
     #[serde(default)]
     pub snow: Option<SnowSite>,
     #[serde(default)]

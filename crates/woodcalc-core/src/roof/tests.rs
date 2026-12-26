@@ -30,6 +30,7 @@ pub(crate) fn input(g: RoofGeometry) -> PurlinRoofInput {
         wind_zone: None,
         wind_all_zones: false,
         actions: vec![Action::new("G", ActionKind::Permanent)],
+        fire: None,
         snow: None,
         wind: None,
         seismic: None,

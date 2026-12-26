@@ -249,6 +249,7 @@ pub(crate) fn valley_line_g(
     }
     let valley = analyze_beam(&BeamAnalysisInput {
         element: BeamElement {
+            fire: inp.fire,
             name: format!("{} · căprior de dolie", inp.name),
             member,
             beam,

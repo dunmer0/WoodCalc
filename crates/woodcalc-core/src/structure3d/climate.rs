@@ -434,6 +434,17 @@ pub(crate) fn generate(
     (out, info)
 }
 
+/// Combinațiile SLU și, dacă o grupă de secțiuni cere verificarea la foc, cele de incendiu
+/// (la sfârșit; predominanta cu ψ1 dacă o cere măcar o grupă).
+fn design_combos(inp: &Structure3dInput, actions: &[Action]) -> Vec<Combination> {
+    let mut out = combinations::uls(actions);
+    let mut fire = inp.sections.iter().filter_map(|s| s.fire).peekable();
+    if fire.peek().is_some() {
+        out.extend(combinations::fire(actions, fire.any(|f| f.frequent_leading)));
+    }
+    out
+}
+
 pub(crate) fn extend(
     inp: &Structure3dInput,
     (gen, seismic): (Vec<Generated>, Option<SeismicInfo>),
@@ -445,7 +456,7 @@ pub(crate) fn extend(
     let mut base = Vec::with_capacity(gen.len());
     if gen.is_empty() {
         return Extended {
-            combos: combinations::uls(&actions),
+            combos: design_combos(inp, &actions),
             actions,
             base,
             seismic,
@@ -497,7 +508,7 @@ pub(crate) fn extend(
         .collect();
     debug_assert!(on.len() <= actions.len() && na <= actions.len());
     let sub: Vec<Action> = on.iter().map(|&a| actions[a].clone()).collect();
-    let combos = combinations::uls(&sub)
+    let combos = design_combos(inp, &sub)
         .into_iter()
         .map(|mut c| {
             let mut f = vec![0.0; actions.len()];

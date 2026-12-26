@@ -144,16 +144,23 @@ pub fn analyze_prepared(
         .flat_map(|s| s.checks.iter())
         .map(|c| c.utilization)
         .fold(0.0, f64::max);
+    // situația de incendiu: secțiunea simplă, cu gruparea accidentală
+    let fire = el
+        .fire
+        .filter(|_| el.panel.is_none() && el.deck.is_none())
+        .map(|fd| checks::fire_analysis(&sv, fd));
     let panel = match (&el.panel, panel_model) {
         (Some(pg), Some(pm)) => Some(checks::panel_result(el, pg, pm, &out, chords)),
         _ => None,
     };
     let max_utilization = uls_max
         .max(sls_max)
-        .max(panel.as_ref().map_or(0.0, |p| p.max_utilization));
+        .max(panel.as_ref().map_or(0.0, |p| p.max_utilization))
+        .max(fire.as_ref().map_or(0.0, |f| f.max_utilization));
     Ok(BeamAnalysis {
         panel,
         deck: deck_model,
+        fire,
         parts,
         support_x,
         actions,

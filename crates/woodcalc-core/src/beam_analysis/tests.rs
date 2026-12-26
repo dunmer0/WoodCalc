@@ -14,6 +14,7 @@ use wc_statics::{BeamModel, LoadDirection};
 
 fn element(beam: BeamModel, loads: Vec<ElementLoad>) -> BeamElement {
     BeamElement {
+        fire: None,
         name: "G1".into(),
         member: MemberDesign {
             material: StrengthClass::C24,
@@ -498,4 +499,55 @@ fn wind_needs_site() {
         seismic: None,
     });
     assert!(matches!(r, Err(AnalysisError::MissingWindSite)));
+}
+
+#[test]
+fn fire_check_uses_the_accidental_combination_and_the_charred_section() {
+    // grindă simplu rezemată 4 m, C24 140×240, G = 1,0 și zăpadă 2,0 kN/m, R30 pe trei fețe
+    let mk = |fire: Option<wc_ec5::FireDesign>| {
+        let mut el = element(BeamModel::simple(m(4.0)), vec![line(0, 1.0), line(1, 2.0)]);
+        el.member.section = RectSection::mm(140.0, 240.0);
+        el.fire = fire;
+        analyze_beam(&BeamAnalysisInput {
+            element: el,
+            actions: vec![
+                Action::new("G", ActionKind::Permanent),
+                Action::new("S", ActionKind::Snow),
+            ],
+            snow: None,
+            wind: None,
+            seismic: None,
+        })
+        .unwrap()
+    };
+    let cold = mk(None);
+    assert!(cold.fire.is_none());
+    assert!(!serde_json::to_string(&cold).unwrap().contains("\"fire\""));
+    let fd = |minutes, frequent_leading| wc_ec5::FireDesign {
+        minutes,
+        exposure: wc_ec5::FireExposure::THREE,
+        frequent_leading,
+    };
+    let r = mk(Some(fd(30.0, true)));
+    let f = r.fire.as_ref().unwrap();
+    // G + 0,5·S = 2,0 kN/m → M = 4,0 kNm la mijloc
+    assert_eq!(f.combination.name, "Foc: 1·G + 0,5·S");
+    assert!((in_knm(f.governing_m) - 4.0).abs() < 1e-9);
+    assert!((in_m(f.governing_x) - 2.0).abs() < 1e-9);
+    // secțiunea rămasă 140 − 2·31 = 78, 240 − 31 = 209; f_m,d,fi = 1,25·24 (kh = 1 la 240)
+    assert_eq!((f.report.b_fi, f.report.h_fi), (78.0, 209.0));
+    let util = 4e6 / (78.0 * 209.0 * 209.0 / 6.0) / (1.25 * 24.0);
+    assert!((f.max_utilization - util).abs() < 1e-9, "{}", f.max_utilization);
+    assert_eq!(f.combos.len(), 2);
+    // cu ψ2 la predominantă: G + 0,4·S
+    let q = mk(Some(fd(30.0, false)));
+    let fq = q.fire.as_ref().unwrap();
+    assert!((fq.max_utilization / f.max_utilization - 1.8 / 2.0).abs() < 1e-9);
+    // la rece rezultatele nu se schimbă; R60 cere mai mult și intră în utilizarea elementului
+    assert_eq!(r.combos, cold.combos);
+    let r60 = mk(Some(fd(60.0, true)));
+    let f60 = r60.fire.as_ref().unwrap();
+    assert_eq!((f60.report.b_fi, f60.report.h_fi), (30.0, 185.0));
+    assert!(f60.max_utilization > 3.0 * f.max_utilization);
+    assert!(r60.max_utilization >= f60.max_utilization);
 }

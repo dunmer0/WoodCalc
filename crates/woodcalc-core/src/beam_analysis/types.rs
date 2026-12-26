@@ -8,7 +8,7 @@ use wc_common::units::{
 };
 use wc_common::CheckResult;
 use wc_ec5::sls::DeflectionCategory;
-use wc_ec5::{MemberDesign, MemberReport};
+use wc_ec5::{FireDesign, FireReport, MemberDesign, MemberReport};
 use wc_loads::seismic::SeismicSite;
 use wc_loads::snow::SnowSite;
 use wc_loads::wind::{RoofWind, RoofZone, WindError, WindRoof, WindSite};
@@ -104,6 +104,30 @@ pub struct BeamElement {
     /// Placă OSB prinsă cu tije deasupra, lucrând compus (EC5 Anexa B); nu se combină cu `panel`
     #[serde(default)]
     pub deck: Option<crate::floor::deck::DeckComposite>,
+    /// Verificarea la foc (SR EN 1995-1-2, secțiunea redusă); nu se face la panourile Vierendeel
+    /// și la grinzile compuse cu placă
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireDesign>,
+}
+
+/// Verificarea la foc a elementului: combinația de incendiu și stația determinante.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FireAnalysis {
+    pub design: FireDesign,
+    /// Combinația de incendiu determinantă
+    pub combination: Combination,
+    #[serde(with = "serde_m")]
+    pub governing_x: Length,
+    #[serde(with = "serde_kn")]
+    pub governing_n: Force,
+    #[serde(with = "serde_knm")]
+    pub governing_m: Moment,
+    #[serde(with = "serde_kn")]
+    pub governing_v: Force,
+    pub report: FireReport,
+    /// Utilizarea maximă pe fiecare combinație de incendiu (numele, valoarea)
+    pub combos: Vec<(String, f64)>,
+    pub max_utilization: f64,
 }
 
 /// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
@@ -270,6 +294,9 @@ pub struct BeamAnalysis {
     /// Modelul secțiunii T dulap + OSB (EC5 Anexa B), dacă elementul are placă compusă
     #[serde(default)]
     pub deck: Option<crate::floor::deck::DeckModel>,
+    /// Verificarea la foc, dacă a fost cerută
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireAnalysis>,
     pub max_utilization: f64,
     pub ok: bool,
 }

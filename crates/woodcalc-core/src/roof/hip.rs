@@ -280,6 +280,7 @@ pub(crate) fn jack_analysis(
     let mut member = inp.members.rafter.clone();
     member.stability = rafter_stability(&g, &beam, member.stability);
     let el = BeamElement {
+        fire: inp.fire,
         name: format!("{} · {label}", inp.name),
         member,
         beam,
@@ -460,6 +461,7 @@ pub(crate) fn hip_line(
     }
     let hip = analyze_beam(&BeamAnalysisInput {
         element: BeamElement {
+            fire: inp.fire,
             name: format!("{} · căprior de colț", inp.name),
             member,
             beam,
