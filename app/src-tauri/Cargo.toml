@@ -19,3 +19,12 @@ serde_json.workspace = true
 woodcalc-core = { path = "../../crates/woodcalc-core" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-dialog = "2"
+wc-files = { version = "0.1.0", path = "../../crates/wc-files" }
+wc-docx = { version = "0.1.0", path = "../../crates/wc-docx" }
+
+# Breviarul salvat direct ca PDF: WebView2 tipărește pagina într-un fișier. Aceleași versiuni
+# ca ale lui Tauri (vezi Cargo.lock), altfel tipurile nu se potrivesc.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"

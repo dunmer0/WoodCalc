@@ -14,6 +14,7 @@
 //!
 //! Combinațiile CR 0 se fac separat pentru fiecare element, cu aceleași acțiuni.
 
+pub mod answer;
 pub mod collar_wall;
 pub mod generated;
 pub mod hip;

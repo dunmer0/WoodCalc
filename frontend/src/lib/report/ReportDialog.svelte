@@ -1,6 +1,10 @@
 <script lang="ts">
-  // Fereastra breviarului: ce intră (elemente, capitole, nivel de detaliu), previzualizare și tipărire / PDF.
+  // Fereastra breviarului: ce intră (elemente, capitole, nivel de detaliu), previzualizare și
+  // salvarea ca PDF, Word sau HTML.
+  import { invoke } from "@tauri-apps/api/core";
   import { listMaterials } from "../api";
+  import { baseName, desktop } from "../app/files.svelte";
+  import { reportToDocx } from "./docx";
   import { openProject, store } from "../project.svelte";
   import type { MaterialEntry } from "../types";
   import { KIND_LABELS, buildSections, reportItems, usedMaterials, type Section, type SectionKind } from "./build";
@@ -62,24 +66,58 @@
 
   // Antetul și subsolul paginilor (CSS @page): firma, proiectul, numărul paginii
   const css = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ")}"`;
+  const FOOTER = "Breviar de calcul · WoodCalc";
+  const headLeft = $derived([settings.value.company, p.info.number ? `Proiect nr. ${p.info.number}` : "", p.info.phase ? `Faza ${p.info.phase}` : ""].filter(Boolean).join(" · "));
+  const headRight = $derived(p.info.title || p.name);
   const pageCss = $derived.by(() => {
-    const left = [settings.value.company, p.info.number ? `Proiect nr. ${p.info.number}` : "", p.info.phase ? `Faza ${p.info.phase}` : ""].filter(Boolean).join(" · ");
-    const right = p.info.title || p.name;
+    const left = headLeft;
+    const right = headRight;
     const box = (where: string, content: string, align = "left") => `@${where} { content: ${content}; font: 8pt Inter, "Segoe UI", Arial, sans-serif; color: #555; text-align: ${align}; vertical-align: bottom; }`;
     return `@page { size: A4; margin: 18mm 14mm 16mm 18mm;
       ${box("top-left", css(left))}
       ${box("top-right", css(right), "right")}
-      ${box("bottom-left", css("Breviar de calcul · WoodCalc"))}
+      ${box("bottom-left", css(FOOTER))}
       ${box("bottom-right", `"Pagina " counter(page) " din " counter(pages)`, "right")} }
       ${o.cover ? "@page :first { @top-left { content: none } @top-right { content: none } @bottom-left { content: none } @bottom-right { content: none } }" : ""}`;
   });
 
+  /** Numele de fișier propus pentru breviar. */
+  const fileName = $derived(`Breviar de calcul - ${p.info.number ? `${p.info.number} ` : ""}${p.name}`.replace(/[\\/:*?"<>|]/g, "-"));
+
   function printPdf() {
     const old = document.title;
-    document.title = `Breviar de calcul - ${p.info.number ? `${p.info.number} ` : ""}${p.name}`.replace(/[\\/:*?"<>|]/g, "-");
+    document.title = fileName;
     window.print();
     setTimeout(() => (document.title = old), 1000);
   }
+
+  // Salvarea directă (doar în fereastra aplicației): ce se lucrează acum și cum s-a încheiat
+  let saving = $state<"" | "pdf" | "docx">("");
+  let saved = $state<{ ok: boolean; text: string } | null>(null);
+
+  async function save(kind: "pdf" | "docx", write: () => Promise<string | null>) {
+    saving = kind;
+    saved = null;
+    try {
+      const path = await write();
+      if (path) saved = { ok: true, text: `Salvat: ${baseName(path)}` };
+    } catch (e) {
+      saved = { ok: false, text: String(e) };
+    } finally {
+      saving = "";
+    }
+  }
+
+  /** PDF scris direct în fișierul ales, fără fereastra de tipărire (pe Windows). */
+  const savePdf = () => save("pdf", () => invoke<string | null>("report_pdf", { name: fileName }));
+
+  /** Document Word: aceleași capitole, tabele și desene ca pe ecran. */
+  const saveDocx = () =>
+    save("docx", async () => {
+      if (!paper) return null;
+      const document = await reportToDocx(paper, { title: fileName, left: headLeft, right: headRight, footer: FOOTER, cover: o.cover });
+      return invoke<string | null>("report_docx", { name: fileName, document });
+    });
 
   /** Document HTML de sine stătător (stilurile aplicației + breviarul), de deschis în browser sau Word. */
   function saveHtml() {
@@ -168,10 +206,21 @@
       </p>
 
       <div class="actions">
-        <button class="dark" disabled={busy || !sections.length} onclick={printPdf}>Tipărește / salvează PDF</button>
-        <button class="outline" disabled={busy || !sections.length} onclick={saveHtml}>Salvează HTML</button>
+        {#if desktop}
+          <button class="dark" disabled={busy || !sections.length || !!saving} onclick={savePdf}>{saving === "pdf" ? "Se scrie PDF-ul…" : "Salvează PDF"}</button>
+          <button class="outline" disabled={busy || !sections.length || !!saving} onclick={saveDocx}>{saving === "docx" ? "Se scrie documentul…" : "Salvează Word"}</button>
+          <button class="outline" disabled={busy || !sections.length || !!saving} onclick={printPdf}>Tipărește…</button>
+        {:else}
+          <button class="dark" disabled={busy || !sections.length} onclick={printPdf}>Tipărește / salvează PDF</button>
+        {/if}
+        <button class="outline" disabled={busy || !sections.length || !!saving} onclick={saveHtml}>Salvează HTML</button>
       </div>
-      <p class="hint">În fereastra de tipărire alege „Microsoft Print to PDF” sau „Salvează ca PDF”. Antetul cu firma și numerotarea paginilor apar automat.</p>
+      {#if saved}<p class="hint" class:bad={!saved.ok} role="status">{saved.text}{#if !saved.ok} Poți folosi „Tipărește…” și alege acolo „Microsoft Print to PDF”.{/if}</p>{/if}
+      {#if desktop}
+        <p class="hint">PDF-ul are antetul cu firma și numerotarea paginilor. Documentul Word are aceleași capitole, tabele și desene și se poate edita; paginile se împart acolo după Word.</p>
+      {:else}
+        <p class="hint">În fereastra de tipărire alege „Microsoft Print to PDF” sau „Salvează ca PDF”. Antetul cu firma și numerotarea paginilor apar automat.</p>
+      {/if}
     </aside>
 
     <div class="report-paper-wrap">

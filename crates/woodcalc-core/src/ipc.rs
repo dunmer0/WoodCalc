@@ -229,9 +229,11 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
         }
         "analyze_roof" => {
             let i: PurlinRoofInput = arg(args, "input")?;
-            to(serde_json::to_value(
+            let mut answer = to(serde_json::to_value(
                 analyze_purlin_roof(&i).map_err(|e| e.to_string())?,
-            ))
+            ))?;
+            crate::roof::answer::slim_answer(&mut answer);
+            Ok(answer)
         }
         "analyze_truss" => {
             let i: TrussInput = arg(args, "input")?;
