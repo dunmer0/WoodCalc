@@ -66,7 +66,12 @@ fn the_dxf_draws_every_sheet() {
 
     // perechi (cod, valoare), cum le citește un program CAD
     let lines: Vec<&str> = dxf.split("\r\n").collect();
-    let pairs: Vec<(&str, &str)> = lines.chunks_exact(2).map(|p| (p[0].trim(), p[1])).collect();
+    let pairs: Vec<(&str, &str)> = lines
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| (p[0].trim(), p[1]))
+        .collect();
     assert_eq!(pairs.first(), Some(&("0", "SECTION")));
     assert_eq!(pairs.last(), Some(&("0", "EOF")));
     for (code, value) in &pairs {
