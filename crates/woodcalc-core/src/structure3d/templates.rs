@@ -195,6 +195,17 @@ impl Builder {
     }
 }
 
+/// Lungimea contrafișei pe stâlp și pe grindă: cel mult `limit`. Sub 5 cm nu se mai pune
+/// contrafișă, pentru că nodurile ei s-ar confunda cu cele ale stâlpului.
+fn brace_length(brace: f64, limit: f64) -> f64 {
+    let br = brace.max(0.0).min(limit);
+    if br < 0.05 {
+        0.0
+    } else {
+        br
+    }
+}
+
 pub(crate) fn sorted_unique(mut v: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
     v.retain(|x| *x >= lo - 1e-9 && *x <= hi + 1e-9);
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -237,7 +248,7 @@ pub fn garage(p: &GarageParams) -> Result<TemplateModel, String> {
     let post_x: Vec<f64> = (0..=nbay).map(|k| l * k as f64 / nbay as f64).collect();
     let nraf = (l / p.rafter_spacing.max(0.2)).ceil().max(1.0) as usize;
     let raf_x: Vec<f64> = (0..=nraf).map(|k| l * k as f64 / nraf as f64).collect();
-    let br = p.brace.max(0.0).min(h * 0.45).min(l / nbay as f64 * 0.45);
+    let br = brace_length(p.brace, (h * 0.45).min(l / nbay as f64 * 0.45));
     let duo = p.roof == GarageRoof::Duopitch;
     let mut sections = vec![
         // stâlpii și grinda transversală: cât să treacă prinderea lor la vântul pe o singură parte
@@ -479,7 +490,7 @@ pub fn gazebo(p: &GazeboParams) -> Result<TemplateModel, String> {
     let side = 2.0 * p.radius * (std::f64::consts::PI / n as f64).sin();
     let h = p.height;
     let zr = h + apothem * tan;
-    let br = p.brace.max(0.0).min(h * 0.45).min(side * 0.4);
+    let br = brace_length(p.brace, (h * 0.45).min(side * 0.4));
     let sections = vec![
         group("Stâlpi", 150.0, 150.0, None),
         group(

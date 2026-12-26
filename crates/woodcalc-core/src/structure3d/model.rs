@@ -67,6 +67,10 @@ pub(super) fn uls_model(m: &Model, plates: &[panels::Prepared]) -> Model {
 pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
     let mut bars = Vec::with_capacity(inp.bars.len());
     for (k, b) in inp.bars.iter().enumerate() {
+        if b.i >= inp.nodes.len() || b.j >= inp.nodes.len() {
+            let e = wc_frame3d::FrameError::BadNode { bar: k };
+            return Err(Structure3dError::Frame(e.to_string()));
+        }
         let g = inp
             .sections
             .get(b.section)

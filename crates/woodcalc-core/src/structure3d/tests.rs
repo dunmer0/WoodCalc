@@ -95,6 +95,42 @@ fn slender_garage() -> Structure3dInput {
     inp
 }
 
+fn garage_with_brace(brace: f64) -> TemplateModel {
+    garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
+}
+
+/// O contrafișă de sub 5 cm nu se mai pune: înainte, nodurile ei se confundau cu ale stâlpului
+/// și șablonul se oprea cu o panică.
+#[test]
+fn a_tiny_brace_is_left_out_of_the_garage() {
+    let none = garage_with_brace(0.0);
+    let tiny = garage_with_brace(1e-6);
+    assert_eq!(tiny.nodes.len(), none.nodes.len());
+    assert_eq!(tiny.bars.len(), none.bars.len());
+    assert!(garage_with_brace(0.6).bars.len() > none.bars.len());
+}
+
+/// O bară legată de un nod care nu există dă o eroare, nu o panică.
+#[test]
+fn a_bar_on_a_missing_node_is_an_error() {
+    let mut inp = slender_garage();
+    inp.bars[3].i = inp.nodes.len() + 5;
+    let err = analyze_structure3d(&inp).unwrap_err();
+    assert_eq!(err.to_string(), "bara 4 leagă un nod inexistent");
+}
+
 #[test]
 fn garage_duopitch_equilibrium() {
     let inp = slender_garage();
