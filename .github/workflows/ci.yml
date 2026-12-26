@@ -9,9 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      # versiunea de Rust și componentele vin din rust-toolchain.toml
+      - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude woodcalc-app -- -D warnings
       - run: cargo test --workspace --exclude woodcalc-app

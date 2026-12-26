@@ -32,7 +32,8 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      # versiunea de Rust vine din rust-toolchain.toml
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-release
