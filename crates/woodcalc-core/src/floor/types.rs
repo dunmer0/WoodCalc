@@ -111,6 +111,9 @@ pub struct FloorInput {
     /// Popii unei șarpante pe scaune care stau pe planșeu (pe o talpă, perpendicular pe grinzi)
     #[serde(default)]
     pub posts: Option<FloorPosts>,
+    /// Planșeul ca diafragmă orizontală (EC5 9.2.3.2)
+    #[serde(default)]
+    pub diaphragm: Option<crate::floor::diaphragm::FloorDiaphragm>,
 }
 
 /// Încărcare liniară perpendiculară pe grinzi [kN/m], la x [m] de la reazemul din stânga.
@@ -182,6 +185,9 @@ pub struct FloorAnalysis {
     /// Modelul grinzii compuse dulap + OSB (dacă e dată placa)
     #[serde(default)]
     pub deck: Option<crate::floor::deck::DeckModel>,
+    /// Verificarea diafragmei orizontale
+    #[serde(default)]
+    pub diaphragm: Option<crate::floor::diaphragm::DiaphragmResult>,
     pub notes: Vec<String>,
     pub max_utilization: f64,
     pub ok: bool,

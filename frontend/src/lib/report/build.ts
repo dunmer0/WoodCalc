@@ -856,6 +856,14 @@ async function floorSection(p: Project, fs: FloorState): Promise<Section> {
       groups: [{ title: "Vibrații", checks: v.checks }], figs: [],
     });
   }
+  if (a.diaphragm) {
+    const d = a.diaphragm;
+    s.blocks.push({
+      title: "Diafragmă orizontală – EC5 9.2.3.2", util: d.max_utilization,
+      lines: [`q_d = ${f2(d.q_ed)} kN/m (${d.combination}) · v = q·ℓ/(2·b) = ${f2(d.v_ed)} kN/m · v_Rd = ${f2(d.v_rd)} kN/m · N = q·ℓ²/(8·b) = ${f2(d.chord_n)} kN în grinzile de margine · ${f2(d.reaction)} kN pe fiecare perete de capăt`, ...d.notes],
+      groups: [{ title: "Diafragmă", checks: d.checks }], figs: [],
+    });
+  }
   s.tables.push({ title: "Reacțiuni caracteristice pe reazeme [kN/m]", head: ["Acțiune", "stânga", "dreapta"], rows: a.reactions.map((r) => [r.action.name, f2(r.left), f2(r.right)]) });
   s.notes.push(...a.notes);
   s.util = a.max_utilization;

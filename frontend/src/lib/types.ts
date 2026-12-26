@@ -735,11 +735,19 @@ export interface FloorSpec {
   /** Încărcări liniare perpendiculare pe grinzi [kN/m] la x [m] */
   line_loads?: { action: number; x: number; value: number }[];
   deck?: DeckComposite | null;
+  /** Planșeul ca diafragmă orizontală (EC5 9.2.3.2) */
+  diaphragm?: FloorDiaphragm | null;
 }
+/** Diafragma: deschiderea între pereții de capăt și lățimea [m], încărcarea orizontală pe acțiuni [kN/m], placa și pasul tijelor de pe margini [mm] */
+export interface FloorDiaphragm { length: number; width: number; loads: { action: number; value: number }[]; panel: SheathingPanel; spacing: number; staggered: boolean; chord?: MemberDesign | null }
+export interface DiaphragmResult { q_ed: number; combination: string; v_ed: number; v_rd: number; chord_n: number; reaction: number; spacing_inner: number | null; checks: CheckResult[]; notes: string[]; max_utilization: number }
+export const defaultDiaphragm = (length: number, width: number, action: number): FloorDiaphragm => ({
+  length, width, loads: [{ action, value: 1 }], panel: { kind: "osb3", t: 18, rho_k: 600, fastener: { ...defaultFastener("nail_ring"), d: 2.8, length: 60 } }, spacing: 100, staggered: true, chord: null,
+});
 export interface FloorGroup { name: string; pieces: number; share: number; analysis: BeamAnalysis }
 export interface FloorReaction { action: Action; left: number; right: number; total?: number; supports?: number[] }
 export interface VibrationResult { mass: number; ei_l: number; f1: number; f1_plate?: number | null; n40_plate?: number | null; w: number; k_dist: number; v: number | null; v_lim: number | null; checks: CheckResult[] }
-export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; deck?: DeckModel | null; notes: string[]; max_utilization: number; ok: boolean }
+export interface FloorAnalysis { groups: FloorGroup[]; reactions: FloorReaction[]; vibration: VibrationResult | null; deck?: DeckModel | null; diaphragm?: DiaphragmResult | null; notes: string[]; max_utilization: number; ok: boolean }
 
 // ---- Conectori metalici gata făcuți (capacități ETA) ----
 export type ConnectorKind = "angle_bracket" | "joist_hanger" | "rafter_tie" | "plate" | "other";

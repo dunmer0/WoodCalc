@@ -725,6 +725,7 @@ fn interior_wall_under_continuous_floor() {
         }],
         line_loads: vec![],
         posts: None,
+        diaphragm: None,
         sls: DeflectionCategory::FloorTimberFinish,
         vibration: None,
         deck: None,
@@ -898,6 +899,7 @@ fn upper_wall_standing_on_floor() {
         walls: vec![],
         line_loads: vec![],
         posts: None,
+        diaphragm: None,
         actions: vec![
             Action::new("G", ActionKind::Permanent),
             Action::new("Q", ActionKind::ImposedResidential),
@@ -949,6 +951,7 @@ fn two_floors_from_both_sides_add_on_top() {
         walls: vec![],
         line_loads: vec![],
         posts: None,
+        diaphragm: None,
         actions: vec![
             Action::new("G", ActionKind::Permanent),
             Action::new("Q", ActionKind::ImposedResidential),
@@ -988,6 +991,7 @@ fn floor_on_face_goes_to_inner_face() {
         }],
         line_loads: vec![],
         posts: None,
+        diaphragm: None,
         sls: DeflectionCategory::FloorTimberFinish,
         vibration: None,
         deck: None,

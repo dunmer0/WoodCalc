@@ -11,11 +11,12 @@
   import MembersTable, { type MemberRow } from "../element/MembersTable.svelte";
   import Crumb from "../ui/Crumb.svelte";
   import DeckForm from "./DeckForm.svelte";
+  import FastenerForm from "../joints/FastenerForm.svelte";
   import Diagram from "../element/Diagram.svelte";
   import PanelGirderForm from "../element/PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "../element/panel";
   import { defaultPanelGirder, floorAnalysisInput, store } from "../project.svelte";
-  import { DEFLECTION_CATEGORIES, fmtNum, pct, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "../types";
+  import { defaultDiaphragm, DEFLECTION_CATEGORIES, fmtNum, PANEL_KINDS, pct, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -81,6 +82,7 @@
       out.push({ key: `s:${i}`, name: `${g.name} · săgeți`, description: "EC5 7.2, NB Tabel 7.3", combo: "", util: sls.reduce((m, x) => Math.max(m, x.utilization), 0), checks: sls });
     });
     analysis.vibration?.checks.forEach((c, i) => out.push({ key: `v:${i}`, name: c.title, description: c.reference, combo: "", util: c.utilization, checks: [c] }));
+    if (analysis.diaphragm) out.push({ key: "d", name: "Diafragmă orizontală", description: "EC5 9.2.3.2, analiza simplificată", combo: analysis.diaphragm.combination, util: analysis.diaphragm.max_utilization, checks: analysis.diaphragm.checks });
     return out;
   });
   const worstKey = $derived(rows.reduce<Row | null>((a, r) => (!a || r.util > a.util ? r : a), null)?.key ?? null);
@@ -120,6 +122,10 @@
         {#if analysis.vibration}
           {@const vb = analysis.vibration}
           <Hint>Vibrații: m = {fmtNum(vb.mass, 0)} kg/m² · (EI)<sub>l</sub> = {fmtNum(vb.ei_l / 1000, 0)} kNm²/m · f<sub>1</sub> = {fmtNum(vb.f1, 1)} Hz{vb.f1_plate ? ` (placă ortotropă pe contur: ${fmtNum(vb.f1_plate, 1)} Hz, ${vb.n40_plate} moduri sub 40 Hz)` : ""} · w/F = {fmtNum(vb.w, 2)} mm/kN (k<sub>dist</sub> = {fmtNum(vb.k_dist, 2)}){vb.v !== null ? ` · v = ${fmtNum(vb.v * 1000, 1)} ≤ ${fmtNum((vb.v_lim ?? 0) * 1000, 1)} mm/(Ns²)` : ""}</Hint>
+        {/if}
+        {#if analysis.diaphragm}
+          {@const dg = analysis.diaphragm}
+          <Hint>Diafragmă: q<sub>d</sub> = {fmtNum(dg.q_ed)} kN/m · v = {fmtNum(dg.v_ed)} kN/m față de {fmtNum(dg.v_rd)} kN/m · forța din grinzile de margine {fmtNum(dg.chord_n)} kN · {fmtNum(dg.reaction)} kN pe fiecare perete de capăt{dg.spacing_inner ? ` · pe marginile întrerupte ale foilor pasul poate fi ${fmtNum(dg.spacing_inner, 0)} mm` : ""}.</Hint>
         {/if}
         {#if analysis.deck}
           {@const d = analysis.deck}
@@ -226,6 +232,39 @@
             <label><span>ζ (amortizare)</span><input type="number" step="0.005" min="0.005" bind:value={f.vibration.damping} /></label>
           </div>
           <Hint>(EI)<sub>b</sub> = E·t³/12 pe metru: OSB/3 de 22 mm (E ≈ 4930 N/mm²) ≈ 4300 Nm²/m. Masa ia doar acțiunile permanente.</Hint>
+        {/if}
+      </fieldset>
+      </DataSection>
+
+      <DataSection id="floor-diaphragm" n={5} title="Diafragmă">
+      <fieldset>
+        <legend>Planșeul ca diafragmă orizontală (EC5 9.2.3.2)</legend>
+        <label class="inline"><input type="checkbox" checked={!!f.diaphragm} onchange={(e) => (f.diaphragm = e.currentTarget.checked ? defaultDiaphragm(Math.max(8, f.spans.reduce((a, x) => a + x, 0)), f.spans.reduce((a, x) => a + x, 0), Math.max(0, p.actions.findIndex((a) => a.kind === "wind"))) : null)} /> Verifică planșeul la forțe orizontale în planul lui (vânt, seism)</label>
+        {#if f.diaphragm}
+          {@const dg = f.diaphragm}
+          <div class="grid">
+            <label><span>Deschiderea, între pereții care o reazemă [m]</span><input type="number" step="0.1" min="0.5" bind:value={dg.length} /></label>
+            <label><span>Lățimea, în lungul forței [m]</span><input type="number" step="0.1" min="0.5" bind:value={dg.width} /></label>
+            <label><span>Placa</span><select bind:value={dg.panel.kind}>{#each PANEL_KINDS as k}<option value={k.id}>{k.label}</option>{/each}</select></label>
+            <label><span>Grosimea plăcii [mm]</span><input type="number" step="1" min="8" bind:value={dg.panel.t} /></label>
+            <label><span>Pasul tijelor pe marginile foilor [mm]</span><input type="number" step="10" min="20" bind:value={dg.spacing} /></label>
+          </div>
+          <label class="inline"><input type="checkbox" bind:checked={dg.staggered} /> foile sunt așezate decalat</label>
+          <FastenerForm bind:fastener={dg.panel.fastener} kinds={["nail_ring", "nail_smooth", "screw"]} />
+          <table>
+            <thead><tr><th>Acțiunea</th><th>Încărcarea orizontală [kN/m]</th><th></th></tr></thead>
+            <tbody>
+              {#each dg.loads as l, i}
+                <tr>
+                  <td><select bind:value={l.action} aria-label="Acțiunea">{#each p.actions as a, k}<option value={k}>{a.name}</option>{/each}</select></td>
+                  <td><input type="number" step="0.1" bind:value={l.value} aria-label="Încărcarea orizontală" /></td>
+                  <td><button class="ghost small" title="Șterge" onclick={() => dg.loads.splice(i, 1)}>✕</button></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <button class="small outline" onclick={() => dg.loads.push({ action: 0, value: 1 })}>+ Încărcare</button>
+          <Hint>Diafragma lucrează ca o grindă culcată, rezemată pe pereții de la capete: încărcarea e forța orizontală pe metru de deschidere (de exemplu presiunea vântului pe fațadă × jumătate din înălțimea etajelor de deasupra și de dedesubt). Grinzile de margine iau momentul, N = q·ℓ²/(8·b), iar tijele de pe marginile foilor iau forța tăietoare, v = q·ℓ/(2·b). Metoda e valabilă pentru 2·b ≤ ℓ ≤ 6·b, cu plăcile prinse pe tot conturul. Grinda de margine se verifică cu secțiunea grinzii planșeului.</Hint>
         {/if}
       </fieldset>
       </DataSection>

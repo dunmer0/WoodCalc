@@ -61,6 +61,7 @@ fn floor(kind: FloorKind, joist: MemberDesign) -> FloorInput {
         ],
         line_loads: vec![],
         posts: None,
+        diaphragm: None,
         sls: DeflectionCategory::FloorTimberFinish,
         vibration: Some(FloorVibration {
             width: 5.0,
@@ -272,4 +273,65 @@ fn plate_modes_match_beam_and_n40() {
         .count() as f64;
     assert!((m1 - n40).abs() <= 1.0, "{m1} vs {n40}");
     assert!(p.n40 as f64 >= m1);
+}
+
+#[test]
+fn diaphragm_forces_follow_the_simple_beam() {
+    use crate::floor::diaphragm::FloorDiaphragm;
+    use wc_connections::fastener::{Fastener, FastenerKind};
+    use wc_connections::panel::{PanelKind, Sheathing};
+    let mut f = floor(FloorKind::Joists, md(50.0, 250.0));
+    f.actions.push(Action::new("W", ActionKind::Wind));
+    f.diaphragm = Some(FloorDiaphragm {
+        length: 8.0,
+        width: 4.0,
+        loads: vec![FloorLoad {
+            action: 2,
+            value: 2.0,
+        }],
+        panel: Sheathing {
+            kind: PanelKind::Osb3,
+            t: 18.0,
+            rho_k: 600.0,
+            fastener: Fastener::new(FastenerKind::NailRing, 2.8, 60.0, 600.0),
+        },
+        spacing: 100.0,
+        staggered: true,
+        chord: None,
+    });
+    let r = analyze_floor(&f).unwrap();
+    let d = r.diaphragm.unwrap();
+    // q_d = 1,5·2 = 3 kN/m; v = q·ℓ/(2b) = 3 kN/m; N = q·ℓ²/(8b) = 6 kN; reacțiunea 12 kN
+    assert!((d.q_ed - 3.0).abs() < 1e-9, "{}", d.q_ed);
+    assert!((d.v_ed - 3.0).abs() < 1e-9);
+    assert!((d.chord_n - 6.0).abs() < 1e-9);
+    assert!((d.reaction - 12.0).abs() < 1e-9);
+    // tijele: 1,2·Ff,Rd/s
+    let tije = d
+        .checks
+        .iter()
+        .find(|c| c.title.starts_with("Tijele"))
+        .unwrap();
+    assert!((tije.utilization - d.v_ed / d.v_rd).abs() < 1e-9);
+    assert!(d.v_rd > 3.0 && d.v_rd < 12.0, "{}", d.v_rd);
+    // centura întinsă: σ = 6000 / (50·250) = 0,48 N/mm²
+    let chord = d
+        .checks
+        .iter()
+        .find(|c| c.title.ends_with("întindere"))
+        .unwrap();
+    assert!(
+        chord.utilization > 0.02 && chord.utilization < 0.08,
+        "{}",
+        chord.utilization
+    );
+    // foile decalate: pasul interior 1,5·s
+    assert_eq!(d.spacing_inner, Some(150.0));
+    // de două ori mai lungă: forfecarea se dublează, centura de patru ori; peste 6·b nu se mai admite
+    f.diaphragm.as_mut().unwrap().length = 16.0;
+    let d2 = analyze_floor(&f).unwrap().diaphragm.unwrap();
+    assert!((d2.v_ed - 6.0).abs() < 1e-9 && (d2.chord_n - 24.0).abs() < 1e-9);
+    f.diaphragm.as_mut().unwrap().length = 30.0;
+    let d3 = analyze_floor(&f).unwrap().diaphragm.unwrap();
+    assert!(d3.checks[0].utilization > 1.0);
 }

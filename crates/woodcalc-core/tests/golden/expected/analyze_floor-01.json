@@ -1,5 +1,6 @@
 {
 "ok.deck": ["null"],
+"ok.diaphragm": ["null"],
 "ok.groups[].analysis.action_reactions[][].fx": [0.0,0.0,0.0,0.0],
 "ok.groups[].analysis.action_reactions[][].fz": [1.282404,1.282404,1.8,1.8],
 "ok.groups[].analysis.action_reactions[][].my": [0.0,0.0,0.0,0.0],
