@@ -1,10 +1,18 @@
 use super::*;
+use crate::structure3d::panels::PanelBracing;
+use crate::structure3d::spaced::PieceSpacing;
 use crate::structure3d::templates::{
     garage, gazebo, GarageParams, GarageRoof, GazeboParams, TemplateActions, TemplateModel,
 };
+use wc_actions::Action;
 use wc_actions::ActionKind;
+use wc_common::CheckResult;
+use wc_ec5::sls::DeflectionCategory;
+use wc_frame3d::{Dir, EndSprings, Node, Support};
+use wc_loads::snow::SnowSite;
 use wc_loads::snow::{ExposureCondition, ImportanceClass};
 use wc_loads::wind::TerrainCategory;
+use wc_loads::wind::WindSite;
 
 fn actions() -> Vec<Action> {
     vec![
