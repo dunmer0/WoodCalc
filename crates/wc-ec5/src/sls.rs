@@ -157,6 +157,9 @@ pub fn check_deflection_with_slip(
     check_deflection_general(inp, actions, &w_inst, kdef, &creep)
 }
 
+/// Sub această valoare [mm] o săgeată este zgomot numeric, nu ridicare.
+const NEGLIGIBLE_MM: f64 = 1e-9;
+
 /// Verificarea săgeților cu fluajul dat pe fiecare acțiune: `w_inst` [mm] pe acțiuni și
 /// `creep(i, ψ)` = partea de fluaj [mm] a acțiunii `i` (ψ = 1 la permanente, ψ₂ la variabile).
 /// La un element dintr-un singur material creep = ψ·k_def·w_inst; la o grindă compusă
@@ -169,14 +172,14 @@ pub fn check_deflection_general(
     creep: &dyn Fn(usize, f64) -> f64,
 ) -> Vec<CheckResult> {
     let l = in_mm(inp.span);
-    let vars: Vec<usize> = (0..actions.len())
-        .filter(|&i| !actions[i].kind.is_permanent())
+    // O acțiune variabilă care ridică elementul (săgeată negativă) este favorabilă: lipsește
+    // din combinație. De aceea se verifică și situația doar cu permanentele (ultima din listă).
+    let favourable = |i: usize| !actions[i].kind.is_permanent() && w_inst[i] < -NEGLIGIBLE_MM;
+    let leaders: Vec<Option<usize>> = (0..actions.len())
+        .filter(|&i| !actions[i].kind.is_permanent() && !favourable(i))
+        .map(Some)
+        .chain([None])
         .collect();
-    let leaders: Vec<Option<usize>> = if vars.is_empty() {
-        vec![None]
-    } else {
-        vars.iter().map(|&i| Some(i)).collect()
-    };
 
     let mut best_inst: Option<(f64, Option<usize>)> = None;
     let mut best_fin: Option<(f64, Option<usize>)> = None;
@@ -190,6 +193,8 @@ pub fn check_deflection_general(
             if a.kind.is_permanent() {
                 inst += w;
                 fin += w + creep(i, 1.0);
+            } else if favourable(i) {
+                continue;
             } else if Some(i) == lead {
                 inst += w;
                 fin += w + creep(i, psi.psi2);
@@ -313,5 +318,41 @@ mod tests {
         let r2 = check_deflection_with_slip(&inp, &actions, &[mm(3.0), mm(6.0)], &[mm(1.0)], 2.0);
         assert!((r2[1].utilization - (13.84 + 0.6) / 20.0).abs() < 1e-9);
         assert!((r2[0].utilization - r[0].utilization).abs() < 1e-9);
+    }
+
+    /// O acțiune variabilă care ridică elementul nu micșorează săgeata verificată: poate lipsi.
+    #[test]
+    fn a_favourable_variable_action_is_left_out() {
+        let inp = DeflectionInput {
+            material: StrengthClass::C24,
+            service_class: ServiceClass::SC1,
+            section: RectSection::mm(100.0, 200.0),
+            scheme: BeamScheme::SimplySupported,
+            span: m(4.0),
+            category: DeflectionCategory::RaftersAndPurlins,
+            provisional: false,
+            precamber: mm(0.0),
+            inst_limit: None,
+        };
+        let limit = 4000.0 / 300.0;
+        // doar vânt de sucțiune: rămâne săgeata din permanente
+        let lift = vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("V−", ActionKind::Wind),
+        ];
+        let r = check_deflection(&inp, &lift, &[mm(4.0), mm(-3.0)]);
+        assert!((r[0].utilization - 4.0 / limit).abs() < 1e-9);
+        assert!(r[0].title.contains("predominantă: —"));
+        assert!((r[1].utilization - 4.0 * 1.6 / 20.0).abs() < 1e-9);
+        // zăpadă + sucțiune: sucțiunea nu scade nimic din G + S
+        let both = vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("S", ActionKind::Snow),
+            Action::new("V−", ActionKind::Wind),
+        ];
+        let r = check_deflection(&inp, &both, &[mm(4.0), mm(6.0), mm(-3.0)]);
+        assert!((r[0].utilization - 10.0 / limit).abs() < 1e-9);
+        assert!(r[0].title.contains("predominantă: S"));
+        assert!((r[1].utilization - 13.84 / 20.0).abs() < 1e-9);
     }
 }
