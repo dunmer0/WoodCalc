@@ -2,6 +2,7 @@
 //! Lista comenzilor e în `woodcalc_core::ipc`, aceeași și pentru testarea în browser.
 
 mod files;
+mod report;
 
 use serde_json::Value;
 
@@ -54,6 +55,8 @@ pub fn run() {
             files::backup_read,
             files::window_state,
             files::window_close,
+            report::report_pdf,
+            report::report_docx,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației");

@@ -4011,6 +4011,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-docx"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "wc-drawing"
 version = "0.1.0"
 dependencies = [
@@ -4668,7 +4678,10 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "wc-docx",
  "wc-files",
+ "webview2-com",
+ "windows",
  "woodcalc-core",
 ]
 
