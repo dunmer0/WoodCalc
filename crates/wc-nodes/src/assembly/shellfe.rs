@@ -1358,7 +1358,7 @@ impl ShellModel {
 }
 
 /// Câte ipoteze (cele mai solicitate în plăci) primesc analiza de flambaj.
-const BUCKLE_CASES: usize = 3;
+pub(super) const BUCKLE_CASES: usize = 3;
 
 /// Factorul de reducere χ (EN 1993-1-1 6.3.1.2, curba c, α = 0,49) pentru zvelteţea λ̄.
 fn chi_c(lam: f64) -> f64 {

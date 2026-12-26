@@ -33,6 +33,7 @@ mod timberfe;
 mod base_plate;
 mod case;
 mod convert;
+mod run;
 mod types;
 mod welds;
 use base_plate::*;
@@ -574,53 +575,23 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
     }
 
     // ---- ipotezele ----
-    // ipotezele sunt independente: se calculează în paralel
-    let run_all = |prep: &Prepared, notes: &mut Vec<String>| -> Vec<AsmCaseResult> {
-        let nth = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-            .clamp(1, 16)
-            .min(cases.len().max(1));
-        let one = |c: &AsmCase, notes: &mut Vec<String>| {
-            let r = run_case(sp, prep, c, notes);
-            if sp.plate_plastic && prep.shell.is_some() {
-                shellfe::plastic_case(sp, prep, c, r, notes)
-            } else {
-                r
-            }
-        };
-        let mut slots: Vec<Option<(AsmCaseResult, Vec<String>)>> = vec![None; cases.len()];
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..nth)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut got = Vec::new();
-                        loop {
-                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if i >= cases.len() {
-                                break;
-                            }
-                            let mut n = Vec::new();
-                            let r = one(&cases[i], &mut n);
-                            got.push((i, r, n));
-                        }
-                        got
-                    })
-                })
-                .collect();
-            for h in handles {
-                for (i, r, n) in h.join().expect("fir de calcul") {
-                    slots[i] = Some((r, n));
-                }
-            }
-        });
-        let mut out = Vec::with_capacity(cases.len());
-        for s in slots.into_iter().flatten() {
-            notes.extend(s.1);
-            out.push(s.0);
-        }
-        out
+    // ce adaugă oricum verificarea contactului la utilizarea fiecărei ipoteze
+    let contact: Vec<Option<CheckResult>> = match &sp.rest {
+        Some(q) => given
+            .iter()
+            .map(|c| {
+                let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
+                q.check(p, sp.service_class, c.duration)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let floor: Vec<Option<f64>> = contact
+        .iter()
+        .map(|k| k.as_ref().map(|k| k.utilization))
+        .collect();
+    let run_all = |prep: &Prepared, notes: &mut Vec<String>| {
+        run::run_cases(sp, prep, given, cases, &floor, notes)
     };
     let mut case_notes = Vec::new();
     let mut out = run_all(&prep, &mut case_notes);
@@ -677,13 +648,10 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
             shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
         }
     }
-    if let Some(q) = &sp.rest {
-        for (r, c) in out.iter_mut().zip(given) {
-            let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
-            if let Some(k) = q.check(p, sp.service_class, c.duration) {
-                r.utilization = r.utilization.max(k.utilization);
-                r.groups.push(("Contact".into(), vec![k]));
-            }
+    for (r, k) in out.iter_mut().zip(contact) {
+        if let Some(k) = k {
+            r.utilization = r.utilization.max(k.utilization);
+            r.groups.push(("Contact".into(), vec![k]));
         }
     }
     let mut governing = None;
