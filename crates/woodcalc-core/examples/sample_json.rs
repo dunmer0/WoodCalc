@@ -27,6 +27,7 @@ fn main() {
         ..Default::default()
     };
     let el = workflows::ElementWithActions {
+        fire: None,
         member: member.clone(),
         actions: vec![
             Action::new("G", ActionKind::Permanent),

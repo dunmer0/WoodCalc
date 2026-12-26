@@ -18,6 +18,7 @@
   import { captureView } from "./lib/report/capture";
   import RoofView from "./lib/roof/RoofView.svelte";
   import TrussView from "./lib/truss/TrussView.svelte";
+  import FoundationView from "./lib/foundation/FoundationView.svelte";
   import JointView from "./lib/joints/JointView.svelte";
   import ConnectorView from "./lib/joints/ConnectorView.svelte";
   import NotchView from "./lib/joints/NotchView.svelte";
@@ -36,7 +37,7 @@
   import { autoRecalc } from "./lib/ui/recalc.svelte";
   import { projectActions } from "./lib/util";
   import ModelIcon from "./lib/model/Icon.svelte";
-  import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
+  import { fireName, fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
   let materials: MaterialEntry[] = $state([]);
   let backendError = $state("");
@@ -45,6 +46,7 @@
   let selectedCombo = $state<number | null>(null);
   let tab: "diagrams" | "data" | "combos" | "nm" = $state("diagrams");
   let directChecks: CheckResult[] = $state([]);
+  let directFire: { title: string; checks: CheckResult[] } | null = $state(null);
 
   const el = $derived(store.view.kind === "element" ? store.project.elements[store.view.index] : undefined);
   const total = $derived(analysis ? analysis.parts.reduce((a, p) => a + p.projected, 0) : 0);
@@ -122,6 +124,7 @@
     reset: () => {
       analysis = null;
       directChecks = [];
+      directFire = null;
     },
     run: async (stale) => {
       const current = el!;
@@ -142,7 +145,7 @@
 
   const groups = $derived.by(() => {
     if (!el) return [];
-    if (el.mode === "direct") return [{ title: "SLU", checks: directChecks }];
+    if (el.mode === "direct") return [{ title: "SLU", checks: directChecks }, ...(directFire ? [directFire] : [])];
     if (!analysis) return [];
     const uls = combo ? combo.report.checks : [];
     const sls = analysis.sls.flatMap((s) => {
@@ -153,6 +156,7 @@
     return [
       { title: combo ? `SLU · ${combo.combination.name} · x = ${fmtNum(combo.governing_x)} m` : "SLU", checks: uls },
       { title: "SLS · săgeți", checks: sls },
+      ...(analysis.fire ? [{ title: `Foc ${fireName(analysis.fire.design)} · ${analysis.fire.combination.name} · x = ${fmtNum(analysis.fire.governing_x)} m`, checks: analysis.fire.report.report.checks }] : []),
     ];
   });
 
@@ -254,7 +258,7 @@
       <WallView {materials} />
     {:else if store.view.kind === "joint"}
       {@const j = store.project.joints[store.view.index]}
-      {#if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}{#await pages.node() then { default: NodeView }}<NodeView {materials} />{/await}{:else if j?.shoe}{#await pages.shoe() then { default: ShoeView }}<ShoeView {materials} />{/await}{:else if j?.assembly}{#await pages.assembly() then { default: AssemblyView }}<AssemblyView {materials} />{/await}{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if j?.foundation}<FoundationView />{:else if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}{#await pages.node() then { default: NodeView }}<NodeView {materials} />{/await}{:else if j?.shoe}{#await pages.shoe() then { default: ShoeView }}<ShoeView {materials} />{/await}{:else if j?.assembly}{#await pages.assembly() then { default: AssemblyView }}<AssemblyView {materials} />{/await}{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.view.kind === "truss"}
       <TrussView {materials} />
     {:else if store.view.kind === "roof"}
@@ -273,14 +277,14 @@
         </div>
 
         {#if el.mode === "direct"}
-          <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} />
+          <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} bind:fireGroup={directFire} />
         {:else}
           <Tabs bind:value={tab} tabs={[{ id: "diagrams", label: "Rezultate" }, { id: "data", label: "Date" }, { id: "nm", label: "Interacțiune N–M" }, { id: "combos", label: `Combinații (${analysis?.combos.length ?? 0})` }]} />
 
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 
           {#if tab === "data"}
-            <ElementData bind:element={store.project.elements[store.view.index].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} />
+            <ElementData bind:element={store.project.elements[store.view.index].beam} actions={store.project.actions} {materials} snow={analysis?.snow ?? []} wind={analysis?.wind ?? null} seismic={analysis?.seismic ?? null} deck={analysis?.deck ?? null} fire={analysis?.fire ?? null} wallWind={analysis?.wall_wind ?? null} snowDrift={analysis?.snow_drift ?? null} />
           {:else if !analysis}
             <p class="muted">Se calculează…</p>
           {:else if tab === "diagrams"}

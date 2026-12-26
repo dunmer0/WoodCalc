@@ -50,6 +50,11 @@ impl Setup<'_> {
     fn element(&self, name: &str, loads: Vec<ElementLoad>, auto: bool) -> BeamElement {
         let Setup { inp, envelope, .. } = *self;
         BeamElement {
+            wall_wind: None,
+            snow_drift: inp
+                .snow_drift
+                .filter(|_| inp.auto_snow && inp.snow.is_some()),
+            fire: inp.fire,
             name: format!("{} · {name}", inp.name),
             member: self.member.clone(),
             beam: self.beam.clone(),
@@ -60,6 +65,7 @@ impl Setup<'_> {
                 .wind_zone
                 .filter(|_| auto && !envelope)
                 .map(|zone| ElementWind {
+                    theta90: false,
                     roof: WindRoof::Duopitch,
                     zone,
                     area: None,
@@ -220,6 +226,7 @@ fn collar_members(
 ) -> (Option<AxialMember>, Option<AxialMember>) {
     let g = &inp.geometry;
     let ra = &out.left.actions;
+    let fire = crate::roof::fire_all_around(inp);
     let mut collar = None;
     let mut collar2 = None;
     if let (Some(n), Some(xc2)) = (out.collar_n.get(1), g.collar2_x()) {
@@ -229,6 +236,7 @@ fn collar_members(
             out.collar_length[1],
             ra,
             n.clone(),
+            fire,
         );
         am.x = xc2;
         collar2 = Some(am);
@@ -243,7 +251,14 @@ fn collar_members(
             }
             _ => n,
         };
-        let mut am = axial_member("Clește".into(), collar_member, out.collar_length[0], ra, n);
+        let mut am = axial_member(
+            "Clește".into(),
+            collar_member,
+            out.collar_length[0],
+            ra,
+            n,
+            fire,
+        );
         am.x = g.collar_x().unwrap_or(0.0);
         collar = Some(am);
     }

@@ -331,6 +331,35 @@ pub fn duopitch_wind_90(
     Ok(net_wind(site, duopitch_cpe_90(zone, alpha_deg, area)?))
 }
 
+/// Vântul în lungul coamei / al streșinii (θ = 90°): două pante după Tabel 4.4b (F, G, H, I), o
+/// pantă după Tabel 4.3b (F = cea mai defavorabilă dintre F de sus și F de jos, G, H, I). Doar
+/// suctiune.
+pub fn roof_wind_90(
+    site: &WindSite,
+    roof: WindRoof,
+    zone: RoofZone,
+    alpha_deg: f64,
+    area: f64,
+) -> Result<RoofWind, WindError> {
+    match roof {
+        WindRoof::Duopitch => duopitch_wind_90(site, zone, alpha_deg, area),
+        WindRoof::Monopitch => {
+            if zone_index(zone) > 3 {
+                return Err(WindError::ZoneNotOnRoof);
+            }
+            if alpha_deg < 5.0 {
+                return duopitch_wind_90(site, zone, alpha_deg, area);
+            }
+            let at = |z| table_cpe(CpeTable::Mono90, z, alpha_deg, area);
+            let mut cpe = at(TableZone::of(zone));
+            if zone == RoofZone::F {
+                cpe.cpe_neg = cpe.cpe_neg.min(at(TableZone::FUp).cpe_neg);
+            }
+            Ok(net_wind(site, cpe))
+        }
+    }
+}
+
 fn net_wind(site: &WindSite, cpe: ExternalPressure) -> RoofWind {
     let profile = site.profile();
     let g = site.importance.gamma_iw();

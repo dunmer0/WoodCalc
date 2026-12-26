@@ -290,6 +290,13 @@ pub struct DesignStrengths {
     pub f_c90_d: Pressure,
     #[serde(with = "serde_n_mm2")]
     pub f_v_d: Pressure,
+    /// Rezistența la forfecare pe direcția lui b, când diferă de `f_v_d` (LVL pe cant)
+    #[serde(
+        with = "wc_common::units::serde_opt_n_mm2",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub f_v_y_d: Option<Pressure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

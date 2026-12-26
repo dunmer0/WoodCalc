@@ -13,6 +13,6 @@ pub use snow::{
 };
 pub use wall_wind::{wall_wind, wall_wind_zones, WallZone, WallZoneWind};
 pub use wind::{
-    roof_cpe, roof_wind, roof_wind_zones, wind_profile, ExternalPressure, RoofWind, RoofZone,
-    TerrainCategory, WindError, WindProfile, WindRoof, WindSite, ZoneWind,
+    roof_cpe, roof_wind, roof_wind_90, roof_wind_zones, wind_profile, ExternalPressure, RoofWind,
+    RoofZone, TerrainCategory, WindError, WindProfile, WindRoof, WindSite, ZoneWind,
 };

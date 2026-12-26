@@ -95,6 +95,14 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             let d: LoadDuration = arg(args, "duration")?;
             to(serde_json::to_value(check_member(&m, &f, d)))
         }
+        "check_member_fire" => {
+            let m: MemberDesign = arg(args, "member")?;
+            let fire: crate::ec5::FireDesign = arg(args, "fire")?;
+            let f: DesignForces = arg(args, "forces")?;
+            to(serde_json::to_value(crate::ec5::check_member_fire(
+                &m, &fire, &f,
+            )))
+        }
         "nm_diagram" => {
             let m: MemberDesign = arg(args, "member")?;
             let d: LoadDuration = arg(args, "duration")?;
@@ -176,6 +184,19 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
         "analyze_joint" => {
             let i: JointAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(analyze_joint(&i)))
+        }
+        "analyze_foundation" => {
+            let i: crate::foundation::FoundationInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::foundation::analyze_foundation(
+                &i,
+            )))
+        }
+        "size_foundation" => {
+            let i: crate::foundation::FoundationInput = arg(args, "input")?;
+            let b_max: f64 = arg(args, "bMax")?;
+            to(serde_json::to_value(crate::foundation::size_foundation(
+                &i, b_max,
+            )))
         }
         "analyze_connector" => {
             let i: ConnectorAnalysisInput = arg(args, "input")?;

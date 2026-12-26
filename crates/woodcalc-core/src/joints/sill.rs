@@ -8,7 +8,7 @@ use wc_ec5::{check_member, Bearing, DesignForces, MemberDesign, MemberReport, St
 use wc_materials::{MaterialKind, RectSection};
 
 /// kc,90 pentru o grindă rezemată continuu, cu forțe la distanță l1 ≥ 2h (EC5 6.1.5(4)):
-/// 1,25 lemn masiv de rășinoase, 1,5 lemn lamelat încleiat; altfel 1,0.
+/// 1,25 lemn masiv de rășinoase, 1,5 lemn lamelat încleiat; altfel (LVL) 1,0.
 pub fn k_c90_continuous(beam: &MemberDesign, spacing_mm: f64) -> f64 {
     if spacing_mm < 2.0 * in_mm(beam.section.h) {
         return 1.0;
@@ -16,6 +16,7 @@ pub fn k_c90_continuous(beam: &MemberDesign, spacing_mm: f64) -> f64 {
     match beam.material.kind() {
         MaterialKind::Solid => 1.25,
         MaterialKind::Glulam => 1.5,
+        MaterialKind::Lvl => 1.0,
     }
 }
 

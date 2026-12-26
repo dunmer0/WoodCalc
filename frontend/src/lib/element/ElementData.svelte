@@ -4,9 +4,12 @@
   import DataLayout from "../ui/DataLayout.svelte";
   import DataSection from "../ui/DataSection.svelte";
   import MemberForm from "./MemberForm.svelte";
-  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type DeckModel, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, ROOF_ZONES, WIND_ROOFS } from "../types";
+  import FireForm from "./FireForm.svelte";
+  import SnowDriftForm from "./SnowDriftForm.svelte";
+  import FireSummary from "./FireSummary.svelte";
+  import { DEFLECTION_CATEGORIES, DIRECTIONS, fmtNum, type Action, type BeamElement, type DeckModel, type LoadSpec, type MaterialEntry, type SnowDetail, type SupportKind, type WindDetail, type SeismicDetail, type FireAnalysis, type SnowDriftDetail, type WallWindDetail, type WallZone, ROOF_ZONES, WALL_ZONES, WIND_ROOFS } from "../types";
 
-  let { element = $bindable(), actions, materials, snow = [], wind = null, seismic = null, deck = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null; seismic?: SeismicDetail | null; deck?: DeckModel | null } = $props();
+  let { element = $bindable(), actions, materials, snow = [], wind = null, seismic = null, deck = null, fire = null, wallWind = null, snowDrift = null }: { element: BeamElement; actions: Action[]; materials: MaterialEntry[]; snow?: SnowDetail[]; wind?: WindDetail | null; seismic?: SeismicDetail | null; deck?: DeckModel | null; fire?: FireAnalysis | null; wallWind?: WallWindDetail | null; snowDrift?: SnowDriftDetail | null } = $props();
 
   const SUPPORTS: { id: SupportKind; label: string }[] = [
     { id: "pinned", label: "Articulație" },
@@ -44,13 +47,33 @@
   }
   const unit = (t: LoadSpec["type"]) => (t === "area" ? "kN/m²" : t === "line" || t === "line_range" ? "kN/m" : t === "snow" ? "× μ1" : "kN");
   const snowOf = (i: number) => snow.find((s) => s.load === i);
+  // vântul din proiect: pe acoperiș (zonele F–J) sau pe perete (zonele A–E), nu amândouă
+  const windOn = $derived(!!element.auto_wind || !!element.wall_wind);
   function toggleWind(on: boolean) {
     element.auto_wind = on ? { roof: "duopitch", zone: "H", area: null } : null;
+    if (!on) element.wall_wind = null;
   }
+  function setWindPlace(wall: boolean) {
+    if (wall) {
+      element.wall_wind = { zone: "A", area: element.auto_wind?.area ?? null };
+      element.auto_wind = null;
+    } else {
+      element.auto_wind = { roof: "duopitch", zone: "H", area: element.wall_wind?.area ?? null };
+      element.wall_wind = null;
+    }
+  }
+  function setTheta90(on: boolean) {
+    if (!element.auto_wind) return;
+    element.auto_wind.theta90 = on;
+    if (on && element.auto_wind.zone === "J") element.auto_wind.zone = "I";
+    if (!on && element.auto_wind.roof === "monopitch" && element.auto_wind.zone === "I") element.auto_wind.zone = "H";
+  }
+  const roofZones = $derived(ROOF_ZONES.filter((z) => (element.auto_wind?.theta90 ? z.id !== "J" : !z.duoOnly || element.auto_wind?.roof === "duopitch")));
+  const ZONE_90: Record<string, string> = { F: "F – colț, la fronton", G: "G – margine, la fronton", H: "H – fâșia următoare", I: "I – restul acoperișului" };
   function setWindRoof(r: "monopitch" | "duopitch") {
     if (!element.auto_wind) return;
     element.auto_wind.roof = r;
-    if (r === "monopitch" && (element.auto_wind.zone === "I" || element.auto_wind.zone === "J")) element.auto_wind.zone = "H";
+    if (r === "monopitch" && !element.auto_wind.theta90 && (element.auto_wind.zone === "I" || element.auto_wind.zone === "J")) element.auto_wind.zone = "H";
   }
   const manualWind = $derived(element.loads.some((l) => actions[l.action]?.kind === "wind"));
   function toggleCantilever(side: "cantilever_left" | "cantilever_right", on: boolean) {
@@ -58,7 +81,7 @@
   }
 </script>
 
-<DataLayout sections={[{ id: "beam-geo", label: "Geometrie" }, { id: "beam-member", label: "Piesă" }, { id: "beam-loads", label: "Încărcări" }, { id: "beam-opt", label: "Săgeți" }]}>
+<DataLayout sections={[{ id: "beam-geo", label: "Geometrie" }, { id: "beam-member", label: "Piesă" }, { id: "beam-loads", label: "Încărcări" }, { id: "beam-fire", label: "Foc" }, { id: "beam-opt", label: "Săgeți" }]}>
   <DataSection id="beam-geo" n={1} title="Geometrie și reazeme">
   <fieldset>
     <legend>Geometrie și reazeme</legend>
@@ -113,7 +136,33 @@
           {:else if element.loads.some((l) => l.load.type === "snow")}Elementul are o încărcare de zăpadă dată manual; aceea se folosește.{/if}
         </p>
     {/if}
-    <label class="inline"><input type="checkbox" checked={element.auto_wind !== null} onchange={(e) => toggleWind(e.currentTarget.checked)} /> Vânt din proiect (CR 1-1-4)</label>
+    {#if element.auto_snow}<SnowDriftForm bind:drift={element.snow_drift} slope={element.beam.slope_deg} detail={snowDrift} />{/if}
+    <label class="inline"><input type="checkbox" checked={windOn} onchange={(e) => toggleWind(e.currentTarget.checked)} /> Vânt din proiect (CR 1-1-4)</label>
+    {#if windOn}
+      <div role="radiogroup" aria-label="Unde stă elementul" class="segmented small-seg">
+        <button role="radio" aria-checked={!element.wall_wind} class:active={!element.wall_wind} onclick={() => { if (element.wall_wind) setWindPlace(false); }}>Pe acoperiș</button>
+        <button role="radio" aria-checked={!!element.wall_wind} class:active={!!element.wall_wind} onclick={() => { if (!element.wall_wind) setWindPlace(true); }}>Pe perete</button>
+      </div>
+    {/if}
+    {#if element.wall_wind}
+      <div class="grid">
+        <label><span>Zona de suctiune (CR 1-1-4 Fig. 4.5)</span>
+          <select value={element.wall_wind.zone} onchange={(e) => (element.wall_wind!.zone = e.currentTarget.value as WallZone)}>
+            {#each WALL_ZONES.filter((z) => z.id !== "D") as z}<option value={z.id}>{z.label}</option>{/each}
+          </select>
+        </label>
+        <label><span>Aria încărcată [m²] (gol = lungime × interax)</span>
+          <input type="number" step="0.5" min="0" placeholder={wallWind ? fmtNum(wallWind.area) : ""} bind:value={element.wall_wind.area} />
+        </label>
+      </div>
+      <p class="hint mono">
+        {#if manualWind}Elementul are încărcări date manual pe o acțiune de vânt; acelea se folosesc.
+        {:else if wallWind}A = {fmtNum(wallWind.area)} m² · h/d = {fmtNum(wallWind.pressure.h_over_d)} · q<sub>p</sub> = {fmtNum(wallWind.pressure.profile.qp, 3)} kN/m²<br />
+          presiune (zona D): c<sub>pe</sub> = {fmtNum(wallWind.pressure.cpe)} · c<sub>pi</sub> = {fmtNum(wallWind.pressure.cpi, 1)} · w = {fmtNum(wallWind.pressure.w, 3)} kN/m² → {fmtNum(wallWind.q_pressure, 3)} kN/m<br />
+          suctiune (zona {wallWind.suction.zone}): c<sub>pe</sub> = {fmtNum(wallWind.suction.cpe)} · c<sub>pi</sub> = +{fmtNum(wallWind.suction.cpi, 1)} · w = {fmtNum(wallWind.suction.w, 3)} kN/m² → {fmtNum(wallWind.q_suction, 3)} kN/m (perpendicular pe bară)
+        {/if}
+      </p>
+    {/if}
     {#if element.auto_wind}
       <div class="grid">
         <label><span>Acoperiș</span>
@@ -123,12 +172,13 @@
         </label>
         <label><span>Zona (CR 1-1-4 Fig. 4.7/4.8)</span>
           <select bind:value={element.auto_wind.zone}>
-            {#each ROOF_ZONES.filter((z) => !z.duoOnly || element.auto_wind?.roof === "duopitch") as z}<option value={z.id}>{z.label}</option>{/each}
+            {#each roofZones as z}<option value={z.id}>{element.auto_wind.theta90 ? ZONE_90[z.id] : z.label}</option>{/each}
           </select>
         </label>
         <label><span>Aria încărcată [m²] (gol = lungime × interax)</span>
           <input type="number" step="0.5" min="0" placeholder={wind ? fmtNum(wind.area) : ""} bind:value={element.auto_wind.area} />
         </label>
+        <label class="inline" title="CR 1-1-4 Tabel 4.3b / 4.4b: vântul bate în lungul coamei, zonele F, G, H, I de la fronton spre interior"><input type="checkbox" checked={!!element.auto_wind.theta90} onchange={(e) => setTheta90(e.currentTarget.checked)} /> Vânt în lungul coamei (θ = 90°)</label>
       </div>
       <p class="hint mono">
         {#if manualWind}Elementul are încărcări date manual pe o acțiune de vânt; acelea se folosesc.
@@ -199,7 +249,15 @@
   </fieldset>
   </DataSection>
 
-  <DataSection id="beam-opt" n={4} title="Săgeți (SLS)">
+  <DataSection id="beam-fire" n={4} title="Foc">
+  <FireForm bind:fire={element.fire} note="Reazemul (compresiunea ⊥ fibre, crestătura) nu se verifică la foc." />
+  {#if element.fire && fire}
+    <FireSummary report={fire.report} minutes={fire.design.minutes} combo={`${fire.combination.name} · x = ${fmtNum(fire.governing_x)} m`} util={fire.max_utilization} />
+  {/if}
+  {#if element.fire && element.deck}<p class="warn small">Secțiunea T cu placă OSB nu se ia în calcul la foc: se verifică grinda singură, pe secțiunea rămasă.</p>{/if}
+  </DataSection>
+
+  <DataSection id="beam-opt" n={5} title="Săgeți (SLS)">
   <fieldset>
     <legend>Săgeți (SLS)</legend>
     <div class="grid">

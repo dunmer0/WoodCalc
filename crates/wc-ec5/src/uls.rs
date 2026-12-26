@@ -33,6 +33,7 @@ pub fn notch_k_v(n: &Notch, h: f64, kind: MaterialKind) -> f64 {
     let k_n = match kind {
         MaterialKind::Solid => 5.0,
         MaterialKind::Glulam => 6.5,
+        MaterialKind::Lvl => 4.5,
     };
     let alpha = (n.h_ef / h).clamp(1e-6, 1.0);
     if alpha >= 1.0 - 1e-12 {
@@ -45,11 +46,13 @@ pub fn notch_k_v(n: &Notch, h: f64, kind: MaterialKind) -> f64 {
     (num / den).min(1.0)
 }
 
-/// k_shape la torsiune, EC5 (6.15), secțiune dreptunghiulară.
+/// k_shape la torsiune, secțiune dreptunghiulară: EC5 (6.15) în forma din amendamentul
+/// A2:2014, min(1 + 0,05·h/b; 1,3). Forma din 2004, min(1 + 0,15·h/b; 2,0), dădea rezistențe
+/// mai mari și a fost înlocuită.
 pub fn k_shape_rect(s: &RectSection) -> f64 {
     let (a, b) = (in_mm(s.b), in_mm(s.h));
     let (small, big) = if a <= b { (a, b) } else { (b, a) };
-    (1.0 + 0.15 * big / small).min(2.0)
+    (1.0 + 0.05 * big / small).min(1.3)
 }
 
 /// Tensiunea maximă din torsiune pe secțiunea dreptunghiulară [N/mm²]:
@@ -67,6 +70,27 @@ pub fn design_strengths(m: &MemberDesign, duration: LoadDuration) -> DesignStren
     let gm = coef::gamma_m(kind);
     let fd = |fk: Pressure| fk * (k_mod * m.k_sys / gm);
     let s = m.section;
+    if let Some(lvl) = m.material.lvl() {
+        // LVL pe cant: kh după înălțime la încovoierea pe axa tare, rezistențele „flat” la
+        // încovoierea și forfecarea pe axa slabă; kl din lungimea piesei, când se știe (lungimea
+        // de flambaj cea mai mare), și doar ca reducere
+        let length = [m.stability.l_ef_y, m.stability.l_ef_z]
+            .into_iter()
+            .flatten()
+            .fold(None, |a: Option<Length>, l| Some(a.map_or(l, |a| a.max(l))));
+        let k_l = length.map_or(1.0, |l| coef::k_l_lvl(l, lvl.s).min(1.0));
+        return DesignStrengths {
+            k_mod,
+            gamma_m: gm,
+            f_m_y_d: fd(p.f_m_k) * coef::k_h_lvl(s.h, lvl.s),
+            f_m_z_d: fd(n_mm2(lvl.f_m_flat_k)),
+            f_t0_d: fd(p.f_t0_k) * k_l,
+            f_c0_d: fd(p.f_c0_k),
+            f_c90_d: fd(p.f_c90_k),
+            f_v_d: fd(p.f_v_k),
+            f_v_y_d: Some(fd(n_mm2(lvl.f_v_flat_k))),
+        };
+    }
     DesignStrengths {
         k_mod,
         gamma_m: gm,
@@ -76,6 +100,7 @@ pub fn design_strengths(m: &MemberDesign, duration: LoadDuration) -> DesignStren
         f_c0_d: fd(p.f_c0_k),
         f_c90_d: fd(p.f_c90_k),
         f_v_d: fd(p.f_v_k),
+        f_v_y_d: None,
     }
 }
 
@@ -141,7 +166,7 @@ fn lateral_torsional_scaled(m: &MemberDesign, l_ef: Length, factor: f64) -> LtbC
         // (6.32) lemn masiv de rășinoase cu secțiune dreptunghiulară
         MaterialKind::Solid => p.e0_05 * (s.b * s.b) / (s.h * l_ef) * 0.78,
         // (6.31) formula generală
-        MaterialKind::Glulam => {
+        MaterialKind::Glulam | MaterialKind::Lvl => {
             (p.e0_05 * s.i_z() * p.g_05 * s.i_tor()).sqrt() / (l_ef * s.w_y())
                 * std::f64::consts::PI
         }
@@ -200,6 +225,17 @@ fn check_section(
     f: &DesignForces,
     duration: LoadDuration,
 ) -> MemberReport {
+    check_section_with(m, sp, f, duration, design_strengths(m, duration))
+}
+
+/// Verificările secțiunii cu rezistențele de calcul date (situația normală sau cea de incendiu).
+pub(crate) fn check_section_with(
+    m: &MemberDesign,
+    sp: Option<&BuiltUp>,
+    f: &DesignForces,
+    duration: LoadDuration,
+    d: DesignStrengths,
+) -> MemberReport {
     let given = m.stability;
     let resolved = MemberDesign {
         stability: given.effective(m.section.h),
@@ -213,7 +249,6 @@ fn check_section(
         Some(c) => m.section.widened(c.n() as f64),
         None => m.section,
     };
-    let d = design_strengths(m, duration);
     let km = coef::K_M_RECT;
     let mut checks = Vec::new();
 
@@ -409,18 +444,16 @@ fn check_section(
     // Forfecare
     let kcr = coef::k_cr(kind);
     let a_ef = s.area() * kcr;
-    for (vf, axis) in [(f.v_z, "z"), (f.v_y, "y")] {
+    // la LVL, forfecarea pe direcția lui b are rezistența ei (f_v,0,flat)
+    let f_v_y_d = d.f_v_y_d.unwrap_or(d.f_v_d);
+    for (vf, axis, fv) in [(f.v_z, "z", d.f_v_d), (f.v_y, "y", f_v_y_d)] {
         if wc_common::units::in_kn(vf).abs() > EPS {
             let tau: Pressure = vf.abs() / a_ef * 1.5;
             checks.push(CheckResult {
                 reference: "EC5 6.1.7 (6.13)".into(),
                 title: format!("Forfecare (V{axis})"),
-                utilization: r(tau, d.f_v_d),
-                values: vec![
-                    v("kcr", kcr, "-"),
-                    stress("τd", tau),
-                    stress("fv,d", d.f_v_d),
-                ],
+                utilization: r(tau, fv),
+                values: vec![v("kcr", kcr, "-"), stress("τd", tau), stress("fv,d", fv)],
             });
         }
     }
@@ -429,8 +462,8 @@ fn check_section(
     // din DIN EN 1995-1-1/NA (NCI la 6.1.7). Cu torsiune, cele două forfecări intră în
     // interacțiunea de mai jos, deci verificarea aceasta ar fi o dublură.
     let shear_ratio =
-        |vf| wc_common::units::in_kn(vf).abs() * 1e3 * 1.5 / in_mm2(a_ef) / in_n_mm2(d.f_v_d);
-    let (ty, tz) = (shear_ratio(f.v_y), shear_ratio(f.v_z));
+        |vf, fv| wc_common::units::in_kn(vf).abs() * 1e3 * 1.5 / in_mm2(a_ef) / in_n_mm2(fv);
+    let (ty, tz) = (shear_ratio(f.v_y, f_v_y_d), shear_ratio(f.v_z, d.f_v_d));
     let both_shears =
         wc_common::units::in_kn(f.v_y).abs() > EPS && wc_common::units::in_kn(f.v_z).abs() > EPS;
     if both_shears && torque <= EPS {
@@ -481,7 +514,7 @@ fn check_section(
         let ks = k_shape_rect(&one);
         let fv = in_n_mm2(d.f_v_d);
         checks.push(CheckResult {
-            reference: "EC5 6.1.8 (6.14), (6.15)".into(),
+            reference: "EC5 6.1.8 (6.14), (6.15) cu A2:2014".into(),
             title: "Torsiune".into(),
             utilization: tau_t / (ks * fv),
             values: vec![

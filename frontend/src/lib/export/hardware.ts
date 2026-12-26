@@ -208,10 +208,12 @@ export function trussHardware(t: TrussSpec, a: TrussAnalysis): Hardware[] {
   const js = a.joints ?? [];
   if (!t.joints?.enabled || !js.length) return [];
   const nodes = new Set(js.map((g) => g.node)).size;
-  const pt = t.joints.node.plate_t;
-  const faces = t.joints.node.kind === "nailed_plates" || js.some((g) => g.spec.joint.kind === "steel_outer" || g.spec.both_faces) ? 2 : 1;
+  const node = t.joints.node;
+  // plăci multi-cui: câte una pe fiecare față a fiecărui nod, fără tije separate
+  if (node.kind === "punched_plates") return [{ kind: "plate", name: `Placă multi-cui ${node.plate.name}, ${num(node.plate.t)} mm (dimensiuni după detaliu)`, count: 2 * nodes, place: "nodurile fermei" }];
+  const faces = node.kind === "nailed_plates" || js.some((g) => g.spec?.joint.kind === "steel_outer" || g.spec?.both_faces) ? 2 : 1;
   return [
-    { kind: "plate", name: `Placă de nod, tablă ${num(pt)} mm (dimensiuni după detaliu)`, count: faces * nodes, place: "nodurile fermei" },
-    ...js.map((g) => fastenerHw(g.spec.fastener, g.fasteners, "nodurile fermei", grip(g.spec))),
+    { kind: "plate", name: `Placă de nod, tablă ${num(node.plate_t)} mm (dimensiuni după detaliu)`, count: faces * nodes, place: "nodurile fermei" },
+    ...js.flatMap((g) => (g.spec ? [fastenerHw(g.spec.fastener, g.fasteners, "nodurile fermei", grip(g.spec))] : [])),
   ];
 }

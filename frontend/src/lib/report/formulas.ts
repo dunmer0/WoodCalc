@@ -8,6 +8,8 @@ const F: [RegExp, string[]][] = [
   [/\(C\.13\)/, ["V_d = F_{c,d} / (120 · k_c) (λ_{ef} < 30);  F_{c,d} · λ_{ef} / (3600 · k_c) (λ_{ef} < 60);  F_{c,d} / (60 · k_c) (λ_{ef} ≥ 60)", "T_d = (V_d + V_y) · ℓ_1 / a_1;  T = T_d (2 piese), 0,5 · T_d (3), 0,4 · T_d (4)", "τ_d = 1,5 · T / (k_{cr} · h · ℓ_2) ≤ f_{v,d}"]],
   [/\(6\.23\).*pe o piesă/, ["(σ_{Mz,d} − σ_{N,d}) / (k_c · f_{c,0,d}) + σ_{m,y,d} / f_{m,y,d} și σ_{m,z,d} / f_{m,z,d} (cu k_m = 0,7 pe una din ele) ≤ 1;  k_c = k_{c,y} pe toată lungimea, k_{c,1} între prinderi", "cu fururi: σ_{Mz,d} = M_z · z_1 / I_{tot};  σ_{m,z,d} = M_z · b / (2 · I_{tot}) + V_y · ℓ_1 / (2 · n · W_z)", "alăturate, cu tije (B.7, B.8): σ_{Mz,d} = γ_1 · a_1 · M_z / I_{ef};  σ_{m,z,d} = 0,5 · b · M_z / I_{ef}"]],
   [/\(6\.17\).*pe o piesă/, ["(σ_{Mz,d} + σ_{N,d}) / f_{t,0,d} + σ_{m,y,d} / f_{m,y,d} și σ_{m,z,d} / f_{m,z,d} (cu k_m = 0,7 pe una din ele) ≤ 1", "cu fururi: σ_{Mz,d} = M_z · z_1 / I_{tot};  σ_{m,z,d} = M_z · b / (2 · I_{tot}) + V_y · ℓ_1 / (2 · n · W_z)", "alăturate, cu tije (B.7, B.8): σ_{Mz,d} = γ_1 · a_1 · M_z / I_{ef};  σ_{m,z,d} = 0,5 · b · M_z / I_{ef}"]],
+  [/EC5-1-2 4\.2\.2 \(4\.1\)/, ["d_{char,n} = β_n · t;  d_{ef} = d_{char,n} + k_0 · d_0,  d_0 = 7 mm,  k_0 = min(t / 20; 1)", "b_{fi} = b − n_b · d_{ef};  h_{fi} = h − n_h · d_{ef}  (n = numărul fețelor expuse pe direcția respectivă)"]],
+  [/\(6\.14\)/, ["τ_{tor,d} ≤ k_{shape} · f_{v,d};  k_{shape} = min(1 + 0,05 · h / b;  1,3)  (A2:2014)"]],
   [/\(6\.1\)/, ["σ_{t,0,d} = N_d / A ≤ f_{t,0,d}"]],
   [/\(6\.2\)/, ["σ_{c,0,d} = N_d / A ≤ f_{c,0,d}"]],
   [/6\.1\.5/, ["σ_{c,90,d} = F_{c,90,d} / A_{ef} ≤ k_{c,90} · f_{c,90,d}"]],

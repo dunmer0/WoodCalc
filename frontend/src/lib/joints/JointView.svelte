@@ -153,6 +153,9 @@
             <label class="inline" title="Aceeași îmbinare și pe cealaltă față (eclise / plăci pe ambele fețe, cuie din ambele părți): numărul de tije se dublează."><input type="checkbox" bind:checked={js.spec.both_faces} /> Repetată pe ambele fețe</label>
           {/if}
           <label class="inline" title="NP 005-2022 4.5.1: ierarhizarea cedării ductile față de cea fragilă (γRd = 1,2)"><input type="checkbox" bind:checked={js.spec.seismic} /> Îmbinare disipativă (NP 005, DCM/DCH)</label>
+          {#if js.spec.joint.kind.startsWith("steel")}
+            <label class="inline" title="EC5 Anexa A: când N întinde piesa 1 (N > 0), tijele trag lemnul spre capătul aflat la a3; se verifică ruperea în bloc / în fișă și forfecarea fiecărui rând."><input type="checkbox" checked={js.spec.end_tearing !== false} onchange={(e) => (js.spec.end_tearing = e.currentTarget.checked)} /> Piesa 1 se termină în îmbinare (rupere în bloc la N &gt; 0)</label>
+          {/if}
         </div>
         {#if js.spec.joint.kind === "steel_single"}
           <div class="grid">

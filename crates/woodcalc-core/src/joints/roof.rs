@@ -206,6 +206,7 @@ fn spec_of(
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     }
 }
 
@@ -310,6 +311,7 @@ pub fn roof_joints(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult>
             member2_end: false,
             skip_spacing: false,
             strap: None,
+            end_tearing: false,
         };
         let mut cases = cases_from_actions(actions, &forces);
         for c in &mut cases {
@@ -560,6 +562,7 @@ fn rafter_ties(j: &RoofJoints, s: &RoofJointSources) -> Vec<RoofJointResult> {
         member2_end: false,
         skip_spacing: true,
         strap: Some(strap),
+        end_tearing: false,
     };
     let sin = g.slope_deg.to_radians().sin();
     let cos = g.slope_deg.to_radians().cos();

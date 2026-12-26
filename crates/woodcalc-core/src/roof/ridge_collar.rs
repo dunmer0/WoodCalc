@@ -245,6 +245,7 @@ pub(super) fn ridge_collars(
             member: member.clone(),
             actions: ridge_actions.clone(),
             forces,
+            fire: None,
         })
         .expect("aceleași dimensiuni");
         let max_utilization = report
@@ -276,7 +277,14 @@ pub(super) fn ridge_collars(
                     }
                 }
             }
-            let mut a2 = axial_member(post.name.clone(), &inp.members.post, post.length, &pa, nn);
+            let mut a2 = axial_member(
+                post.name.clone(),
+                &inp.members.post,
+                post.length,
+                &pa,
+                nn,
+                crate::roof::fire_all_around(inp),
+            );
             a2.x = post.x;
             if post.sill.is_some() {
                 let at_end = post.x <= 1e-6 || post.x >= layout.purlin_length - 1e-6;
@@ -299,6 +307,7 @@ pub(super) fn ridge_collars(
             rp.length,
             &ridge_actions,
             n_post,
+            crate::roof::fire_all_around(inp),
         );
         a3.x = rp.x;
         *rp = a3;

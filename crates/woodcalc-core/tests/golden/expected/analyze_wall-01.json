@@ -94,6 +94,7 @@
 "ok.joints[].spec.a3": [1000.0,60.0],
 "ok.joints[].spec.angle_deg": [0.0,0.0],
 "ok.joints[].spec.both_faces": ["false","false"],
+"ok.joints[].spec.end_tearing": ["false","false"],
 "ok.joints[].spec.fastener.d": [12.0,4.0],
 "ok.joints[].spec.fastener.d_core": ["null","null"],
 "ok.joints[].spec.fastener.f_ax_k": ["null","null"],

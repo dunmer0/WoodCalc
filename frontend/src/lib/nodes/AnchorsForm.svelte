@@ -4,7 +4,7 @@
   // SR EN 1992-4 sau dată din ETA, blocul de beton (margini), pozițiile.
   import { ANCHOR_PRODUCTS, ANCHOR_SIZES, ANCHOR_STEELS, anchorGrid, catalogAnchor, type Anchors } from "./shoe";
 
-  let { anchors, origin = "axa piesei (originea plăcii de bază)", axes = "x y" }: { anchors: Anchors; origin?: string; axes?: string } = $props();
+  let { anchors, origin = "axa piesei (originea plăcii de bază)", axes = "x y", fixedConcrete = false }: { anchors: Anchors; origin?: string; axes?: string; /** Betonul vine din altă parte (talpa de fundație): marginile nu se dau aici */ fixedConcrete?: boolean } = $props();
 
   let catKind = $state(0);
   let catSize = $state(16);
@@ -59,7 +59,9 @@
   <label><span>Diametru [mm]</span><input type="number" min="6" bind:value={anchors.d} /></label>
   <label><span>Betonul f<sub>ck</sub> [N/mm²]</span><input type="number" min="8" bind:value={anchors.f_ck} /></label>
 </div>
-{#if anchors.concrete}
+{#if fixedConcrete}
+  <!-- marginile vin din talpă -->
+{:else if anchors.concrete}
   {@const cb = anchors.concrete}
   <div class="grid">
     <label><span>Grosimea betonului h [mm] (0 = masiv)</span><input type="number" min="0" step="10" bind:value={cb.h} /></label>

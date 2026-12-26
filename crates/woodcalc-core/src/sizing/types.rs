@@ -84,6 +84,26 @@ pub struct SizeList {
     pub heights: Vec<f64>,
 }
 
+impl SizingOptions {
+    /// Lista de dimensiuni a materialului.
+    pub fn sizes(&self, kind: wc_materials::MaterialKind) -> &SizeList {
+        match kind {
+            wc_materials::MaterialKind::Solid => &self.solid,
+            wc_materials::MaterialKind::Glulam => &self.glulam,
+            wc_materials::MaterialKind::Lvl => &self.lvl,
+        }
+    }
+}
+
+pub(crate) fn lvl_sizes() -> SizeList {
+    SizeList {
+        widths: vec![27.0, 33.0, 39.0, 45.0, 51.0, 57.0, 63.0, 75.0],
+        heights: vec![
+            200.0, 220.0, 240.0, 260.0, 300.0, 360.0, 400.0, 450.0, 500.0, 600.0,
+        ],
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SlotRule {
     pub key: String,
@@ -98,6 +118,9 @@ pub struct SizingOptions {
     pub target: f64,
     pub solid: SizeList,
     pub glulam: SizeList,
+    /// LVL: grosimi de placă și înălțimi uzuale, dacă interfața nu le trimite
+    #[serde(default = "lvl_sizes")]
+    pub lvl: SizeList,
     /// Regulile pieselor; o piesă fără regulă folosește modul implicit
     #[serde(default)]
     pub rules: Vec<SlotRule>,
@@ -108,6 +131,9 @@ pub struct SizingOptions {
     pub ratio_max: f64,
     #[serde(default = "default_runs")]
     pub max_runs: usize,
+    /// După secțiuni, alege și numărul de tije al îmbinărilor date de utilizator
+    #[serde(default = "wc_common::defaults::yes")]
+    pub joints: bool,
 }
 
 pub(super) fn default_ratio() -> f64 {
@@ -127,6 +153,24 @@ pub struct SizingResult {
     pub runs: usize,
     /// S-a oprit la limita de rulări: secțiunile pot să nu fie cele mai mici
     pub truncated: bool,
+    /// Grupurile de tije dimensionate odată cu secțiunile (gol dacă modelul nu are sau nu s-a cerut)
+    pub joints: Vec<JointChange>,
+}
+
+/// Un grup de tije, înainte și după dimensionare.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JointChange {
+    pub key: String,
+    pub label: String,
+    pub rows: usize,
+    /// Tije pe rând
+    pub before: usize,
+    pub after: usize,
+    /// Utilizarea de capacitate (fără distanțele minime), cu secțiunile noi
+    pub utilization_before: f64,
+    pub utilization_after: f64,
+    /// Nici numărul cel mai mare de tije pe rând nu ajunge
+    pub failed: bool,
 }
 
 pub(super) struct SlotMut<'a> {

@@ -11,6 +11,18 @@ pub struct ElementWithActions {
     pub actions: Vec<Action>,
     /// Eforturile caracteristice produse de fiecare acțiune (aceeași ordine ca `actions`).
     pub forces: Vec<DesignForces>,
+    /// Verificarea la foc (SR EN 1995-1-2), cu gruparea de incendiu a acelorași acțiuni
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<wc_ec5::FireDesign>,
+}
+
+/// Combinația de incendiu determinantă și verificarea pe secțiunea rămasă.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FireResult {
+    pub combination: Combination,
+    pub forces: DesignForces,
+    pub report: wc_ec5::FireReport,
+    pub max_utilization: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +37,8 @@ pub struct ElementReport {
     pub results: Vec<CombinationResult>,
     /// Indexul combinației determinante în `results`
     pub governing: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -78,7 +92,27 @@ pub fn check_element_with_actions(
         })
         .collect();
     let governing = argmax_by(&results, |r| r.report.max_utilization);
-    Ok(ElementReport { results, governing })
+    let fire = inp.fire.and_then(|fd| {
+        let all: Vec<FireResult> = combinations::fire(&inp.actions, fd.frequent_leading)
+            .into_iter()
+            .map(|c| {
+                let forces = combine_forces(&c, &inp.forces);
+                let report = wc_ec5::check_member_fire(&inp.member, &fd, &forces);
+                FireResult {
+                    max_utilization: report.report.max_utilization,
+                    combination: c,
+                    forces,
+                    report,
+                }
+            })
+            .collect();
+        argmax_by(&all, |r| r.max_utilization).map(|k| all[k].clone())
+    });
+    Ok(ElementReport {
+        results,
+        governing,
+        fire,
+    })
 }
 
 #[cfg(test)]
@@ -94,6 +128,7 @@ mod tests {
     fn permanent_only_can_govern_due_to_kmod() {
         // G mare, S mic: 1,35·G cu kmod 0,6 guvernează față de 1,35·G + 1,5·S cu kmod 0,9
         let inp = ElementWithActions {
+            fire: None,
             member: MemberDesign {
                 material: StrengthClass::C24,
                 section: RectSection::mm(100.0, 200.0),
@@ -126,6 +161,7 @@ mod tests {
     #[test]
     fn mismatch_errors() {
         let inp = ElementWithActions {
+            fire: None,
             member: MemberDesign {
                 material: StrengthClass::C24,
                 section: RectSection::mm(100.0, 200.0),

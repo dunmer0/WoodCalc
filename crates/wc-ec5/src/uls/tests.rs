@@ -83,8 +83,10 @@ fn notch_k_v_hand_calculation() {
 fn torsion_rectangle() {
     let s = RectSection::mm(100.0, 200.0);
     assert!((torsion_stress_rect(&s, 1e6) - 1e6 * 3.9 / (200.0 * 1e4)).abs() < 1e-12);
-    assert!((k_shape_rect(&s) - 1.3).abs() < 1e-12);
-    assert!((k_shape_rect(&RectSection::mm(50.0, 300.0)) - 1.9).abs() < 1e-12);
+    // A2:2014: 1 + 0,05·h/b, cel mult 1,3
+    assert!((k_shape_rect(&s) - 1.1).abs() < 1e-12);
+    assert!((k_shape_rect(&RectSection::mm(50.0, 300.0)) - 1.3).abs() < 1e-12);
+    assert!((k_shape_rect(&RectSection::mm(300.0, 50.0)) - 1.3).abs() < 1e-12);
     let f = DesignForces {
         m_x: knm(1.0),
         v_z: kn(10.0),
@@ -93,7 +95,7 @@ fn torsion_rectangle() {
     let r = check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm);
     let t = r.checks.iter().find(|c| c.title == "Torsiune").unwrap();
     let fv = in_n_mm2(r.strengths.f_v_d);
-    assert!((t.utilization - 1.95 / (1.3 * fv)).abs() < 1e-9);
+    assert!((t.utilization - 1.95 / (1.1 * fv)).abs() < 1e-9);
     let i = r
         .checks
         .iter()
@@ -296,4 +298,49 @@ fn ltb_table_6_1() {
     let u =
         |m: &MemberDesign| find(&check_member(m, &f, LoadDuration::MediumTerm), "6.33").utilization;
     assert!((u(&a) - u(&b)).abs() < 1e-12);
+}
+
+#[test]
+fn lvl_beam_on_edge() {
+    // LVL 48 P, 45×300 pe cant, clasa 1, durată medie: kmod 0,8, γM 1,2, kh = 1 la h = 300
+    let mut m = beam(45.0, 300.0);
+    m.material = wc_materials::StrengthClass::Lvl48P;
+    let f = DesignForces {
+        m_y: knm(10.0),
+        m_z: knm(0.2),
+        v_z: kn(12.0),
+        v_y: kn(1.0),
+        ..Default::default()
+    };
+    let r = check_member(&m, &f, LoadDuration::MediumTerm);
+    let k = 0.8 / 1.2;
+    assert!((in_n_mm2(r.strengths.f_m_y_d) - 44.0 * k).abs() < 1e-9);
+    // pe axa slabă: încovoierea și forfecarea „flat”
+    assert!((in_n_mm2(r.strengths.f_m_z_d) - 48.0 * k).abs() < 1e-9);
+    assert!((in_n_mm2(r.strengths.f_v_y_d.unwrap()) - 2.3 * k).abs() < 1e-9);
+    // kcr = 1,0 la LVL
+    let vz = r
+        .checks
+        .iter()
+        .find(|c| c.title == "Forfecare (Vz)")
+        .unwrap();
+    assert!((vz.utilization - 1.5 * 12e3 / (45.0 * 300.0) / (4.2 * k)).abs() < 1e-9);
+    let vy = r
+        .checks
+        .iter()
+        .find(|c| c.title == "Forfecare (Vy)")
+        .unwrap();
+    assert!((vy.utilization - 1.5 * 1e3 / (45.0 * 300.0) / (2.3 * k)).abs() < 1e-9);
+    // kh crește rezistența sub 300 mm și o scade peste
+    let mut low = beam(45.0, 200.0);
+    low.material = m.material;
+    let d = design_strengths(&low, LoadDuration::MediumTerm);
+    assert!((in_n_mm2(d.f_m_y_d) - 44.0 * k * 1.5f64.powf(0.15)).abs() < 1e-9);
+    // lemnul masiv nu are rezistență separată pe y
+    assert!(
+        check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm)
+            .strengths
+            .f_v_y_d
+            .is_none()
+    );
 }

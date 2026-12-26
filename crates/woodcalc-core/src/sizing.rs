@@ -5,7 +5,7 @@
 //! volumul de lemn. `size_design` alege pentru fiecare piesă cea mai mică secțiune din listele de
 //! dimensiuni care rămâne sub prag, rulând calculul complet la fiecare pas (`wc-sizing`).
 //!
-//! Îmbinările nu se dimensionează: utilizarea lor se raportează separat.
+//! După secțiuni se aleg și tijele îmbinărilor date de utilizator (`sizing/joints.rs`).
 
 use wc_common::units::{in_m, in_mm, in_mm2, mm};
 use wc_ec5::MemberDesign;
@@ -634,10 +634,7 @@ pub fn summarize(model: &DesignModel) -> Result<DesignSummary, String> {
 }
 
 fn candidates(s: &Slot, o: &SizingOptions, width: Option<f64>) -> Vec<Rect> {
-    let list = match s.material.kind() {
-        MaterialKind::Solid => &o.solid,
-        MaterialKind::Glulam => &o.glulam,
-    };
+    let list = o.sizes(s.material.kind());
     let rule = o.rules.iter().find(|r| r.key == s.key);
     let mode = rule.map_or(s.mode, |r| r.mode);
     let b_min = rule.and_then(|r| r.b_min).unwrap_or(0.0);
@@ -692,10 +689,7 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
             .slots
             .first()
             .map_or(MaterialKind::Solid, |s| s.material.kind());
-        let list = match kind {
-            MaterialKind::Solid => &o.solid,
-            MaterialKind::Glulam => &o.glulam,
-        };
+        let list = o.sizes(kind);
         list.widths.iter().copied().map(Some).collect()
     } else {
         vec![None]
@@ -749,6 +743,11 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
         runs += out.runs;
         work = model.clone();
         work.set_sections(&out.sections);
+        let joints = if o.joints {
+            joints::size_joints(&mut work)?
+        } else {
+            vec![]
+        };
         let r = SizingResult {
             before: before.clone(),
             after: summarize(&work)?,
@@ -759,6 +758,7 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
                 .collect(),
             runs: 0,
             truncated: out.truncated,
+            joints,
         };
         let rank = |r: &SizingResult| (r.failed.len(), r.after.volume.unwrap_or(f64::MAX));
         if best.as_ref().is_none_or(|b| rank(&r) < rank(b)) {
@@ -773,5 +773,6 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
 #[cfg(test)]
 mod tests;
 
+mod joints;
 mod types;
 pub use types::*;

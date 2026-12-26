@@ -40,6 +40,7 @@ pub fn gamma_m(kind: MaterialKind) -> f64 {
     match kind {
         MaterialKind::Solid => 1.30,
         MaterialKind::Glulam => 1.25,
+        MaterialKind::Lvl => 1.20,
     }
 }
 
@@ -48,6 +49,7 @@ pub const GAMMA_M_CONNECTIONS: f64 = 1.30;
 
 /// kh – efectul de scară, EC5 3.2(3) și 3.3(3).
 /// `dim`: înălțimea la încovoiere sau dimensiunea maximă a secțiunii la întindere.
+/// La LVL efectul de scară depinde de exponentul clasei: vezi [`k_h_lvl`] și [`k_l_lvl`].
 pub fn k_h(kind: MaterialKind, dim: Length, rho_k: MassDensity) -> f64 {
     let dim_mm = in_mm(dim);
     let rho_k = in_kg_m3(rho_k);
@@ -66,12 +68,27 @@ pub fn k_h(kind: MaterialKind, dim: Length, rho_k: MassDensity) -> f64 {
                 1.0
             }
         }
+        MaterialKind::Lvl => 1.0,
     }
 }
 
-/// kcr pentru forfecare, EC5 6.1.7(2) modificat prin A1:2008.
-pub fn k_cr(_kind: MaterialKind) -> f64 {
-    0.67
+/// kh la LVL încovoiat pe cant, EC5 3.4(3): (300/h)^s ≤ 1,2. `h` = înălțimea secțiunii.
+pub fn k_h_lvl(h: Length, s: f64) -> f64 {
+    (300.0 / in_mm(h)).powf(s).min(1.2)
+}
+
+/// kl la LVL întins, EC5 3.4(4): (3000/l)^(s/2) ≤ 1,1. `l` = lungimea piesei.
+pub fn k_l_lvl(l: Length, s: f64) -> f64 {
+    (3000.0 / in_mm(l)).powf(0.5 * s).min(1.1)
+}
+
+/// kcr pentru forfecare, EC5 6.1.7(2) modificat prin A1:2008: 0,67 la lemn masiv și lamelat,
+/// 1,0 la celelalte produse pe bază de lemn (LVL după EN 14374).
+pub fn k_cr(kind: MaterialKind) -> f64 {
+    match kind {
+        MaterialKind::Solid | MaterialKind::Glulam => 0.67,
+        MaterialKind::Lvl => 1.0,
+    }
 }
 
 /// km pentru secțiuni dreptunghiulare (EC5 6.1.6(2)).
@@ -81,7 +98,7 @@ pub const K_M_RECT: f64 = 0.7;
 pub fn beta_c(kind: MaterialKind) -> f64 {
     match kind {
         MaterialKind::Solid => 0.2,
-        MaterialKind::Glulam => 0.1,
+        MaterialKind::Glulam | MaterialKind::Lvl => 0.1,
     }
 }
 
@@ -104,6 +121,19 @@ mod tests {
             (k_h(MaterialKind::Glulam, mm(300.0), kg_m3(385.0)) - 2f64.powf(0.1)).abs() < 1e-12
         );
         assert_eq!(k_h(MaterialKind::Glulam, mm(100.0), kg_m3(385.0)), 1.1);
+    }
+
+    #[test]
+    fn lvl_coefficients() {
+        assert_eq!(gamma_m(MaterialKind::Lvl), 1.2);
+        assert_eq!(k_cr(MaterialKind::Lvl), 1.0);
+        assert_eq!(beta_c(MaterialKind::Lvl), 0.1);
+        assert_eq!(k_h_lvl(mm(300.0), 0.15), 1.0);
+        assert!((k_h_lvl(mm(200.0), 0.15) - 1.5f64.powf(0.15)).abs() < 1e-12);
+        assert_eq!(k_h_lvl(mm(60.0), 0.15), 1.2);
+        assert!((k_h_lvl(mm(600.0), 0.15) - 0.5f64.powf(0.15)).abs() < 1e-12);
+        assert!((k_l_lvl(mm(6000.0), 0.15) - 0.5f64.powf(0.075)).abs() < 1e-12);
+        assert_eq!(k_l_lvl(mm(500.0), 0.15), 1.1);
     }
 
     #[test]

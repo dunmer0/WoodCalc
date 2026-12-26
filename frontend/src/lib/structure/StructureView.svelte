@@ -62,7 +62,7 @@
     type BarSense, type SBar, type SDeck, type SSupport, type SWall, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type SurfaceLoad,
     resultNames, shownDisplacement, shownResults, type ResultSet,
   } from "./structure3d";
-  import { fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "../types";
+  import { fireName, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -779,6 +779,10 @@
     const slack = analysis.combo_slack?.[b.combo] ?? [];
     if (slack.length) out[0].title += ` · ieșite din lucru în această combinație: ${slack.map((k) => barName(spec, k)).join(", ")}`;
     if (b.sls.length) out.push({ title: `SLS · săgeata ${b.cantilever ? "consolei" : `pe deschiderea de ${fmtNum(b.sls_span)} m`} · x = ${fmtNum(b.sls_x)} m`, checks: b.sls.map((c) => ({ ...c, title: c.title.replace(/ \(predominantă: [^)]*\)/, "") })) });
+    if (b.fire) {
+      const fd = spec.sections[spec.bars[shownBar].section]?.fire;
+      out.push({ title: `Foc${fd ? ` ${fireName(fd)}` : ""} · ${analysis.combos[b.fire.combo]?.name ?? ""} · x = ${fmtNum(b.fire.x)} m · N = ${fmtNum(b.fire.forces.n)} kN, My = ${fmtNum(b.fire.forces.m_y)} kNm · rămâne ${fmtNum(b.fire.report.b_fi, 0)}×${fmtNum(b.fire.report.h_fi, 0)} mm`, checks: b.fire.report.report.checks });
+    }
     return out;
   });
 

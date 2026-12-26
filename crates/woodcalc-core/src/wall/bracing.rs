@@ -247,6 +247,7 @@ fn timber_diagonal(
         member2_end: true,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let forces: Vec<JointActionForces> = d_forces
         .iter()
@@ -291,6 +292,7 @@ fn strap_joint(
         member2_end: false,
         skip_spacing: true,
         strap: Some(*strap),
+        end_tearing: false,
     };
     // forța din bandă descompusă după fibrele montantului
     let forces: Vec<JointActionForces> = d_forces
@@ -344,6 +346,7 @@ fn module_joint(cx: &WallCtx, mj: &ModuleJoint, frame_faces: f64, out: &mut Wall
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let forces: Vec<JointActionForces> = loads
         .iter()

@@ -2423,3 +2423,61 @@ fn steel_post_under_timber_beam_buckles_as_ec3() {
         m.bz.ncr
     );
 }
+
+#[test]
+fn fire_check_on_a_section_group() {
+    let cold = analyze_structure3d(&slender_garage()).unwrap();
+    assert!(cold.bars.iter().all(|b| b.fire.is_none()));
+    assert!(cold
+        .combos
+        .iter()
+        .all(|c| c.kind != wc_actions::CombinationKind::Fire));
+    // stâlpii 150×150, R30 pe patru fețe: rămân 88×88
+    let mut inp = slender_garage();
+    inp.sections[0].fire = Some(wc_ec5::FireDesign {
+        minutes: 30.0,
+        exposure: wc_ec5::FireExposure::FOUR,
+        frequent_leading: true,
+    });
+    let r = analyze_structure3d(&inp).unwrap();
+    let nf = r
+        .combos
+        .iter()
+        .filter(|c| c.kind == wc_actions::CombinationKind::Fire)
+        .count();
+    assert!(nf > 0 && r.combos.len() == cold.combos.len() + nf);
+    for (b, (hot, was)) in r.bars.iter().zip(&cold.bars).enumerate() {
+        let post = inp.bars[b].section == 0;
+        assert_eq!(hot.fire.is_some(), post, "bara {b}");
+        // verificarea la rece rămâne cea dinainte
+        assert_eq!(hot.report, was.report, "bara {b}");
+        assert_eq!(hot.combo, was.combo);
+        if let Some(f) = &hot.fire {
+            assert_eq!((f.report.b_fi, f.report.h_fi), (88.0, 88.0));
+            assert_eq!(r.combos[f.combo].kind, wc_actions::CombinationKind::Fire);
+            assert!(f.max_utilization > 0.0);
+            assert!(hot.max_utilization >= f.max_utilization);
+            // refăcută de mână din eforturile raportate
+            let md = inp.sections[0].design();
+            let again = wc_ec5::check_member_fire(
+                &wc_ec5::MemberDesign {
+                    stability: wc_ec5::Stability {
+                        l_ef_y: Some(wc_common::units::m(hot.l_y)),
+                        l_ef_z: Some(wc_common::units::m(hot.l_z)),
+                        l_ef_ltb: hot.l_ltb.map(wc_common::units::m),
+                        ..Default::default()
+                    },
+                    ..md
+                },
+                &inp.sections[0].fire.unwrap(),
+                &f.forces,
+            );
+            assert!(
+                (again.report.max_utilization - f.max_utilization).abs() < 1e-6,
+                "bara {b}: {} vs {}",
+                again.report.max_utilization,
+                f.max_utilization
+            );
+        }
+    }
+}

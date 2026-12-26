@@ -168,6 +168,7 @@ pub fn flange_estimate(f: &ConnectorFlange, plate_t: f64, sc: ServiceClass) -> F
         member2_end: false,
         skip_spacing: true,
         strap: None,
+        end_tearing: false,
     };
     // forța ⊥ fibre (cazul defavorabil pentru fh,k la tije mari; la cuie fh nu depinde de unghi)
     let r = check_joint(

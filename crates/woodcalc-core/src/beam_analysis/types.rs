@@ -8,10 +8,11 @@ use wc_common::units::{
 };
 use wc_common::CheckResult;
 use wc_ec5::sls::DeflectionCategory;
-use wc_ec5::{MemberDesign, MemberReport};
+use wc_ec5::{FireDesign, FireReport, MemberDesign, MemberReport};
 use wc_loads::seismic::SeismicSite;
-use wc_loads::snow::SnowSite;
+use wc_loads::snow::{SnowObstacle, SnowSite};
 use wc_loads::wind::{RoofWind, RoofZone, WindError, WindRoof, WindSite};
+use wc_loads::{WallZone, WallZoneWind};
 use wc_statics::{BeamError, BeamModel, BeamPart, LoadDirection, StaticsError};
 
 /// Valoarea unei încărcări, așa cum o introduce utilizatorul.
@@ -90,6 +91,14 @@ pub struct BeamElement {
     /// deja încărcări date manual pe o acțiune de tip vânt.
     #[serde(default)]
     pub auto_wind: Option<ElementWind>,
+    /// Vântul din datele proiectului pe un element de perete (CR 1-1-4 Tabel 4.1); are prioritate
+    /// față de `auto_wind`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_wind: Option<ElementWallWind>,
+    /// Zăpada aglomerată (dolie la acoperișuri cu mai multe deschideri, construcție mai înaltă,
+    /// parapet), ca ipoteză de zăpadă în plus; are nevoie de datele de zăpadă ale proiectului
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snow_drift: Option<ElementSnowDrift>,
     /// Forța seismică orizontală din datele proiectului (P100-1 simplificat): c · (G + 0,4·S),
     /// pe două acțiuni AE+ / AE−. Se ignoră dacă elementul are deja încărcări seismice date manual.
     #[serde(default)]
@@ -104,6 +113,30 @@ pub struct BeamElement {
     /// Placă OSB prinsă cu tije deasupra, lucrând compus (EC5 Anexa B); nu se combină cu `panel`
     #[serde(default)]
     pub deck: Option<crate::floor::deck::DeckComposite>,
+    /// Verificarea la foc (SR EN 1995-1-2, secțiunea redusă); nu se face la panourile Vierendeel
+    /// și la grinzile compuse cu placă
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireDesign>,
+}
+
+/// Verificarea la foc a elementului: combinația de incendiu și stația determinante.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FireAnalysis {
+    pub design: FireDesign,
+    /// Combinația de incendiu determinantă
+    pub combination: Combination,
+    #[serde(with = "serde_m")]
+    pub governing_x: Length,
+    #[serde(with = "serde_kn")]
+    pub governing_n: Force,
+    #[serde(with = "serde_knm")]
+    pub governing_m: Moment,
+    #[serde(with = "serde_kn")]
+    pub governing_v: Force,
+    pub report: FireReport,
+    /// Utilizarea maximă pe fiecare combinație de incendiu (numele, valoarea)
+    pub combos: Vec<(String, f64)>,
+    pub max_utilization: f64,
 }
 
 /// Unde se află elementul pe acoperiș, pentru coeficienții de presiune.
@@ -114,6 +147,82 @@ pub struct ElementWind {
     /// Aria încărcată [m²]; implicit lungimea barei × lățimea aferentă
     #[serde(default)]
     pub area: Option<f64>,
+    /// Vântul bate în lungul coamei (θ = 90°, Tabel 4.3b / 4.4b: zonele F, G, H, I, doar suctiune)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub theta90: bool,
+}
+
+/// Vântul pe un element de perete (montant, riglă de fațadă, stâlp de fronton), CR 1-1-4
+/// Tabel 4.1: presiunea zonei D și suctiunea zonei alese, perpendicular pe bară, ca W+ / W−.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ElementWallWind {
+    /// Zona cu suctiune în care stă elementul (A, B, C sau E); la D se ia suctiunea din E
+    pub zone: WallZone,
+    /// Aria încărcată [m²]; implicit lungimea barei × lățimea aferentă
+    #[serde(default)]
+    pub area: Option<f64>,
+}
+
+/// Cum s-a obținut vântul pe elementul de perete (pentru afișare).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WallWindDetail {
+    pub area: f64,
+    pub pressure: WallZoneWind,
+    pub suction: WallZoneWind,
+    /// Încărcarea pe element [kN/m, perpendicular pe bară]
+    pub q_pressure: f64,
+    pub q_suction: f64,
+    pub action_pressure: usize,
+    pub action_suction: usize,
+}
+
+/// Zăpada aglomerată pe element, ca ipoteză separată de zăpadă (se exclude cu cea neaglomerată).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ElementSnowDrift {
+    pub cause: DriftCause,
+    /// Dolia sau obstacolul e la capătul din dreapta al elementului (implicit: la cel din stânga,
+    /// x = 0; la căpriori, streașina)
+    #[serde(default)]
+    pub at_end: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DriftCause {
+    /// Dolia dintre două ape, la acoperișurile cu mai multe deschideri (CR 1-1-3 5.3): μ2 la
+    /// dolie, pentru media pantelor, scăzând liniar până la μ1 la celălalt capăt (coama).
+    /// `other_slope_deg` = panta apei vecine (implicit panta elementului)
+    Valley {
+        #[serde(default)]
+        other_slope_deg: Option<f64>,
+    },
+    /// Construcție mai înaltă sau parapet lângă element (CR 1-1-3 5.5, 6.1): `h` = diferența de
+    /// nivel [m], `b2` = lățimea acoperișului de jos, perpendicular pe obstacol (implicit
+    /// lungimea elementului) [m]
+    Obstacle {
+        h: f64,
+        #[serde(default)]
+        b2: Option<f64>,
+        obstacle: SnowObstacle,
+    },
+}
+
+/// Zăpada aglomerată pusă pe element (pentru afișare).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SnowDriftDetail {
+    /// Acțiunea pe care stă (indice în `actions` din rezultat)
+    pub action: usize,
+    /// μ la dolie / obstacol și la celălalt capăt al elementului
+    pub mu_near: f64,
+    pub mu_far: f64,
+    /// Lungimea aglomerării [m, pe proiecție]
+    pub length: f64,
+    /// μs și μw, la aglomerarea de lângă un obstacol
+    pub mu_s: Option<f64>,
+    pub mu_w: Option<f64>,
+    /// Încărcarea pe element la cele două capete ale aglomerării [kN/m, pe proiecție]
+    pub q_near: f64,
+    pub q_far: f64,
 }
 
 /// Cum s-a obținut vântul pe element (pentru afișare).
@@ -262,6 +371,10 @@ pub struct BeamAnalysis {
     pub sls: Vec<PartSls>,
     pub snow: Vec<SnowDetail>,
     pub wind: Option<WindDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_wind: Option<WallWindDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snow_drift: Option<SnowDriftDetail>,
     #[serde(default)]
     pub seismic: Option<SeismicDetail>,
     /// Verificările panoului Vierendeel (tălpi, traverse, noduri)
@@ -270,6 +383,9 @@ pub struct BeamAnalysis {
     /// Modelul secțiunii T dulap + OSB (EC5 Anexa B), dacă elementul are placă compusă
     #[serde(default)]
     pub deck: Option<crate::floor::deck::DeckModel>,
+    /// Verificarea la foc, dacă a fost cerută
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireAnalysis>,
     pub max_utilization: f64,
     pub ok: bool,
 }

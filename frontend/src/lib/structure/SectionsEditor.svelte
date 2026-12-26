@@ -2,10 +2,11 @@
   // Grupele de secțiuni ale unei structuri 3D: adaugă, editează, duplică, șterge (cu mutarea barelor).
   import Hint from "../ui/Hint.svelte";
   import FastenerForm from "../joints/FastenerForm.svelte";
+  import FireForm from "../element/FireForm.svelte";
   import { onMount } from "svelte";
   import { steelProfiles, type SteelProfile } from "../building/building";
   import { defaultJoining, defaultPackFasteners, defaultSpacing, joinedOf, newMember, remapSections, spacedOf, STEEL_GRADES, type PackJoint, type SectionGroup, type SteelGrade, type StructureSpec } from "./structure3d";
-  import { DEFLECTION_CATEGORIES, pct, utilClass, type MaterialEntry } from "../types";
+  import { DEFLECTION_CATEGORIES, FIRE_FOUR, FIRE_THREE, pct, utilClass, type MaterialEntry } from "../types";
 
   let { spec, materials, util = () => null }: {
     spec: StructureSpec;
@@ -63,6 +64,12 @@
     if (s.joint === "bolted" && (s.fasteners ? s.fasteners.rows * s.fasteners.per_row : 0) < 2) out.push("cel puțin 2 buloane");
     return out.length ? `EC5 C.3.1 cere: ${out.join("; ")}.` : "";
   }
+  /** Stâlpii și barele libere ard pe toate fețele; grinzile cu o limită de săgeată au de regulă fața de sus acoperită */
+  function setFire(g: SectionGroup, v: string) {
+    if (!v) g.fire = null;
+    else if (g.fire) g.fire.minutes = Number(v);
+    else g.fire = { minutes: Number(v), exposure: { ...(g.sls ? FIRE_THREE : FIRE_FOUR) }, frequent_leading: true };
+  }
   function duplicate(k: number) {
     const g = $state.snapshot(spec.sections[k]) as SectionGroup;
     spec.sections.splice(k + 1, 0, { ...structuredClone(g), name: `${g.name} (copie)` });
@@ -80,7 +87,7 @@
 <div class="sections">
   <table>
     <thead>
-      <tr><th>Nume</th><th>Material</th><th>Piese</th><th>Așezare</th><th>b [mm]</th><th>h [mm]</th><th>Cls.</th><th>Săgeată</th><th>Bare</th><th>Util.</th><th></th></tr>
+      <tr><th>Nume</th><th>Material</th><th>Piese</th><th>Așezare</th><th>b [mm]</th><th>h [mm]</th><th>Cls.</th><th>Săgeată</th><th>Foc</th><th>Bare</th><th>Util.</th><th></th></tr>
     </thead>
     <tbody>
       {#each spec.sections as g, k (k)}
@@ -91,6 +98,7 @@
             <select value={g.steel ? "steel" : g.member.material} onchange={(e) => setMaterial(g, e.currentTarget.value)} aria-label="Materialul">
               <optgroup label="Lemn masiv (EN 338)">{#each materials.filter((m) => m.kind === "solid") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
               <optgroup label="Lemn lamelat (EN 14080)">{#each materials.filter((m) => m.kind === "glulam") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
+              <optgroup label="LVL (EN 14374)">{#each materials.filter((m) => m.kind === "lvl") as m}<option value={m.id}>{m.name}</option>{/each}</optgroup>
               <optgroup label="Oțel (SR EN 1993-1-1)"><option value="steel">Profil de oțel</option></optgroup>
             </select>
           </td>
@@ -127,6 +135,12 @@
               {#each DEFLECTION_CATEGORIES as c}<option value={c.id}>{c.label}</option>{/each}
             </select>
           </td>
+          <td>
+            <select value={g.fire ? ([30, 60, 90].includes(g.fire.minutes) ? String(g.fire.minutes) : "x") : ""} onchange={(e) => setFire(g, e.currentTarget.value)} aria-label="Rezistența la foc" title="Verificarea la foc a barelor din grup (SR EN 1995-1-2)">
+              <option value="">fără</option><option value="30">R30</option><option value="60">R60</option><option value="90">R90</option>
+              {#if g.fire && ![30, 60, 90].includes(g.fire.minutes)}<option value="x">R{g.fire.minutes}</option>{/if}
+            </select>
+          </td>
           <td class="mono">{used(k)}</td>
           <td class="mono {u != null ? utilClass(u) : ''}">{u != null ? pct(u) : "—"}</td>
           <td class="act">
@@ -141,9 +155,18 @@
             {/if}
           </td>
         </tr>
+        {#if g.fire}
+          <tr class="spaced">
+            <td colspan="12">
+              <div class="fit"><b>Foc · {g.name}</b>
+                <FireForm bind:fire={g.fire} bare all={!g.sls} note={(g.pieces ?? 1) > 1 && (spacedOf(g) || joinedOf(g)) ? "Barele din piese prinse cu tije sau distanțate nu se verifică la foc." : "Dacă o singură grupă cere ψ1, grupările de incendiu ale structurii se fac cu ψ1."} />
+              </div>
+            </td>
+          </tr>
+        {/if}
         {#if joinedOf(g) && g.joined}
           <tr class="spaced">
-            <td colspan="11">
+            <td colspan="12">
               <div class="fit"><div class="packs">
                 <b>Prinderea pieselor alăturate · {g.name}</b>
                 <label><span>Rânduri pe h, pe fiecare plan</span><input type="number" min="1" step="1" bind:value={g.joined.rows} /></label>
@@ -157,7 +180,7 @@
         {#if g.spacing && (g.pieces ?? 1) > 1}
           {@const note = layoutNote(g)}
           <tr class="spaced">
-            <td colspan="11">
+            <td colspan="12">
               <div class="fit"><div class="packs">
                 <b>Fururi · {g.name}</b>
                 <label><span>Distanța dintre piese [mm]</span><input type="number" min="10" step="10" bind:value={g.spacing.gap} /></label>

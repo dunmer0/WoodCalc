@@ -3,7 +3,7 @@
 import type { Backdrop } from "../backdrop/types";
 import { setTemplateKind, templateParams, type CarportParams, type MansardParams, type TerraceParams } from "./templates3d";
 import { invoke } from "../invoke";
-import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "../types";
+import { defaultFastener, type Action, type CheckResult, type Combination, type DesignForces, type Fastener, type FireDesign, type FireReport, type MemberDesign, type MemberReport, type RoofSpec, type SeismicSite, type SheathingPanel, type SnowSite, type WindSite } from "../types";
 import type { NodeFromModel } from "../nodes/nodes";
 import { csvNum, plainActions, roundTo } from "../util";
 
@@ -55,7 +55,7 @@ export type SteelGrade = "S235" | "S275" | "S355";
 export const STEEL_GRADES: SteelGrade[] = ["S235", "S275", "S355"];
 /** Profil de oțel în locul lemnului: `member.section` e atunci dreptunghiul care cuprinde profilul */
 export interface SteelSection { profile: string; grade: SteelGrade }
-export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null; steel?: SteelSection | null }
+export interface SectionGroup { name: string; member: MemberDesign; sls: DeflectionCategoryId | null; pieces?: number; spacing?: PieceSpacing | null; joined?: PieceJoining | null; steel?: SteelSection | null; /** Verificarea la foc a barelor din grup (SR EN 1995-1-2) */ fire?: FireDesign | null }
 /** Materialul grupei, cum se scrie în liste: clasa lemnului sau profilul și marca oțelului */
 export const groupMaterial = (g: SectionGroup) => (g.steel ? `${g.steel.profile} ${g.steel.grade}` : g.member.material);
 /** Distanțarea pieselor, dacă sunt cel puțin două și nu stau alăturate */
@@ -280,6 +280,8 @@ export interface BarCheck {
   element: number; l_y: number; l_z: number; l_ltb: number | null; sls_span: number;
   max_utilization: number; combo: number; x: number; forces: DesignForces; report: MemberReport;
   sls: CheckResult[]; sls_utilization: number; sls_x: number; cantilever: boolean;
+  /** Verificarea la foc, în gruparea de incendiu determinantă */
+  fire?: { combo: number; x: number; forces: DesignForces; report: FireReport; max_utilization: number } | null;
   /** Ordinul 2: sensul înclinării inițiale în starea determinantă */
   sway: string | null;
   /** Eforturile din starea determinantă, când nu ies prin suprapunerea acțiunilor */

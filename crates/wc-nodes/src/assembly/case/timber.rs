@@ -1,7 +1,7 @@
 //! Verificările pieselor de lemn ale unei ipoteze: tijele, cedările fragile, capătul care
 //! apasă pe placă și secțiunea netă.
 
-use crate::brittle::{block_shear, splitting};
+use crate::brittle::{block_shear, row_shear, splitting};
 use crate::node::closest_pair;
 use wc_connections::axial::axial_capacity;
 use wc_connections::fastener::FastenerKind;
@@ -59,6 +59,18 @@ fn brittle_checks(
                     kmod,
                     format!(
                         "Ruperea în bloc a lemnului din dreptul tijelor ({})",
+                        sp.plates[sp.groups[gi].plate].name
+                    ),
+                ));
+                out.extend(row_shear(
+                    &f0.js,
+                    &pts,
+                    n,
+                    1.0,
+                    wc_common::units::in_n_mm2(props.f_v_k),
+                    kmod,
+                    format!(
+                        "Forfecarea în rând a lemnului din dreptul tijelor ({})",
                         sp.plates[sp.groups[gi].plate].name
                     ),
                 ));
