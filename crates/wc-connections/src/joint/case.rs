@@ -191,6 +191,7 @@ impl<'a> Group<'a> {
         self.lateral(c, kmod, &w, &mut checks);
         self.axial(c, kmod, w.u_lat, &mut checks);
         self.splitting(c, kmod, &mut checks);
+        self.end_tearing(c, kmod, &mut checks);
         self.spacing(w.a1, &mut checks);
         self.strap(c, &mut checks);
 
@@ -445,6 +446,51 @@ impl<'a> Group<'a> {
                 checks.push(r);
             }
         }
+    }
+
+    /// Ruperea în bloc / în fișă și forfecarea în rând la capătul piesei 1 (Anexa A): la
+    /// îmbinările oțel-lemn, când N întinde piesa (tijele trag lemnul spre capăt).
+    fn end_tearing(&self, c: &JointCase, kmod: f64, checks: &mut Vec<CheckResult>) {
+        let Group {
+            s,
+            steel,
+            ref pos,
+            faces,
+            per_row,
+            ..
+        } = *self;
+        if !steel || !s.end_tearing || c.n <= 0.0 {
+            return;
+        }
+        // de la capăt: a3 până la prima tijă din rând
+        let x0 = s.a3 + (per_row as f64 - 1.0) * s.a1 / 2.0;
+        let pts: Vec<[f64; 2]> = pos.iter().map(|&(x, y)| [x0 + x, y]).collect();
+        let p = s.member1.material.props();
+        let (ft0, fv) = (
+            wc_common::units::in_n_mm2(p.f_t0_k),
+            wc_common::units::in_n_mm2(p.f_v_k),
+        );
+        let n = c.n * 1000.0;
+        let f = faces as f64;
+        checks.extend(crate::block::block_shear(
+            s,
+            &pts,
+            n,
+            f,
+            ft0,
+            fv,
+            kmod,
+            "Ruperea în bloc a lemnului de la capătul piesei 1",
+        ));
+        checks.extend(crate::block::row_shear(
+            s,
+            &pts,
+            n,
+            f,
+            fv,
+            kmod,
+            "Forfecarea în rând a lemnului de la capătul piesei 1",
+        ));
     }
 
     /// Distanțele minime în piesa 1, la unghiul forței pe tija cea mai solicitată.

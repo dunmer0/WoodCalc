@@ -2,7 +2,7 @@
   import Resizer from "../ui/Resizer.svelte";
   import { fmtNum, pct, utilClass, type CheckResult } from "../types";
 
-  let { groups, embedded = false }: { groups: { title: string; checks: CheckResult[] }[]; /** Doar lista, într-un alt panou */ embedded?: boolean } = $props();
+  let { groups, embedded = false, title = "Verificări EC5" }: { groups: { title: string; checks: CheckResult[] }[]; /** Doar lista, într-un alt panou */ embedded?: boolean; title?: string } = $props();
   const all = $derived(groups.flatMap((g) => g.checks));
   const failing = $derived(all.filter((c) => c.utilization > 1 + 1e-9).length);
   const important = (c: CheckResult) => c.values.slice(0, 3);
@@ -33,7 +33,7 @@
 <aside aria-label="Verificări" class="checks">
   <Resizer pane="checksW" label="Lățimea panoului de verificări" />
   <div class="checks-head">
-    <h2>Verificări EC5</h2>
+    <h2>{title}</h2>
     {#if all.length}
       {#if failing}<span class="pill bad">{failing} nu {failing === 1 ? "trece" : "trec"}</span>{:else}<span class="pill ok">toate trec</span>{/if}
     {/if}

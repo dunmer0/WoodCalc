@@ -132,6 +132,7 @@
 "ok.joints[].spec.a3": [90.0,1000.0,60.0,200.0,25.0],
 "ok.joints[].spec.angle_deg": [32.6192430712,0.0,0.0,0.0,90.0],
 "ok.joints[].spec.both_faces": ["false","false","false","false","false"],
+"ok.joints[].spec.end_tearing": ["false","false","false","false","false"],
 "ok.joints[].spec.fastener.d": [6.0,12.0,4.0,8.0,6.0],
 "ok.joints[].spec.fastener.d_core": ["null","null","null","null","null"],
 "ok.joints[].spec.fastener.f_ax_k": ["null","null","null","null","null"],

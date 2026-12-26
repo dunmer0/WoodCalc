@@ -198,3 +198,55 @@ fn bad_target_and_unusable_lists_are_reported() {
         .unwrap_err()
         .contains("Talpa superioară"));
 }
+
+#[test]
+fn roof_joints_are_sized_with_the_sections() {
+    // clești prinși cu un singur rând de buloane M8: cu doi nu ajung, cu prea mulți e risipă
+    let mut m = model(
+        "roof",
+        json!({
+            "name": "Ș", "dead_load": 0.9, "auto_snow": true, "wind_zone": "H", "wind_all_zones": true,
+            "geometry": {"span": 8.0, "slope_deg": 40.0, "overhang": 0.5, "rafter_spacing": 0.9, "purlin_x": null,
+                "ridge_purlin": false, "ridge_hinge": true, "collar": true, "collar_height": 1.6,
+                "frame_spacing": 4.0, "frame_bays": 3, "batten_spacing": 0.35},
+            "members": {"rafter": member(80.,200.), "purlin": member(150.,200.), "post": member(150.,150.), "brace": member(100.,120.),
+                "collar": member(80.,160.), "wall_plate": member(150.,150.), "sill": member(150.,150.)},
+            "joints": {"collar": {"fastener": {"kind": "bolt", "d": 8.0, "length": 0.0, "f_u": 400.0}, "rows": 1, "per_row": 9, "a1": 60.0, "a2": 40.0, "a3": 80.0}},
+            "actions": actions(), "snow": snow(), "wind": wind()
+        }),
+    );
+    let o = opt(options(0.9));
+    let r = size_design(&m, &o).unwrap();
+    let c = r
+        .joints
+        .iter()
+        .find(|j| j.key == "collar")
+        .expect("cleștii au îmbinare");
+    assert!(!c.failed && c.utilization_after <= 1.0, "{c:?}");
+    assert!(c.after < 9 && c.after >= 2, "{c:?}");
+    // cu o tijă mai puțin nu mai trece (sau e deja la minim)
+    if c.after > 2 {
+        if let DesignModel::Roof(i) = &mut m {
+            for (s, k) in r.after.slots.iter().map(|s| (s, s.key.as_str())) {
+                let d = match k {
+                    "rafter" => &mut i.members.rafter,
+                    "collar" => &mut i.members.collar,
+                    _ => continue,
+                };
+                d.section = wc_materials::RectSection::new(mm(s.b), mm(s.h));
+            }
+            i.joints.collar.per_row = c.after - 1;
+            let j = analyze_purlin_roof(i).unwrap().joints;
+            let u = j
+                .iter()
+                .filter(|j| j.name.ends_with(" – căprior"))
+                .map(|j| crate::joints::capacity_utilization(&j.report))
+                .fold(0.0, f64::max);
+            assert!(u > 1.0, "{u}");
+        }
+    }
+    // fără îmbinări: lista e goală și tijele rămân
+    let mut o2 = o.clone();
+    o2.joints = false;
+    assert!(size_design(&m, &o2).unwrap().joints.is_empty());
+}

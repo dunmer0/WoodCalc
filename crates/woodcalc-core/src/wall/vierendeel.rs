@@ -761,6 +761,7 @@ fn diagonal_checks(
         member2_end: true,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let cases: Vec<JointCase> = combos
         .iter()

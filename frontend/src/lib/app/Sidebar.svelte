@@ -4,6 +4,7 @@
   import { dropStructure } from "../structure/structureShell";
   import { newNode, newPlateNode } from "../nodes/nodes";
   import { newShoe } from "../nodes/shoe";
+  import { newFoundation } from "../foundation/foundation";
   import { newNotch } from "../joints/notch";
   import { newSeat } from "../joints/seat";
   import { newAssembly } from "../nodes/assembly";
@@ -17,11 +18,11 @@
 
   const p = $derived(store.project);
 
-  type Group = "simple" | "roof" | "walls" | "space" | "joints";
+  type Group = "simple" | "roof" | "walls" | "space" | "joints" | "found";
   type Row = { kind: ViewKind; index: number; name: string; util: number | null; tag?: string; note?: string };
   type AddItem = { label: string; hint: string; add: () => void };
 
-  let collapsed: Record<Group, boolean> = $state({ simple: false, roof: false, walls: false, space: false, joints: false });
+  let collapsed: Record<Group, boolean> = $state({ simple: false, roof: false, walls: false, space: false, joints: false, found: false });
   let menu: Group | null = $state(null);
   let filter = $state("");
 
@@ -42,7 +43,7 @@
     return t;
   };
   const addStructure = (kind: Parameters<typeof newStructure>[1], label: string) => push("structure", (p.structures ??= []), newStructure(`${label} S${(p.structures?.length ?? 0) + 1}`, kind));
-  const TEMPLATE_KINDS: Record<Group, DesignKind[]> = { simple: ["element"], roof: ["roof", "truss"], walls: ["wall", "floor"], space: ["structure"], joints: [] };
+  const TEMPLATE_KINDS: Record<Group, DesignKind[]> = { simple: ["element"], roof: ["roof", "truss"], walls: ["wall", "floor"], space: ["structure"], joints: [], found: [] };
   const saved = (g: Group) => templates.list.filter((t) => TEMPLATE_KINDS[g].includes(t.kind));
 
   /** Meniul care ar ieși din fereastră se urcă atât cât să încapă. */
@@ -90,8 +91,13 @@
       { label: "Papuc metalic sudat", hint: "plăci, ancore, rigidizări", add: () => push("joint", p.joints, newShoe(`Papuc P${count((j) => j.shoe)}`)) },
       { label: "Piesă metalică liberă", hint: "editor de plăci 3D", add: () => push("joint", p.joints, newAssembly(`Piesă metalică M${count((j) => j.assembly)}`)) },
     ],
+    found: [
+      { label: "Talpă izolată", hint: "sub stâlp: presiunea pe teren, ancore în beton", add: () => push("joint", p.joints, newFoundation(p, `Fundație F${foundCount()}`)) },
+      { label: "Talpă continuă", hint: "sub perete, pe metru", add: () => push("joint", p.joints, newFoundation(p, `Fundație continuă F${foundCount()}`, true)) },
+    ],
   };
 
+  const foundCount = () => p.joints.filter((j) => j.foundation).length + 1;
   const jointKind = (j: (typeof p.joints)[number]) => (j.notch ? "chertare" : j.seat ? "pe pană" : j.node ? "nod" : j.shoe ? "papuc sudat" : j.assembly ? "piesă 3D" : j.connector ? "ETA" : "tije");
   const sectionLabel = (s: { b: number; h: number }) => `${s.b / 10}×${s.h / 10}`;
 
@@ -114,7 +120,8 @@
       ],
     },
     { id: "space", title: "Structuri 3D", rows: (p.structures ?? []).map((st, i) => ({ kind: "structure", index: i, name: st.spec.name, note: `${st.spec.bars.length} bare${st.spec.walls?.length ? `, ${counted(st.spec.walls.length, "perete", "pereți")}` : ""}`, util: st.lastUtil })) },
-    { id: "joints", title: "Îmbinări", rows: p.joints.map((j, i) => ({ kind: "joint", index: i, name: j.name, note: jointKind(j), util: j.lastUtil })) },
+    { id: "joints", title: "Îmbinări", rows: p.joints.flatMap((j, i): Row[] => (j.foundation ? [] : [{ kind: "joint", index: i, name: j.name, note: jointKind(j), util: j.lastUtil }])) },
+    { id: "found", title: "Fundații", rows: p.joints.flatMap((j, i): Row[] => (j.foundation ? [{ kind: "joint", index: i, name: j.name, note: j.foundation.footing.kind === "strip" ? "continuă" : "izolată", util: j.lastUtil }] : [])) },
   ]);
 
   const visible = (r: Row) => !filter || r.name.toLowerCase().includes(filter.toLowerCase());
@@ -190,7 +197,7 @@
               <button class="tree-item" role="menuitem" onclick={() => { insertTemplate(t); menu = null; }}><span>{t.name}</span></button>
             {/each}
           {/if}
-          {#if g.id !== "joints"}
+          {#if g.id !== "joints" && g.id !== "found"}
             <button class="link small manage" role="menuitem" onclick={() => { templatesUi.manage = true; menu = null; }}>{templates.list.length ? "Gestionează șabloanele…" : "Importă șabloane…"}</button>
           {/if}
         </div>

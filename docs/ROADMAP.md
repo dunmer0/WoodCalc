@@ -117,8 +117,11 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Schițe cotate pentru fiecare îmbinare: toate tijele, a1…a4, h, unghiul, plăcile, secțiunea cu planurile de forfecare
 - [x] Ancore metalice de căprior (bandă perforată în Z, tip LK1–LK4) la cosoroabă și la pane: ridicarea din vânt, cuiele pe
       fiecare latură (oțel-lemn, placă subțire), întinderea benzii pe secțiunea netă (EN 1993-1-1 6.2.3)
-- [ ] Plăci multi-cui (ambutisate, după agrementul producătorului), eclise din lemn / placaj la noduri
-- [ ] Ruperea în bloc / forfecarea în rând (Anexa A), ancorarea în beton (SR EN 1992-4)
+- [x] Plăci multi-cui la nodurile fermelor (EC5 8.8; `wc-connections::punched`): ancorarea și placa pe linia îmbinării, cu proprietățile date de producător; lungimea plăcii aleasă pe fiecare bară
+- [ ] Eclise din lemn / placaj la noduri
+- [x] Ruperea în bloc și forfecarea în rând (EC5 Anexa A; `wc-connections::block`) la îmbinările cu plăci de oțel, la capetele barelor de fermă și în nodurile metalice
+- [x] Fundații (`wc-foundation`, `woodcalc-core::foundation`): talpă izolată sau continuă pe reacțiunile calculate, presiuni convenționale (NP 112), ridicare, lunecare, ancore în beton pe grup (SR EN 1992-4)
+- [ ] Fundații: tasări, capacitate portantă pe parametrii terenului, armarea tălpii
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
 - [x] Gruparea seismică CR 0 (G + AEd + ψ2·Q), kmod instantaneu; seism simplificat P100-1 pe căpriori / bare de fermă
       (c = γI,e·ag·β0·λ/q, F = c·(G + 0,4·S), AE+ / AE−); βsd = 0,8 la îmbinările disipative (DCM/DCH)
@@ -281,4 +284,5 @@ Applications* (Larson & Bengzon, 2013).
 - [x] Comparație de variante: interax × clasă de lemn × secțiuni (automate sau scrise de mână), cu utilizarea, m³ și m³/m²
 - [x] Șabloane 3D noi: terasă, carport cu o apă, mansardă cu pante frânte (`structure3d::library`)
 - [x] Șabloanele utilizatorului, pe calculator, cu export / import
-- [ ] Dimensionarea îmbinărilor odată cu secțiunile
+- [x] Dimensionarea îmbinărilor odată cu secțiunile (`sizing::joints`): numărul de tije pe rând la clești, eclise, petrecere, coamă și capetele diagonalelor
+- [ ] Dimensionarea îmbinărilor din lista „Îmbinări” și a celor create din Model 3D

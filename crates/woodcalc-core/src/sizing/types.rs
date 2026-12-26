@@ -108,6 +108,9 @@ pub struct SizingOptions {
     pub ratio_max: f64,
     #[serde(default = "default_runs")]
     pub max_runs: usize,
+    /// După secțiuni, alege și numărul de tije al îmbinărilor date de utilizator
+    #[serde(default = "wc_common::defaults::yes")]
+    pub joints: bool,
 }
 
 pub(super) fn default_ratio() -> f64 {
@@ -127,6 +130,24 @@ pub struct SizingResult {
     pub runs: usize,
     /// S-a oprit la limita de rulări: secțiunile pot să nu fie cele mai mici
     pub truncated: bool,
+    /// Grupurile de tije dimensionate odată cu secțiunile (gol dacă modelul nu are sau nu s-a cerut)
+    pub joints: Vec<JointChange>,
+}
+
+/// Un grup de tije, înainte și după dimensionare.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JointChange {
+    pub key: String,
+    pub label: String,
+    pub rows: usize,
+    /// Tije pe rând
+    pub before: usize,
+    pub after: usize,
+    /// Utilizarea de capacitate (fără distanțele minime), cu secțiunile noi
+    pub utilization_before: f64,
+    pub utilization_after: f64,
+    /// Nici numărul cel mai mare de tije pe rând nu ajunge
+    pub failed: bool,
 }
 
 pub(super) struct SlotMut<'a> {

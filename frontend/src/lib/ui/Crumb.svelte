@@ -24,7 +24,7 @@
     <button class="link small" onclick={() => select("building")}>Clădire › Plan pe niveluri</button>
     <span>› din plan</span>
   {:else}
-    <span>{CATEGORY[v.kind]}</span>
+    <span>{v.kind === "joint" && p.joints[v.index]?.foundation ? "Fundații" : CATEGORY[v.kind]}</span>
   {/if}
 </nav>
 <DesignTools />

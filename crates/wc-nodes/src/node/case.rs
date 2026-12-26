@@ -2,7 +2,7 @@
 //! plăci și verificările.
 
 use crate::body::Body;
-use crate::brittle::{block_shear, splitting};
+use crate::brittle::{block_shear, row_shear, splitting};
 use crate::fe::FePlate;
 use crate::geometry::{add, chord_length, dot, norm, perp, ray_to_edge, scale, sub, P2};
 use crate::perforated::PITCH;
@@ -590,6 +590,17 @@ impl<'a> Group<'a> {
                 wc_common::units::in_n_mm2(props.f_v_k),
                 kmod,
                 "Ruperea în bloc a lemnului din dreptul tijelor",
+            ) {
+                member_checks[mi].checks.push(r);
+            }
+            if let Some(r) = row_shear(
+                &pg.shear.spec,
+                &pts,
+                n_g,
+                pg.shear.faces,
+                wc_common::units::in_n_mm2(props.f_v_k),
+                kmod,
+                "Forfecarea în rând a lemnului din dreptul tijelor",
             ) {
                 member_checks[mi].checks.push(r);
             }

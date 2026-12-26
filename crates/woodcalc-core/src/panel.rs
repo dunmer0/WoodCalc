@@ -551,6 +551,7 @@ pub fn check_posts(
         member2_end: false,
         skip_spacing: pg.skip_spacing,
         strap: None,
+        end_tearing: false,
     };
     let report = check_joint(&spec, &cases);
     let joint = RoofJointResult {

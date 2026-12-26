@@ -53,7 +53,7 @@
   function keep() {
     (p.variants ??= {})[id] = { key: designKey(p, design), rows: JSON.parse(JSON.stringify(rows)) };
   }
-  const options = () => ({ target: prefs.target, solid: $state.snapshot(prefs.solid), glulam: $state.snapshot(prefs.glulam), rules: [], same_width: sameWidth });
+  const options = () => ({ target: prefs.target, solid: $state.snapshot(prefs.solid), glulam: $state.snapshot(prefs.glulam), rules: [], same_width: sameWidth, joints: false });
 
   /** Calculează pe rând variantele date; se poate opri. */
   async function compute(list: Variant[]) {
