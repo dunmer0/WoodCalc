@@ -337,8 +337,10 @@ fn lvl_beam_on_edge() {
     let d = design_strengths(&low, LoadDuration::MediumTerm);
     assert!((in_n_mm2(d.f_m_y_d) - 44.0 * k * 1.5f64.powf(0.15)).abs() < 1e-9);
     // lemnul masiv nu are rezistență separată pe y
-    assert!(check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm)
-        .strengths
-        .f_v_y_d
-        .is_none());
+    assert!(
+        check_member(&beam(100.0, 200.0), &f, LoadDuration::MediumTerm)
+            .strengths
+            .f_v_y_d
+            .is_none()
+    );
 }

@@ -19,8 +19,8 @@ use wc_ec5::{MemberDesign, Stability};
 use wc_statics::{BeamModel, LoadDirection, SupportKind};
 
 use crate::beam_analysis::{
-    analyze_beam, self_weight_of, BeamAnalysis, BeamAnalysisInput, BeamElement, ElementLoad,
-    LoadSpec, SlsOptions,
+    analyze_beam, self_weight_of, BeamAnalysis, BeamAnalysisInput, BeamElement, DriftCause,
+    ElementLoad, ElementSnowDrift, LoadSpec, SlsOptions,
 };
 use crate::roof::hip::{base_actions, jack_analysis, HipSupport, JackInfo};
 use crate::roof::{
@@ -175,10 +175,36 @@ pub(crate) fn valley_line_g(
                 if wing { "aripă" } else { "apa principală" },
                 u
             );
-            let (a, _, on_purlin) =
-                jack_analysis(inp, vg.slope[f], purlin, run, &label, false, Some(0.0))?;
+            // zăpada aglomerată în dolie (CR 1-1-3 5.3): μ2 la dolie, pentru media pantelor
+            // celor două ape, scăzând până la μ1 la coamă; ipoteză de zăpadă separată
+            let drift = Some(ElementSnowDrift {
+                cause: DriftCause::Valley {
+                    other_slope_deg: Some(vg.slope[1 - f]),
+                },
+                at_end: false,
+            });
+            let (a, _, on_purlin) = jack_analysis(
+                inp,
+                vg.slope[f],
+                purlin,
+                run,
+                &label,
+                false,
+                Some(0.0),
+                drift,
+            )?;
             let ah = if on_purlin {
-                jack_analysis(inp, vg.slope[f], purlin, run, &label, true, Some(0.0))?.0
+                jack_analysis(
+                    inp,
+                    vg.slope[f],
+                    purlin,
+                    run,
+                    &label,
+                    true,
+                    Some(0.0),
+                    drift,
+                )?
+                .0
             } else {
                 a.clone()
             };
@@ -249,6 +275,8 @@ pub(crate) fn valley_line_g(
     }
     let valley = analyze_beam(&BeamAnalysisInput {
         element: BeamElement {
+            wall_wind: None,
+            snow_drift: None,
             fire: inp.fire,
             name: format!("{} · căprior de dolie", inp.name),
             member,
@@ -423,5 +451,52 @@ mod tests {
         assert!(v.purlin_corner_post.is_none());
         // aripa mai lată decât acoperișul principal
         assert!(crate::roof::analyze_purlin_roof(&valley_input(9.0, false)).is_err());
+    }
+
+    #[test]
+    fn valley_gets_drifted_snow_from_both_faces() {
+        use wc_loads::snow::{ExposureCondition, ImportanceClass, SnowSite};
+        let mut inp = valley_input(6.0, true);
+        inp.actions
+            .push(wc_actions::Action::new("S", ActionKind::Snow));
+        inp.auto_snow = true;
+        inp.snow = Some(SnowSite {
+            s_k: 2.0,
+            importance: ImportanceClass::III,
+            exposure: ExposureCondition::Normal,
+            c_t: 1.0,
+            snow_guards: false,
+        });
+        let v = crate::roof::analyze_purlin_roof(&inp)
+            .unwrap()
+            .valley
+            .unwrap();
+        let pos = |n: &str| v.valley.actions.iter().position(|a| a.name == n).unwrap();
+        let (s, sd) = (pos("S"), pos("S (aglomerată)"));
+        // cele două zăpezi se exclud
+        assert_eq!(
+            v.valley.actions[s].exclusive_group,
+            v.valley.actions[sd].exclusive_group
+        );
+        assert!(v.valley.actions[s].exclusive_group.is_some());
+        // la 35° pe ambele ape: μ1 = 0,8·25/30, μ2 = 1,6 la dolie; ciungii duc pe dolie mai
+        // mult din zăpada aglomerată decât din cea uniformă, dar sub raportul μ2/μ1
+        let total = |a: usize| v.supports.iter().map(|x| x.v_per_action[a]).sum::<f64>();
+        let ratio = total(sd) / total(s);
+        let mu1 = 0.8 * 25.0 / 30.0;
+        assert!(ratio > 1.3 && ratio < 1.6 / mu1, "{ratio}");
+        // fără zăpadă din proiect nu apare ipoteza
+        let mut dry = valley_input(6.0, true);
+        dry.actions
+            .push(wc_actions::Action::new("S", ActionKind::Snow));
+        let v = crate::roof::analyze_purlin_roof(&dry)
+            .unwrap()
+            .valley
+            .unwrap();
+        assert!(v
+            .valley
+            .actions
+            .iter()
+            .all(|a| !a.name.contains("aglomerată")));
     }
 }

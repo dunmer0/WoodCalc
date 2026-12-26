@@ -31,6 +31,7 @@ pub(crate) fn input(g: RoofGeometry) -> PurlinRoofInput {
         wind_all_zones: false,
         actions: vec![Action::new("G", ActionKind::Permanent)],
         fire: None,
+        snow_drift: None,
         snow: None,
         wind: None,
         seismic: None,
@@ -1096,4 +1097,99 @@ fn ridge_post_on_collar() {
         sc.press_d,
         wp.press_d
     );
+}
+
+#[test]
+fn drifted_snow_and_fire_reach_the_purlins() {
+    use crate::beam_analysis::{DriftCause, ElementSnowDrift};
+    use wc_loads::snow::{ExposureCondition, ImportanceClass, SnowSite};
+    let mut g = geom();
+    g.slope_deg = 20.0;
+    let mut inp = input(g);
+    inp.members.rafter.section = wc_materials::RectSection::mm(100.0, 200.0);
+    inp.actions.push(Action::new("S", ActionKind::Snow));
+    inp.auto_snow = true;
+    inp.snow = Some(SnowSite {
+        s_k: 2.0,
+        importance: ImportanceClass::III,
+        exposure: ExposureCondition::Normal,
+        c_t: 1.0,
+        snow_guards: false,
+    });
+    let plain = analyze_purlin_roof(&inp).unwrap();
+    assert!(plain.rafter.snow_drift.is_none() && plain.rafter.fire.is_none());
+    // dolie cu acoperișul vecin la streașină (acoperiș cu mai multe deschideri)
+    inp.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Valley {
+            other_slope_deg: None,
+        },
+        at_end: false,
+    });
+    inp.fire = Some(wc_ec5::FireDesign {
+        minutes: 30.0,
+        exposure: wc_ec5::FireExposure::THREE,
+        frequent_leading: true,
+    });
+    let r = analyze_purlin_roof(&inp).unwrap();
+    let d = r.rafter.snow_drift.unwrap();
+    // μ2(20°) = 0,8 + 0,8·20/30
+    assert!((d.mu_near - (0.8 + 0.8 * 20.0 / 30.0)).abs() < 1e-12);
+    assert!((d.mu_far - 0.8).abs() < 1e-12);
+    // pana de coamă primește și ipoteza aglomerată, prin reacțiunile căpriorului
+    let p = &r.purlins[0].analysis;
+    let sd = p
+        .actions
+        .iter()
+        .position(|a| a.name == "S (aglomerată)")
+        .expect("ipoteza aglomerată pe pană");
+    assert!(in_kn(p.action_reactions[sd][0].fz) > 0.0);
+    assert!(r.rafter.max_utilization >= plain.rafter.max_utilization);
+    // focul: căpriorul pe trei fețe, pana pe patru
+    let rf = r.rafter.fire.as_ref().unwrap();
+    assert_eq!((rf.report.b_fi, rf.report.h_fi), (38.0, 169.0));
+    let pf = p.fire.as_ref().unwrap();
+    assert_eq!((pf.report.b_fi, pf.report.h_fi), (88.0, 138.0));
+    assert!(pf.combination.name.starts_with("Foc: "));
+    assert!(r.max_utilization >= rf.max_utilization.max(pf.max_utilization));
+}
+
+#[test]
+fn drifted_snow_on_hinged_rafter_pairs() {
+    use crate::beam_analysis::{DriftCause, ElementSnowDrift};
+    use wc_loads::snow::{ExposureCondition, ImportanceClass, SnowSite};
+    let mut inp = arch(true, true);
+    inp.actions.push(Action::new("S", ActionKind::Snow));
+    inp.auto_snow = true;
+    inp.snow = Some(SnowSite {
+        s_k: 1.5,
+        importance: ImportanceClass::III,
+        exposure: ExposureCondition::Normal,
+        c_t: 1.0,
+        snow_guards: false,
+    });
+    inp.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Valley {
+            other_slope_deg: None,
+        },
+        at_end: false,
+    });
+    let r = analyze_purlin_roof(&inp).unwrap();
+    let right = r.rafter_right.as_ref().expect("perechea de căpriori");
+    // ambele ape au dolie la streașină; ipotezele (i), (ii) și cea aglomerată se exclud
+    let names: Vec<&str> = r.rafter.actions.iter().map(|a| a.name.as_str()).collect();
+    assert!(
+        names.contains(&"S (ii)") && names.contains(&"S (aglomerată)"),
+        "{names:?}"
+    );
+    assert_eq!(r.rafter.actions, right.actions);
+    let d = r.rafter.snow_drift.unwrap();
+    assert!(r.rafter.combos.iter().all(|c| c
+        .combination
+        .factors
+        .iter()
+        .zip(&r.rafter.actions)
+        .filter(|(f, a)| **f > 0.0 && a.kind == ActionKind::Snow)
+        .count()
+        <= 1));
+    assert!(d.mu_near > d.mu_far);
 }

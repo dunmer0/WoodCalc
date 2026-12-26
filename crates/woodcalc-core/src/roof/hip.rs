@@ -214,7 +214,9 @@ pub(crate) fn base_actions(inp: &PurlinRoofInput) -> (Vec<Action>, usize) {
 
 /// Calculul unui ciung cu proiecția `run` pe o apă cu panta `slope`.
 /// `overhang` = streașina de la capătul de jos (`None` = cea a șarpantei); ciungii de dolie încep
-/// pe căpriorul de dolie, fără streașină. Întoarce și indexul reazemului de sus.
+/// pe căpriorul de dolie, fără streașină. `drift` = zăpada aglomerată de la capătul de jos (la
+/// ciungii de dolie). Întoarce și indexul reazemului de sus.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn jack_analysis(
     inp: &PurlinRoofInput,
     slope: f64,
@@ -223,6 +225,7 @@ pub(crate) fn jack_analysis(
     label: &str,
     hinge_at_purlin: bool,
     overhang: Option<f64>,
+    drift: Option<crate::beam_analysis::ElementSnowDrift>,
 ) -> Result<(BeamAnalysis, usize, bool), RoofError> {
     let mut g = inp.geometry.clone();
     g.span = 2.0 * run;
@@ -280,6 +283,8 @@ pub(crate) fn jack_analysis(
     let mut member = inp.members.rafter.clone();
     member.stability = rafter_stability(&g, &beam, member.stability);
     let el = BeamElement {
+        wall_wind: None,
+        snow_drift: drift.filter(|_| inp.auto_snow && inp.snow.is_some()),
         fire: inp.fire,
         name: format!("{} · {label}", inp.name),
         member,
@@ -288,6 +293,7 @@ pub(crate) fn jack_analysis(
         self_weight: true,
         auto_snow: inp.auto_snow,
         auto_wind: (wind_on && !envelope).then(|| ElementWind {
+            theta90: false,
             roof: WindRoof::Duopitch,
             zone: inp.wind_zone.unwrap_or(RoofZone::H),
             area: None,
@@ -386,12 +392,13 @@ pub(crate) fn hip_line(
                 if end_face { "front" } else { "apa lungă" },
                 pos
             );
-            let (a, _, on_purlin) = jack_analysis(inp, slope, purlin, run, &label, false, None)?;
+            let (a, _, on_purlin) =
+                jack_analysis(inp, slope, purlin, run, &label, false, None, None)?;
             // încărcarea pe căpriorul de colț: ciungul articulat pe pană (porțiunea de sus simplu
             // rezemată). Continuu, cu porțiunea de sus scurtă, capătul lui s-ar ridica și ar
             // descărca, nesigur, căpriorul de colț.
             let (ah, top, _) = if on_purlin {
-                jack_analysis(inp, slope, purlin, run, &label, true, None)?
+                jack_analysis(inp, slope, purlin, run, &label, true, None, None)?
             } else {
                 (a.clone(), jack_top(&a), on_purlin)
             };
@@ -461,6 +468,8 @@ pub(crate) fn hip_line(
     }
     let hip = analyze_beam(&BeamAnalysisInput {
         element: BeamElement {
+            wall_wind: None,
+            snow_drift: None,
             fire: inp.fire,
             name: format!("{} · căprior de colț", inp.name),
             member,

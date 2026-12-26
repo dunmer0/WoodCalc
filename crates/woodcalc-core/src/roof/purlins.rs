@@ -187,6 +187,8 @@ fn analyze_purlin(cx: &PurlinCtx, line: PurlinLine) -> Result<PurlinResult, Roof
         })
         .collect();
     let el = BeamElement {
+        wall_wind: None,
+        snow_drift: None,
         // pana are și fața de sus liberă între căpriori
         fire: inp.fire.map(|f| wc_ec5::FireDesign {
             exposure: wc_ec5::FireExposure::FOUR,

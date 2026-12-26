@@ -50,6 +50,10 @@ impl Setup<'_> {
     fn element(&self, name: &str, loads: Vec<ElementLoad>, auto: bool) -> BeamElement {
         let Setup { inp, envelope, .. } = *self;
         BeamElement {
+            wall_wind: None,
+            snow_drift: inp
+                .snow_drift
+                .filter(|_| inp.auto_snow && inp.snow.is_some()),
             fire: inp.fire,
             name: format!("{} · {name}", inp.name),
             member: self.member.clone(),
@@ -61,6 +65,7 @@ impl Setup<'_> {
                 .wind_zone
                 .filter(|_| auto && !envelope)
                 .map(|zone| ElementWind {
+                    theta90: false,
                     roof: WindRoof::Duopitch,
                     zone,
                     area: None,

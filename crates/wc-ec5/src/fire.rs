@@ -317,7 +317,10 @@ mod tests {
             .find(|c| c.title == "Forfecare (Vz)")
             .unwrap();
         assert!((shear.utilization - tau / (1.15 * 3.5)).abs() < 1e-9);
-        assert_eq!(r.report.checks[0].title, "Secțiunea rămasă după carbonizare");
+        assert_eq!(
+            r.report.checks[0].title,
+            "Secțiunea rămasă după carbonizare"
+        );
     }
 
     #[test]

@@ -440,7 +440,10 @@ fn design_combos(inp: &Structure3dInput, actions: &[Action]) -> Vec<Combination>
     let mut out = combinations::uls(actions);
     let mut fire = inp.sections.iter().filter_map(|s| s.fire).peekable();
     if fire.peek().is_some() {
-        out.extend(combinations::fire(actions, fire.any(|f| f.frequent_leading)));
+        out.extend(combinations::fire(
+            actions,
+            fire.any(|f| f.frequent_leading),
+        ));
     }
     out
 }

@@ -69,6 +69,8 @@ pub fn analyze_prepared(
         self_weight: sw,
         snow,
         wind,
+        wall_wind,
+        snow_drift,
         seismic,
     } = prep;
     align_point_loads(&mut per_action);
@@ -171,6 +173,8 @@ pub fn analyze_prepared(
         sls,
         snow,
         wind,
+        wall_wind,
+        snow_drift,
         seismic,
         max_utilization,
         ok: max_utilization <= 1.0 + 1e-9,

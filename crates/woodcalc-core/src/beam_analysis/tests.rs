@@ -14,6 +14,8 @@ use wc_statics::{BeamModel, LoadDirection};
 
 fn element(beam: BeamModel, loads: Vec<ElementLoad>) -> BeamElement {
     BeamElement {
+        wall_wind: None,
+        snow_drift: None,
         fire: None,
         name: "G1".into(),
         member: MemberDesign {
@@ -447,6 +449,7 @@ fn auto_wind_from_project() {
     b.slope_deg = 35.0;
     let mut e = element(b, vec![line(0, 1.0)]);
     e.auto_wind = Some(ElementWind {
+        theta90: false,
         roof: WindRoof::Duopitch,
         zone: RoofZone::H,
         area: None,
@@ -487,6 +490,7 @@ fn auto_wind_from_project() {
 fn wind_needs_site() {
     let mut e = element(BeamModel::simple(m(4.0)), vec![]);
     e.auto_wind = Some(ElementWind {
+        theta90: false,
         roof: WindRoof::Duopitch,
         zone: RoofZone::H,
         area: None,
@@ -537,7 +541,11 @@ fn fire_check_uses_the_accidental_combination_and_the_charred_section() {
     // secțiunea rămasă 140 − 2·31 = 78, 240 − 31 = 209; f_m,d,fi = 1,25·24 (kh = 1 la 240)
     assert_eq!((f.report.b_fi, f.report.h_fi), (78.0, 209.0));
     let util = 4e6 / (78.0 * 209.0 * 209.0 / 6.0) / (1.25 * 24.0);
-    assert!((f.max_utilization - util).abs() < 1e-9, "{}", f.max_utilization);
+    assert!(
+        (f.max_utilization - util).abs() < 1e-9,
+        "{}",
+        f.max_utilization
+    );
     assert_eq!(f.combos.len(), 2);
     // cu ψ2 la predominantă: G + 0,4·S
     let q = mk(Some(fd(30.0, false)));
@@ -550,4 +558,265 @@ fn fire_check_uses_the_accidental_combination_and_the_charred_section() {
     assert_eq!((f60.report.b_fi, f60.report.h_fi), (30.0, 185.0));
     assert!(f60.max_utilization > 3.0 * f.max_utilization);
     assert!(r60.max_utilization >= f60.max_utilization);
+}
+
+fn snow_site(s_k: f64) -> SnowSite {
+    SnowSite {
+        s_k,
+        importance: wc_loads::ImportanceClass::III,
+        exposure: wc_loads::ExposureCondition::Normal,
+        c_t: 1.0,
+        snow_guards: false,
+    }
+}
+
+fn drifted(el: BeamElement, s_k: f64) -> BeamAnalysis {
+    analyze_beam(&BeamAnalysisInput {
+        element: el,
+        actions: vec![
+            Action::new("G", ActionKind::Permanent),
+            Action::new("S", ActionKind::Snow),
+        ],
+        snow: Some(snow_site(s_k)),
+        wind: None,
+        seismic: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn snow_drift_in_a_valley_between_two_roofs() {
+    // căprior la 30°, 4 m pe proiecție, interax 0,9 m, sk = 2: dolia la capătul din stânga
+    let mut b = BeamModel::simple(m(4.0));
+    b.slope_deg = 30.0;
+    let mut el = element(b, vec![line(0, 0.5)]);
+    el.auto_snow = true;
+    el.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Valley {
+            other_slope_deg: None,
+        },
+        at_end: false,
+    });
+    let r = drifted(el, 2.0);
+    let d = r.snow_drift.unwrap();
+    // μ2(30°) = 1,6 la dolie, μ1 = 0,8 la coamă
+    assert!((d.mu_near - 1.6).abs() < 1e-12 && (d.mu_far - 0.8).abs() < 1e-12);
+    assert!((d.q_near - 1.6 * 2.0 * 0.9).abs() < 1e-12);
+    assert_eq!(r.actions[d.action].name, "S (aglomerată)");
+    // rezultanta: trapez 2,88 → 1,44 kN/m pe 4 m = 8,64 kN, mai aproape de dolie
+    let (r0, r1) = (
+        in_kn(r.action_reactions[d.action][0].fz),
+        in_kn(r.action_reactions[d.action][1].fz),
+    );
+    assert!((r0 + r1 - 8.64).abs() < 1e-6, "{r0} {r1}");
+    assert!((r0 - (1.44 * 2.0 + 0.5 * 1.44 * 4.0 * 2.0 / 3.0)).abs() < 1e-6);
+    // cele două zăpezi nu apar împreună
+    let s = r
+        .actions
+        .iter()
+        .position(|a| a.name == "S")
+        .expect("zăpada neaglomerată");
+    assert!(r
+        .combos
+        .iter()
+        .all(|c| c.combination.factors[s] == 0.0 || c.combination.factors[d.action] == 0.0));
+    assert!(r
+        .combos
+        .iter()
+        .any(|c| c.combination.factors[d.action] == 1.5));
+    // cu apa vecină la 10°: media 20° → μ2 = 0,8 + 0,8·20/30
+    let mut b = BeamModel::simple(m(4.0));
+    b.slope_deg = 30.0;
+    let mut el = element(b, vec![line(0, 0.5)]);
+    el.auto_snow = true;
+    el.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Valley {
+            other_slope_deg: Some(10.0),
+        },
+        at_end: true,
+    });
+    let r = drifted(el, 2.0);
+    let d = r.snow_drift.unwrap();
+    assert!((d.mu_near - (0.8 + 0.8 * 20.0 / 30.0)).abs() < 1e-12);
+    // dolia la dreapta: reazemul din dreapta ia mai mult
+    assert!(r.action_reactions[d.action][1].fz > r.action_reactions[d.action][0].fz);
+}
+
+#[test]
+fn snow_drift_next_to_a_taller_building() {
+    use wc_loads::snow::SnowObstacle;
+    // grindă orizontală 8 m, interax 1 m, lângă o clădire mai înaltă cu 3 m (b1 = 10 m, terasă)
+    // sk = 0,85: μw = (10 + 8)/(2·3) = 3 ≤ γh/sk = 7,06 → 3,0; l_s = 6 m
+    let mut el = element(BeamModel::simple(m(8.0)), vec![line(0, 0.5)]);
+    el.tributary_width = Some(m(1.0));
+    el.auto_snow = true;
+    el.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Obstacle {
+            h: 3.0,
+            b2: None,
+            obstacle: SnowObstacle::Building {
+                b1: 10.0,
+                slope_deg: 0.0,
+            },
+        },
+        at_end: false,
+    });
+    let r = drifted(el, 0.85);
+    let d = r.snow_drift.unwrap();
+    assert!((d.mu_near - 3.0).abs() < 1e-12 && (d.mu_far - 0.8).abs() < 1e-12);
+    assert!((d.length - 6.0).abs() < 1e-12);
+    assert_eq!((d.mu_s, d.mu_w), (Some(0.0), Some(3.0)));
+    // rezultanta: 0,85·[0,8·8 + (3 − 0,8)·6/2] = 0,85·13 kN
+    let total: f64 = r.action_reactions[d.action]
+        .iter()
+        .map(|x| in_kn(x.fz))
+        .sum();
+    assert!((total - 0.85 * 13.0).abs() < 1e-6, "{total}");
+    // momentul față de reazemul din stânga: uniform 0,68·8·4 + triunghi 0,85·6,6·2
+    let r1 = in_kn(r.action_reactions[d.action][1].fz);
+    assert!((r1 * 8.0 - (0.68 * 8.0 * 4.0 + 0.85 * 6.6 * 2.0)).abs() < 1e-6);
+    // parapet de 1 m la capătul din dreapta, sk = 2: μ2 = γh/sk = 1,0, l_s = 5 m
+    let mut el = element(BeamModel::simple(m(8.0)), vec![line(0, 0.5)]);
+    el.auto_snow = true;
+    el.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Obstacle {
+            h: 1.0,
+            b2: None,
+            obstacle: SnowObstacle::Parapet,
+        },
+        at_end: true,
+    });
+    let d = drifted(el, 2.0).snow_drift.unwrap();
+    assert!((d.mu_near - 1.0).abs() < 1e-12 && (d.length - 5.0).abs() < 1e-12);
+}
+
+#[test]
+fn snow_drift_needs_the_snow_site() {
+    let mut el = element(BeamModel::simple(m(4.0)), vec![line(0, 0.5)]);
+    el.snow_drift = Some(ElementSnowDrift {
+        cause: DriftCause::Valley {
+            other_slope_deg: None,
+        },
+        at_end: false,
+    });
+    let r = analyze_beam(&BeamAnalysisInput {
+        element: el,
+        actions: vec![Action::new("G", ActionKind::Permanent)],
+        snow: None,
+        wind: None,
+        seismic: None,
+    });
+    assert_eq!(r.unwrap_err(), AnalysisError::MissingSnowSite);
+}
+
+fn wind_site() -> WindSite {
+    use wc_loads::{ImportanceClass, TerrainCategory};
+    WindSite {
+        q_b: 0.5,
+        terrain: TerrainCategory::III,
+        z_e: 6.0,
+        importance: ImportanceClass::III,
+        internal_pressure: true,
+        building: Some(wc_loads::wind::Building {
+            length: 12.0,
+            width: 8.0,
+        }),
+    }
+}
+
+#[test]
+fn wall_wind_on_a_stud_or_rail() {
+    use wc_loads::WallZone;
+    // riglă de 3 m, interax 0,6 m, în zona A: aria 1,8 m², între cpe,1 și cpe,10
+    let mut el = element(BeamModel::simple(m(3.0)), vec![line(0, 0.1)]);
+    el.tributary_width = Some(m(0.6));
+    el.wall_wind = Some(ElementWallWind {
+        zone: WallZone::A,
+        area: None,
+    });
+    let site = wind_site();
+    let r = analyze_beam(&BeamAnalysisInput {
+        element: el.clone(),
+        actions: vec![Action::new("G", ActionKind::Permanent)],
+        snow: None,
+        wind: Some(site),
+        seismic: None,
+    })
+    .unwrap();
+    let w = r.wall_wind.unwrap();
+    assert!(r.wind.is_none());
+    let qp = site.profile().qp;
+    let log = 1.8f64.log10();
+    // A: cpe = −1,4 + 0,2·log A, cpi = +0,2
+    let ca = -1.4 + 0.2 * log;
+    assert!((w.suction.cpe - ca).abs() < 1e-12);
+    assert!((w.q_suction - qp * (ca - 0.2) * 0.6).abs() < 1e-9);
+    // D: h/d cel mai defavorabil (6/8 = 0,75): cpe,10 = 0,7 + 0,1·(0,5/0,75), cpe,1 = 1,0; cpi = −0,3
+    let d10 = 0.7 + 0.1 * (0.5 / 0.75);
+    let cd = 1.0 - (1.0 - d10) * log;
+    assert!((w.pressure.cpe - cd).abs() < 1e-12);
+    assert!((w.q_pressure - qp * (cd + 0.3) * 0.6).abs() < 1e-9);
+    assert_eq!(r.actions[w.action_pressure].name, "W+");
+    assert_eq!(r.actions[w.action_suction].name, "W−");
+    // momentul din presiune la mijloc: q·L²/8, cu 1,5 în combinația cu vântul predominant
+    let m_max = r
+        .combos
+        .iter()
+        .filter(|c| c.combination.factors[w.action_pressure] == 1.5)
+        .map(|c| in_knm(c.governing_m).abs())
+        .fold(0.0, f64::max);
+    assert!(m_max >= 1.5 * w.q_pressure * 9.0 / 8.0);
+    // la zona D aleasă, suctiunea se ia din E
+    el.wall_wind = Some(ElementWallWind {
+        zone: WallZone::D,
+        area: Some(10.0),
+    });
+    let r = analyze_beam(&BeamAnalysisInput {
+        element: el,
+        actions: vec![Action::new("G", ActionKind::Permanent)],
+        snow: None,
+        wind: Some(site),
+        seismic: None,
+    })
+    .unwrap();
+    assert_eq!(r.wall_wind.unwrap().suction.zone, WallZone::E);
+}
+
+#[test]
+fn roof_wind_along_the_ridge() {
+    // căprior la 30°, zona F, vânt în lungul coamei: două pante −1,1 (cpe,10), o pantă −2,1 la
+    // streașina de sus (mai defavorabilă decât −1,3 de jos)
+    let run = |roof, theta90| {
+        let mut b = BeamModel::simple(m(4.0));
+        b.slope_deg = 30.0;
+        let mut e = element(b, vec![line(0, 1.0)]);
+        e.auto_wind = Some(ElementWind {
+            theta90,
+            roof,
+            zone: RoofZone::F,
+            area: Some(10.0),
+        });
+        analyze_beam(&BeamAnalysisInput {
+            element: e,
+            actions: vec![Action::new("G", ActionKind::Permanent)],
+            snow: None,
+            wind: Some(wind_site()),
+            seismic: None,
+        })
+        .unwrap()
+        .wind
+        .unwrap()
+    };
+    let duo = run(WindRoof::Duopitch, true);
+    assert!((duo.wind.cpe.cpe_neg + 1.1).abs() < 1e-12);
+    assert_eq!(duo.q_pressure, 0.0);
+    let mono = run(WindRoof::Monopitch, true);
+    assert!(
+        (mono.wind.cpe.cpe_neg + 2.1).abs() < 1e-12,
+        "{:?}",
+        mono.wind.cpe
+    );
+    assert!(mono.q_suction < duo.q_suction);
+    // la θ = 0° rămâne presiunea
+    assert!(run(WindRoof::Duopitch, false).q_pressure > 0.0);
 }

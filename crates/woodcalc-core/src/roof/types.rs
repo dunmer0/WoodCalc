@@ -269,6 +269,11 @@ pub struct PurlinRoofInput {
     /// cleștii și îmbinările nu se verifică la foc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire: Option<wc_ec5::FireDesign>,
+    /// Zăpada aglomerată pe căpriori (CR 1-1-3 5.3, 5.5, 6.1): dolie cu acoperișul vecin la
+    /// streașină (acoperiș cu mai multe deschideri) sau construcție mai înaltă / parapet la
+    /// streașină ori la coamă; ipoteză de zăpadă în plus, cu zăpada automată
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snow_drift: Option<crate::beam_analysis::ElementSnowDrift>,
     #[serde(default)]
     pub snow: Option<SnowSite>,
     #[serde(default)]
