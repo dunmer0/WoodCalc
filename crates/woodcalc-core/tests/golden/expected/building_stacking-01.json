@@ -1,0 +1,8 @@
+{
+"ok.links[].from": [0.0,0.0,0.0],
+"ok.links[].lower": ["p-s","p-n","p-v"],
+"ok.links[].to": [7.0,7.0,6.0],
+"ok.links[].upper": ["e-s","e-n","e-v"],
+"ok.unsupported[][]": [6.0,7.0],
+"ok.unsupported[][] (text)": ["e-e","e-i"]
+}

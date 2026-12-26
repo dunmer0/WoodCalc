@@ -362,6 +362,13 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             let e: i64 = arg(args, "epoch")?;
             to(serde_json::to_value(crate::ifc::ifc(&i, s, &t, e)))
         }
+        "export_saf" => {
+            let i: Structure3dInput = arg(args, "input")?;
+            let info: crate::structure3d::saf::SafInfo = arg(args, "info")?;
+            to(serde_json::to_value(crate::structure3d::saf::export_saf(
+                &i, &info,
+            )?))
+        }
         "export_sheets" => {
             let i: crate::drawing::sheet::SheetsRequest = arg(args, "request")?;
             to(serde_json::to_value(crate::drawing::sheet::sheets(&i)))

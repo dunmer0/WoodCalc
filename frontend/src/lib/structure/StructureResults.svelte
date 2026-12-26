@@ -19,7 +19,7 @@
   let {
     st, spec, analysis, factors, shell, shellMode, shellCalc, shownBar, openWall, openPiece, selNodes, selWalls, selDecks, barsAt,
     selection = $bindable(), display = $bindable(), combo = $bindable(), showValues = $bindable(),
-    wallMode, pick, openPick, openShell, pickPiece,
+    wallMode, pick, openPick, openShell, pickPiece, openSaf,
   }: {
     st: StructureState;
     spec: StructureSpec;
@@ -53,6 +53,8 @@
     /** Pagina de calcul a peretelui sau a panoului */
     openShell: (x: Pick) => void;
     pickPiece: (id: string | null) => void;
+    /** Deschide exportul SAF al structurii */
+    openSaf: () => void;
   } = $props();
 
   const p = $derived(store.project);
@@ -211,6 +213,7 @@
     </table>
     <p class="muted">Un reazem pus pe un perete trimite reacțiunea verticală (pe acțiuni) ca forță concentrată pe talpa de sus a peretelui, la x de la capătul lui din stânga; se actualizează la fiecare calcul. Forțele orizontale nu se transmit (doar le vezi aici și în CSV).</p>
     <button class="small outline" onclick={() => downloadCsv(`Reacțiuni ${spec.name}.csv`, reactionsCsv(spec, analysis!, p.actions.map((a) => a.name)))}>Export CSV pentru fundații</button>
+    <button class="small outline" onclick={openSaf} title="Modelul de calcul ca fișier pentru FEM-Design, SCIA Engineer sau AxisVM">Export SAF pentru alt program de calcul</button>
   </details>
   {#if analysis.panels?.length}
     <details open>

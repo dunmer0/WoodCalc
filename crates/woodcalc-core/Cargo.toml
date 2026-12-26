@@ -26,4 +26,8 @@ wc-frame3d = { path = "../wc-frame3d" }
 wc-takeoff = { path = "../wc-takeoff" }
 wc-drawing = { path = "../wc-drawing" }
 wc-ifc = { path = "../wc-ifc" }
+wc-saf = { path = "../wc-saf" }
 
+
+[dev-dependencies]
+calamine = "0.41"
