@@ -393,6 +393,7 @@ impl TimberFe {
 mod tests {
     use super::super::tests::u_shoe;
     use super::*;
+    use wc_common::LoadDuration;
 
     fn case(f: AsmForces) -> AsmCase {
         AsmCase {

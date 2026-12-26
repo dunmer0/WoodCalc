@@ -64,7 +64,7 @@ pub(super) struct ShellModel {
 }
 
 /// Deformația plastică limită (EN 1993-1-5 Anexa C.8, nota 1: 5%).
-pub(super) const EPS_PL_LIM: f64 = 0.05;
+const EPS_PL_LIM: f64 = 0.05;
 
 /// Latura ochiului unei plăci: ~250 de pătrate, între 5 și 20 mm, cel puțin 3 pe latura mică.
 fn mesh_h(p: &AsmPlate) -> f64 {
@@ -1350,10 +1350,10 @@ impl ShellModel {
 }
 
 /// Câte ipoteze (cele mai solicitate în plăci) primesc analiza de flambaj.
-pub(super) const BUCKLE_CASES: usize = 3;
+const BUCKLE_CASES: usize = 3;
 
 /// Factorul de reducere χ (EN 1993-1-1 6.3.1.2, curba c, α = 0,49) pentru zvelteţea λ̄.
-pub(super) fn chi_c(lam: f64) -> f64 {
+fn chi_c(lam: f64) -> f64 {
     if lam <= 0.2 {
         return 1.0;
     }
@@ -1684,6 +1684,7 @@ pub(super) fn plastic_case(
 mod tests {
     use super::super::tests::u_shoe;
     use super::*;
+    use wc_common::LoadDuration;
 
     fn case(f: AsmForces) -> AsmCase {
         AsmCase {
