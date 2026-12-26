@@ -5,7 +5,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exportProject, hasContentNow, loadProjectText, newProject, openLastProject, projectFileName, projectFileText, store } from "../project.svelte";
-import { resetHistory } from "./history.svelte";
+import { recordChange, resetHistory } from "./history.svelte";
 import { inputCount, withoutResults } from "./input";
 
 /** Aplicația rulează în fereastra ei (Tauri), nu în browser. */
@@ -36,7 +36,7 @@ export const dirName = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
 
 /** Proiectul de acum (text, vezi `projectChanged`) și cel din fișier, fără utilizările ținute minte. */
 let current = "";
-let saved: string | null = null;
+let saved = "";
 /** Gesturile utilizatorului văzute la ultima schimbare (vezi `input.ts`). */
 let seenInput = 0;
 /** Numărul sesiunii de lucru: o copie de siguranță pe sesiune. */
@@ -46,15 +46,24 @@ let noteTimer: ReturnType<typeof setTimeout> | undefined;
 /** După cât timp de la o modificare se scrie copia de siguranță [ms]. */
 const BACKUP_MS = 3000;
 
-/** De chemat la fiecare schimbare a proiectului (din `App.svelte`). */
-export function fileChanged(body: string, images: string) {
+/**
+ * Proiectul ca text, în două bucăți: imaginile breviarului (mari) și restul. După ele se vede
+ * ce s-a schimbat; imaginile nu se copiază în pașii de anulare.
+ */
+export function projectTexts() {
+  const p = store.project;
+  return { body: JSON.stringify({ ...p, report: { ...p.report, images: undefined } }), images: JSON.stringify(p.report?.images ?? null) };
+}
+
+/** De chemat la fiecare schimbare a proiectului (din `App.svelte`), cu textele din `projectTexts`. */
+export function projectChanged({ body, images }: ReturnType<typeof projectTexts>) {
+  recordChange(body);
   current = withoutResults(body) + images;
   const byUser = inputCount() !== seenInput;
   seenInput = inputCount();
-  // Prima stare după deschidere sau „proiect nou” e cea cu care se compară. Ce schimbă aplicația
-  // singură cât proiectul e nemodificat (completări la deschidere, structura 3D refăcută din
+  // Ce schimbă aplicația singură cât proiectul e nemodificat (structura 3D refăcută din
   // șarpantă) nu e o modificare de salvat.
-  if (saved === null || (!file.dirty && !byUser)) saved = current;
+  if (!file.dirty && !byUser) saved = current;
   file.dirty = current !== saved;
   if (desktop && hasContentNow()) {
     clearTimeout(backupTimer);
@@ -77,11 +86,18 @@ async function writeBackup() {
 function started(path: string | null, unsaved = false) {
   file.path = path;
   file.error = "";
-  saved = unsaved ? "" : null;
-  file.dirty = unsaved;
   session = Date.now();
+  // starea de acum e cea cu care se compară și de la care pornește anularea
+  const texts = projectTexts();
   resetHistory();
+  recordChange(texts.body);
+  current = withoutResults(texts.body) + texts.images;
+  saved = unsaved ? "" : current;
+  seenInput = inputCount();
+  file.dirty = unsaved;
 }
+// proiectul gol de la pornire
+started(null);
 
 function note(text: string) {
   file.note = text;

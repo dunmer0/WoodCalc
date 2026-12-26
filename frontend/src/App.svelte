@@ -30,8 +30,8 @@
   import FileMenu from "./lib/app/FileMenu.svelte";
   import UnsavedDialog from "./lib/app/UnsavedDialog.svelte";
   import StartFiles from "./lib/app/StartFiles.svelte";
-  import { baseName, file, fileChanged, fileKey, syncWindow } from "./lib/app/files.svelte";
-  import { history, historyKey, recordChange, redo, undo } from "./lib/app/history.svelte";
+  import { baseName, file, fileKey, projectChanged, projectTexts, syncWindow } from "./lib/app/files.svelte";
+  import { history, historyKey, redo, undo } from "./lib/app/history.svelte";
   import { layout, ui } from "./lib/ui.svelte";
   import { autoRecalc } from "./lib/ui/recalc.svelte";
   import { projectActions } from "./lib/util";
@@ -92,13 +92,8 @@
   // se urmăresc separat, ca să nu fie copiate în fiecare pas de anulare.
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const p = store.project;
-    const body = JSON.stringify({ ...p, report: { ...p.report, images: undefined } });
-    const images = JSON.stringify(p.report?.images ?? null);
-    untrack(() => {
-      recordChange(body);
-      fileChanged(body, images);
-    });
+    const texts = projectTexts();
+    untrack(() => projectChanged(texts));
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persist, 400);
   });
