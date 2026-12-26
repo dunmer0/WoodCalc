@@ -12,7 +12,15 @@
 
 <div class="cg">
   <h5>{group.title}</h5>
-  {#if level === "detailed" && st}
+  {#if level === "detailed" && st && group.fire}{@const fr = group.fire}
+    <p class="strengths">
+      Carbonizare: β<sub>n</sub> = {fmtNum(fr.charring.beta_n, 1)} mm/min · d<sub>char,n</sub> = β<sub>n</sub>·t = {num(fr.charring.d_char)} mm · d<sub>ef</sub> = d<sub>char,n</sub> + k<sub>0</sub>·d<sub>0</sub> = {num(fr.charring.d_ef)} mm (k<sub>0</sub> = {fmtNum(fr.charring.k_0)}, d<sub>0</sub> = 7 mm)
+      · secțiunea rămasă {fmtNum(fr.b_fi, 0)}×{fmtNum(fr.h_fi, 0)} mm<br />
+      k<sub>fi</sub> = {fmtNum(fr.k_fi)} · k<sub>mod,fi</sub> = 1,0 · γ<sub>M,fi</sub> = 1,0:
+      f<sub>m,y,d,fi</sub> = {num(st.f_m_y_d)} · f<sub>t,0,d,fi</sub> = {num(st.f_t0_d)} · f<sub>c,0,d,fi</sub> = {num(st.f_c0_d)} · f<sub>v,d,fi</sub> = {num(st.f_v_d)} N/mm²
+      <span class="muted">(f<sub>d,fi</sub> = k<sub>mod,fi</sub>·k<sub>fi</sub>·f<sub>k</sub>/γ<sub>M,fi</sub>, SR EN 1995-1-2 (2.1))</span>
+    </p>
+  {:else if level === "detailed" && st}
     <p class="strengths">
       Durata {durationLabel(group.report!.duration).toLowerCase()}: k<sub>mod</sub> = {fmtNum(st.k_mod)} · γ<sub>M</sub> = {fmtNum(st.gamma_m)} ·
       f<sub>m,y,d</sub> = {num(st.f_m_y_d)} · f<sub>t,0,d</sub> = {num(st.f_t0_d)} · f<sub>c,0,d</sub> = {num(st.f_c0_d)} ·

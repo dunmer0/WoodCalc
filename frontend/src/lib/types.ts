@@ -2,7 +2,7 @@
 
 export type ServiceClass = "SC1" | "SC2" | "SC3";
 export type LoadDuration = "permanent" | "long_term" | "medium_term" | "short_term" | "instantaneous";
-export type MaterialKind = "solid" | "glulam";
+export type MaterialKind = "solid" | "glulam" | "lvl";
 export type ActionKind =
   | "permanent"
   | "imposed_residential"
@@ -72,6 +72,8 @@ export interface CheckResult { reference: string; title: string; utilization: nu
 export interface DesignStrengths {
   k_mod: number; gamma_m: number; f_m_y_d: number; f_m_z_d: number; f_t0_d: number;
   f_c0_d: number; f_c90_d: number; f_v_d: number;
+  /** LVL: forfecarea pe lat (din Vy), când diferă de f_v_d */
+  f_v_y_d?: number;
 }
 export interface MemberReport {
   duration: LoadDuration; strengths: DesignStrengths; checks: CheckResult[];
@@ -81,7 +83,22 @@ export interface MemberReport {
 export interface Action { name: string; kind: ActionKind; duration: LoadDuration | null; exclusive_group: string | null }
 export interface Combination { name: string; kind: string; factors: number[]; leading: number | null; duration: LoadDuration }
 export interface CombinationResult { combination: Combination; forces: DesignForces; report: MemberReport }
-export interface ElementReport { results: CombinationResult[]; governing: number | null }
+export interface ElementReport { results: CombinationResult[]; governing: number | null; fire?: FireResult | null }
+
+// ---- Foc, SR EN 1995-1-2 (secțiunea redusă) ----
+export interface FireExposure { top: boolean; bottom: boolean; left: boolean; right: boolean }
+/** `frequent_leading`: variabila predominantă cu ψ1 (altfel ψ2) în gruparea de incendiu */
+export interface FireDesign { minutes: number; exposure?: FireExposure; frequent_leading?: boolean }
+export interface Charring { minutes: number; beta_n: number; d_char: number; k_0: number; d_ef: number }
+export interface FireReport { charring: Charring; k_fi: number; b_fi: number; h_fi: number; report: MemberReport }
+export interface FireResult { combination: Combination; forces: DesignForces; report: FireReport; max_utilization: number }
+export interface FireAnalysis {
+  design: FireDesign; combination: Combination; governing_x: number; governing_n: number; governing_m: number; governing_v: number;
+  report: FireReport; combos: [string, number][]; max_utilization: number;
+}
+export const FIRE_THREE: FireExposure = { top: false, bottom: true, left: true, right: true };
+export const FIRE_FOUR: FireExposure = { top: true, bottom: true, left: true, right: true };
+export const fireName = (f: FireDesign | { minutes: number }) => `R${fmtNum(f.minutes, 0)}`;
 
 export const DURATIONS: { id: LoadDuration; label: string }[] = [
   { id: "permanent", label: "Permanentă" },
@@ -152,7 +169,19 @@ export interface BeamElement {
   sls: { category: DeflectionCategory; provisional: boolean; precamber: number };
   /** Placă OSB/3 prinsă cu tije deasupra, lucrând compus ca secțiune T (EC5 Anexa B) */
   deck?: DeckComposite | null;
+  /** Verificarea la foc (SR EN 1995-1-2) */
+  fire?: FireDesign | null;
+  /** Vânt pe un element de perete (CR 1-1-4 Tabel 4.1), în locul vântului pe acoperiș */
+  wall_wind?: ElementWallWind | null;
+  /** Zăpadă aglomerată, ca ipoteză de zăpadă în plus */
+  snow_drift?: ElementSnowDrift | null;
 }
+export interface ElementWallWind { zone: WallZone; area?: number | null }
+export type DriftObstacle = { type: "building"; b1: number; slope_deg: number } | { type: "parapet" };
+export type DriftCause = { type: "valley"; other_slope_deg?: number | null } | { type: "obstacle"; h: number; b2?: number | null; obstacle: DriftObstacle };
+export interface ElementSnowDrift { cause: DriftCause; at_end?: boolean }
+export interface SnowDriftDetail { action: number; mu_near: number; mu_far: number; length: number; mu_s: number | null; mu_w: number | null; q_near: number; q_far: number }
+export interface WallWindDetail { area: number; pressure: WallZoneWind; suction: WallZoneWind; q_pressure: number; q_suction: number; action_pressure: number; action_suction: number }
 
 export interface BeamPart { member: number; kind: PartKind; x_start: number; projected: number; length: number }
 export interface DiagramPoint { x: number; n: number; v: number; m: number }
@@ -176,6 +205,9 @@ export interface BeamAnalysis {
   sls: PartSls[];
   snow: SnowDetail[];
   wind: WindDetail | null;
+  wall_wind?: WallWindDetail | null;
+  snow_drift?: SnowDriftDetail | null;
+  fire?: FireAnalysis | null;
   seismic?: SeismicDetail | null;
   /** Panou cu cadru dublu calculat ca grindă Vierendeel pe grosime */
   panel?: PanelResult | null;
@@ -239,7 +271,8 @@ export interface RoofWind {
   cpi_pressure: number; cpi_suction: number; w_pressure: number; w_suction: number;
 }
 export interface ZoneWind { zone: RoofZone; wind: RoofWind }
-export interface ElementWind { roof: WindRoof; zone: RoofZone; area: number | null }
+/** `theta90`: vântul bate în lungul coamei (zonele F, G, H, I, doar suctiune) */
+export interface ElementWind { roof: WindRoof; zone: RoofZone; area: number | null; theta90?: boolean }
 export interface WindDetail {
   roof: WindRoof; zone: RoofZone; alpha_deg: number; area: number; wind: RoofWind;
   q_pressure: number; q_suction: number; action_pressure: number; action_suction: number;
@@ -319,6 +352,10 @@ export interface RoofSpec {
   name: string; geometry: RoofGeometry; members: RoofMembers; dead_load: number;
   rafter_loads: ElementLoad[]; auto_snow: boolean; wind_zone: RoofZone | null; wind_all_zones?: boolean;
   joints?: RoofJoints;
+  /** Verificarea la foc a căpriorilor (fețele date), a panelor, popilor, contrafișelor și cleștilor (toate fețele) */
+  fire?: FireDesign | null;
+  /** Zăpadă aglomerată pe căpriori (dolie la streașină, construcție mai înaltă, parapet) */
+  snow_drift?: ElementSnowDrift | null;
   /** Panouri de acoperiș PAECO cu cadru dublu: `per_face` piese pe față la îmbinarea modulelor */
   panel?: { per_face: number; girder?: PanelGirder | null } | null;
   /** Cleștele prins în montanții pereților, sub talpa de sus */

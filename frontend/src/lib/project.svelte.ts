@@ -20,7 +20,8 @@ export interface ElementState {
   mode: ElementMode;
   beam: BeamElement;
   /** Pentru modul „eforturi directe” */
-  direct: { forces: DesignForces; duration: LoadDuration };
+  /** `eta_fi`: la foc se iau η_fi · eforturile de calcul (SR EN 1995-1-2 2.4.2), implicit 0,6 */
+  direct: { forces: DesignForces; duration: LoadDuration; eta_fi?: number };
   /** Ultima utilizare calculată, pentru arbore */
   lastUtil: number | null;
 }

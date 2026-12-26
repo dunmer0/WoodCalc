@@ -45,6 +45,9 @@
         <optgroup label="Lemn lamelat (EN 14080)">
           {#each materials.filter((m) => m.kind === "glulam") as m}<option value={m.id}>{m.name}</option>{/each}
         </optgroup>
+        <optgroup label="LVL (EN 14374)">
+          {#each materials.filter((m) => m.kind === "lvl") as m}<option value={m.id}>{m.name}</option>{/each}
+        </optgroup>
       </select>
     </label>
     <label><span>b [mm]</span><input type="number" min="1" bind:value={member.section.b} /></label>

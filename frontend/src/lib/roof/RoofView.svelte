@@ -8,6 +8,8 @@
   import { analyzeRoof } from "../api";
   import NodeFromModel from "../nodes/NodeFromModel.svelte";
   import ChecksPanel from "../element/ChecksPanel.svelte";
+  import FireForm from "../element/FireForm.svelte";
+  import SnowDriftForm from "../element/SnowDriftForm.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
   import DataSection from "../ui/DataSection.svelte";
   import Fold from "../ui/Fold.svelte";
@@ -33,6 +35,7 @@
     type Action, type AxialMember, type BeamAnalysis, type CheckResult, type MaterialEntry, type RafterJoint, type RoofAnalysis, type RoofOutline, type RoofZone, type WallPlateResult, type WallMemberResult,
     defaultFastener, eaveText,
   } from "../types";
+  import { fireName } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -235,6 +238,8 @@
     }
     if (current.kind === "axial" && axialRes) {
       const out = [{ title: `${current.label} · SLU · ${axialRes.combination.name} · N = ${fmtNum(axialRes.forces.n)} kN`, checks: axialRes.report.checks }];
+      const fr = current.axial?.report.fire;
+      if (fr && rs?.roof.fire) out.push({ title: `Foc ${fireName(rs.roof.fire)} · ${fr.combination.name} · N = ${fmtNum(fr.forces.n)} kN · rămâne ${fmtNum(fr.report.b_fi, 0)}×${fmtNum(fr.report.h_fi, 0)} mm`, checks: fr.report.report.checks });
       const sl = current.axial?.sill;
       if (sl) out.push({ title: `Talpa de sub pop · ${sl.combination} · F = ${fmtNum(sl.force_d)} kN`, checks: sl.report.checks });
       return out;
@@ -246,6 +251,7 @@
       return [
         { title: `${current.label} · SLU · ${beamCombo.combination.name} · x = ${fmtNum(beamCombo.governing_x)} m`, checks: beamCombo.report.checks },
         { title: "SLS · săgeți", checks: sls },
+        ...(b.fire ? [{ title: `Foc ${fireName(b.fire.design)} · ${b.fire.combination.name} · x = ${fmtNum(b.fire.governing_x)} m · rămâne ${fmtNum(b.fire.report.b_fi, 0)}×${fmtNum(b.fire.report.h_fi, 0)} mm`, checks: b.fire.report.report.checks }] : []),
       ];
     }
     return [];
@@ -731,8 +737,14 @@
             {#if rs.roof.panel.girder}<Hint>Căpriorul panoului = fața exterioară ({rs.roof.panel.per_face} piese) + fața interioară, legate prin traverse; interaxul = lățimea modulului. Cleștele dat e cel de pe o față și se pune pe ambele fețe.</Hint>
             {:else}<Hint>Panou cu cadru dublu: cele două fețe sunt identice și nu conlucrează, deci fiecare preia jumătate din fâșia modulului. Se calculează o față: căpriorul = {rs.roof.panel.per_face} piese alăturate, la jumătate din lățimea modulului; cleștele dat e cel de pe o față. Miezul (paie) nu se ia în calcul.</Hint>{/if}
           {/if}
+          {#if rs.roof.auto_snow && !rs.roof.panel}
+            <SnowDriftForm bind:drift={rs.roof.snow_drift} slope={g.slope_deg} detail={analysis?.rafter.snow_drift ?? null} ends={["streașină", "coamă"]} span="lungimea căpriorului pe proiecție" />
+          {/if}
           <Hint>Greutatea proprie a căpriorilor, penelor și popilor se adaugă automat. Încărcările ajung la pane ca reacțiuni ale căpriorilor (componenta verticală), apoi la popi și contrafișe.</Hint>
         </fieldset>
+        {#if !rs.roof.panel}
+          <FireForm bind:fire={rs.roof.fire} exposureLabel="Fețe expuse la căpriori" note="Căpriorii (și cei de colț sau de dolie) se verifică pe fețele alese; panele, popii, contrafișele și cleștii pe toate cele patru fețe. Cosoroabele, tălpile și îmbinările nu se verifică la foc." />
+        {/if}
 
         </DataSection>
 

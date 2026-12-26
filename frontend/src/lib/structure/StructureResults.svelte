@@ -14,7 +14,7 @@
   import type { ShellItem, ShellMode } from "./shellMesh";
   import StructureJoints from "./StructureJoints.svelte";
   import { DECK_KINDS, deckState, hasShell, wallAnalysisOf, wallLen, wallState, WALL_KINDS, type ShellCalc } from "./structureShell";
-  import { applyWallLinks, barName, barStations, reactionsCsv, round, type Structure3dAnalysis, type StructureSpec, type StructureState } from "./structure3d";
+  import { applyWallLinks, barName, barStations, reactionsCsv, round, type BarCheck, type Structure3dAnalysis, type StructureSpec, type StructureState } from "./structure3d";
 
   let {
     st, spec, analysis, factors, shell, shellMode, shellCalc, shownBar, openWall, openPiece, selNodes, selWalls, selDecks, barsAt,
@@ -59,6 +59,9 @@
   const DISPLAYS: { id: Display; label: string }[] = [
     { id: "util", label: "Utilizare" }, { id: "n", label: "N" }, { id: "my", label: "My" }, { id: "mz", label: "Mz" }, { id: "vz", label: "Vz" }, { id: "deformed", label: "Deformata" },
   ];
+  // utilizarea barei cuprinde și focul; în coloana SLU rămâne doar verificarea la rece
+  const slu = (b: BarCheck) => (b.fire ? b.report.max_utilization : b.max_utilization);
+  const anyFire = $derived(!!analysis?.bars.some((b) => b.fire));
   const failing = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).filter(({ b }) => Math.max(b.max_utilization, b.sls_utilization) > 1 + 1e-9) : []);
   const order = $derived(analysis ? analysis.bars.map((b, i) => ({ b, i })).sort((a, c) => Math.max(c.b.max_utilization, c.b.sls_utilization) - Math.max(a.b.max_utilization, a.b.sls_utilization)) : []);
   /** Diagramele barei arătate, pe combinația ei determinantă (sau pe cea aleasă) */
@@ -173,15 +176,16 @@
   <details>
     <summary>Barele, după utilizare</summary>
     <table class="small">
-      <thead><tr><th>Bara</th><th>Secțiune</th><th>L [m]</th><th>SLU</th><th>SLS</th><th>Combinația</th></tr></thead>
+      <thead><tr><th>Bara</th><th>Secțiune</th><th>L [m]</th><th>SLU</th><th>SLS</th>{#if anyFire}<th>Foc</th>{/if}<th>Combinația</th></tr></thead>
       <tbody>
         {#each order as { b, i }}
           <tr class:sel={shownBar === i}>
             <td><button class="link" onclick={() => (selection = [{ kind: "bar", index: i }])}>{barName(spec, i)}</button></td>
             <td>{spec.sections[spec.bars[i].section]?.name}</td>
             <td class="mono">{fmtNum(b.length)}</td>
-            <td class="mono {utilClass(b.max_utilization)}">{pct(b.max_utilization)}</td>
+            <td class="mono {utilClass(slu(b))}">{pct(slu(b))}</td>
             <td class="mono {b.sls.length ? utilClass(b.sls_utilization) : ''}">{b.sls.length ? pct(b.sls_utilization) : "—"}</td>
+            {#if anyFire}<td class="mono {b.fire ? utilClass(b.fire.max_utilization) : ''}">{b.fire ? pct(b.fire.max_utilization) : "—"}</td>{/if}
             <td class="small">{analysis.combos[b.combo]?.name}</td>
           </tr>
         {/each}
