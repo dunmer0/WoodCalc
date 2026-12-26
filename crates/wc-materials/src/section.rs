@@ -16,6 +16,7 @@ pub struct RectSection {
 
 /// Secțiunea așa cum vine din JSON, înainte de a fi verificată.
 #[derive(Deserialize)]
+#[serde(expecting = "struct RectSection")]
 struct RawSection {
     #[serde(with = "serde_mm")]
     b: Length,
