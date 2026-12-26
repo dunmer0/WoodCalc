@@ -1,6 +1,8 @@
 //! Îmbinările din nodurile fermei, dimensionate pe eforturile din bare.
 
-use crate::joints::{envelope_cases, size_truss_group, TrussNodeGroup};
+use crate::joints::{
+    envelope_cases, size_punched_group, size_truss_group, TrussNodeGroup, TrussNodeKind,
+};
 use wc_actions::Combination;
 use wc_common::units::in_kn;
 use wc_connections::JointCase;
@@ -79,6 +81,62 @@ pub(super) fn truss_joints(
             m.hinge_j
         }
     };
+    // grupul unei bare: tije pe plăci de oțel sau placă multi-cui. `theta` = unghiul barei față
+    // de direcția principală a plăcii multi-cui.
+    let group = |node: usize,
+                 bar: Option<usize>,
+                 label: String,
+                 design: &wc_ec5::MemberDesign,
+                 cases: &[JointCase],
+                 force: f64,
+                 angle: f64,
+                 theta: f64|
+     -> TrussNodeGroup {
+        let ends = bar.is_some();
+        if let TrussNodeKind::PunchedPlates { plate, max_length } = &tj.node {
+            let (pg, report, ok) =
+                size_punched_group(plate, *max_length, design, cases, theta, ends);
+            return TrussNodeGroup {
+                node,
+                bar,
+                label,
+                force,
+                angle,
+                rows: 0,
+                per_row: 0,
+                fasteners: 0,
+                a1: 0.0,
+                a2: 0.0,
+                a3: 0.0,
+                k_ser: report.k_ser_joint,
+                utilization: report.max_utilization,
+                ok,
+                spec: None,
+                plate: Some(pg),
+                report,
+            };
+        }
+        let (spec, report, ok) = size_truss_group(tj, design, cases, angle, ends);
+        TrussNodeGroup {
+            node,
+            bar,
+            label,
+            force,
+            angle,
+            rows: spec.rows,
+            per_row: spec.per_row,
+            fasteners: report.fasteners,
+            a1: spec.a1,
+            a2: spec.a2,
+            a3: spec.a3,
+            k_ser: report.k_ser_joint,
+            utilization: crate::joints::capacity_utilization(&report),
+            ok,
+            spec: Some(spec),
+            plate: None,
+            report,
+        }
+    };
     for (k, _) in t.nodes.iter().enumerate() {
         let at: Vec<usize> = (0..nb)
             .filter(|&b| t.bars[b].i == k || t.bars[b].j == k)
@@ -101,10 +159,23 @@ pub(super) fn truss_joints(
             .copied()
             .filter(|b| through.is_none() || !chords.contains(b))
             .collect();
+        // direcția principală a plăcii multi-cui: talpa continuă; fără ea, talpa inferioară care
+        // se termină în nod, altfel prima bară
+        let axis = unit(
+            through
+                .or_else(|| {
+                    ending
+                        .iter()
+                        .copied()
+                        .find(|&b| t.bars[b].role == Role::BottomChord)
+                })
+                .or_else(|| ending.first().copied())
+                .unwrap_or(at[0]),
+            k,
+        );
         let mut through_k = None;
         if let Some(tb) = through {
             if !ending.is_empty() {
-                let axis = unit(tb, k);
                 let n_act = results.len();
                 let mut per_action = vec![[0.0; 2]; n_act];
                 for &b in &ending {
@@ -125,27 +196,18 @@ pub(super) fn truss_joints(
                 let force = worst.map(|c| c.n.hypot(c.v)).unwrap_or(0.0);
                 let cases = envelope_cases(cases, 3);
                 let design = inp.members.of(t.bars[tb].role);
-                let (spec, report, ok) = size_truss_group(tj, design, &cases, angle);
-                let ks = report.k_ser_joint;
-                through_k = (ks > 0.0).then_some(ks);
-                out.push(TrussNodeGroup {
-                    node: k,
-                    bar: None,
-                    label: format!("nod {} · {} continuă", k + 1, t.bars[tb].role.label()),
+                let g = group(
+                    k,
+                    None,
+                    format!("nod {} · {} continuă", k + 1, t.bars[tb].role.label()),
+                    design,
+                    &cases,
                     force,
                     angle,
-                    rows: spec.rows,
-                    per_row: spec.per_row,
-                    fasteners: report.fasteners,
-                    a1: spec.a1,
-                    a2: spec.a2,
-                    a3: spec.a3,
-                    k_ser: ks,
-                    utilization: crate::joints::capacity_utilization(&report),
-                    ok,
-                    spec,
-                    report,
-                });
+                    0.0,
+                );
+                through_k = (g.k_ser > 0.0).then_some(g.k_ser);
+                out.push(g);
             }
         }
         for &b in &ending {
@@ -154,32 +216,30 @@ pub(super) fn truss_joints(
             let force = cases.iter().map(|c| c.n.abs()).fold(0.0, f64::max);
             let cases = envelope_cases(cases, 1);
             let design = inp.members.of(t.bars[b].role);
-            let (spec, report, ok) = size_truss_group(tj, design, &cases, 0.0);
-            let ks = report.k_ser_joint;
+            let u = unit(b, k);
+            let theta = (u[0] * axis[0] + u[1] * axis[1])
+                .abs()
+                .min(1.0)
+                .acos()
+                .to_degrees();
+            let g = group(
+                k,
+                Some(b),
+                format!("nod {} · {}", k + 1, t.bars[b].name),
+                design,
+                &cases,
+                force,
+                0.0,
+                theta,
+            );
+            let ks = g.k_ser;
             if ks > 0.0 {
                 compliance[b] += 1.0 / (ks * 1000.0);
                 if let Some(kt) = through_k {
                     compliance[b] += 1.0 / (kt * 1000.0);
                 }
             }
-            out.push(TrussNodeGroup {
-                node: k,
-                bar: Some(b),
-                label: format!("nod {} · {}", k + 1, t.bars[b].name),
-                force,
-                angle: 0.0,
-                rows: spec.rows,
-                per_row: spec.per_row,
-                fasteners: report.fasteners,
-                a1: spec.a1,
-                a2: spec.a2,
-                a3: spec.a3,
-                k_ser: ks,
-                utilization: crate::joints::capacity_utilization(&report),
-                ok,
-                spec,
-                report,
-            });
+            out.push(g);
         }
     }
     (out, compliance)

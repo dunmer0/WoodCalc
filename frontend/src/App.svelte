@@ -18,6 +18,7 @@
   import { captureView } from "./lib/report/capture";
   import RoofView from "./lib/roof/RoofView.svelte";
   import TrussView from "./lib/truss/TrussView.svelte";
+  import FoundationView from "./lib/foundation/FoundationView.svelte";
   import JointView from "./lib/joints/JointView.svelte";
   import ConnectorView from "./lib/joints/ConnectorView.svelte";
   import NotchView from "./lib/joints/NotchView.svelte";
@@ -226,7 +227,7 @@
       <WallView {materials} />
     {:else if store.view.kind === "joint"}
       {@const j = store.project.joints[store.view.index]}
-      {#if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}{#await pages.node() then { default: NodeView }}<NodeView {materials} />{/await}{:else if j?.shoe}{#await pages.shoe() then { default: ShoeView }}<ShoeView {materials} />{/await}{:else if j?.assembly}{#await pages.assembly() then { default: AssemblyView }}<AssemblyView {materials} />{/await}{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
+      {#if j?.foundation}<FoundationView />{:else if j?.notch}<NotchView {materials} />{:else if j?.seat}<SeatView {materials} />{:else if j?.node}{#await pages.node() then { default: NodeView }}<NodeView {materials} />{/await}{:else if j?.shoe}{#await pages.shoe() then { default: ShoeView }}<ShoeView {materials} />{/await}{:else if j?.assembly}{#await pages.assembly() then { default: AssemblyView }}<AssemblyView {materials} />{/await}{:else if j?.connector}<ConnectorView {materials} />{:else}<JointView {materials} />{/if}
     {:else if store.view.kind === "truss"}
       <TrussView {materials} />
     {:else if store.view.kind === "roof"}

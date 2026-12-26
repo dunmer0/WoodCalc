@@ -192,6 +192,7 @@ fn plane_checks(
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let r = check_joint(
         &spec,

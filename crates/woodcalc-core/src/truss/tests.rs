@@ -449,3 +449,66 @@ fn three_supports_share_the_load() {
     assert_eq!(r.supports.len(), 3);
     assert_eq!(r.combos[0].reactions.len(), 3);
 }
+
+#[test]
+fn punched_plates_are_sized_on_every_bar_end() {
+    use crate::joints::TrussNodeKind;
+    use wc_connections::punched::PunchedPlate;
+    let mut i = input(TrussType::Parallel {
+        web: ParallelWeb::Pratt,
+        span: 8.0,
+        height: 1.0,
+        panels: 4,
+    });
+    i.top_loads = vec![q_line(0.8)];
+    let plate = PunchedPlate {
+        name: "test".into(),
+        t: 1.0,
+        f_a00: 2.0,
+        f_a9090: 1.2,
+        k1: -0.005,
+        k2: -0.01,
+        alpha0: 45.0,
+        f_t0: 150.0,
+        f_c0: 150.0,
+        f_v0: 60.0,
+        f_t90: 80.0,
+        f_c90: 120.0,
+        f_v90: 40.0,
+        gamma0: 10.0,
+        k_v: 0.3,
+        k_ser: 4.0,
+    };
+    i.joints.node = TrussNodeKind::PunchedPlates {
+        plate: plate.clone(),
+        max_length: 600.0,
+    };
+    let r = analyze_truss(&i).unwrap();
+    assert!(!r.joints.is_empty());
+    for g in &r.joints {
+        let p = g.plate.expect("fiecare grup are placă");
+        assert!(g.spec.is_none() && g.fasteners == 0);
+        assert!(
+            g.ok && g.utilization <= 1.0,
+            "{} {}",
+            g.label,
+            g.utilization
+        );
+        assert!(p.length >= 40.0 && p.a_ef > 0.0);
+        // cu 10 mm mai scurtă nu ar mai trece, sau e deja la lungimea minimă
+        assert!(p.length == 40.0 || g.utilization > 0.3, "{} {p:?}", g.label);
+        // lunecarea: k_ser pe aria efectivă a celor două fețe
+        close(g.k_ser, plate.k_ser * p.a_ef * 2.0 / 1000.0, 1e-9);
+    }
+    // o placă slabă nu ajunge nici la lungimea maximă
+    let mut weak = plate;
+    weak.f_a00 = 0.02;
+    weak.f_a9090 = 0.01;
+    i.joints.node = TrussNodeKind::PunchedPlates {
+        plate: weak,
+        max_length: 200.0,
+    };
+    let r = analyze_truss(&i).unwrap();
+    assert!(r.joints.iter().any(|g| !g.ok));
+    assert!(!r.ok);
+}

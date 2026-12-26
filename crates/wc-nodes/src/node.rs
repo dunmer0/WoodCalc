@@ -255,6 +255,7 @@ fn joint_spec(spec: &NodeSpec, mi: usize, g: &FastenerGroup) -> (JointSpec, Opti
             member2_end: false,
             skip_spacing: false,
             strap: None,
+            end_tearing: false,
         },
         target,
         swapped,

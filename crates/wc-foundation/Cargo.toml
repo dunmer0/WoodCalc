@@ -1,0 +1,13 @@
+[package]
+name = "wc-foundation"
+description = "Tălpi de fundație izolate și continue: presiunea pe teren din reacțiuni, excentricitate, lunecare, ridicare"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+wc-common = { path = "../wc-common" }
+
+[dev-dependencies]
+serde_json.workspace = true

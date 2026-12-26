@@ -516,6 +516,8 @@ export interface JointSpec {
   angle_deg: number; both_faces: boolean; rows: number; per_row: number; a1: number; a2: number; a3: number;
   service_class: ServiceClass; seismic: boolean; member2_end: boolean;
   skip_spacing?: boolean; strap?: Strap | null;
+  /** Piesa 1 se termină în îmbinare: la oțel-lemn cu N > 0 se verifică ruperea în bloc (Anexa A); implicit da */
+  end_tearing?: boolean;
 }
 export interface Strap { width: number; t: number; hole_d: number; holes_across: number; f_u: number }
 export interface RafterTie {
@@ -537,11 +539,21 @@ export interface RoofJoints {
   overlap: BoltGroup; seismic: boolean; rafter_tie?: RafterTie; ridge?: BoltGroup | null;
 }
 export interface RoofJointResult { name: string; description: string; spec: JointSpec; report: JointReport }
-export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number };
+/** Placă metalică perforată (multi-cui), cu proprietățile din declarația producătorului (EN 14545) */
+export interface PunchedPlate {
+  name: string; t: number; f_a00: number; f_a9090: number; k1: number; k2: number; alpha0: number;
+  f_t0: number; f_c0: number; f_v0: number; f_t90: number; f_c90: number; f_v90: number; gamma0: number; k_v: number; k_ser: number;
+}
+export type TrussNodeKind = { kind: "nailed_plates"; plate_t: number } | { kind: "bolted_plates"; plate_t: number } | { kind: "punched_plates"; plate: PunchedPlate; max_length: number };
+/** Valori orientative pentru o placă de 1,5 mm: se înlocuiesc cu cele ale producătorului */
+export const defaultPunchedPlate = (): PunchedPlate => ({ name: "placă 1,5 mm (valori orientative)", t: 1.5, f_a00: 2.2, f_a9090: 1.3, k1: -0.005, k2: -0.012, alpha0: 45, f_t0: 190, f_c0: 110, f_v0: 75, f_t90: 100, f_c90: 80, f_v90: 55, gamma0: 10, k_v: 0.3, k_ser: 0 });
 export interface TrussJoints { enabled: boolean; node: TrussNodeKind; fastener: Fastener; slip: boolean; max_per_row: number; seismic: boolean }
 export interface TrussNodeGroup {
   node: number; bar: number | null; label: string; force: number; angle: number; rows: number; per_row: number;
-  fasteners: number; a1: number; a2: number; a3: number; k_ser: number; utilization: number; ok: boolean; spec: JointSpec; report: JointReport;
+  fasteners: number; a1: number; a2: number; a3: number; k_ser: number; utilization: number; ok: boolean; spec: JointSpec | null;
+  /** Placa multi-cui de pe bară: lungimea și lățimea acoperite [mm], aria efectivă pe o față [mm²] */
+  plate?: { length: number; width: number; a_ef: number; theta: number } | null;
+  report: JointReport;
 }
 
 export const FASTENER_KINDS: { id: FastenerKind; label: string }[] = [

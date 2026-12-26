@@ -1,0 +1,17 @@
+{
+"ok.b": [0.85],
+"ok.extra_weight": [0.0],
+"ok.gamma_c": [25.0],
+"ok.h": [0.6],
+"ok.kind": ["pad"],
+"ok.l": [0.85],
+"ok.limits.eccentricity": [0.111111111111],
+"ok.limits.mean": [1.0],
+"ok.limits.one_way": [1.2],
+"ok.limits.seismic_bonus": [0.2],
+"ok.limits.two_way": [1.4],
+"ok.mu": [0.4],
+"ok.offset_x": [0.0],
+"ok.offset_y": [0.0],
+"ok.p_conv": [200.0]
+}

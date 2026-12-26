@@ -5,7 +5,7 @@
 //! volumul de lemn. `size_design` alege pentru fiecare piesă cea mai mică secțiune din listele de
 //! dimensiuni care rămâne sub prag, rulând calculul complet la fiecare pas (`wc-sizing`).
 //!
-//! Îmbinările nu se dimensionează: utilizarea lor se raportează separat.
+//! După secțiuni se aleg și tijele îmbinărilor date de utilizator (`sizing/joints.rs`).
 
 use wc_common::units::{in_m, in_mm, in_mm2, mm};
 use wc_ec5::MemberDesign;
@@ -748,6 +748,11 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
         runs += out.runs;
         work = model.clone();
         work.set_sections(&out.sections);
+        let joints = if o.joints {
+            joints::size_joints(&mut work)?
+        } else {
+            vec![]
+        };
         let r = SizingResult {
             before: before.clone(),
             after: summarize(&work)?,
@@ -758,6 +763,7 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
                 .collect(),
             runs: 0,
             truncated: out.truncated,
+            joints,
         };
         let rank = |r: &SizingResult| (r.failed.len(), r.after.volume.unwrap_or(f64::MAX));
         if best.as_ref().is_none_or(|b| rank(&r) < rank(b)) {
@@ -772,5 +778,6 @@ pub fn size_design(model: &DesignModel, o: &SizingOptions) -> Result<SizingResul
 #[cfg(test)]
 mod tests;
 
+mod joints;
 mod types;
 pub use types::*;

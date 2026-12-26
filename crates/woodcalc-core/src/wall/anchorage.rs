@@ -112,6 +112,7 @@ pub(super) fn anchorage(
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let mut report = check_joint(&spec, &cases_from_actions(actions, &forces));
     report.notes.push(
@@ -170,6 +171,7 @@ pub(super) fn anchorage(
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let mut cases = cases_from_actions(actions, &hd_forces);
     cases.retain(|c| c.n > 0.0);

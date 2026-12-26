@@ -20,6 +20,7 @@ import { analyzeNotch } from "../joints/notch";
 import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../joints/seat";
 import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building/building";
 import { plainActions, projectActions, snap } from "../util";
+import { analyzeFoundation, foundationActions } from "../foundation/foundation";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -429,7 +430,7 @@ async function trussSection(p: Project, ts: TrussState): Promise<Section> {
     });
   }
   s.blocks.push({ title: "Săgeata fermei", util: a.sls.max_utilization, lines: [`Talpa inferioară, la x = ${f2(a.sls.x)} m${t.joints?.slip ? ", cu lunecarea în îmbinări (Kser)" : ""}`], groups: [{ title: "SLS", checks: stripLead(a.sls.checks) }], figs: [] });
-  for (const g of a.joints ?? []) s.joints.push({ title: g.label.replace(/^nod /i, "Nodul "), description: `F = ${f2(g.force)} kN la ${f2(g.angle, 0)}° · ${g.fasteners} tije (${g.rows} × ${g.per_row})`, spec: g.spec, report: g.report });
+  for (const g of a.joints ?? []) s.joints.push({ title: g.label.replace(/^nod /i, "Nodul "), description: g.plate ? `F = ${f2(g.force)} kN la ${f2(g.angle, 0)}° · placă multi-cui pe ${f2(g.plate.length, 0)} × ${f2(g.plate.width, 0)} mm din bară, pe ambele fețe` : `F = ${f2(g.force)} kN la ${f2(g.angle, 0)}° · ${g.fasteners} tije (${g.rows} × ${g.per_row})`, spec: g.spec, report: g.report });
   s.combos = a.combos.map((c, i) => ({ name: c.combination.name, util: c.max_utilization, gov: i === a.governing }));
   s.util = a.max_utilization;
   return s;
@@ -790,7 +791,37 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
   return s;
 }
 
+async function foundationSection(p: Project, js: JointState): Promise<Section> {
+  const fs = js.foundation!, f = fs.footing;
+  const s = empty(js.id, "joint", "Fundație", js.name);
+  const r = await analyzeFoundation(p, fs);
+  const strip = f.kind === "strip";
+  s.subtitle = strip ? `talpă continuă B = ${f2(f.b)} m · h = ${f2(f.h)} m` : `talpă izolată ${f2(f.b)} × ${f2(f.l)} m · h = ${f2(f.h)} m`;
+  s.data.push(
+    ["Talpa", `${strip ? `B = ${f2(f.b)} m, pe metru de perete` : `${f2(f.b)} × ${f2(f.l)} m`} · h = ${f2(f.h)} m · beton ${f2(f.gamma_c, 0)} kN/m³ · greutate ${f2(r.footing.weight)} kN${strip ? "/m" : ""}`],
+    ["Poziția încărcării", `la ${f2(f.offset_x)}${strip ? "" : ` / ${f2(f.offset_y)}`} m de centrul tălpii`],
+    ["Terenul", `p_{conv} = ${f2(f.p_conv, 0)} kPa · limite ${f2(f.limits.mean)} / ${f2(f.limits.one_way)} / ${f2(f.limits.two_way)} · p_{conv} (+${f2(f.limits.seismic_bonus)} în gruparea seismică) · frecare μ = ${f2(f.mu)}`],
+  );
+  if (fs.anchors) s.data.push(["Ancore", anchorsText(fs.anchors)]);
+  if (fs.source) s.data.push(["Reacțiuni", `din ${fs.source.label}`]);
+  const u = strip ? "/m" : "";
+  if (fs.mode === "actions") {
+    const actions = foundationActions(p, fs);
+    s.tables.push({ title: "Reacțiuni caracteristice pe acțiuni", head: ["Acțiune", `N [kN${u}]`, `H_x [kN${u}]`, `H_y [kN${u}]`, `M_x [kNm${u}]`, `M_y [kNm${u}]`], rows: fs.forces.slice(0, actions.length).map((c, i) => [actionName(actions, i), f2(c.n), f2(c.hx), f2(c.hy), f2(c.mx), f2(c.my)]) });
+  } else {
+    s.tables.push({ title: "Ipoteze de calcul", head: ["Ipoteza", "Seism", `N [kN${u}]`, `H_x [kN${u}]`, `H_y [kN${u}]`, `M_x [kNm${u}]`, `M_y [kNm${u}]`], rows: fs.direct.map((c) => [c.name, c.seismic ? "da" : "nu", f2(c.n), f2(c.hx), f2(c.hy), f2(c.mx), f2(c.my)]) });
+  }
+  const g = r.footing.governing !== null ? r.footing.cases[r.footing.governing] : null;
+  if (g) s.blocks.push({ title: "Talpa pe teren", util: r.footing.max_utilization, lines: [`Ipoteza hotărâtoare: ${g.name} · N = ${f2(g.n_total)} kN${u} cu greutatea tălpii · e_x = ${f2(g.e_x, 3)} m, e_y = ${f2(g.e_y, 3)} m · talpă activă ${f2(g.active * 100, 0)}%`], groups: [{ title: g.name, checks: g.checks }], figs: [] });
+  const a = r.anchors, ga = a && a.governing !== null ? a.cases[a.governing] : null;
+  if (a && ga) s.blocks.push({ title: "Ancore în beton", util: a.max_utilization, lines: [`Ipoteza hotărâtoare: ${ga.name} · întinderea cea mai mare pe o ancoră ${f2(Math.max(0, ...ga.tensions))} kN`], groups: [{ title: ga.name, checks: ga.checks }], figs: [] });
+  s.notes.push(...r.footing.notes, ...(a?.notes ?? []));
+  s.util = r.max_utilization;
+  return s;
+}
+
 async function jointSection(p: Project, js: JointState): Promise<Section> {
+  if (js.foundation) return foundationSection(p, js);
   if (js.notch) return notchSection(p, js);
   if (js.seat) return seatSection(p, js);
   if (js.node) return nodeSection(p, js);
@@ -1050,7 +1081,7 @@ export function usedMaterials(p: Project): string[] {
   for (const w of p.walls) if (!ex.has(w.id)) Object.values(w.wall.members).forEach(add);
   for (const st of p.structures ?? []) if (!ex.has(st.id)) st.spec.sections.forEach((g) => add(g.member));
   for (const j of p.joints) {
-    if (ex.has(j.id) || j.connector) continue;
+    if (ex.has(j.id) || j.connector || j.foundation) continue;
     if (j.notch) { out.add(j.notch.spec.strut); out.add(j.notch.spec.chord); continue; }
     if (j.seat) { out.add(j.seat.spec.rafter.material); out.add(j.seat.spec.purlin.material); continue; }
     if (j.node) { for (const m of j.node.spec.members) out.add(m.material); continue; }

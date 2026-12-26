@@ -243,6 +243,13 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
     let (position, plate_t) = match tj.node {
         TrussNodeKind::NailedPlates { plate_t } => (PlatePosition::BothFacesSingle, plate_t),
         TrussNodeKind::BoltedPlates { plate_t } => (PlatePosition::OuterBoth, plate_t),
+        TrussNodeKind::PunchedPlates { ref plate, .. } => {
+            notes.push(
+                "Ferma are plăci multi-cui (EC5 8.8), verificate în fila „Noduri” a fermei. Aici nodul e alcătuit cu plăci de oțel și tijele alese, ca variantă."
+                    .into(),
+            );
+            (PlatePosition::BothFacesSingle, plate.t.max(1.5))
+        }
     };
     let f = tj.fastener;
     let nail = f.kind.is_nail() || f.kind == FastenerKind::Screw;
@@ -254,7 +261,8 @@ pub fn node_from_truss(inp: &TrussInput, n: usize) -> Result<NodeFromModel, Stri
                 .iter()
                 .find(|g| g.node == n && g.bar == Some(member_bars[mi][0]))
         };
-        let (rows, per, a1, a2, a3) = match g {
+        // la plăcile multi-cui grupul nu are tije
+        let (rows, per, a1, a2, a3) = match g.filter(|g| g.rows > 0) {
             Some(g) => (g.rows, g.per_row, g.a1, g.a2, g.a3),
             None if nail => (
                 ((m.h - 40.0) / (5.0 * f.d)).floor().max(1.0) as usize,

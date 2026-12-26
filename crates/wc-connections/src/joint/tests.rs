@@ -31,6 +31,7 @@ fn spec() -> JointSpec {
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     }
 }
 
@@ -196,6 +197,7 @@ fn nailed_steel_plate_both_faces() {
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let r = check_joint(&s, &[case(20.0)]);
     assert_eq!(r.fasteners, 24);
@@ -226,6 +228,7 @@ fn bolt_uplift() {
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let mut c = case(0.0);
     c.v = 3.0;

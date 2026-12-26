@@ -177,6 +177,19 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
             let i: JointAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(analyze_joint(&i)))
         }
+        "analyze_foundation" => {
+            let i: crate::foundation::FoundationInput = arg(args, "input")?;
+            to(serde_json::to_value(crate::foundation::analyze_foundation(
+                &i,
+            )))
+        }
+        "size_foundation" => {
+            let i: crate::foundation::FoundationInput = arg(args, "input")?;
+            let b_max: f64 = arg(args, "bMax")?;
+            to(serde_json::to_value(crate::foundation::size_foundation(
+                &i, b_max,
+            )))
+        }
         "analyze_connector" => {
             let i: ConnectorAnalysisInput = arg(args, "input")?;
             to(serde_json::to_value(analyze_connector(&i)))

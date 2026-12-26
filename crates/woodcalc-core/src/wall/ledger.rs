@@ -89,6 +89,7 @@ pub(super) fn floor_ledger(cx: &WallCtx, acts: &WallActions, out: &mut WallParts
                     member2_end: false,
                     skip_spacing: false,
                     strap: None,
+                    end_tearing: false,
                 };
                 let forces: Vec<JointActionForces> = loads
                     .iter()
@@ -143,6 +144,7 @@ pub(super) fn floor_ledger(cx: &WallCtx, acts: &WallActions, out: &mut WallParts
                         member2_end: false,
                         skip_spacing: false,
                         strap: None,
+                        end_tearing: false,
                     };
                     let pforces: Vec<JointActionForces> = loads
                         .iter()

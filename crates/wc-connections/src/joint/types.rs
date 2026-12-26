@@ -88,6 +88,10 @@ pub struct JointSpec {
     /// Banda metalică (ancoră de căprior, platbandă): se verifică la întindere pe secțiunea netă
     #[serde(default)]
     pub strap: Option<Strap>,
+    /// Piesa 1 se termină în îmbinare, la a3 de prima tijă: la oțel-lemn, cu N > 0 (întindere,
+    /// tijele trag lemnul spre capăt), se verifică ruperea în bloc și forfecarea în rând (Anexa A)
+    #[serde(default = "wc_common::defaults::yes")]
+    pub end_tearing: bool,
 }
 
 /// Bandă metalică perforată. Dimensiuni în mm, fu în N/mm².

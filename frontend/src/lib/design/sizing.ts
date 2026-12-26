@@ -34,8 +34,10 @@ export interface DesignSummary {
 }
 export interface SizeList { widths: number[]; heights: number[] }
 export interface SlotRule { key: string; mode: SizeMode; b_min?: number | null }
-export interface SizingOptions { target: number; solid: SizeList; glulam: SizeList; rules: SlotRule[]; same_width: boolean }
-export interface SizingResult { before: DesignSummary; after: DesignSummary; failed: string[]; runs: number; truncated: boolean }
+export interface SizingOptions { target: number; solid: SizeList; glulam: SizeList; rules: SlotRule[]; same_width: boolean; joints: boolean }
+/** Un grup de tije dimensionat odată cu secțiunile: tije pe rând înainte și după */
+export interface JointChange { key: string; label: string; rows: number; before: number; after: number; utilization_before: number; utilization_after: number; failed: boolean }
+export interface SizingResult { before: DesignSummary; after: DesignSummary; failed: string[]; runs: number; truncated: boolean; joints: JointChange[] }
 
 type Model = { kind: DesignKind; input: unknown };
 export const designSummary = (model: Model) => invoke<DesignSummary>("design_summary", { model });
@@ -120,6 +122,20 @@ export function setSections(d: Design, sections: Sections) {
   for (const [key, s] of Object.entries(sections)) {
     const m = member(d, key);
     if (m && (m.section.b !== s.b || m.section.h !== s.h)) m.section = { b: s.b, h: s.h };
+  }
+}
+/** Pune numărul de tije pe rând ales (aceleași chei ca în woodcalc-core::sizing::joints). */
+export function setJoints(d: Design, joints: JointChange[]) {
+  for (const j of joints) {
+    if (j.after === j.before) continue;
+    if (d.kind === "roof") {
+      const rj = d.state.roof.joints;
+      const g = j.key === "collar" ? rj?.collar : j.key === "splice" ? rj?.splice : j.key === "overlap" ? rj?.overlap : j.key === "ridge" ? rj?.ridge : null;
+      if (g) g.per_row = j.after;
+    } else if (d.kind === "wall" && j.key === "bracing") {
+      const b = d.state.wall.racking?.bracing;
+      if (b) b.fastener_count = j.after;
+    }
   }
 }
 export function setMaterial(d: Design, keys: string[], material: string) {

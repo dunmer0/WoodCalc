@@ -210,6 +210,7 @@ pub fn analyze_collar_wall(
             member2_end: true,
             skip_spacing: true,
             strap: None,
+            end_tearing: false,
         };
         let forces: Vec<JointActionForces> = thrust
             .iter()
@@ -289,6 +290,7 @@ pub fn analyze_collar_wall(
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let forces: Vec<JointActionForces> = thrust
         .iter()

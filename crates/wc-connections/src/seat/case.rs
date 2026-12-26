@@ -104,6 +104,7 @@ impl<'a> Seat<'a> {
             member2_end: false,
             skip_spacing: true,
             strap: None,
+            end_tearing: false,
         };
         // axa șurubului e perpendiculară pe fibrele penei, oricât ar fi de înclinat
         let axial = crate::axial::axial_capacity(

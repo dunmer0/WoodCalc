@@ -33,6 +33,7 @@ fn standalone_with_actions() {
         member2_end: false,
         skip_spacing: false,
         strap: None,
+        end_tearing: false,
     };
     let inp = JointAnalysisInput {
         spec,
@@ -118,8 +119,8 @@ fn truss_group_sizing() {
         seismic: false,
     };
     let tj = TrussJoints::default();
-    let (s1, r1, ok1) = size_truss_group(&tj, &d, &[case(10.0)], 0.0);
-    let (s2, _, ok2) = size_truss_group(&tj, &d, &[case(30.0)], 0.0);
+    let (s1, r1, ok1) = size_truss_group(&tj, &d, &[case(10.0)], 0.0, true);
+    let (s2, _, ok2) = size_truss_group(&tj, &d, &[case(30.0)], 0.0, true);
     assert!(ok1 && ok2);
     assert!(s2.per_row > s1.per_row);
     assert!(r1.max_utilization <= 1.0);

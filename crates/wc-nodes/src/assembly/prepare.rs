@@ -263,6 +263,7 @@ fn group_fasteners(
         member2_end: false,
         skip_spacing: true,
         strap: None,
+        end_tearing: false,
     };
     let ks = k_ser(&g.fastener, rho_m, None) * planes;
     let ku = ks * 2.0 / 3.0;
