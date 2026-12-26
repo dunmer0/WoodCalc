@@ -26,6 +26,11 @@ pică și arată calea din răspuns, valoarea veche și cea nouă.
 
    rescrie `expected/`. `git diff` arată apoi exact ce s-a schimbat; diferențele se trec în
    descrierea PR-ului.
+3. Testul trece pe calculatorul de lucru și pică doar în verificările automate (sau invers):
+   o alegere din calcul depinde de ultimele cifre ale unui număr, iar acestea diferă de la un
+   procesor și de la o bibliotecă de matematică la alta. Așa a fost la piesa metalică cu toate
+   ipotezele la aceeași utilizare: ipoteza determinantă ieșea alta. Se repară alegerea (valorile
+   egale până la zgomotul de calcul sunt egale, câștigă prima), nu rezumatul păstrat.
 
 ## Un caz nou
 

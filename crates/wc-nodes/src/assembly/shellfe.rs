@@ -16,6 +16,7 @@ use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
 use crate::geometry::{cross, norm, sub};
 use crate::recovery::{l2_project, von_mises, zz_estimate};
 use crate::shell::{condensed, shell_k_local, shell_stress, Blocks, Triplets};
+use wc_common::math::rank_key;
 
 mod build;
 
@@ -845,12 +846,12 @@ pub(super) fn buckling_cases(
         .filter(|(_, r)| r.fe.ran && !r.mechanism)
         .map(|(i, r)| (i, r.fe.phi_free))
         .collect();
-    rank.sort_by(|a, b| b.1.total_cmp(&a.1));
+    rank.sort_by(|a, b| rank_key(b.1).total_cmp(&rank_key(a.1)));
     // + ipoteza determinantă (cea afișată implicit), dacă nu e deja printre ele
     // aceeași regulă ca în raport: prima ipoteză cu utilizarea maximă
     let mut gov: Option<usize> = None;
     for (i, r) in out.iter().enumerate() {
-        if gov.is_none_or(|g| r.utilization > out[g].utilization) {
+        if gov.is_none_or(|g| rank_key(r.utilization) > rank_key(out[g].utilization)) {
             gov = Some(i);
         }
     }

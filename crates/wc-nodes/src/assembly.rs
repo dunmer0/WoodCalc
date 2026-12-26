@@ -14,6 +14,7 @@
 //!
 //! Unități în interior: N, mm, Nmm. La granița JSON: kN, kNm, mm.
 
+use wc_common::math::rank_key;
 use wc_common::{v, CheckResult};
 use wc_connections::joint::JointSpec;
 use wc_materials::coefficients::gamma_m;
@@ -180,7 +181,10 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
     let mut governing = None;
     let mut max_u = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
     for (i, r) in out.iter().enumerate() {
-        if governing.is_none() || r.utilization > out[governing.unwrap_or(0)].utilization {
+        // prima dintre ipotezele cu utilizarea maximă (egale până la zgomotul de calcul)
+        let more =
+            governing.is_none_or(|g: usize| rank_key(r.utilization) > rank_key(out[g].utilization));
+        if more {
             governing = Some(i);
         }
         max_u = max_u.max(r.utilization);
@@ -270,7 +274,7 @@ fn refine(
 /// solicitate ipoteze, rotunjite la 4 cifre semnificative.
 fn trim_fields(out: &mut [AsmCaseResult]) {
     let mut rank: Vec<usize> = (0..out.len()).collect();
-    rank.sort_by(|&a, &b| out[b].utilization.total_cmp(&out[a].utilization));
+    rank.sort_by(|&a, &b| rank_key(out[b].utilization).total_cmp(&rank_key(out[a].utilization)));
     for (k, &i) in rank.iter().enumerate() {
         let r = &mut out[i];
         if k < FIELD_CASES {

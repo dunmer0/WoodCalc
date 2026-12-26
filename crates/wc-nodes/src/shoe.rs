@@ -14,6 +14,7 @@
 //!   laterale — calculat cu solverul de noduri (piesa legată de placa fixă prin tije-arc);
 //! - plăcile laterale → sudurile de colț pe placa de bază → placa de bază → ancore / beton.
 
+use wc_common::math::rank_key;
 use wc_common::{v, CheckResult, ServiceClass};
 use wc_materials::StrengthClass;
 
@@ -56,12 +57,14 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         out.push(shoe.case(c, &node.cases[ci], &mut notes));
     }
     notes.dedup();
+    // ipoteza determinantă: prima dintre cele egale până la zgomotul de calcul
     let mut gov: Option<(usize, f64)> = None;
     for (i, r) in out.iter().enumerate() {
-        if gov.is_none_or(|g| r.utilization > g.1) {
+        if gov.is_none_or(|g| rank_key(r.utilization) > rank_key(g.1)) {
             gov = Some((i, r.utilization));
         }
     }
+    let case_max = out.iter().map(|r| r.utilization).fold(0.0, f64::max);
     let geo = geometry.iter().map(|c| c.utilization).fold(0.0, f64::max);
     method_notes(sp, &mut notes);
     notes.extend(node.notes.iter().cloned());
@@ -72,7 +75,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
         items,
         node,
         geometry,
-        max_utilization: geo.max(gov.map(|g| g.1).unwrap_or(0.0)),
+        max_utilization: geo.max(case_max),
         governing: gov.map(|g| g.0),
         cases: out,
         notes,

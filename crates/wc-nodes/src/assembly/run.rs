@@ -14,6 +14,7 @@ use std::sync::Mutex;
 
 use super::shellfe::{self, BUCKLE_CASES};
 use super::*;
+use wc_common::math::rank_key;
 use wc_common::LoadDuration;
 
 /// Rezultatul unei ipoteze și notele ei.
@@ -163,14 +164,15 @@ fn run_distinct(
 
 /// Ipotezele care își păstrează câmpurile mari: cele mai solicitate `FIELD_CASES` (afișate cu
 /// tensiuni), iar când se verifică flambajul, cele `BUCKLE_CASES` cu φ maxim și cea
-/// determinantă. Ordinea este cea din `check_assembly` și `buckling_cases`: la egalitate
-/// câștigă ipoteza cu indicele mai mic.
+/// determinantă. Ordinea este cea din `check_assembly` și `buckling_cases`: după
+/// [`rank_key`] (valorile egale până la zgomotul de calcul sunt egale), iar la egalitate
+/// câștigă ipoteza cu indicele mai mic. Alegerea este astfel aceeași pe orice calculator.
 struct Keep {
-    /// (utilizarea finală, indicele), cele mai solicitate primele
+    /// (cheia utilizării finale, indicele), cele mai solicitate primele
     fields: Vec<(f64, usize)>,
-    /// (φ, indicele) dintre ipotezele calculate în FE și fără mecanism
+    /// (cheia lui φ, indicele) dintre ipotezele calculate în FE și fără mecanism
     buckling: Vec<(f64, usize)>,
-    /// (utilizarea din calcul, indicele) ipotezei determinante
+    /// (cheia utilizării din calcul, indicele) ipotezei determinante
     governing: Option<(f64, usize)>,
     with_buckling: bool,
 }
@@ -195,21 +197,26 @@ impl Keep {
     /// păstrate (poate chiar `i`).
     fn offer(&mut self, i: usize, r: &AsmCaseResult, final_u: f64) -> Vec<usize> {
         let mut left = Vec::new();
-        left.extend(top_insert(&mut self.fields, (final_u, i), FIELD_CASES));
+        left.extend(top_insert(
+            &mut self.fields,
+            (rank_key(final_u), i),
+            FIELD_CASES,
+        ));
         if self.with_buckling {
             if r.fe.ran && !r.mechanism {
                 left.extend(top_insert(
                     &mut self.buckling,
-                    (r.fe.phi_free, i),
+                    (rank_key(r.fe.phi_free), i),
                     BUCKLE_CASES,
                 ));
             }
             // prima ipoteză cu utilizarea maximă
+            let u = rank_key(r.utilization);
             let better = self
                 .governing
-                .is_none_or(|(u, at)| r.utilization > u || (r.utilization == u && i < at));
+                .is_none_or(|(best, at)| u > best || (u == best && i < at));
             if better {
-                left.extend(self.governing.replace((r.utilization, i)).map(|x| x.1));
+                left.extend(self.governing.replace((u, i)).map(|x| x.1));
             }
         }
         left.retain(|&o| !self.has(o));
@@ -291,6 +298,18 @@ mod tests {
         // egal cu 0,5 și cu indice mai mare: rămâne pe dinafară chiar el
         assert_eq!(top_insert(&mut top, (0.5, 4), 2), Some(4));
         assert_eq!(top, vec![(0.9, 7), (0.5, 1)]);
+    }
+
+    #[test]
+    fn cases_equal_up_to_rounding_noise_rank_by_index() {
+        // aceeași utilizare, cu ultimele cifre diferite de la un calculator la altul
+        let noisy = [0.988261347731731, 0.9882613477317315, 0.9882613477317312];
+        assert!(noisy.iter().all(|&u| rank_key(u) == rank_key(noisy[0])));
+        let mut top = Vec::new();
+        for (i, &u) in noisy.iter().enumerate().rev() {
+            top_insert(&mut top, (rank_key(u), i), 2);
+        }
+        assert_eq!(top.iter().map(|x| x.1).collect::<Vec<_>>(), vec![0, 1]);
     }
 
     #[test]

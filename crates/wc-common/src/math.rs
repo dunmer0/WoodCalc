@@ -31,6 +31,27 @@ pub fn solve_dense(a: &mut [Vec<f64>], b: &mut [f64], tol: f64) -> Option<Vec<f6
     Some(x)
 }
 
+/// Valoarea după care se ordonează ipotezele (o utilizare, de obicei), rotunjită la 9 cifre
+/// semnificative.
+///
+/// Ipotezele pot ajunge la aceeași valoare pe drumuri diferite: de exemplu când o verificare
+/// de distanțe, aceeași în toate, dă utilizarea fiecăreia. Atunci diferă doar prin ultimele
+/// cifre, care țin de procesor și de biblioteca de matematică. Rotunjite sunt egale, iar
+/// apelantul alege între cele egale după poziție: ipoteza determinantă este aceeași pe orice
+/// calculator.
+pub fn rank_key(x: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let m = 10f64.powi(8 - x.abs().log10().floor() as i32);
+    let y = (x * m).round() / m;
+    if y.is_finite() {
+        y
+    } else {
+        x
+    }
+}
+
 /// Poziția elementului cu cheia cea mai mare (ultimul dintre cele egale); `None` pe listă goală.
 /// Așa se alege combinația sau ipoteza determinantă.
 pub fn argmax_by<T>(items: &[T], key: impl Fn(&T) -> f64) -> Option<usize> {
@@ -78,6 +99,24 @@ pub fn interp_xy(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rank_key_ignores_rounding_noise_only() {
+        // aceeași utilizare, cu ultimele cifre diferite de la un calculator la altul
+        let noisy = [0.988261347731731, 0.9882613477317315, 0.9882613477317312];
+        assert!(noisy.iter().all(|&u| rank_key(u) == rank_key(noisy[0])));
+        assert_eq!(rank_key(1.0000000000399785), rank_key(0.9999999999483606));
+        // o diferență adevărată rămâne diferență, la orice mărime
+        assert!(rank_key(0.9882614) > rank_key(0.9882613));
+        assert!(rank_key(1234.5678) > rank_key(1234.5677));
+        assert!(rank_key(2.0e-7) > rank_key(1.9999e-7));
+        assert!(rank_key(-0.5) < rank_key(-0.4999));
+        // valorile fără cifre rămân cum sunt
+        assert_eq!(rank_key(0.0), 0.0);
+        assert_eq!(rank_key(f64::INFINITY), f64::INFINITY);
+        assert!(rank_key(f64::NAN).is_nan());
+        assert_eq!(rank_key(f64::MIN_POSITIVE), f64::MIN_POSITIVE);
+    }
 
     #[test]
     fn argmax_takes_the_last_of_equal_keys() {

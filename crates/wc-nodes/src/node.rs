@@ -10,6 +10,7 @@
 //!   la originea nodului: N > 0 întindere (trage piesa dinspre nod), V pe axa y locală, M
 //!   trigonometric. La reazem se raportează în aceeași convenție forțele necesare echilibrului.
 
+use wc_common::math::rank_key;
 use wc_common::{v, CheckResult, Value};
 use wc_connections::spacing::{k_ef, opposite_faces, pair_distance};
 use wc_connections::{Fastener, FastenerKind, FastenerShear, JointMember, JointSpec, JointType};
@@ -446,7 +447,8 @@ fn governing(out_cases: &[NodeCaseResult]) -> Option<(usize, f64)> {
                 .map(|c| c.utilization)
                 .fold(0.0, f64::max)
         };
-        if gov.is_none_or(|(_, u)| cap > u) {
+        // prima dintre ipotezele egale până la zgomotul de calcul
+        if gov.is_none_or(|(_, u)| rank_key(cap) > rank_key(u)) {
             gov = Some((i, cap));
         }
     }
