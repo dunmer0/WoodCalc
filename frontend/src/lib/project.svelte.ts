@@ -910,31 +910,49 @@ export function openProject(tab: ProjectTab) {
   store.projectOpen = true;
 }
 
+/** Salvarea automată din memoria aplicației (localStorage). */
 export function persist() {
   keep(KEY, $state.snapshot(store.project) as Project);
 }
 
-export async function exportProject() {
+/** Proiectul ca text de fișier `.woodcalc.json`, cu geometria fundalurilor, ca să se vadă și pe alt calculator. */
+export async function projectFileText(): Promise<string> {
   const p = $state.snapshot(store.project) as Project;
-  // geometria fundalurilor merge în fișier, ca să se vadă și pe alt calculator
   const backdrop_data = await packGeos(p.structures);
-  const blob = new Blob([JSON.stringify(backdrop_data ? { ...p, backdrop_data } : p, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${p.name || "proiect"}.woodcalc.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  return JSON.stringify(backdrop_data ? { ...p, backdrop_data } : p, null, 2);
 }
 
-export async function importProject(file: File) {
-  const { backdrop_data, ...rest } = JSON.parse(await file.text()) as Project & { backdrop_data?: Record<string, string> };
+/** Deschide proiectul din textul unui fișier `.woodcalc.json`. */
+export async function loadProjectText(text: string) {
+  let parsed: Project & { backdrop_data?: Record<string, string> };
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("Fișierul nu este un proiect WoodCalc (nu se poate citi ca JSON).");
+  }
+  const { backdrop_data, ...rest } = parsed ?? {};
   const p = rest as Project;
-  if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc");
+  if (p.version !== 1 || !Array.isArray(p.elements)) throw new Error("Fișierul nu este un proiect WoodCalc.");
   await unpackGeos(backdrop_data);
   store.project = upgrade(p);
   select("element", 0);
   persist();
 }
+
+/** Numele de fișier propus pentru proiect. */
+export const projectFileName = () => (store.project.name || "proiect").replace(/[\\/:*?"<>|]/g, "-").trim() || "proiect";
+
+/** Salvarea în browser (fără fereastra aplicației): fișierul se descarcă. */
+export async function exportProject() {
+  const blob = new Blob([await projectFileText()], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${projectFileName()}.woodcalc.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+export const importProject = async (file: File) => loadProjectText(await file.text());
 
 /** Șterge o acțiune și renumerotează încărcările care o foloseau. */
 export function removeAction(i: number) {

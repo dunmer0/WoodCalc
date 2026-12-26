@@ -19,3 +19,5 @@ serde_json.workspace = true
 woodcalc-core = { path = "../../crates/woodcalc-core" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-dialog = "2"
+wc-files = { version = "0.1.0", path = "../../crates/wc-files" }
