@@ -2255,3 +2255,32 @@ fn garage_default() -> TemplateModel {
 
 mod climate;
 mod walls;
+
+#[test]
+fn results_per_case_and_sls_combinations() {
+    let inp = slender_garage();
+    let r = analyze_structure3d(&inp).unwrap();
+    // combinațiile SLS: caracteristice și cvasipermanente, cu factorii pe aceleași acțiuni
+    assert!(r
+        .sls_combos
+        .iter()
+        .any(|c| c.kind == wc_actions::CombinationKind::SlsCharacteristic));
+    assert!(r
+        .sls_combos
+        .iter()
+        .any(|c| c.kind == wc_actions::CombinationKind::SlsQuasiPermanent));
+    assert!(r
+        .sls_combos
+        .iter()
+        .all(|c| c.factors.len() == r.actions.len()));
+    // fără îmbinări semi-rigide, rigiditățile de la SLS sunt cele de la SLU
+    assert!(r.cases_sls.is_none());
+    // pe ipoteza permanentă, reacțiunile verticale țin greutatea proprie și încărcările ei
+    let fz: f64 = r.cases[0].reactions.iter().map(|x| x.f[2]).sum();
+    assert!(fz > r.self_weight, "{fz} {}", r.self_weight);
+    // cu o îmbinare semi-rigidă, ipotezele au și rezultatele cu Kser
+    let mut semi = inp.clone();
+    semi.bars[0].end_j.ry = Some(500.0);
+    let s = analyze_structure3d(&semi).unwrap();
+    assert_eq!(s.cases_sls.as_ref().map(|c| c.len()), Some(s.cases.len()));
+}

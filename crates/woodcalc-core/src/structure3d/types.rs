@@ -430,6 +430,14 @@ pub struct Structure3dAnalysis {
     /// Rezultatele pe acțiuni (aceeași ordine ca acțiunile), pentru diagrame și deformată; cu
     /// îmbinări semi-rigide, cu rigiditățile de SLU (Ku)
     pub cases: Vec<CaseResult>,
+    /// Rezultatele pe acțiuni cu rigiditățile de la SLS (Kser), când diferă de cele de la SLU:
+    /// pentru rezultatele pe ipoteze și pe combinațiile SLS
+    #[serde(default)]
+    pub cases_sls: Option<Vec<CaseResult>>,
+    /// Combinațiile SLS (caracteristice, apoi cvasipermanente), pentru afișare; factorii merg
+    /// după `actions`
+    #[serde(default)]
+    pub sls_combos: Vec<Combination>,
     pub bars: Vec<BarCheck>,
     /// Elementele continue (bare coliniare legate rigid), verificate ca o singură piesă
     #[serde(default)]

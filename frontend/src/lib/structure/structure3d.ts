@@ -290,6 +290,10 @@ export interface Structure3dAnalysis {
   overhangs?: { surface: number; gable: boolean; width: number }[];
   combos: Combination[];
   cases: CaseResult[];
+  /** Rezultatele pe acțiuni cu rigiditățile de la SLS (Kser), când diferă de cele de la SLU */
+  cases_sls?: CaseResult[] | null;
+  /** Combinațiile SLS: caracteristice, apoi cvasipermanente */
+  sls_combos?: Combination[];
   bars: BarCheck[];
   /** Bare coliniare legate rigid, verificate ca o singură piesă */
   elements: { bars: number[]; nodes: number[]; at: number[] }[];
@@ -450,6 +454,68 @@ export function barStations(a: Structure3dAnalysis, c: number, bar: number): Sta
   const b = a.bars[bar];
   if (!b?.stations || b.combo !== c || b.stations.length !== sup.length) return sup;
   return b.stations.map((s, k) => ({ ...s, u: sup[k].u, w: sup[k].w }));
+}
+
+/** Ce rezultate se arată: combinațiile SLU, fiecare ipoteză singură (valori caracteristice) sau combinațiile SLS. */
+export type ResultSet = "uls" | "case" | "sls";
+export const RESULT_SETS: { id: ResultSet; label: string; hint: string }[] = [
+  { id: "uls", label: "SLU", hint: "Combinațiile de calcul, cu factorii parțiali" },
+  { id: "case", label: "Ipoteze", hint: "Fiecare ipoteză de încărcare singură, cu valorile caracteristice" },
+  { id: "sls", label: "SLS", hint: "Combinațiile de serviciu: deformata are deplasările reale, instantanee" },
+];
+/** Ce se arată din setul ales. */
+export interface Shown { set: ResultSet; index: number; name: string; factors: number[]; cases: CaseResult[] }
+
+/** Numele elementelor unui set (combinații sau ipoteze), în ordine. */
+export function resultNames(a: Structure3dAnalysis, set: ResultSet): string[] {
+  if (set === "case") return a.actions.map((x) => x.name);
+  return (set === "sls" ? a.sls_combos ?? [] : a.combos).map((c) => c.name);
+}
+
+/** Factorii pe acțiuni și rezultatele de bază ale elementului `i` din set; `null` la SLU = combinația barei celei mai solicitate.
+ *  Ipotezele și combinațiile SLS folosesc rigiditățile de serviciu (Kser la îmbinările semi-rigide). */
+export function shownResults(a: Structure3dAnalysis, set: ResultSet, i: number | null): Shown | null {
+  const sls = a.cases_sls ?? a.cases;
+  if (set === "case") {
+    const k = i ?? 0;
+    if (!a.actions[k]) return null;
+    return { set, index: k, name: a.actions[k].name, factors: a.actions.map((_, q) => (q === k ? 1 : 0)), cases: sls };
+  }
+  if (set === "sls") {
+    const c = a.sls_combos?.[i ?? 0];
+    return c ? { set, index: i ?? 0, name: c.name, factors: c.factors, cases: sls } : null;
+  }
+  const k = i ?? a.bars[a.governing_bar ?? 0]?.combo ?? 0;
+  const c = a.combos[k];
+  return c ? { set, index: k, name: c.name, factors: c.factors, cases: a.cases } : null;
+}
+
+/** Reacțiunea reazemului `si` (Fx, Fy, Fz, Mx, My, Mz) în ce se arată. */
+export function shownReaction(sh: Shown, si: number): number[] {
+  const o = [0, 0, 0, 0, 0, 0];
+  sh.cases.forEach((c, k) => {
+    const f = sh.factors[k] ?? 0;
+    const r = c.reactions[si]?.f;
+    if (f && r) for (let q = 0; q < 6; q++) o[q] += f * r[q];
+  });
+  return o;
+}
+
+/** Deplasarea nodului `n` (ux, uy, uz [mm]) în ce se arată. */
+export function shownDisplacement(sh: Shown, n: number): number[] {
+  const o = [0, 0, 0];
+  sh.cases.forEach((c, k) => {
+    const f = sh.factors[k] ?? 0;
+    const u = c.displacements[n];
+    if (f && u) for (let q = 0; q < 3; q++) o[q] += f * u[q];
+  });
+  return o;
+}
+
+/** Stațiile barei în ce se arată (prin suprapunerea acțiunilor). */
+export function shownStations(a: Structure3dAnalysis, sh: Shown, bar: number): Station[] {
+  if (sh.set === "uls") return barStations(a, sh.index, bar);
+  return combined(sh.cases === a.cases ? a : { ...a, cases: sh.cases }, sh.factors, bar);
 }
 
 /** Stația combinată pe acțiuni (factori), pentru diagrame / deformată. */
@@ -998,6 +1064,50 @@ export function applyWallLinks(walls: { id: string; structure?: string; wall: { 
 }
 
 /** Reacțiunile pe acțiuni și înfășurătoarea, pentru fundații (CSV cu „;” și virgulă zecimală). */
+/** Rezultatele pe fiecare ipoteză, pe combinațiile SLS și pe combinațiile SLU, pentru comparația cu alt program:
+ *  reacțiunile pe reazeme, apoi eforturile extreme și deplasarea maximă pe fiecare bară. */
+export function resultsCsv(spec: StructureSpec, a: Structure3dAnalysis): string {
+  const num = csvNum;
+  const sets: { set: ResultSet; label: string }[] = [
+    { set: "case", label: "ipoteză (caracteristic)" }, { set: "sls", label: "SLS" }, { set: "uls", label: "SLU" },
+  ];
+  const all: { label: string; sh: Shown }[] = [];
+  for (const { set, label } of sets) resultNames(a, set).forEach((_, i) => { const sh = shownResults(a, set, i); if (sh) all.push({ label, sh }); });
+  const rows: string[] = [];
+  rows.push(`Structura;${spec.name}`);
+  if (a.stability || a.combo_slack?.length) rows.push("Notă;Valorile pe combinațiile SLU de aici sunt de ordinul 1, prin suprapunerea ipotezelor; verificările folosesc calculul complet (ordinul 2, bare care lucrează într-un singur sens)");
+  rows.push("");
+  rows.push("REACȚIUNI");
+  rows.push(["Fel", "Ipoteza / combinația", "Nod", "x [m]", "y [m]", "z [m]", "Fx [kN]", "Fy [kN]", "Fz [kN]", "Mx [kNm]", "My [kNm]", "Mz [kNm]"].join(";"));
+  for (const { label, sh } of all) {
+    const sum = [0, 0, 0];
+    a.reactions.forEach((r, si) => {
+      const n = spec.nodes[r.node];
+      const f = shownReaction(sh, si);
+      for (let q = 0; q < 3; q++) sum[q] += f[q];
+      rows.push([label, sh.name, String(r.node + 1), num(n.x), num(n.y), num(n.z), ...f.map((v) => num(v))].join(";"));
+    });
+    rows.push([label, sh.name, "suma", "", "", "", ...sum.map((v) => num(v)), "", "", ""].join(";"));
+  }
+  rows.push("");
+  rows.push("BARE: eforturi extreme și deplasarea maximă");
+  rows.push(["Fel", "Ipoteza / combinația", "Bara", "Nod i", "Nod j", "Secțiunea", "L [m]", "N min [kN]", "N max [kN]", "Vz min [kN]", "Vz max [kN]", "My min [kNm]", "My max [kNm]", "Vy min [kN]", "Vy max [kN]", "Mz min [kNm]", "Mz max [kNm]", "T max [kNm]", "deplasare max [mm]", "săgeată față de coardă [mm]"].join(";"));
+  for (const { label, sh } of all) {
+    const base = sh.cases === a.cases ? a : { ...a, cases: sh.cases };
+    spec.bars.forEach((b, k) => {
+      const st = combined(base, sh.factors, k);
+      if (!st.length) return;
+      const mm = (g: (s: Station) => number) => [Math.min(...st.map(g)), Math.max(...st.map(g))];
+      const ext = [mm((s) => s.n), mm((s) => s.vz), mm((s) => s.my), mm((s) => s.vy), mm((s) => s.mz)].flat();
+      const t = Math.max(...st.map((s) => Math.abs(s.t)));
+      const u = Math.max(...st.map((s) => Math.hypot(s.u[0], s.u[1], s.u[2])));
+      const w = Math.max(...st.map((s) => Math.hypot(s.w[0], s.w[1])));
+      rows.push([label, sh.name, barName(spec, k), String(b.i + 1), String(b.j + 1), spec.sections[b.section]?.name ?? "", num(a.bars[k]?.length), ...ext.map((v) => num(v)), num(t), num(u, 2), num(w, 2)].join(";"));
+    });
+  }
+  return "\ufeff" + rows.join("\r\n") + "\r\n";
+}
+
 export function reactionsCsv(spec: StructureSpec, a: Structure3dAnalysis, actionNames: string[]): string {
   const num = csvNum;
   const q = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];

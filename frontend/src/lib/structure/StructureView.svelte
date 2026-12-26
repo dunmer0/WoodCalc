@@ -56,6 +56,7 @@
     type V3, type XForm, climateDefaults, connectAll, nodeOnStructure, sectionByName, applyTemplate, groupLabel, templateActions, barName, gridOf, mirror, newBar, nodeV, removeBars, removeNode, rotateZ, round, selectionNodes, splitBar, sub, transformSelection, translate,
     barLength, setBarSense, setSupportPreset, supportAt, supportPreset, withoutViews,
     type BarSense, type SBar, type SDeck, type SSupport, type SWall, type Structure3dAnalysis, type StructureSpec, type SupportPreset, type SurfaceLoad,
+    resultNames, shownDisplacement, shownResults, type ResultSet,
   } from "./structure3d";
   import { fmtNum, pct, utilClass, type CheckResult, type MaterialEntry, type WallOpening } from "../types";
 
@@ -81,6 +82,7 @@
   let tab: "results" | "model" | "data" = $state("results");
   let display: Display = $state("util");
   let combo = $state<number | null>(null);
+  let resultSet = $state<ResultSet>("uls");
   let selection: Pick[] = $state([]);
   let rawAnalysis = $state<Structure3dAnalysis | null>(null);
   // rezultatele se folosesc doar dacă se potrivesc cu modelul (după o editare, până la recalcul)
@@ -728,7 +730,7 @@
       rawAnalysis = r.analysis;
       shellCalc = r;
       error = "";
-      if (combo !== null && combo >= (r.analysis?.combos.length ?? 0)) combo = null;
+      if (combo !== null && combo >= (r.analysis ? resultNames(r.analysis, resultSet).length : 0)) combo = null;
     } catch (e) {
       if (my !== calcSeq) return;
       rawAnalysis = null;
@@ -763,11 +765,9 @@
   }
 
   // ---- rezultate ----
-  const factors = $derived.by(() => {
-    if (!analysis) return null;
-    const c = combo ?? analysis.bars[analysis.governing_bar ?? 0]?.combo ?? 0;
-    return analysis.combos[c]?.factors ?? null;
-  });
+  /** Ce se arată în „Rezultate”: o combinație SLU, o ipoteză singură sau o combinație SLS */
+  const shown = $derived(analysis ? shownResults(analysis, resultSet, combo) : null);
+  const factors = $derived(shown?.factors ?? null);
   const selBar = $derived(selection.find((s) => s.kind === "bar")?.index ?? null);
   const shownBar = $derived(selBar ?? analysis?.governing_bar ?? null);
   const groupUtil = (g: number) => {
@@ -1379,7 +1379,7 @@
             {/each}
             <button class="outline small" onclick={() => spec.node_loads.push({ action: Math.min(loadActionPick, p.actions.length - 1), node: n, f: [0, 0, -1, 0, 0, 0] })}>+ Forță în nod</button>
             </Section>
-            {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if factors}{@const u = analysis.cases.reduce((a, c, i) => a.map((v, q) => v + (factors[i] ?? 0) * c.displacements[n][q]), [0, 0, 0])}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
+            {#if analysis}<p class="mono">Deplasare (combinația afișată): {#if shown}{@const u = shownDisplacement(shown, n)}{fmtNum(u[0], 1)} / {fmtNum(u[1], 1)} / {fmtNum(u[2], 1)} mm{/if}</p>{/if}
             <Section id="joint" title="Îmbinarea"><NodeJoint3D {spec} node={n} structureId={st?.id ?? ""} /></Section>
             <button class="outline small danger" onclick={deleteSelected}>Șterge nodul (și barele lui)</button>
           {:else if selNodes.length === 2 && selection.length === 2}
@@ -1653,7 +1653,7 @@
 
     {@render climateNote()}
     {#if tab === "results"}
-      <StructureResults {st} {spec} {analysis} {factors} {shell} {shellMode} {shellCalc} {shownBar} {openWall} {openPiece} {selNodes} {selWalls} {selDecks} {barsAt} bind:selection bind:display bind:combo bind:showValues {wallMode} {pick} {openPick} {openShell} {pickPiece} />
+      <StructureResults {st} {spec} {analysis} {factors} {shown} bind:resultSet {shell} {shellMode} {shellCalc} {shownBar} {openWall} {openPiece} {selNodes} {selWalls} {selDecks} {barsAt} bind:selection bind:display bind:combo bind:showValues {wallMode} {pick} {openPick} {openShell} {pickPiece} />
     {:else}
       <StructureData {spec} {analysis} {materials} {grid} {tplBusy} bind:selection bind:buildOpen {table} {groupUtil} {regenerate} {defaultSurfaceLoads} {fmtList} {setGrid} />
     {/if}

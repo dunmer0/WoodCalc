@@ -18,7 +18,7 @@ pub(super) struct Solution {
     /// Rezultatul fiecărei acțiuni, cu rigiditățile de la SLU.
     pub results: Vec<CaseResult>,
     /// Rezultatul fiecărei acțiuni cu rigiditățile de la SLS, dacă diferă de cele de la SLU.
-    results_sls: Option<Vec<CaseResult>>,
+    pub results_sls: Option<Vec<CaseResult>>,
     /// Barele scoase din lucru, pe acțiuni.
     pub case_slack: Vec<Vec<usize>>,
     /// Combinațiile calculate direct, când există bare sau reazeme care lucrează într-un singur
