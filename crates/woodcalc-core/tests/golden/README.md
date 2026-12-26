@@ -11,9 +11,10 @@ pică și arată calea din răspuns, valoarea veche și cea nouă.
   paginile aplicației cu exemplele ei implicite (căprior, șarpantă, fermă, perete, planșeu,
   structuri 3D din șabloane, îmbinări, noduri metalice); câteva sunt scrise de mână.
   Sunt date inventate: aici nu se pun proiecte reale.
-  Fiecare comandă din `ipc.rs` are cel puțin un caz, cu două excepții: `export_xlsx` și
-  `export_saf` întorc fișiere Excel (primul poartă ora scrierii), așa că au teste care deschid
-  fișierul: `tests/export_xlsx.rs` și `tests/saf.rs`. O comandă nouă primește un caz aici.
+  Fiecare comandă din `ipc.rs` are cel puțin un caz, cu trei excepții, care întorc fișiere și
+  au teste ce le deschid: `export_xlsx` (poartă ora scrierii) și `export_dxf` (text cu
+  coordonate rotunjite, a cărui amprentă diferă de la un procesor la altul) în
+  `tests/export_files.rs`, `export_saf` în `tests/saf.rs`. O comandă nouă primește un caz aici.
 - `expected/<același nume>.json`: rezumatul răspunsului, o cale pe rând. Grupurile de cel mult
   32 de numere se păstrează întregi; la cele mai mari se păstrează numărul de valori, suma,
   suma modulelor, minimul și maximul. Textele multe sau lungi se păstrează ca număr și amprentă.
