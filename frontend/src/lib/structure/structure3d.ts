@@ -1075,7 +1075,8 @@ export function applyWallLinks(walls: { id: string; structure?: string; wall: { 
 /** Rezultatele pe fiecare ipoteză, pe combinațiile SLS și pe combinațiile SLU, pentru comparația cu alt program:
  *  reacțiunile pe reazeme, apoi eforturile extreme și deplasarea maximă pe fiecare bară. */
 export function resultsCsv(spec: StructureSpec, a: Structure3dAnalysis): string {
-  const num = csvNum;
+  // fără „-0,000”
+  const num = (x: number | null | undefined, d = 3) => csvNum(x != null && Math.abs(x) < 0.5 * 10 ** -d ? 0 : x, d);
   const sets: { set: ResultSet; label: string }[] = [
     { set: "case", label: "ipoteză (caracteristic)" }, { set: "sls", label: "SLS" }, { set: "uls", label: "SLU" },
   ];

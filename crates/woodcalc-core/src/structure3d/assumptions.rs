@@ -73,8 +73,8 @@ pub fn assumptions(inp: &Structure3dInput, stability: Option<&StabilityInfo>) ->
         Some(s) => item(
             "Ordinul 2",
             format!(
-                "Fiecare combinație SLU se calculează pe structura deformată, cu o înclinare inițială φ = {:.4} rad pe rând în patru sensuri și cu rigiditățile de calcul, E_mean / γM (la îmbinări Ku / γM). Săgețile și eforturile date îmbinărilor rămân de ordinul 1. Curbura inițială a barelor nu se modelează: e cuprinsă în verificarea la flambaj a fiecărei bare (kc).",
-                s.phi
+                "Fiecare combinație SLU se calculează pe structura deformată, cu o înclinare inițială φ = {} rad pe rând în patru sensuri și cu rigiditățile de calcul, E_mean / γM (la îmbinări Ku / γM). Săgețile și eforturile date îmbinărilor rămân de ordinul 1. Curbura inițială a barelor nu se modelează: e cuprinsă în verificarea la flambaj a fiecărei bare (kc).",
+                format!("{:.4}", s.phi).replace('.', ",")
             ),
             "EC5 2.2.2(3), 2.4.1, 5.4.4",
         ),

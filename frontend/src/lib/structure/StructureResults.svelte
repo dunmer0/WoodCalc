@@ -179,7 +179,7 @@
     <table class="small assume">
       <tbody>
         {#each analysis.assumptions as x}
-          <tr><th scope="row">{x.topic}</th><td>{x.text}{#if x.reference} <span class="muted">({x.reference})</span>{/if}</td></tr>
+          <tr><th scope="row">{x.topic}</th><td>{x.text}{#if x.reference}{" "}<span class="muted">({x.reference})</span>{/if}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -189,7 +189,7 @@
 {#if st}<StructureJoints {st} />{/if}
 <p class="muted small">
   {#if display === "util"}Culoarea = utilizarea maximă SLU sau SLS a barei (verde &lt; 90%, galben 90–100%, roșu &gt; 100%).
-  {:else if display === "deformed"}Deformata exagerată, {resultSet === "uls" ? "pe combinația aleasă (SLU, deci cu factorii parțiali)" : resultSet === "case" ? "pe ipoteza aleasă (valori caracteristice, deplasări instantanee)" : "pe combinația SLS aleasă (deplasări instantanee, fără fluaj)"}.{#if maxMove && maxMove.d > 0.005} Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1}.{/if}
+  {:else if display === "deformed"}Deformata exagerată, {resultSet === "uls" ? "pe combinația aleasă (SLU, deci cu factorii parțiali)" : resultSet === "case" ? "pe ipoteza aleasă (valori caracteristice, deplasări instantanee)" : "pe combinația SLS aleasă (deplasări instantanee, fără fluaj)"}.{#if maxMove && maxMove.d > 0.005}{" "}Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1}.{/if}
   {:else if display === "n"}Albastru = întindere, roșu = compresiune.
   {:else}Diagrama pe fibra întinsă, în planul {display === "my" || display === "vz" ? "lui h (z local)" : "lui b (y local)"}.{/if}
   {#if analysis?.stability && display !== "util"}Pe model, eforturile sunt de ordinul 1; diagramele barei selectate au și ordinul 2.{/if}
@@ -232,7 +232,7 @@
           <tr><td>Suma</td>{#each [0, 1, 2] as q}<td>{fmtNum(analysis.reactions.reduce((t, _, si) => t + shownReaction(shown, si)[q], 0))}</td>{/each}<td></td><td></td><td></td></tr>
         </tbody>
       </table>
-      <p class="muted">kN și kNm, în axele globale; Fz pozitiv = reazemul împinge în sus. {#if shown.set === "uls"}Valori de calcul, cu factorii parțiali{#if analysis.stability || analysis.combo_slack?.length}, de ordinul 1 prin suprapunerea ipotezelor (verificările folosesc calculul complet){/if}.{:else}Valori caracteristice{#if analysis.cases_sls}, cu rigiditățile de serviciu ale îmbinărilor (Kser){/if}.{/if}{#if maxMove && maxMove.d > 0.005} Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1} (ux {fmtNum(maxMove.u[0], 1)}, uy {fmtNum(maxMove.u[1], 1)}, uz {fmtNum(maxMove.u[2], 1)}).{/if}</p>
+      <p class="muted">kN și kNm, în axele globale; Fz pozitiv = reazemul împinge în sus. {#if shown.set === "uls"}Valori de calcul, cu factorii parțiali{#if analysis.stability || analysis.combo_slack?.length}, de ordinul 1 prin suprapunerea ipotezelor (verificările folosesc calculul complet){/if}.{:else}Valori caracteristice{#if analysis.cases_sls}, cu rigiditățile de serviciu ale îmbinărilor (Kser){/if}.{/if}{#if maxMove && maxMove.d > 0.005}{" "}Deplasarea cea mai mare: {fmtNum(maxMove.d, 1)} mm în nodul {maxMove.node + 1} (ux {fmtNum(maxMove.u[0], 1)}, uy {fmtNum(maxMove.u[1], 1)}, uz {fmtNum(maxMove.u[2], 1)}).{/if}</p>
       <button class="small outline" onclick={() => downloadCsv(`Rezultate pe ipoteze ${spec.name}.csv`, resultsCsv(spec, analysis!))}>Export toate ipotezele și combinațiile (CSV)</button>
       <span class="muted small">Reacțiunile, eforturile extreme și deplasările fiecărei bare, pe fiecare ipoteză și combinație: pentru comparația cu alt program.</span>
     </details>
