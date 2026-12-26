@@ -243,6 +243,7 @@ impl DesignModel {
     }
 
     fn evaluate(&mut self) -> Result<Evaluation, String> {
+        wc_common::cancel::point();
         let keys: Vec<String> = self.slots().into_iter().map(|s| s.key).collect();
         match self {
             DesignModel::Element(i) => {

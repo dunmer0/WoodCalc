@@ -119,6 +119,7 @@ fn run_distinct(
         .clamp(1, 16)
         .min(unique.len().max(1));
     let next = AtomicUsize::new(0);
+    let stop = wc_common::cancel::token();
     let shared = Mutex::new((
         vec![None::<Done>; unique.len()],
         Keep::new(sp.plate_buckling && prep.shell.is_some()),
@@ -127,6 +128,9 @@ fn run_distinct(
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| loop {
+                    if stop.cancelled() {
+                        break;
+                    }
                     let g = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = unique.get(g) else { break };
                     let mut n = Vec::new();
@@ -152,6 +156,7 @@ fn run_distinct(
             }
         }
     });
+    stop.point();
     let (slots, _) = shared.into_inner().unwrap_or_else(|e| e.into_inner());
     slots.into_iter().flatten().collect()
 }

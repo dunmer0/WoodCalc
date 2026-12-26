@@ -4,6 +4,7 @@
   // pornit dintr-un șablon (garaj / foișor), calculat cu element finit de bară; verificări EC5 pe
   // fiecare bară, diagrame și deformată în 3D.
   import { tick, untrack } from "svelte";
+  import { owned, stopCalculations, type Owned } from "../invoke";
   import ChecksPanel from "../element/ChecksPanel.svelte";
   import { wallGroups, wallRows, worstRow } from "../wall/wallResults";
   import Crumb from "../ui/Crumb.svelte";
@@ -718,12 +719,20 @@
   $effect(() => { tool; untrack(() => { if (tool !== "select") toolMsg = ""; }); });
 
   let calcSeq = 0;
+  // calculele structurii din rularea în lucru: se opresc când pornește alta sau se închide pagina
+  let calcOwned: Owned = new Set();
+  $effect(() => () => {
+    calcSeq++;
+    void stopCalculations(calcOwned);
+  });
   async function recalc(key: string) {
     lastKey = key;
     const cur = st!, my = ++calcSeq;
+    void stopCalculations(calcOwned);
+    const mine: Owned = (calcOwned = new Set());
     busy = true;
     try {
-      const r = await analyzeShell(p, cur, () => my === calcSeq);
+      const r = await analyzeShell(p, cur, () => my === calcSeq, (call) => owned(mine, call));
       if (!r) return;
       rawAnalysis = r.analysis;
       shellCalc = r;

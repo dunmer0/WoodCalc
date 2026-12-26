@@ -1,7 +1,7 @@
 // Legătura dintre șarpantă / fermă și structura 3D făcută din ea: cât timp 3D-ul n-a fost editat
 // se refacere singur când se schimbă sursa; dacă a fost editat, structura arată ce s-ar pierde și
 // utilizatorul alege: regenerare din sursă sau dezlegare (alegerea lui Catalin, 2026-12-22).
-import { invoke } from "../invoke";
+import { invoke, wasStopped } from "../invoke";
 import { structureFromBuilding, trussStructure } from "../building/buildingStructure";
 import type { Project } from "../project.svelte";
 import { carryOpenings } from "./openingFrame";
@@ -81,7 +81,10 @@ export async function regenerate(p: Project, st: StructureState) {
       const r = await analyzeStructure3d(snap(s), actionsOf(p), snap(p.snow), snap(p.wind), p.seismic?.enabled ? snap(p.seismic.site) : null);
       st.lastUtil = r.max_utilization;
       applyWallLinks(p.walls, st.id, s, r);
-    } catch { /* eroarea se vede la deschiderea structurii */ }
+    } catch (e) {
+      // o altă eroare se vede la deschiderea structurii
+      if (wasStopped(e)) throw e;
+    }
   }
 }
 

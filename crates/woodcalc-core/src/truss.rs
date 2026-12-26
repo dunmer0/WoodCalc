@@ -34,6 +34,7 @@ use loads::TrussLoads;
 use wind::*;
 
 pub fn analyze_truss(inp: &TrussInput) -> Result<TrussAnalysis, TrussAnalysisError> {
+    wc_common::cancel::point();
     let t = layout(&inp.truss).map_err(|e| TrussAnalysisError::Geometry(e.to_string()))?;
     if inp.spacing.is_nan() || inp.spacing <= 0.0 {
         return Err(TrussAnalysisError::Geometry(

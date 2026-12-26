@@ -38,14 +38,40 @@ fn shoe_input(args: &Value) -> Result<crate::joints::nodes::ShoeAnalysisInput, S
 /// O greșeală de programare dintr-un calcul (panică) se întoarce tot ca eroare, cu mesajul ei:
 /// altfel interfața ar rămâne să aștepte un răspuns care nu mai vine.
 pub fn run(cmd: &str, args: &Value) -> Result<Value, String> {
-    guarded(cmd, || dispatch(cmd, args))
+    run_numbered(None, cmd, args)
 }
+
+/// Ca [`run`], pentru un calcul care poate fi oprit: `ticket` e numărul lui de ordine, dat de
+/// interfață (crescător în timp). După [`stop_before`] cu un număr mai mare, calculul se
+/// întrerupe la următorul pas și întoarce eroarea [`STOPPED`].
+pub fn run_numbered(ticket: Option<u64>, cmd: &str, args: &Value) -> Result<Value, String> {
+    guarded(cmd, || {
+        wc_common::cancel::scope(ticket, || dispatch(cmd, args))
+    })
+}
+
+/// Oprește calculele cu numărul de ordine sub `ticket`: pe cele în lucru și pe cele care își
+/// așteaptă rândul. Se cheamă de pe alt fir decât cele de calcul.
+pub fn stop_before(ticket: u64) {
+    wc_common::cancel::stop_before(ticket);
+}
+
+/// Oprește calculele cu numerele de ordine date: cele al căror rezultat nu mai interesează.
+pub fn stop(tickets: &[u64]) {
+    wc_common::cancel::stop(tickets);
+}
+
+/// Răspunsul unui calcul oprit de utilizator.
+pub const STOPPED: &str = "Calculul a fost oprit.";
 
 fn guarded(
     cmd: &str,
     f: impl FnOnce() -> Result<Value, String> + std::panic::UnwindSafe,
 ) -> Result<Value, String> {
     std::panic::catch_unwind(f).unwrap_or_else(|panic| {
+        if panic.is::<wc_common::cancel::Cancelled>() {
+            return Err(STOPPED.into());
+        }
         let why = panic
             .downcast_ref::<String>()
             .map(String::as_str)
@@ -385,6 +411,32 @@ mod tests {
             msg.contains("calcul") && msg.contains("împărțire la zero"),
             "{msg}"
         );
+    }
+
+    #[test]
+    fn a_stopped_calculation_says_so() {
+        let args = serde_json::json!({});
+        // cererea vine de pe alt fir, în timpul calculului
+        let r = guarded("calcul", || {
+            wc_common::cancel::scope(Some(3), || {
+                std::thread::spawn(|| stop_before(4)).join().unwrap();
+                wc_common::cancel::point();
+                Ok(Value::Null)
+            })
+        });
+        assert_eq!(r.unwrap_err(), STOPPED);
+        // calculele cerute după oprire și cele fără număr merg mai departe
+        assert!(run_numbered(Some(4), "list_materials", &args).is_ok());
+        assert!(run("list_materials", &args).is_ok());
+        // un calcul oprit după numărul lui, înainte să îi vină rândul
+        stop(&[6]);
+        let r = guarded("calcul", || {
+            wc_common::cancel::scope(Some(6), || {
+                wc_common::cancel::point();
+                Ok(Value::Null)
+            })
+        });
+        assert_eq!(r.unwrap_err(), STOPPED);
     }
 
     #[test]

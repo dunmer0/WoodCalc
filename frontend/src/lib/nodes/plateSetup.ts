@@ -1,6 +1,7 @@
 // Alcătuirea plăcii metalice a unui nod: în mijloc (fantă) sau pe fețele pieselor, plăcuță
 // perforată din catalog sau placă croită, prinsă cu cuie, șuruburi, buloane sau dornuri. La
 // schimbarea alcătuirii tijele se propun din nou, după secțiunile pieselor.
+import { orElse } from "../invoke";
 import type { FastenerGroup, NodeMember, NodePlate, NodeSpec, PerforatedPlate, PlatePosition } from "./nodes";
 import { ETA_SCREWS, screwFromEta } from "../joints/screwsEta";
 import { defaultFastener, type Fastener, type FastenerKind } from "../types";
@@ -140,7 +141,7 @@ export async function fitPlate(spec: NodeSpec, quick: (s: NodeSpec) => Promise<n
     return s;
   };
   let best = { p: undefined as CatalogPlate | undefined, u: Infinity };
-  const quickAll = (ps: CatalogPlate[]) => Promise.all(ps.map((p) => quick(withPlate(p, false)).catch(() => Infinity)));
+  const quickAll = (ps: CatalogPlate[]) => Promise.all(ps.map((p) => quick(withPlate(p, false)).catch(orElse(Infinity))));
   // cele mai mari plăcuțe întâi: dacă nici ele nu țin, restul nu mai are rost
   const big = list.slice(-8);
   const bigU = await quickAll(big);
@@ -157,7 +158,7 @@ export async function fitPlate(spec: NodeSpec, quick: (s: NodeSpec) => Promise<n
     for (let k = 0; k < batch.length && !passes(best.u) && checked < maxFull; k++) {
       if (!passes(us[k])) continue;
       checked++;
-      const u = await full(withPlate(batch[k], spec.plate!.fe ?? true)).catch(() => Infinity);
+      const u = await full(withPlate(batch[k], spec.plate!.fe ?? true)).catch(orElse(Infinity));
       if (u < best.u) best = { p: batch[k], u };
     }
   }

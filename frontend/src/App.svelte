@@ -13,6 +13,7 @@
   import { openProject, persist, store, seismicSite } from "./lib/project.svelte";
   import ProjectDialog from "./lib/app/ProjectDialog.svelte";
   import Crumb from "./lib/ui/Crumb.svelte";
+  import BusyPill from "./lib/ui/BusyPill.svelte";
   import SettingsDialog from "./lib/app/SettingsDialog.svelte";
   import { captureView } from "./lib/report/capture";
   import RoofView from "./lib/roof/RoofView.svelte";
@@ -186,6 +187,7 @@
 
   {#if shot}<div class="shot" class:bad={!shot.ok} role="status">{shot.text}</div>{/if}
 
+  <BusyPill />
   <ProjectDialog />
   <SettingsDialog />
   {#if reportUsed}{#await pages.report() then { default: ReportDialog }}<ReportDialog />{/await}{/if}

@@ -1,5 +1,6 @@
 //! Tipuri comune folosite de toate crate-urile WoodCalc.
 
+pub mod cancel;
 pub mod defaults;
 pub mod geom;
 pub mod math;

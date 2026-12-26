@@ -59,14 +59,15 @@
       analysis = null;
       sel = "rafter";
     },
-    run: async (stale) => {
+    run: async (stale, own) => {
       const current = rs;
       try {
         const actions = projectActions(store.project);
         const roof = $state.snapshot(current.roof);
         // înnădirea are sens doar cu pană intermediară și pană de coamă
         if (roof.geometry.purlin_x === null || !roof.geometry.ridge_purlin) roof.geometry.rafter_joint = { kind: "continuous" };
-        const r = await analyzeRoof(roof, actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+        const snow = $state.snapshot(store.project.snow), wind = $state.snapshot(store.project.wind);
+        const r = await own(() => analyzeRoof(roof, actions, snow, wind, seismicSite(store.project)));
         if (stale()) return;
         analysis = r;
         error = "";

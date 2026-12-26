@@ -1,5 +1,6 @@
 // Detaliile de îmbinare desenate la scară, din datele de calcul: vedere în planul îmbinării și
 // secțiune prin tije, pentru îmbinările simple, noduri, chertări, papuci și piese metalice.
+import { orElse } from "../invoke";
 import { analyzeAssembly } from "../nodes/assembly";
 import { analyzeNode, memberSize, type NodeSpec, type P2 } from "../nodes/nodes";
 import type { JointState, Project } from "../project.svelte";
@@ -277,7 +278,7 @@ async function jointOf(j: JointState): Promise<Detail | null> {
 
 /** Detaliile îmbinărilor alese; `roofJoints` = îmbinările calculate ale șarpantelor */
 export async function jointDetails(p: Project, ids: Set<string>, roofJoints: { title: string; spec: JointSpec }[]): Promise<Detail[]> {
-  const own = await Promise.all(p.joints.filter((j) => ids.has(j.id)).map((j) => jointOf(j).catch(() => null)));
+  const own = await Promise.all(p.joints.filter((j) => ids.has(j.id)).map((j) => jointOf(j).catch(orElse(null))));
   // aceeași îmbinare la mai multe șarpante: un singur detaliu
   const seen = new Set<string>();
   const roofs = roofJoints.filter((j) => { const k = JSON.stringify(j.spec); return !seen.has(k) && !!seen.add(k); });

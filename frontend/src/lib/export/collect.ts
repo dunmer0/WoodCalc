@@ -1,6 +1,6 @@
 // Toate elementele proiectului ca surse de export: piese la locul lor (clădirea din plan, sau puse
 // alături când nu sunt în plan), plăci și feronerie. De aici ies extrasul, planșele și IFC-ul.
-import { invoke } from "../invoke";
+import { invoke, orElse } from "../invoke";
 import { analyzeRoof, analyzeTruss, analyzeWall } from "../api";
 import { analyzePlanSteelBeam, beamName, elementOf, topLevel, wallLength, type PlanBeam } from "../building/building";
 import { roofFrame, structureFromBuilding, trussStructure } from "../building/buildingStructure";
@@ -67,7 +67,7 @@ async function roofSource(p: Project, rs: RoofState): Promise<Collected> {
   if (linked) out.notes.push("are structură 3D, care intră în locul ei; pune 1 aici și 0 acolo dacă vrei piesele din datele șarpantei");
   const spec = snap(roof);
   if (spec.geometry.purlin_x === null || !spec.geometry.ridge_purlin) spec.geometry.rafter_joint = { kind: "continuous" };
-  const a = await analyzeRoof(spec, actions, snow, wind, seismicSite(p)).catch(() => null);
+  const a = await analyzeRoof(spec, actions, snow, wind, seismicSite(p)).catch(orElse(null));
   let r;
   if (!a) out.notes.push("șarpanta nu s-a putut calcula: feroneria ei lipsește din extras");
   if (roof.panel) {
@@ -114,7 +114,7 @@ async function trussSource(p: Project, ts: TrussState): Promise<Collected> {
   const onBuilding = !!tl && rf?.kind === "truss" && rf.id === ts.id;
   const linked = (p.structures ?? []).some((s) => s.spec.source?.kind === "truss" && s.spec.source.id === ts.id) || (rf?.kind === "structure" && rf.from === ts.id);
   const out = source(ts.id, "truss", t.name, { placed: onBuilding, count: linked ? 0 : 1, proposed: linked ? 0 : 1 });
-  const a = await analyzeTruss(t, actions, snap(p.snow), snap(p.wind), seismicSite(p)).catch(() => null);
+  const a = await analyzeTruss(t, actions, snap(p.snow), snap(p.wind), seismicSite(p)).catch(orElse(null));
   let n = 1;
   if (onBuilding) {
     const s = (await structureFromBuilding(p, { kind: "truss", id: ts.id, ridge_x: rf!.ridge_x })).st.spec;
@@ -149,7 +149,7 @@ async function wallSource(p: Project, ws: WallState): Promise<Collected> {
     Object.assign(out, { storey: inShell(sw.z), elevation: sw.z, group: ws.structure });
   }
   const w = snap(ws);
-  const an = w.wall.racking.enabled && !w.wall.racking.bracing ? await analyzeWall(wallAnalysisInput(p, ws)).catch(() => null) : null;
+  const an = w.wall.racking.enabled && !w.wall.racking.bracing ? await analyzeWall(wallAnalysisInput(p, ws)).catch(orElse(null)) : null;
   const { straps: _, ...built } = wallParts(w, f, an);
   return Object.assign(out, built);
 }

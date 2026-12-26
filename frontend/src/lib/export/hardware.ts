@@ -1,5 +1,6 @@
 // Feroneria pentru extras: tije cu nume de comandă, plăci, conectori și ancore, din îmbinările
 // calculate (ale proiectului, ale șarpantelor și ale fermelor).
+import { orElse } from "../invoke";
 import { analyzeNode, overallB, timberGrip, type FastenerGroup, type NodeSpec, type P2 } from "../nodes/nodes";
 import type { JointState } from "../project.svelte";
 import { analyzeShoe, type Anchors } from "../nodes/shoe";
@@ -105,7 +106,7 @@ async function nodeHw(spec: NodeSpec, place: string): Promise<Hardware[]> {
       if (outline.length < 3) {
         // conturul automat se află din calcul, cu eforturi nule
         const zero = spec.members.map(() => ({ n: 0, v: 0, m: 0 }));
-        outline = (await analyzeNode({ ...spec, plate: { ...plate, fe: false } }, [], [], [{ name: "contur", duration: "short_term", forces: zero }]).catch(() => null))?.outline ?? [];
+        outline = (await analyzeNode({ ...spec, plate: { ...plate, fe: false } }, [], [], [{ name: "contur", duration: "short_term", forces: zero }]).catch(orElse(null)))?.outline ?? [];
       }
       out.push(plateHw(plate.t, outline, n, place));
     }

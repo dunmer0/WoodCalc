@@ -120,6 +120,7 @@ pub fn check_shoe(sp: &ShoeSpec, cases: &[ShoeCase]) -> ShoeReport {
 
     let mut out = Vec::with_capacity(cases.len());
     for (ci, c) in cases.iter().enumerate() {
+        wc_common::cancel::point();
         let kmod = k_mod(sp.member.material.kind(), sp.service_class, c.duration);
         let (contact, _) = split(sp, &c.forces);
         let (fv, m_in) = member_force(sp, &c.forces);

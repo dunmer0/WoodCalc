@@ -694,6 +694,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     let mut gov: Option<(usize, f64)> = None;
     let rest = contact(spec);
     for c in cases {
+        wc_common::cancel::point();
         let mut left = c.clone();
         if let Some(q) = &rest {
             q.relieve(&mut left.forces);
