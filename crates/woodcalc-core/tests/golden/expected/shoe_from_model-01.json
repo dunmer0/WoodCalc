@@ -1,0 +1,17 @@
+{
+"ok.actions[].duration": {"hash":"6c1eecf926f341c9","texts":11},
+"ok.actions[].exclusive_group": {"hash":"455ae5ae5962bd17","texts":11},
+"ok.actions[].kind": {"hash":"fcd7062865630c33","texts":11},
+"ok.actions[].name": {"hash":"c3bf31315a17507a","texts":11},
+"ok.forces[].m": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+"ok.forces[].n": [-5.90030895465,-5.95866261549,2.23955162414,-5.95866261549,2.23955162414,-2.1471490428,4.08777925282,11.9829184738,8.29084698072,5.17982287851,-8.79809814514],
+"ok.forces[].v": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+"ok.forces[].v_lat": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+"ok.member.angle_deg": [0.0],
+"ok.member.b": [150.0],
+"ok.member.h": [150.0],
+"ok.member.material": ["C24"],
+"ok.name": ["Șarpantă Ș1 · papuc Pop 1 (pană intermediară)"],
+"ok.notes[]": {"hash":"89fa968530ed0433","texts":1},
+"ok.service_class": ["SC2"]
+}

@@ -1,0 +1,11 @@
+{
+"ok.levels[].joints[].at.x": [0.0,10.0,10.0,0.0,4.0,4.0,0.0,7.0,7.0,0.0,0.0,7.0],
+"ok.levels[].joints[].at.y": [0.0,0.0,6.0,6.0,0.0,6.0,0.0,0.0,6.0,6.0,3.0,3.0],
+"ok.levels[].joints[].kind": {"hash":"c460d6226deeb15d","texts":12},
+"ok.levels[].joints[].walls[]": {"hash":"271095796ee99057","texts":24},
+"ok.levels[].level": ["p","e"],
+"ok.walls[].angle_deg": [0.0,90.0,0.0,90.0,90.0,0.0,90.0,0.0,90.0,0.0],
+"ok.walls[].direction": {"hash":"3a54f2e78fb1af9c","texts":10},
+"ok.walls[].id": {"hash":"0bace2776a7962b8","texts":10},
+"ok.walls[].length": [10.0,6.0,10.0,6.0,6.0,7.0,6.0,7.0,6.0,7.0]
+}

@@ -1,0 +1,202 @@
+{
+ "title": "Grindă încovoiată: rezistență, deversare și forfecare",
+ "source": "SR EN 1995-1-1, 6.1.6, 6.1.7 (cu kcr = 0,67 din A1:2008), 6.3.3 relațiile (6.30)–(6.34), 3.2(3) pentru kh",
+ "data": [
+  "Lemn masiv C24: fm,k = 24 N/mm², fv,k = 4,0 N/mm², E0,05 = 7400 N/mm²",
+  "Secțiune b × h = 80 × 220 mm, lungime efectivă de deversare Lef = 4,00 m",
+  "M_y,Ed = 8,0 kNm, V_z,Ed = 10 kN, clasa de serviciu 2, durată scurtă (kmod = 0,9), γM = 1,3"
+ ],
+ "request": {
+  "cmd": "check_member_forces",
+  "args": {
+   "member": {
+    "material": "C24",
+    "section": {
+     "b": 80,
+     "h": 220
+    },
+    "service_class": "SC2",
+    "k_sys": 1,
+    "stability": {
+     "l_ef_y": 4.0,
+     "l_ef_z": 4.0,
+     "l_ef_ltb": 4.0
+    },
+    "bearing": null
+   },
+   "forces": {
+    "n": 0,
+    "m_y": 8.0,
+    "m_z": 0,
+    "v_z": 10,
+    "v_y": 0
+   },
+   "duration": "short_term"
+  }
+ },
+ "checks": [
+  {
+   "what": "σm,y,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.6 (6.11)/(6.12)"
+    },
+    "values",
+    {
+     "symbol": "σm,y,d"
+    },
+    "value"
+   ],
+   "hand": 12.4,
+   "calc": "8·10⁶ / (80·220²/6)"
+  },
+  {
+   "what": "fm,y,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.6 (6.11)/(6.12)"
+    },
+    "values",
+    {
+     "symbol": "fm,y,d"
+    },
+    "value"
+   ],
+   "hand": 16.62,
+   "calc": "h = 220 > 150 mm, deci kh = 1; 0,9·24 / 1,3"
+  },
+  {
+   "what": "fm,z,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.6 (6.11)/(6.12)"
+    },
+    "values",
+    {
+     "symbol": "fm,z,d"
+    },
+    "value"
+   ],
+   "hand": 18.84,
+   "calc": "înălțimea la încovoierea după z este 80 mm: kh = (150/80)^0,2 = 1,134; 1,134·0,9·24 / 1,3"
+  },
+  {
+   "what": "σm,crit",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.3 (6.33)"
+    },
+    "values",
+    {
+     "symbol": "σm,crit"
+    },
+    "value"
+   ],
+   "hand": 41.98,
+   "calc": "0,78·b²·E0,05 / (h·Lef) = 0,78·80²·7400 / (220·4000)"
+  },
+  {
+   "what": "λrel,m",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.3 (6.33)"
+    },
+    "values",
+    {
+     "symbol": "λrel,m"
+    },
+    "value"
+   ],
+   "hand": 0.7561,
+   "calc": "√(24 / 41,98)"
+  },
+  {
+   "what": "kcrit",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.3 (6.33)"
+    },
+    "values",
+    {
+     "symbol": "kcrit"
+    },
+    "value"
+   ],
+   "hand": 0.9929,
+   "calc": "0,75 < λrel,m ≤ 1,4: 1,56 − 0,75·0,7561"
+  },
+  {
+   "what": "Grad de utilizare la deversare",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.3 (6.33)"
+    },
+    "utilization"
+   ],
+   "hand": 0.7514,
+   "calc": "12,4 / (0,9929·16,62)"
+  },
+  {
+   "what": "τd",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.7 (6.13)"
+    },
+    "values",
+    {
+     "symbol": "τd"
+    },
+    "value"
+   ],
+   "hand": 1.272,
+   "calc": "1,5·V / (kcr·b·h) = 1,5·10 000 / (0,67·80·220)"
+  },
+  {
+   "what": "fv,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.7 (6.13)"
+    },
+    "values",
+    {
+     "symbol": "fv,d"
+    },
+    "value"
+   ],
+   "hand": 2.769,
+   "calc": "0,9·4,0 / 1,3"
+  },
+  {
+   "what": "Grad de utilizare la forfecare",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.7 (6.13)"
+    },
+    "utilization"
+   ],
+   "hand": 0.4594,
+   "calc": "1,272 / 2,769"
+  }
+ ],
+ "notes": []
+}

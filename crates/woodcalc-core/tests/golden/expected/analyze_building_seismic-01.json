@@ -1,0 +1,19 @@
+{
+"ok.base_shear": [45.0],
+"ok.coefficient": [0.25],
+"ok.mass": [18.3486238532],
+"ok.masses[].count": [1.0,1.0],
+"ok.masses[].name": ["Planșeu","Acoperiș"],
+"ok.masses[].weight": [108.0,72.0],
+"ok.masses[].weight_one": [108.0,72.0],
+"ok.period.empirical": [0.18201661129],
+"ok.period.plateau_ok": ["true"],
+"ok.period.t_c": [0.7],
+"ok.period.x": [0.190312195477],
+"ok.period.y": [0.245691987887],
+"ok.walls[].direction": ["X","X","Y","Y"],
+"ok.walls[].force": [22.5,22.5,22.5,22.5],
+"ok.walls[].name": ["P1","P2","P3","P4"],
+"ok.walls[].share": [0.5,0.5,0.5,0.5],
+"ok.weight": [180.0]
+}

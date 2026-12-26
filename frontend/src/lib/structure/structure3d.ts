@@ -321,6 +321,11 @@ export const structureInput = (spec: StructureSpec, actions: Action[], snow: Sno
 export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null) =>
   invoke<Structure3dAnalysis>("analyze_structure3d", { input: structureInput(spec, actions, snow, wind, seismic) });
 
+/** Fișierul SAF al structurii și ce trebuie știut despre el */
+export interface SafExport { file: number[]; notes: string[]; nodes: number; members: number; supports: number; hinges: number; cases: number; combinations: number; loads: number }
+export const exportSaf = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, info: { project: string; number: string; exact_loads: boolean }) =>
+  invoke<SafExport>("export_saf", { input: structureInput(spec, actions, snow, wind, seismic), info: { ...info, stamp: new Date().toISOString().slice(0, 19) } });
+
 /** Un plan prin nod în care stau cel puțin două bare */
 export interface NodePlane { normal: V3; label: string; bars: number[] }
 export type Node3dKind = "plates" | "nails" | "screws" | "bolts";

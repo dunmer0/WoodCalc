@@ -1,7 +1,7 @@
 <script lang="ts">
   import Tabs from "./lib/ui/Tabs.svelte";
   import { expandable } from "./lib/ui/expandable";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { analyzeBeam, listMaterials } from "./lib/api";
   import BeamScheme from "./lib/element/BeamScheme.svelte";
   import ChecksPanel from "./lib/element/ChecksPanel.svelte";
@@ -28,6 +28,10 @@
   import Sidebar from "./lib/app/Sidebar.svelte";
   import { checkForUpdate, installUpdate, updateState } from "./lib/app/updater.svelte";
   import FileMenu from "./lib/app/FileMenu.svelte";
+  import UnsavedDialog from "./lib/app/UnsavedDialog.svelte";
+  import StartFiles from "./lib/app/StartFiles.svelte";
+  import { baseName, file, fileKey, projectChanged, projectTexts, syncWindow } from "./lib/app/files.svelte";
+  import { history, historyKey, redo, undo } from "./lib/app/history.svelte";
   import { layout, ui } from "./lib/ui.svelte";
   import { autoRecalc } from "./lib/ui/recalc.svelte";
   import { projectActions } from "./lib/util";
@@ -84,11 +88,21 @@
     shotTimer = setTimeout(() => (shot = null), 6000);
   }
 
-  // Salvare automată
+  // La fiecare schimbare a proiectului: pasul de anulare, starea „nesalvat”, copia de siguranță
+  // de pe disc și salvarea automată din memoria aplicației. Imaginile breviarului sunt mari și
+  // se urmăresc separat, ca să nu fie copiate în fiecare pas de anulare.
+  let persistTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    JSON.stringify(store.project);
-    persist();
+    const texts = projectTexts();
+    untrack(() => projectChanged(texts));
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(persist, 400);
   });
+  $effect(() => syncWindow(store.project.name));
+
+  function onKey(e: KeyboardEvent) {
+    if (!fileKey(e)) historyKey(e);
+  }
 
   // lista deschisă peste model se închide când se alege alt element
   $effect(() => { store.view.kind; store.view.index; layout.tree = false; });
@@ -164,6 +178,8 @@
 
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <div class="app" class:modeling={layout.modeling} style:--side-w="{ui.sideW}px" style:--checks-w="{ui.checksW}px">
   <header class="topbar">
     <div class="brand">
@@ -171,10 +187,19 @@
       {#if !layout.modeling}
         <strong>WoodCalc</strong>
         <input class="project-name" aria-label="Nume proiect" bind:value={store.project.name} />
+        {#if file.note}<span class="muted small file-state" role="status">{file.note}</span>
+        {:else if file.dirty}<span class="file-state unsaved" title="Modificări nesalvate{file.path ? ` în ${file.path}` : ""} (Ctrl+S)">● nesalvat</span>
+        {:else if file.path}<span class="muted small file-state" title={file.path}>{baseName(file.path)}</span>{/if}
       {/if}
     </div>
     <div id="mode-slot"></div>
     <FileMenu onrecalc={calc.now} />
+    {#if store.view.kind !== "structure"}
+      <div class="history" role="group" aria-label="Anulare">
+        <button class="outline icon" aria-label="Anulează" title="Anulează ultima modificare (Ctrl+Z)" disabled={!history.undo} onclick={undo}><ModelIcon name="undo" size={16} /></button>
+        <button class="outline icon" aria-label="Reface" title="Reface modificarea anulată (Ctrl+Y)" disabled={!history.redo} onclick={redo}><ModelIcon name="redo" size={16} /></button>
+      </div>
+    {/if}
     <button class="outline" onclick={() => openProject("loads")}>Date proiect</button>
     <div class="spacer"></div>
     {#if updateState.current && !layout.modeling}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}
@@ -190,7 +215,10 @@
 
   {#if shot}<div class="shot" class:bad={!shot.ok} role="status">{shot.text}</div>{/if}
 
+  {#if file.error}<div class="banner" role="alert">{file.error} <button class="ghost small" onclick={() => (file.error = "")}>Închide</button></div>{/if}
+
   <BusyPill />
+  <UnsavedDialog />
   <ProjectDialog />
   <SettingsDialog />
   {#if reportUsed}{#await pages.report() then { default: ReportDialog }}<ReportDialog />{/await}{/if}
@@ -308,6 +336,7 @@
           <h1>{store.project.name}</h1>
           <p class="muted">Proiectul e gol. Adaugă un element cu „+” la categoria lui din stânga (căprior sau grindă, șarpantă, fermă, perete, planșeu, îmbinare), desenează clădirea în „Plan pe niveluri”, sau deschide un proiect din „Fișier”.</p>
           <p class="muted small">Zăpada, vântul, seismul și acțiunile se dau o dată, în „Date proiect”.</p>
+          <StartFiles />
         </div>
       {/if}
     </main>
@@ -319,6 +348,10 @@
 
 <style>
   #mode-slot { display: contents; }
+  .file-state { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .file-state.unsaved { font-size: 12px; color: #8a5a00; }
+  .history { display: flex; gap: 4px; }
+  .history button:disabled { opacity: .4; }
   .modeling .spacer { display: none; }
   .tree-back { position: absolute; inset: 0; z-index: 48; }
   .tree-drawer { position: absolute; top: 0; bottom: 0; left: 0; z-index: 49; display: flex; overflow-y: auto; background: var(--panel); box-shadow: 8px 0 24px rgba(20, 40, 60, .16); }

@@ -1,0 +1,201 @@
+{
+ "title": "Gruparea fundamentală după CR 0 și alegerea kmod după acțiunea cea mai scurtă",
+ "source": "CR 0-2012, gruparea fundamentală, cu γG = 1,35, γQ = 1,5 și ψ0 = 0,7; SR EN 1995-1-1, 3.1.3(2): kmod al acțiunii cu durata cea mai scurtă din combinație",
+ "data": [
+  "Momente caracteristice pe acțiuni: G = 2,0 kNm, utilă Q = 3,0 kNm, zăpadă S = 1,5 kNm, vânt W = 1,0 kNm",
+  "C24, secțiune 100 × 200 mm (W = 666 667 mm³), clasa de serviciu 1",
+  "kmod: permanentă 0,6, utilă (medie) 0,8, zăpadă (scurtă) 0,9, vânt (instantanee) 1,1"
+ ],
+ "request": {
+  "cmd": "check_element_with_actions",
+  "args": {
+   "input": {
+    "member": {
+     "material": "C24",
+     "section": {
+      "b": 100,
+      "h": 200
+     },
+     "service_class": "SC1",
+     "k_sys": 1,
+     "stability": {
+      "l_ef_y": 0,
+      "l_ef_z": 0,
+      "l_ef_ltb": 0
+     },
+     "bearing": null
+    },
+    "actions": [
+     {
+      "name": "G",
+      "kind": "permanent",
+      "duration": null,
+      "exclusive_group": null
+     },
+     {
+      "name": "Q",
+      "kind": "imposed_residential",
+      "duration": null,
+      "exclusive_group": null
+     },
+     {
+      "name": "S",
+      "kind": "snow",
+      "duration": null,
+      "exclusive_group": null
+     },
+     {
+      "name": "W",
+      "kind": "wind",
+      "duration": null,
+      "exclusive_group": null
+     }
+    ],
+    "forces": [
+     {
+      "n": 0,
+      "m_y": 2.0,
+      "m_z": 0,
+      "v_z": 0,
+      "v_y": 0
+     },
+     {
+      "n": 0,
+      "m_y": 3.0,
+      "m_z": 0,
+      "v_z": 0,
+      "v_y": 0
+     },
+     {
+      "n": 0,
+      "m_y": 1.5,
+      "m_z": 0,
+      "v_z": 0,
+      "v_y": 0
+     },
+     {
+      "n": 0,
+      "m_y": 1.0,
+      "m_z": 0,
+      "v_z": 0,
+      "v_y": 0
+     }
+    ]
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "M_Ed în 1,35·G",
+   "unit": "kNm",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G"
+    },
+    "forces",
+    "m_y"
+   ],
+   "hand": 2.7,
+   "calc": "1,35·2,0"
+  },
+  {
+   "what": "M_Ed cu Q predominantă și S",
+   "unit": "kNm",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,5·Q + 1,05·S"
+    },
+    "forces",
+    "m_y"
+   ],
+   "hand": 8.775,
+   "calc": "1,35·2,0 + 1,5·3,0 + 1,5·0,7·1,5"
+  },
+  {
+   "what": "kmod în aceeași combinație",
+   "unit": "",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,5·Q + 1,05·S"
+    },
+    "report",
+    "strengths",
+    "k_mod"
+   ],
+   "hand": 0.9,
+   "calc": "cea mai scurtă acțiune este zăpada: 0,9"
+  },
+  {
+   "what": "Grad de utilizare în aceeași combinație",
+   "unit": "",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,5·Q + 1,05·S"
+    },
+    "report",
+    "max_utilization"
+   ],
+   "hand": 0.7922,
+   "calc": "σ = 8,775·10⁶/666 667 = 13,16; fm,d = 0,9·24/1,3 = 16,62"
+  },
+  {
+   "what": "M_Ed cu S predominantă, Q și W",
+   "unit": "kNm",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,05·Q + 1,5·S + 1,05·W"
+    },
+    "forces",
+    "m_y"
+   ],
+   "hand": 9.15,
+   "calc": "1,35·2,0 + 1,05·3,0 + 1,5·1,5 + 1,05·1,0"
+  },
+  {
+   "what": "M_Ed cu Q predominantă, S și W",
+   "unit": "kNm",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,5·Q + 1,05·S + 1,05·W"
+    },
+    "forces",
+    "m_y"
+   ],
+   "hand": 9.825,
+   "calc": "1,35·2,0 + 1,5·3,0 + 1,05·1,5 + 1,05·1,0"
+  },
+  {
+   "what": "Grad de utilizare cu vânt (kmod = 1,1)",
+   "unit": "",
+   "path": [
+    "results",
+    {
+     "combination.name": "1,35·G + 1,5·Q + 1,05·S + 1,05·W"
+    },
+    "report",
+    "max_utilization"
+   ],
+   "hand": 0.7257,
+   "calc": "σ = 14,74; fm,d = 1,1·24/1,3 = 20,31"
+  },
+  {
+   "what": "Indexul combinației determinante",
+   "unit": "",
+   "path": [
+    "governing"
+   ],
+   "hand": 5,
+   "calc": "cel mai mare grad de utilizare îl dă 1,35·G + 1,5·Q + 1,05·S (a șasea din listă), nu combinația cu cel mai mare moment",
+   "tol": 0
+  }
+ ],
+ "notes": [
+  "Combinația cu momentul cel mai mare (cu vânt, 9,825 kNm) nu este determinantă, fiindcă vântul ridică kmod la 1,1. De aceea programul verifică fiecare combinație cu propriul kmod."
+ ]
+}

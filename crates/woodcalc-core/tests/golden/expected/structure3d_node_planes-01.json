@@ -1,0 +1,5 @@
+{
+"ok[].bars[]": [0.0,1.0,69.0,0.0,1.0,72.0,69.0,72.0],
+"ok[].label": ["Plan vertical Y–Z: Stâlp A1 · 1, Stâlp A1 · 2, Contrafișă 1","Plan vertical X–Z: Stâlp A1 · 1, Stâlp A1 · 2, Contrafișă 4","Plan înclinat: Contrafișă 1, Contrafișă 4"],
+"ok[].normal[]": [1.0,0.0,0.0,0.0,-1.0,0.0,0.557169612218,0.615730498223,-0.557169612218]
+}

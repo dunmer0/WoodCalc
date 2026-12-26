@@ -1,0 +1,120 @@
+{
+ "title": "Grindă continuă pe două deschideri egale (static nedeterminată)",
+ "source": "Metoda forțelor, cu reazemul central ca necunoscută și cu deformația din forfecare (factor de formă 1,2 pentru secțiunea dreptunghiulară)",
+ "data": [
+  "Două deschideri de 3,00 m, C24, secțiune 80 × 200 mm, încărcare permanentă uniformă p = 4,0 kN/m",
+  "E·I = 11 000·80·200³/12 = 5,867·10¹¹ N·mm², G·A = 690·80·200 = 1,104·10⁷ N",
+  "Fără deformația din forfecare rezultatele clasice sunt R_B = 1,25·p·L = 15,00 kN și M_B = −p·L²/8 = −4,50 kNm; forfecarea mută puțin din reazemul central spre margini"
+ ],
+ "request": {
+  "cmd": "analyze_beam",
+  "args": {
+   "input": {
+    "element": {
+     "name": "Grindă",
+     "member": {
+      "material": "C24",
+      "section": {
+       "b": 80,
+       "h": 200
+      },
+      "service_class": "SC1",
+      "k_sys": 1,
+      "stability": {
+       "l_ef_y": 3.0,
+       "l_ef_z": 0,
+       "l_ef_ltb": 0
+      },
+      "bearing": null
+     },
+     "beam": {
+      "spans": [
+       3.0,
+       3.0
+      ],
+      "supports": [
+       "pinned",
+       "roller",
+       "roller"
+      ],
+      "cantilever_left": null,
+      "cantilever_right": null,
+      "slope_deg": 0
+     },
+     "tributary_width": null,
+     "self_weight": false,
+     "auto_snow": false,
+     "auto_wind": null,
+     "loads": [
+      {
+       "action": 0,
+       "load": {
+        "type": "line",
+        "value": 4.0,
+        "direction": "gravity_length"
+       }
+      }
+     ],
+     "sls": {
+      "category": "floor_timber_finish",
+      "provisional": false,
+      "precamber": 0
+     }
+    },
+    "actions": [
+     {
+      "name": "G",
+      "kind": "permanent",
+      "duration": null,
+      "exclusive_group": null
+     }
+    ],
+    "snow": null,
+    "wind": null,
+    "seismic": null
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "Reacțiunea centrală R_B",
+   "unit": "kN",
+   "path": [
+    "action_reactions",
+    0,
+    1,
+    "fz"
+   ],
+   "hand": 14.94,
+   "calc": "grinda de 6 m fără reazemul central: δp = 5·p·(2L)⁴/(384·EI) + 1,2·p·(2L)²/(8·GA) = 117 mm; sub R = 1 N: δ1 = (2L)³/(48·EI) + 1,2·(2L)/(4·GA) = 7,833·10⁻³ mm; R_B = δp/δ1"
+  },
+  {
+   "what": "Reacțiunea marginală R_A",
+   "unit": "kN",
+   "path": [
+    "action_reactions",
+    0,
+    0,
+    "fz"
+   ],
+   "hand": 4.531,
+   "calc": "(4,0·6 − 14,94) / 2"
+  },
+  {
+   "what": "Momentul pe reazemul central, în 1,35·G",
+   "unit": "kNm",
+   "path": [
+    "combos",
+    {
+     "combination.name": "1,35·G"
+    },
+    "governing_m"
+   ],
+   "hand": -5.949,
+   "calc": "M_B = R_A·L − p·L²/2 = 4,531·3 − 18 = -4,406; ×1,35"
+  }
+ ],
+ "notes": [
+  "Programul folosește bare Timoshenko, deci reacțiunile unei grinzi continue diferă cu 0,4% (momentul pe reazem cu 2%) față de tabelele clasice, care neglijează forfecarea. La lemn G/E ≈ 1/16, de aceea diferența se vede."
+ ]
+}

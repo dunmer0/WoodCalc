@@ -1,0 +1,166 @@
+{
+ "title": "Presiunea de vârf a vântului și presiunile pe zonele unui acoperiș cu două ape",
+ "source": "CR 1-1-4/2012, cap. 2: factorul de rugozitate cr(z) cu kr(z0), intensitatea turbulenței Iv(z) cu factorul β, factorul de rafală cpq = 1 + 7·Iv, factorul de expunere ce și presiunea de vârf qp; cap. 4: coeficienții cpe,10 pentru acoperișuri cu două ape (direcția θ = 0°, panta 30°)",
+ "data": [
+  "qb = 0,5 kPa, categoria de teren III (z0 = 0,3 m, zmin = 5 m), înălțimea de referință ze = 10 m",
+  "Clasa de importanță III (γIw = 1,0), fără presiune interioară",
+  "Acoperiș cu două ape, panta 30°, clădire 12 × 10 m, arie de referință 10 m²"
+ ],
+ "request": {
+  "cmd": "roof_wind_zones",
+  "args": {
+   "site": {
+    "q_b": 0.5,
+    "terrain": "III",
+    "z_e": 10,
+    "importance": "III",
+    "internal_pressure": false,
+    "building": {
+     "length": 12,
+     "width": 10
+    }
+   },
+   "roof": "duopitch",
+   "alphaDeg": 30,
+   "area": 10
+  }
+ },
+ "checks": [
+  {
+   "what": "cr²(z)",
+   "unit": "",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "profile",
+    "cr2"
+   ],
+   "hand": 0.5645,
+   "calc": "kr = 0,189·(0,3/0,05)^0,07 = 0,2143; cr² = kr²·ln²(10/0,3) = 0,0459·3,507²"
+  },
+  {
+   "what": "Iv(z)",
+   "unit": "",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "profile",
+    "iv"
+   ],
+   "hand": 0.2683,
+   "calc": "√β = √(4,5 − 0,856·ln 0,3) = 2,352; Iv = √β / (2,5·ln(z/z0)) = 2,352/(2,5·3,507)"
+  },
+  {
+   "what": "cpq(z)",
+   "unit": "",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "profile",
+    "cpq"
+   ],
+   "hand": 2.878,
+   "calc": "1 + 7·Iv = 1 + 7·0,2683"
+  },
+  {
+   "what": "ce(z)",
+   "unit": "",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "profile",
+    "ce"
+   ],
+   "hand": 1.624,
+   "calc": "cpq·cr² = 2,878·0,5645"
+  },
+  {
+   "what": "qp(z)",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "profile",
+    "qp"
+   ],
+   "hand": 0.8122,
+   "calc": "ce·qb = 1,624·0,5"
+  },
+  {
+   "what": "Presiune pe zona F",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "w_pressure"
+   ],
+   "hand": 0.5685,
+   "calc": "cpe,10 = +0,7: 0,7·0,8122"
+  },
+  {
+   "what": "Sucțiune pe zona F",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "F"
+    },
+    "wind",
+    "w_suction"
+   ],
+   "hand": -0.4061,
+   "calc": "cpe,10 = −0,5: −0,5·0,8122"
+  },
+  {
+   "what": "Presiune pe zona H",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "H"
+    },
+    "wind",
+    "w_pressure"
+   ],
+   "hand": 0.3249,
+   "calc": "cpe,10 = +0,4: 0,4·0,8122"
+  },
+  {
+   "what": "Sucțiune pe zona I",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "I"
+    },
+    "wind",
+    "w_suction"
+   ],
+   "hand": -0.3249,
+   "calc": "cpe,10 = −0,4: −0,4·0,8122"
+  },
+  {
+   "what": "Sucțiune pe zona J",
+   "unit": "kPa",
+   "path": [
+    {
+     "zone": "J"
+    },
+    "wind",
+    "w_suction"
+   ],
+   "hand": -0.4061,
+   "calc": "cpe,10 = −0,5: −0,5·0,8122"
+  }
+ ],
+ "notes": []
+}

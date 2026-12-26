@@ -1200,3 +1200,63 @@ fn drifted_snow_on_hinged_rafter_pairs() {
         <= 1));
     assert!(d.mu_near > d.mu_far);
 }
+
+/// Răspunsul pentru interfață: combinația determinantă rămâne întreagă, celelalte își păstrează
+/// numele, eforturile și utilizarea, dar nu mai cară diagrame și verificări.
+#[test]
+fn slim_answer_keeps_the_governing_combination() {
+    let mut inp = input(geom());
+    inp.actions.push(Action::new("W", ActionKind::Wind));
+    inp.rafter_loads.push(ElementLoad {
+        action: 1,
+        load: LoadSpec::Area {
+            value: -1.0,
+            direction: LoadDirection::Perpendicular,
+        },
+    });
+    let full = serde_json::to_value(analyze_purlin_roof(&inp).unwrap()).unwrap();
+    let mut slim = full.clone();
+    answer::slim_answer(&mut slim);
+
+    let rafter = &full["rafter"];
+    let g = rafter["governing"].as_u64().unwrap() as usize;
+    let combos = slim["rafter"]["combos"].as_array().unwrap();
+    assert_eq!(combos.len(), rafter["combos"].as_array().unwrap().len());
+    assert!(combos.len() > 1);
+    for (i, c) in combos.iter().enumerate() {
+        let before = &rafter["combos"][i];
+        if i == g {
+            assert_eq!(c, before);
+            continue;
+        }
+        assert!(c["diagrams"].as_array().unwrap().is_empty());
+        assert!(c["report"]["checks"].as_array().unwrap().is_empty());
+        for kept in ["combination", "reactions", "governing_x", "governing_m"] {
+            assert_eq!(c[kept], before[kept], "{kept}");
+        }
+        assert_eq!(
+            c["report"]["max_utilization"],
+            before["report"]["max_utilization"]
+        );
+    }
+
+    let post = &slim["purlins"][0]["posts"][0]["report"];
+    let before = &full["purlins"][0]["posts"][0]["report"];
+    let g = post["governing"].as_u64().unwrap() as usize;
+    assert_eq!(post["results"][g], before["results"][g]);
+    let other = (g + 1) % post["results"].as_array().unwrap().len();
+    assert!(post["results"][other]["report"]["checks"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        post["results"][other]["forces"],
+        before["results"][other]["forces"]
+    );
+
+    for key in ["max_utilization", "ok", "layout"] {
+        assert_eq!(slim[key], full[key], "{key}");
+    }
+    let size = |v: &serde_json::Value| serde_json::to_string(v).unwrap().len();
+    assert!(size(&slim) < size(&full));
+}
