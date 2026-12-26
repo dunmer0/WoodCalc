@@ -475,6 +475,7 @@ pub struct DrawnLoad {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Structure3dError {
     Empty,
+    NoActions,
     BadSection { bar: usize },
     BadAction { what: String },
     BadSurface { surface: usize, why: String },
@@ -485,6 +486,10 @@ impl std::fmt::Display for Structure3dError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Structure3dError::Empty => write!(f, "structura nu are bare"),
+            Structure3dError::NoActions => write!(
+                f,
+                "proiectul nu are nicio acțiune; adaugă cel puțin încărcarea permanentă"
+            ),
             Structure3dError::BadSection { bar } => {
                 write!(f, "bara {} are o grupă de secțiune inexistentă", bar + 1)
             }

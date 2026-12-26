@@ -71,6 +71,9 @@ pub fn analyze_structure3d(
     if inp.bars.is_empty() {
         return Err(Structure3dError::Empty);
     }
+    if inp.actions.is_empty() {
+        return Err(Structure3dError::NoActions);
+    }
     let own_supports = inp.supports.len();
     let coupled = walls::with_supports(inp);
     let inp = coupled.as_ref();

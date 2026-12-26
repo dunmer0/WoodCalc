@@ -131,6 +131,19 @@ fn a_bar_on_a_missing_node_is_an_error() {
     assert_eq!(err.to_string(), "bara 4 leagă un nod inexistent");
 }
 
+/// Fără nicio acțiune în proiect nu e nimic de calculat: eroare cu explicație, nu panică.
+#[test]
+fn a_structure_without_actions_is_an_error() {
+    let mut inp = slender_garage();
+    inp.actions.clear();
+    inp.surfaces.clear();
+    inp.bar_loads.clear();
+    inp.point_loads.clear();
+    inp.node_loads.clear();
+    let err = analyze_structure3d(&inp).unwrap_err();
+    assert!(err.to_string().contains("nicio acțiune"), "{err}");
+}
+
 #[test]
 fn garage_duopitch_equilibrium() {
     let inp = slender_garage();
