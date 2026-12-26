@@ -189,6 +189,47 @@ fn inclined_rafter_projected_load() {
     );
 }
 
+/// O forță concentrată verticală pe un căprior înclinat ajunge întreagă pe reazeme, oricum ar
+/// fi dată direcția ei („pe lungime” sau „pe proiecție”). Înainte, „pe proiecție” o înmulțea
+/// cu cos α.
+#[test]
+fn point_load_on_inclined_rafter_is_not_reduced() {
+    let ang = 30f64.to_radians();
+    let f = Frame {
+        nodes: vec![
+            Node::new(m(0.0), m(0.0)),
+            Node::new(m(4.0), m(4.0 * ang.tan())),
+        ],
+        members: vec![beam_member(0, 1, false)],
+        supports: vec![Support::pinned(0), Support::roller(1)],
+        segments: 20,
+    };
+    for direction in [
+        LoadDirection::GravityLength,
+        LoadDirection::GravityProjected,
+    ] {
+        let lc = LoadCase {
+            member_loads: vec![(
+                0,
+                MemberLoad::Point {
+                    force: kn(10.0),
+                    at: m(2.0 / ang.cos()),
+                    direction,
+                },
+            )],
+            ..Default::default()
+        };
+        let r = solve(&f, &lc).unwrap();
+        close(
+            in_kn(r.reactions[0].fz) + in_kn(r.reactions[1].fz),
+            10.0,
+            1e-9,
+        );
+        // M = P·L/4 pe proiecție
+        close(max_by(&r.members[0], |s| in_knm(s.m)), 10.0, 1e-9);
+    }
+}
+
 #[test]
 fn hinge_makes_gerber_beam() {
     // Consolă încastrată + bară articulată rezemată simplu: articulația are M = 0

@@ -312,6 +312,11 @@ pub fn solve(frame: &Frame, lc: &LoadCase) -> Result<FrameResult, StaticsError> 
                         }
                     })
                     .expect("punctul de aplicare este nod de segment");
+                // o forță concentrată nu se măsoară pe lungime: „pe proiecție” nu o micșorează
+                let direction = match direction {
+                    LoadDirection::GravityProjected => LoadDirection::GravityLength,
+                    d => d,
+                };
                 let (pl, pz) = local_components(direction, force.value, g.c, g.s);
                 // local → global
                 fglob[node * 3] += pl * g.c - pz * g.s;
