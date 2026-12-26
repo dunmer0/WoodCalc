@@ -1,6 +1,6 @@
 // Modelul de export (oglinda crate-urilor wc-takeoff, wc-drawing, wc-ifc) și apelurile spre Rust.
 import { invoke } from "../invoke";
-import type { V3 } from "../structure3d";
+import type { V3 } from "../structure/structure3d";
 
 export interface CutPlane { n: V3; q: V3 }
 /** Piesă de lemn: `o` = centrul secțiunii la început, axele x (lung), y (b), z (h); m, secțiunea în mm */

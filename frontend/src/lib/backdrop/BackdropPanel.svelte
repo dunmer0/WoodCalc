@@ -1,8 +1,8 @@
 <script lang="ts">
   // Fundalurile structurii (planul DXF, modelul IFC): vizibilitate, transparență, straturi, așezare.
-  import type Frame3D from "../Frame3D.svelte";
-  import Modal from "../Modal.svelte";
-  import type { StructureState, V3 } from "../structure3d";
+  import type Frame3D from "../structure/Frame3D.svelte";
+  import Modal from "../ui/Modal.svelte";
+  import type { StructureState, V3 } from "../structure/structure3d";
   import { fmtNum } from "../types";
   import BackdropImport from "./BackdropImport.svelte";
   import { getGeo } from "./store";

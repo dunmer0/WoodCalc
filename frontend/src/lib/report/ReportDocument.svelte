@@ -1,18 +1,18 @@
 <script lang="ts">
   // Breviarul de calcul ca document HTML pentru tipărire (A4). Același document apare în previzualizare
   // și în fereastra de tipărire („Salvează ca PDF”).
-  import BeamScheme from "../BeamScheme.svelte";
-  import Diagram from "../Diagram.svelte";
-  import RoofDrawing from "../RoofDrawing.svelte";
-  import RoofElevation from "../RoofElevation.svelte";
-  import HipPlan from "../HipPlan.svelte";
-  import ValleyPlan from "../ValleyPlan.svelte";
-  import GeneratedPlan from "../GeneratedPlan.svelte";
-  import TrussDrawing from "../TrussDrawing.svelte";
-  import WallDrawing from "../WallDrawing.svelte";
-  import StructureDrawing from "../StructureDrawing.svelte";
-  import SeatSketch from "../SeatSketch.svelte";
-  import NmChart from "../NmChart.svelte";
+  import BeamScheme from "../element/BeamScheme.svelte";
+  import Diagram from "../element/Diagram.svelte";
+  import RoofDrawing from "../roof/RoofDrawing.svelte";
+  import RoofElevation from "../roof/RoofElevation.svelte";
+  import HipPlan from "../roof/HipPlan.svelte";
+  import ValleyPlan from "../roof/ValleyPlan.svelte";
+  import GeneratedPlan from "../roof/GeneratedPlan.svelte";
+  import TrussDrawing from "../truss/TrussDrawing.svelte";
+  import WallDrawing from "../wall/WallDrawing.svelte";
+  import StructureDrawing from "../structure/StructureDrawing.svelte";
+  import SeatSketch from "../joints/SeatSketch.svelte";
+  import NmChart from "../element/NmChart.svelte";
   import type { Project } from "../project.svelte";
   import { EXPOSURES, TERRAINS, durationLabel, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "../types";
   import { KIND_LABELS, actionKindLabel, type Block, type Fig, type Section } from "./build";

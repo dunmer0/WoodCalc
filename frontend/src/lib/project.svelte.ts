@@ -1,16 +1,16 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
 import { packGeos, sweepGeos, unpackGeos } from "./backdrop/store";
-import { etaScrew, screwFromEta } from "./screwsEta";
-import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
+import { etaScrew, screwFromEta } from "./joints/screwsEta";
+import { ETA_FASTENERS, type EtaConnector } from "./joints/connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type SheathingPanel, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks, type PostLine } from "./types";
-import type { NodeState } from "./nodes";
-import type { Building } from "./building";
-import type { ShoeState } from "./shoe";
-import type { AssemblyState } from "./assembly";
+import type { NodeState } from "./nodes/nodes";
+import type { Building } from "./building/building";
+import type { ShoeState } from "./nodes/shoe";
+import type { AssemblyState } from "./nodes/assembly";
 import type { ReportImage } from "./report/capture";
 import type { ExportOptions } from "./export/types";
-import { removeActionFromStructure, type StructureState } from "./structure3d";
+import { removeActionFromStructure, type StructureState } from "./structure/structure3d";
 
 export type ElementMode = "loads" | "direct";
 
@@ -53,7 +53,7 @@ export interface Project {
   /** Clădirea desenată în plan, pe niveluri (pereții din plan sunt legați de `walls`) */
   building?: Building;
   /** Variantele comparate, după id-ul elementului */
-  variants?: Record<string, { key: string; rows: import("./sizing").Variant[] }>;
+  variants?: Record<string, { key: string; rows: import("./design/sizing").Variant[] }>;
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
@@ -147,13 +147,13 @@ export interface JointState {
   /** Piesă metalică liberă (plăci în spațiu, editorul 3D) */
   assembly?: AssemblyState;
   /** Chertare (prag), EC5 6.2.2 */
-  notch?: import("./notch").NotchState;
+  notch?: import("./joints/notch").NotchState;
   /** Căprior așezat pe pană, cu crestătură și șuruburi */
-  seat?: import("./seat").SeatState;
+  seat?: import("./joints/seat").SeatState;
   /** Nodul vine dintr-o structură 3D (pentru actualizarea eforturilor și întoarcere) */
   from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string;
     /** Îmbinarea acoperă toate nodurile identice ale structurii */
-    cover?: import("./structureJoints").JointCover };
+    cover?: import("./structure/structureJoints").JointCover };
 }
 
 export interface ConnectorState {

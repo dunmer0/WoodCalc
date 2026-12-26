@@ -1,6 +1,6 @@
 // Fundalul de la arhitect: un plan DXF sau un model IFC pus sub structură, doar pentru desenare.
 // Geometria (mare) stă separat de proiect, în `store.ts`; aici sunt așezarea ei și calculele comune.
-import { add, scale, sub, type V3 } from "../structure3d";
+import { add, scale, sub, type V3 } from "../structure/structure3d";
 
 /** Planul în care se așază un desen 2D: plan, vedere din față (y desen = Z), vedere laterală */
 export type BackdropPlane = "xy" | "xz" | "yz";

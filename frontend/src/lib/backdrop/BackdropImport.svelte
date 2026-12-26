@@ -1,8 +1,8 @@
 <script lang="ts">
   // Adaugă un fundal: planul DXF (cu previzualizare, zona care interesează și punctul de reper) sau modelul IFC.
   import { untrack } from "svelte";
-  import Hint from "../Hint.svelte";
-  import { round, type V3 } from "../structure3d";
+  import Hint from "../ui/Hint.svelte";
+  import { round, type V3 } from "../structure/structure3d";
   import { fmtNum } from "../types";
   import { cropGeo } from "./build";
   import { decodeDxf, parseBackdropDxf } from "./dxf";

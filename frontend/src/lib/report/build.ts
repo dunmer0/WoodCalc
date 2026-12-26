@@ -1,10 +1,10 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
-import { analyzeNode, memberSize } from "../nodes";
-import { plateText } from "../plateSetup";
-import { analyzeShoe, type Anchors } from "../shoe";
-import { analyzeAssembly } from "../assembly";
+import { analyzeNode, memberSize } from "../nodes/nodes";
+import { plateText } from "../nodes/plateSetup";
+import { analyzeShoe, type Anchors } from "../nodes/shoe";
+import { analyzeAssembly } from "../nodes/assembly";
 import { floorAnalysisInput, seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
@@ -13,12 +13,12 @@ import {
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
   type NmDiagram, type NmPoint, eaveText,
 } from "../types";
-import { panelGroups, panelSummary } from "../panel";
-import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
-import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
-import { analyzeNotch } from "../notch";
-import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
-import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
+import { panelGroups, panelSummary } from "../element/panel";
+import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structure/structureShell";
+import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure/structure3d";
+import { analyzeNotch } from "../joints/notch";
+import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../joints/seat";
+import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building/building";
 import { projectActions, snap } from "../util";
 
 export type Fig =

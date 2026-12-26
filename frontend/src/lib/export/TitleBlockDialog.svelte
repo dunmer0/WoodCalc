@@ -1,7 +1,7 @@
 <script lang="ts">
   // Editorul cartușului: desenul e cel de pe planșe; clic pe o celulă și i se schimbă titlul,
   // conținutul, lățimea și rândul. Cartușul e al utilizatorului (Setări), nu al proiectului.
-  import Modal from "../Modal.svelte";
+  import Modal from "../ui/Modal.svelte";
   import { snap } from "../util";
   import { store } from "../project.svelte";
   import { readLogo, saveSettings, settings } from "../report/settings.svelte";
