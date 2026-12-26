@@ -1,0 +1,271 @@
+{
+ "title": "Stâlp încastrat la bază, în modelul 3D cu bare: deplasări, eforturi și verificarea la compresiune cu încovoiere",
+ "source": "Rezistența materialelor (consolă cu forță la vârf, cu deformația din forfecare); SR EN 1995-1-1, 6.3.2 relația (6.23) și 6.3.3 relația (6.35), cu lungimea de flambaj 2·L a consolei",
+ "data": [
+  "Stâlp vertical de 3,00 m, încastrat la bază, liber la vârf, C24, secțiune 200 × 200 mm",
+  "La vârf, din acțiunea permanentă: forță orizontală H = 1,5 kN și forță verticală P = 20 kN",
+  "Fără greutate proprie, calcul de ordinul I, coeficient de flambaj β = 2 pe ambele axe",
+  "E·I = 11 000·200⁴/12 = 1,467·10¹² N·mm², G·A = 690·200² = 2,76·10⁷ N"
+ ],
+ "request": {
+  "cmd": "analyze_structure3d",
+  "args": {
+   "input": {
+    "name": "Consolă",
+    "nodes": [
+     {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     {
+      "x": 0,
+      "y": 0,
+      "z": 3
+     }
+    ],
+    "bars": [
+     {
+      "i": 0,
+      "j": 1,
+      "section": 0,
+      "name": "Stâlp",
+      "hinge_i": false,
+      "hinge_j": false,
+      "roll_deg": 0,
+      "beta_y": 2,
+      "beta_z": 2
+     }
+    ],
+    "sections": [
+     {
+      "name": "Secțiune",
+      "member": {
+       "material": "C24",
+       "section": {
+        "b": 200,
+        "h": 200
+       },
+       "service_class": "SC1",
+       "k_sys": 1,
+       "stability": {
+        "l_ef_y": null,
+        "l_ef_z": null,
+        "l_ef_ltb": null
+       },
+       "bearing": null
+      }
+     }
+    ],
+    "supports": [
+     {
+      "node": 0,
+      "ux": true,
+      "uy": true,
+      "uz": true,
+      "rx": true,
+      "ry": true,
+      "rz": true
+     }
+    ],
+    "surfaces": [],
+    "bar_loads": [],
+    "node_loads": [
+     {
+      "node": 1,
+      "action": 0,
+      "f": [
+       1.5,
+       0,
+       -20,
+       0,
+       0,
+       0
+      ]
+     }
+    ],
+    "self_weight": false,
+    "second_order": false,
+    "actions": [
+     {
+      "name": "G",
+      "kind": "permanent",
+      "duration": null,
+      "exclusive_group": null
+     }
+    ],
+    "snow": null,
+    "wind": null,
+    "seismic": null
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "Deplasarea orizontală a vârfului",
+   "unit": "mm",
+   "path": [
+    "cases",
+    0,
+    "displacements",
+    1,
+    0
+   ],
+   "hand": 9.4,
+   "calc": "H·L³/(3·EI) + 1,2·H·L/(GA) = 9,205 + 0,1957"
+  },
+  {
+   "what": "Scurtarea stâlpului",
+   "unit": "mm",
+   "path": [
+    "cases",
+    0,
+    "displacements",
+    1,
+    2
+   ],
+   "hand": -0.1364,
+   "calc": "−P·L/(E·A) = −20 000·3000/(11 000·200²)"
+  },
+  {
+   "what": "Rotirea vârfului",
+   "unit": "rad",
+   "path": [
+    "cases",
+    0,
+    "displacements",
+    1,
+    4
+   ],
+   "hand": 0.004602,
+   "calc": "H·L²/(2·EI)"
+  },
+  {
+   "what": "Momentul din încastrare (reacțiune)",
+   "unit": "kNm",
+   "path": [
+    "cases",
+    0,
+    "reactions",
+    0,
+    "f",
+    4
+   ],
+   "hand": 4.5,
+   "calc": "H·L = 1,5·3,0",
+   "abs": true
+  },
+  {
+   "what": "Reacțiunea verticală",
+   "unit": "kN",
+   "path": [
+    "cases",
+    0,
+    "reactions",
+    0,
+    "f",
+    2
+   ],
+   "hand": 20,
+   "calc": "P"
+  },
+  {
+   "what": "N_Ed în 1,35·G",
+   "unit": "kN",
+   "path": [
+    "bars",
+    0,
+    "forces",
+    "n"
+   ],
+   "hand": -27.0,
+   "calc": "−1,35·20"
+  },
+  {
+   "what": "M_y,Ed în 1,35·G",
+   "unit": "kNm",
+   "path": [
+    "bars",
+    0,
+    "forces",
+    "m_y"
+   ],
+   "hand": 6.075,
+   "calc": "1,35·1,5·3,0",
+   "abs": true
+  },
+  {
+   "what": "λ",
+   "unit": "",
+   "path": [
+    "bars",
+    0,
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "λy"
+    },
+    "value"
+   ],
+   "hand": 103.9,
+   "calc": "Lf = 2·3,00 = 6,00 m; 6000/(200/√12)"
+  },
+  {
+   "what": "kc",
+   "unit": "",
+   "path": [
+    "bars",
+    0,
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "kc,y"
+    },
+    "value"
+   ],
+   "hand": 0.2846,
+   "calc": "λrel = 1,762; k = 2,199"
+  },
+  {
+   "what": "Grad de utilizare (6.23)",
+   "unit": "",
+   "path": [
+    "bars",
+    0,
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "utilization"
+   ],
+   "hand": 0.6561,
+   "calc": "σc = 0,675, σm = 4,556; fc,0,d = 9,692, fm,d = 11,08 (kmod = 0,6); 0,675/(0,2846·9,692) + 4,556/11,08"
+  },
+  {
+   "what": "Grad de utilizare (6.35)",
+   "unit": "",
+   "path": [
+    "bars",
+    0,
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.3.3 (6.35)"
+    },
+    "utilization"
+   ],
+   "hand": 0.4139,
+   "calc": "kcrit = 1 (secțiune pătrată); (4,556/11,08)² + 0,675/(0,2846·9,692)"
+  }
+ ],
+ "notes": []
+}

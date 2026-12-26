@@ -1,0 +1,202 @@
+{
+ "title": "Stâlp comprimat centric, cu flambaj pe ambele axe",
+ "source": "SR EN 1995-1-1, 6.1.4 și 6.3.2, relațiile (6.2), (6.21)–(6.29); kmod și γM din 2.4.1 și tabelele 2.3 și 3.1; C24 după SR EN 338",
+ "data": [
+  "Lemn masiv C24: fc,0,k = 21 N/mm², E0,05 = 7400 N/mm²",
+  "Secțiune b × h = 100 × 200 mm, lungimi de flambaj Lf,y = Lf,z = 3,00 m",
+  "N_Ed = 60 kN compresiune, clasa de serviciu 1, durată medie (kmod = 0,8), γM = 1,3"
+ ],
+ "request": {
+  "cmd": "check_member_forces",
+  "args": {
+   "member": {
+    "material": "C24",
+    "section": {
+     "b": 100,
+     "h": 200
+    },
+    "service_class": "SC1",
+    "k_sys": 1,
+    "stability": {
+     "l_ef_y": 3.0,
+     "l_ef_z": 3.0,
+     "l_ef_ltb": 3.0
+    },
+    "bearing": null
+   },
+   "forces": {
+    "n": -60.0,
+    "m_y": 0,
+    "m_z": 0,
+    "v_z": 0,
+    "v_y": 0
+   },
+   "duration": "medium_term"
+  }
+ },
+ "checks": [
+  {
+   "what": "σc,0,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.4 (6.2)"
+    },
+    "values",
+    {
+     "symbol": "σc,0,d"
+    },
+    "value"
+   ],
+   "hand": 3.0,
+   "calc": "60 000 / (100·200)"
+  },
+  {
+   "what": "fc,0,d",
+   "unit": "N/mm²",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.1.4 (6.2)"
+    },
+    "values",
+    {
+     "symbol": "fc,0,d"
+    },
+    "value"
+   ],
+   "hand": 12.92,
+   "calc": "0,8·21 / 1,3"
+  },
+  {
+   "what": "λy",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "λy"
+    },
+    "value"
+   ],
+   "hand": 51.96,
+   "calc": "3000 / (200/√12)"
+  },
+  {
+   "what": "λz",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "λz"
+    },
+    "value"
+   ],
+   "hand": 103.9,
+   "calc": "3000 / (100/√12)"
+  },
+  {
+   "what": "λrel,y",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "λrel,y"
+    },
+    "value"
+   ],
+   "hand": 0.8811,
+   "calc": "(51,96/π)·√(21/7400)"
+  },
+  {
+   "what": "λrel,z",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "λrel,z"
+    },
+    "value"
+   ],
+   "hand": 1.762,
+   "calc": "(103,9/π)·√(21/7400)"
+  },
+  {
+   "what": "kc,y",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "kc,y"
+    },
+    "value"
+   ],
+   "hand": 0.7744,
+   "calc": "ky = 0,5·(1 + 0,2·(0,8811 − 0,3) + 0,8811²) = 0,9463; kc = 1/(ky + √(ky² − λrel²))"
+  },
+  {
+   "what": "kc,z",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "values",
+    {
+     "symbol": "kc,z"
+    },
+    "value"
+   ],
+   "hand": 0.2846,
+   "calc": "kz = 0,5·(1 + 0,2·(1,762 − 0,3) + 1,762²) = 2,199; kc = 1/(kz + √(kz² − λrel²))"
+  },
+  {
+   "what": "Grad de utilizare, axa y",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.23)"
+    },
+    "utilization"
+   ],
+   "hand": 0.2998,
+   "calc": "3 / (0,7744·12,92)"
+  },
+  {
+   "what": "Grad de utilizare, axa z",
+   "unit": "",
+   "path": [
+    "checks",
+    {
+     "reference": "EC5 6.3.2 (6.24)"
+    },
+    "utilization"
+   ],
+   "hand": 0.8158,
+   "calc": "3 / (0,2846·12,92)"
+  }
+ ],
+ "notes": []
+}

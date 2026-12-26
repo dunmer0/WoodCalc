@@ -1,0 +1,100 @@
+{
+ "title": "Încărcarea din zăpadă pe un acoperiș cu două ape",
+ "source": "CR 1-1-3/2012, cap. 4 și 5: s = γIs·μi·Ce·Ct·sk, coeficientul de formă μ1 în funcție de pantă și cazurile de încărcare neaglomerată și aglomerată la acoperișuri cu două ape; γIs = 1,10 pentru clasa de importanță II",
+ "data": [
+  "sk = 2,0 kN/m², clasa de importanță II (γIs = 1,10), expunere normală (Ce = 1,0), Ct = 1,0",
+  "Acoperiș cu două ape: 40° pe stânga, 20° pe dreapta, fără parazăpezi"
+ ],
+ "request": {
+  "cmd": "roof_snow",
+  "args": {
+   "site": {
+    "s_k": 2,
+    "importance": "II",
+    "exposure": "normal",
+    "c_t": 1,
+    "snow_guards": false
+   },
+   "roof": {
+    "type": "duopitch",
+    "alpha1_deg": 40,
+    "alpha2_deg": 20
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "μ1 la 40°",
+   "unit": "",
+   "path": [
+    {
+     "case": "undrifted"
+    },
+    "mu_left"
+   ],
+   "hand": 0.5333,
+   "calc": "30° < α < 60°: 0,8·(60 − 40)/30"
+  },
+  {
+   "what": "μ1 la 20°",
+   "unit": "",
+   "path": [
+    {
+     "case": "undrifted"
+    },
+    "mu_right"
+   ],
+   "hand": 0.8,
+   "calc": "α ≤ 30°: 0,8"
+  },
+  {
+   "what": "s pe apa de 40°, neaglomerată",
+   "unit": "kN/m²",
+   "path": [
+    {
+     "case": "undrifted"
+    },
+    "s_left"
+   ],
+   "hand": 1.173,
+   "calc": "1,10·0,5333·1,0·1,0·2,0"
+  },
+  {
+   "what": "s pe apa de 20°, neaglomerată",
+   "unit": "kN/m²",
+   "path": [
+    {
+     "case": "undrifted"
+    },
+    "s_right"
+   ],
+   "hand": 1.76,
+   "calc": "1,10·0,8·1,0·1,0·2,0"
+  },
+  {
+   "what": "s pe apa de 40°, cazul (ii)",
+   "unit": "kN/m²",
+   "path": [
+    {
+     "case": "drifted_left_half"
+    },
+    "s_left"
+   ],
+   "hand": 0.5867,
+   "calc": "0,5·μ1: 1,10·0,5·0,5333·2,0"
+  },
+  {
+   "what": "s pe apa de 20°, cazul (iii)",
+   "unit": "kN/m²",
+   "path": [
+    {
+     "case": "drifted_right_half"
+    },
+    "s_right"
+   ],
+   "hand": 0.88,
+   "calc": "0,5·μ1: 1,10·0,4·2,0"
+  }
+ ],
+ "notes": []
+}

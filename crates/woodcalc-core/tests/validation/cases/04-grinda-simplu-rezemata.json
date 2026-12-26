@@ -1,0 +1,242 @@
+{
+ "title": "Grindă simplu rezemată cu încărcare permanentă și utilă: eforturi, combinații și săgeți",
+ "source": "Statică elementară; CR 0-2012 (gruparea fundamentală, ψ2 = 0,3 pentru locuințe); SR EN 1995-1-1, 6.1.6, 2.2.3 și 7.2 (săgeți cu kdef din tabelul 3.2 și cu deformația din forfecare)",
+ "data": [
+  "Grindă simplu rezemată, deschidere L = 4,00 m, C24, secțiune 100 × 240 mm, clasa de serviciu 1 (kdef = 0,6)",
+  "Permanentă g = 1,5 kN/m, utilă (locuințe) q = 2,0 kN/m; greutatea proprie nu se adaugă",
+  "E0,mean = 11 000 N/mm², Gmean = 690 N/mm², I = 100·240³/12 = 115,2·10⁶ mm⁴"
+ ],
+ "request": {
+  "cmd": "analyze_beam",
+  "args": {
+   "input": {
+    "element": {
+     "name": "Grindă",
+     "member": {
+      "material": "C24",
+      "section": {
+       "b": 100,
+       "h": 240
+      },
+      "service_class": "SC1",
+      "k_sys": 1,
+      "stability": {
+       "l_ef_y": 4.0,
+       "l_ef_z": 0,
+       "l_ef_ltb": 0
+      },
+      "bearing": null
+     },
+     "beam": {
+      "spans": [
+       4.0
+      ],
+      "supports": [
+       "pinned",
+       "roller"
+      ],
+      "cantilever_left": null,
+      "cantilever_right": null,
+      "slope_deg": 0
+     },
+     "tributary_width": null,
+     "self_weight": false,
+     "auto_snow": false,
+     "auto_wind": null,
+     "loads": [
+      {
+       "action": 0,
+       "load": {
+        "type": "line",
+        "value": 1.5,
+        "direction": "gravity_length"
+       }
+      },
+      {
+       "action": 1,
+       "load": {
+        "type": "line",
+        "value": 2.0,
+        "direction": "gravity_length"
+       }
+      }
+     ],
+     "sls": {
+      "category": "floor_timber_finish",
+      "provisional": false,
+      "precamber": 0
+     }
+    },
+    "actions": [
+     {
+      "name": "G",
+      "kind": "permanent",
+      "duration": null,
+      "exclusive_group": null
+     },
+     {
+      "name": "Q",
+      "kind": "imposed_residential",
+      "duration": null,
+      "exclusive_group": null
+     }
+    ],
+    "snow": null,
+    "wind": null,
+    "seismic": null
+   }
+  }
+ },
+ "checks": [
+  {
+   "what": "Reacțiunea din G",
+   "unit": "kN",
+   "path": [
+    "action_reactions",
+    0,
+    0,
+    "fz"
+   ],
+   "hand": 3.0,
+   "calc": "g·L/2 = 1,5·4/2"
+  },
+  {
+   "what": "Reacțiunea din Q",
+   "unit": "kN",
+   "path": [
+    "action_reactions",
+    1,
+    0,
+    "fz"
+   ],
+   "hand": 4.0,
+   "calc": "q·L/2 = 2,0·4/2"
+  },
+  {
+   "what": "M_Ed în 1,35·G + 1,5·Q",
+   "unit": "kNm",
+   "path": [
+    "combos",
+    {
+     "combination.name": "1,35·G + 1,5·Q"
+    },
+    "governing_m"
+   ],
+   "hand": 10.05,
+   "calc": "p = 1,35·1,5 + 1,5·2,0 = 5,025 kN/m; p·L²/8"
+  },
+  {
+   "what": "Reacțiunea în 1,35·G + 1,5·Q",
+   "unit": "kN",
+   "path": [
+    "combos",
+    {
+     "combination.name": "1,35·G + 1,5·Q"
+    },
+    "reactions",
+    0,
+    "fz"
+   ],
+   "hand": 10.05,
+   "calc": "5,025·4/2"
+  },
+  {
+   "what": "σm,y,d",
+   "unit": "N/mm²",
+   "path": [
+    "combos",
+    {
+     "combination.name": "1,35·G + 1,5·Q"
+    },
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.1.6 (6.11)/(6.12)"
+    },
+    "values",
+    {
+     "symbol": "σm,y,d"
+    },
+    "value"
+   ],
+   "hand": 10.47,
+   "calc": "10,05·10⁶ / (100·240²/6)"
+  },
+  {
+   "what": "Grad de utilizare la încovoiere",
+   "unit": "",
+   "path": [
+    "combos",
+    {
+     "combination.name": "1,35·G + 1,5·Q"
+    },
+    "report",
+    "checks",
+    {
+     "reference": "EC5 6.1.6 (6.11)/(6.12)"
+    },
+    "utilization"
+   ],
+   "hand": 0.7088,
+   "calc": "durată medie: fm,d = 0,8·24/1,3 = 14,77; 10,47 / 14,77"
+  },
+  {
+   "what": "w_inst (G + Q)",
+   "unit": "mm",
+   "path": [
+    "sls",
+    0,
+    "checks",
+    {
+     "title": "Săgeată instantanee (predominantă: Q)"
+    },
+    "values",
+    {
+     "symbol": "w_inst"
+    },
+    "value"
+   ],
+   "hand": 9.714,
+   "calc": "p = 3,5 kN/m: 5·p·L⁴/(384·E·I) = 9,207; din forfecare 1,2·p·L²/(8·G·A) = 0,5072"
+  },
+  {
+   "what": "w_fin",
+   "unit": "mm",
+   "path": [
+    "sls",
+    0,
+    "checks",
+    {
+     "title": "Săgeată finală netă (predominantă: Q)"
+    },
+    "values",
+    {
+     "symbol": "w_fin"
+    },
+    "value"
+   ],
+   "hand": 13.21,
+   "calc": "w_G·(1 + kdef) + w_Q·(1 + ψ2·kdef) = 4,163·1,6 + 5,551·1,18"
+  },
+  {
+   "what": "Limita săgeții finale",
+   "unit": "mm",
+   "path": [
+    "sls",
+    0,
+    "checks",
+    {
+     "title": "Săgeată finală netă (predominantă: Q)"
+    },
+    "values",
+    {
+     "symbol": "w_lim"
+    },
+    "value"
+   ],
+   "hand": 16.0,
+   "calc": "L/250 = 4000/250 (planșeu cu finisaj din lemn)"
+  }
+ ],
+ "notes": []
+}
