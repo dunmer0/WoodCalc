@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CaseSelect from "../ui/CaseSelect.svelte";
+  import Tabs from "../ui/Tabs.svelte";
   import { plainActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
@@ -281,10 +283,7 @@
         {#if syncMsg}<span class="muted">{syncMsg}</span>{/if}
       </div>
     {/if}
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={jtab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
     {#if want3d && asmNote}<Hint>{asmNote}</Hint>{/if}
 
@@ -298,14 +297,7 @@
       <PlateSection spec={ns.spec} />
       <PiecesSection spec={ns.spec} />
       {#if report && report.cases.length && !use3d}
-        <div class="grid">
-          <label><span>Ipoteza afișată</span>
-            <select value={caseIdx ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); caseIdx = v < 0 ? null : v; }}>
-              <option value={-1}>Determinantă ({report.governing !== null ? report.cases[report.governing].name : "—"})</option>
-              {#each report.cases as c, i}<option value={i}>{c.name} · {pct(c.utilization)}</option>{/each}
-            </select>
-          </label>
-        </div>
+        <CaseSelect cases={report.cases} governing={report.governing} bind:value={caseIdx} />
       {/if}
     </figure>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   // Structură spațială liberă: model 3D editabil (noduri, bare, reazeme, suprafețe de încărcare),
   // pornit dintr-un șablon (garaj / foișor), calculat cu element finit de bară; verificări EC5 pe
   // fiecare bară, diagrame și deformată în 3D.
@@ -1182,11 +1183,7 @@
 {/snippet}
 
 {#snippet tabs()}
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "model"} class:active={tab === "model"} onclick={() => (tab = "model")}>Model 3D</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={tab} tabs={[{ id: "results", label: "Rezultate" }, { id: "model", label: "Model 3D" }, { id: "data", label: "Date" }]} />
 {/snippet}
 
 {#snippet tools()}

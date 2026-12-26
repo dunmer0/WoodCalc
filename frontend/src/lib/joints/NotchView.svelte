@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   import { autoRecalc } from "../ui/recalc.svelte";
   // Chertarea (prag): schița cu cotele, verificările EC5 pe combinații și datele.
   import ChecksPanel from "../element/ChecksPanel.svelte";
@@ -91,10 +92,7 @@
         {:else}<span class="muted">Structura 3D din care vine nodul a fost ștearsă.</span>{/if}
       </div>
     {/if}
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={tab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
     <section class="panel">
       <svg viewBox="0 0 {sk.W} {sk.H}" class="sketch" role="img" aria-label="Schița chertării">

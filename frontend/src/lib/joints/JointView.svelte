@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   import { projectActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
@@ -119,10 +120,7 @@
       <h1>{js.name}</h1>
       {#if report}<span class="muted">{report.title}</span>{/if}
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={jtab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
 
     <figure class="panel" use:expandable>

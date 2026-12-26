@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ResultRows from "../wall/ResultRows.svelte";
+  import Tabs from "../ui/Tabs.svelte";
   import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
   // Planșee PAECO: dulapi simpli sau panouri cu cadru dublu; SLU, săgeți și vibrații EC5 7.3.3.
@@ -13,7 +15,7 @@
   import PanelGirderForm from "../element/PanelGirderForm.svelte";
   import { panelGroups, panelSummary } from "../element/panel";
   import { defaultPanelGirder, floorAnalysisInput, store } from "../project.svelte";
-  import { DEFLECTION_CATEGORIES, fmtNum, pct, utilClass, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "../types";
+  import { DEFLECTION_CATEGORIES, fmtNum, pct, type CheckResult, type FloorAnalysis, type MaterialEntry, type MemberDesign, type PostLine } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
 
@@ -107,31 +109,14 @@
       <h1>{f.name}</h1>
       <span class="muted">{panel && f.kind === "panel" ? `panou cu cadru dublu · jos ${f.joist.section.b}×${f.joist.section.h}, sus ${f.top.section.b}×${f.top.section.h}, câte ${f.per_face} la îmbinare` : `dulapi ${f.joist.section.b}×${f.joist.section.h}`} · L = {f.spans.map((x) => fmtNum(x)).join(" + ")} m · interax {fmtNum(f.spacing)} m</span>
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={tab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
 
     {#if tab === "results"}
       {#if !analysis}
         <p class="muted">Se calculează…</p>
       {:else}
-        {#if analysis.ok}<p class="ok small">Toate verificările trec (utilizarea maximă {pct(analysis.max_utilization)}).</p>
-        {:else}<p class="bad">Nu trec: {#each rows.filter((r) => r.util > 1 + 1e-9) as r, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = r.key)}>{r.name} ({pct(r.util)})</button>{/each}</p>{/if}
-        <table class="input wall-rows small">
-          <thead><tr><th>Element / verificare</th><th>Model</th><th>Combinația determinantă</th><th>Utilizare</th></tr></thead>
-          <tbody>
-            {#each rows as r}
-              <tr class:active={key === r.key}>
-                <td><button class="link" onclick={() => (sel = r.key)}>{r.name}</button></td>
-                <td class="muted">{r.description}</td>
-                <td class="muted mono">{r.combo}</td>
-                <td class="mono {utilClass(r.util)}">{pct(r.util)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <ResultRows {rows} ok={analysis.ok} maxUtilization={analysis.max_utilization} active={key} onselect={(k) => (sel = k)} />
         {#if analysis.vibration}
           {@const vb = analysis.vibration}
           <Hint>Vibrații: m = {fmtNum(vb.mass, 0)} kg/m² · (EI)<sub>l</sub> = {fmtNum(vb.ei_l / 1000, 0)} kNm²/m · f<sub>1</sub> = {fmtNum(vb.f1, 1)} Hz{vb.f1_plate ? ` (placă ortotropă pe contur: ${fmtNum(vb.f1_plate, 1)} Hz, ${vb.n40_plate} moduri sub 40 Hz)` : ""} · w/F = {fmtNum(vb.w, 2)} mm/kN (k<sub>dist</sub> = {fmtNum(vb.k_dist, 2)}){vb.v !== null ? ` · v = ${fmtNum(vb.v * 1000, 1)} ≤ ${fmtNum((vb.v_lim ?? 0) * 1000, 1)} mm/(Ns²)` : ""}</Hint>

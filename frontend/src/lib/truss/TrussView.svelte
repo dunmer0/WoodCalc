@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   import { projectActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
@@ -197,11 +198,7 @@
       <button class="outline small" disabled={freeBusy} title="Cinci ferme la interaxul lor, legate cu pane / șipci și contravântuiri în traveile de capăt, ca structură 3D liberă calculată cu element finit. Rămâne legată de fermă: se reface singură când o modifici, iar dacă ai editat-o în 3D te întreabă." onclick={openAsStructure}>Deschide ca structură 3D</button>
       {#if freeError}<span class="bad small">{freeError}</span>{/if}
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "scheme"} class:active={tab === "scheme"} onclick={() => (tab = "scheme")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-      <button role="tab" aria-selected={tab === "joints"} class:active={tab === "joints"} onclick={() => (tab = "joints")}>Noduri ({analysis?.joints?.length ?? 0})</button>
-    </div>
+    <Tabs bind:value={tab} tabs={[{ id: "scheme", label: "Rezultate" }, { id: "data", label: "Date" }, { id: "joints", label: `Noduri (${analysis?.joints?.length ?? 0})` }]} />
     {#if error}<p class="bad">{error}</p>{/if}
 
     {#if tab === "joints"}

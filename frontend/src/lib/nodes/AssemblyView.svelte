@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AsmForces from "./AsmForces.svelte";
+  import CaseSelect from "../ui/CaseSelect.svelte";
+  import Tabs from "../ui/Tabs.svelte";
   import { plainActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
@@ -15,7 +18,7 @@
   import { PLATE_STEELS, type P2 } from "./nodes";
   import { store } from "../project.svelte";
   import { catalogAnchor, SHOE_TEMPLATES, type V3 } from "./shoe";
-  import { defaultFastener, DURATIONS, FASTENER_KINDS, fmtNum, pct, utilClass, type CheckResult, type MaterialEntry } from "../types";
+  import { defaultFastener, DURATIONS, FASTENER_KINDS, type CheckResult, type MaterialEntry } from "../types";
 
   let { materials }: { materials: MaterialEntry[] } = $props();
   const js = $derived(store.project.joints[store.view.index]);
@@ -157,61 +160,20 @@
       <h1>{js.name}</h1>
       <span class="muted">piesă metalică liberă · {as.spec.plates.length} {as.spec.plates.length === 1 ? "placă" : "plăci"} · {as.spec.members.length} {as.spec.members.length === 1 ? "piesă" : "piese"} de lemn · {as.spec.groups.reduce((s, g) => s + g.points.length, 0)} tije{as.spec.anchors ? ` · ${as.spec.anchors.positions.length} ancore` : ""}</span>
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={jtab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
 
     <figure class="panel" use:expandable>
       <figcaption class="muted small">Axele globale: z în sus. Fiecare placă e un plan (origine, axele u, v), cu conturul în axele ei; grosimea e de o parte și de alta a planului. Sudurile se găsesc singure: muchiile unei plăci care stau pe fața plăcii-părinte.</figcaption>
       <AssemblyDrawing spec={as.spec} {report} {result} {selected} />
       {#if report && report.cases.length}
-        <div class="grid">
-          <label><span>Ipoteza afișată</span>
-            <select value={caseIdx ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); caseIdx = v < 0 ? null : v; }}>
-              <option value={-1}>Determinantă ({report.governing !== null ? report.cases[report.governing].name : "—"})</option>
-              {#each report.cases as c, i}<option value={i}>{c.name} · {pct(c.utilization)}</option>{/each}
-            </select>
-          </label>
-        </div>
+        <CaseSelect cases={report.cases} governing={report.governing} bind:value={caseIdx} />
       {/if}
     </figure>
 
     {#if jtab === "results"}
     {#if report && result}
-      <section class="panel">
-        <h3>Forțele pe tije · {result.name}</h3>
-        <p class="small muted">
-          Reacțiunea pe reazem: F = ({fmtNum(result.reaction[0])}; {fmtNum(result.reaction[1])}; {fmtNum(result.reaction[2])}) kN, M = ({fmtNum(result.reaction[3])}; {fmtNum(result.reaction[4])}; {fmtNum(result.reaction[5])}) kNm
-          {#if result.fasteners.some((f) => f.plastic)} · {result.fasteners.filter((f) => f.plastic).length} tije plasticizate{/if}
-          {#if result.mechanism}<span class="bad"> · piesele nu sunt ținute (mecanism)</span>{/if}
-        </p>
-        <table class="data">
-          <thead><tr><th>Tija</th><th>Grupul</th><th>F<sub>lat</sub> [kN]</th><th>F<sub>ax</sub> [kN]</th><th>α [°]</th><th>F<sub>v,Rd</sub> [kN]</th><th>Utilizare</th></tr></thead>
-          <tbody>
-            {#each result.fasteners as f, i}
-              <tr>
-                <td class="mono">{i + 1}</td>
-                <td class="mono">{f.group + 1}</td>
-                <td class="mono">{fmtNum(f.f_lat)}</td>
-                <td class="mono">{fmtNum(f.f_ax)}</td>
-                <td class="mono">{fmtNum(f.alpha, 0)}</td>
-                <td class="mono">{fmtNum(f.rd)}</td>
-                <td class="mono {utilClass(f.utilization)}">{pct(f.utilization)}{f.plastic ? " ◆" : ""}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </section>
-      <section class="panel">
-        <h3>Extras plăci · {fmtNum(report.mass, 1)} kg</h3>
-        <table class="data">
-          <thead><tr><th>Placa</th><th>Buc.</th></tr></thead>
-          <tbody>{#each report.items as it}<tr><td>{it.label}</td><td class="mono">{it.count}</td></tr>{/each}</tbody>
-        </table>
-        {#each [...(as.notes ?? []), ...report.notes] as n}<Hint>{n}</Hint>{/each}
-      </section>
+      <AsmForces {report} {result} title="Forțele pe tije" groupHead="Grupul" groupLabel={(g) => String(g + 1)} notes={as.notes ?? []} />
     {/if}
 
     {/if}
@@ -459,8 +421,6 @@
 
 <style>
   textarea { width: 100%; font-size: 12px; }
-  table.data { width: 100%; border-collapse: collapse; font-size: 12px; }
-  table.data th, table.data td { padding: 3px 6px; border-bottom: 1px solid var(--soft); text-align: left; }
   details { margin-top: 6px; }
   details.plate { border: 1px solid var(--soft); border-radius: 6px; padding: 6px 10px; background: var(--panel, #fff); }
   details.plate[open] { border-color: #f2b84b; }

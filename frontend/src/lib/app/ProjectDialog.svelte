@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   // „Date proiect”: tot ce e comun proiectului, într-un singur loc.
   import ActionsEditor from "./ActionsEditor.svelte";
   import BuildingSeismic from "../building/BuildingSeismic.svelte";
@@ -16,11 +17,7 @@
 </script>
 
 <Modal bind:open={store.projectOpen} title="Date proiect" width={840}>
-  <div role="tablist" class="tabs">
-    {#each TABS as t}
-      <button role="tab" aria-selected={store.projectTab === t.id} class:active={store.projectTab === t.id} onclick={() => (store.projectTab = t.id)}>{t.label}</button>
-    {/each}
-  </div>
+  <Tabs bind:value={store.projectTab} tabs={TABS} />
   {#if store.projectTab === "info"}
     <ProjectInfo />
   {:else if store.projectTab === "actions"}

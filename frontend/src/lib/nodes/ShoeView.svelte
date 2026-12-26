@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CaseSelect from "../ui/CaseSelect.svelte";
+  import Tabs from "../ui/Tabs.svelte";
   import { plainActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import DataLayout from "../ui/DataLayout.svelte";
@@ -135,10 +137,7 @@
       <h1>{js.name}</h1>
       <span class="muted">papuc sudat · {ss.spec.groups.reduce((s, g) => s + g.rows * g.per_row, 0)} tije{ss.spec.anchors ? ` · ${ss.spec.anchors.positions.length} ancore` : ""}</span>
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={jtab === "results"} class:active={jtab === "results"} onclick={() => (jtab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={jtab === "data"} class:active={jtab === "data"} onclick={() => (jtab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={jtab} tabs={[{ id: "results", label: "Rezultate" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
     {#if want3d && asmNote}<Hint>{asmNote}</Hint>{/if}
 
@@ -149,14 +148,7 @@
       <figcaption class="muted small">Stânga: vedere izometrică (plăcile de oțel, piesa de lemn, tijele, ancorele). Dreapta: vedere în planul plăcilor laterale, cu tijele colorate după utilizare în ipoteza afișată.</figcaption>
       <ShoeDrawing spec={ss.spec} {report} />
       {#if report && report.cases.length}
-        <div class="grid">
-          <label><span>Ipoteza afișată</span>
-            <select value={caseIdx ?? -1} onchange={(e) => { const v = Number(e.currentTarget.value); caseIdx = v < 0 ? null : v; }}>
-              <option value={-1}>Determinantă ({report.governing !== null ? report.cases[report.governing].name : "—"})</option>
-              {#each report.cases as c, i}<option value={i}>{c.name} · {pct(c.utilization)}</option>{/each}
-            </select>
-          </label>
-        </div>
+        <CaseSelect cases={report.cases} governing={report.governing} bind:value={caseIdx} />
       {/if}
     </figure>
 

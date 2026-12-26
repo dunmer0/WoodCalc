@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "../ui/Tabs.svelte";
   import Hint from "../ui/Hint.svelte";
   // Setări generale (aceleași pentru toate proiectele): firma și proiectantul, versiunea aplicației.
   import Modal from "../ui/Modal.svelte";
@@ -27,10 +28,7 @@
 </script>
 
 <Modal bind:open={store.settingsOpen} title="Setări" width={720}>
-  <div role="tablist" class="tabs">
-    <button role="tab" aria-selected={tab === "company"} class:active={tab === "company"} onclick={() => (tab = "company")}>Firmă și proiectant</button>
-    <button role="tab" aria-selected={tab === "app"} class:active={tab === "app"} onclick={() => (tab = "app")}>Aplicație</button>
-  </div>
+  <Tabs bind:value={tab} tabs={[{ id: "company", label: "Firmă și proiectant" }, { id: "app", label: "Aplicație" }]} />
 
   {#if tab === "app"}
     <p>Versiunea instalată: <strong>{updateState.current ? `v${updateState.current}` : "—"}</strong></p>

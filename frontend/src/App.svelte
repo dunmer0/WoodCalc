@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Tabs from "./lib/ui/Tabs.svelte";
   import { expandable } from "./lib/ui/expandable";
   import { onMount } from "svelte";
   import { analyzeBeam, listMaterials } from "./lib/api";
@@ -232,12 +233,7 @@
         {#if el.mode === "direct"}
           <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} />
         {:else}
-          <div role="tablist" class="tabs">
-            <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Rezultate</button>
-            <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-            <button role="tab" aria-selected={tab === "nm"} class:active={tab === "nm"} onclick={() => (tab = "nm")}>Interacțiune N–M</button>
-            <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
-          </div>
+          <Tabs bind:value={tab} tabs={[{ id: "diagrams", label: "Rezultate" }, { id: "data", label: "Date" }, { id: "nm", label: "Interacțiune N–M" }, { id: "combos", label: `Combinații (${analysis?.combos.length ?? 0})` }]} />
 
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 

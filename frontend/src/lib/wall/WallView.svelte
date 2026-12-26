@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ResultRows from "./ResultRows.svelte";
+  import Tabs from "../ui/Tabs.svelte";
   import { projectActions } from "../util";
   import { autoRecalc } from "../ui/recalc.svelte";
   import Hint from "../ui/Hint.svelte";
@@ -159,11 +161,7 @@
       <h1>{w.name}</h1>
       <span class="muted">{dbl ? "panouri PAECO (module cu cadru dublu)" : ws.group === "paeco" ? "perete de compartimentare (dulapi, fără plăci)" : "perete timberframe"} · L = {fmtNum(w.length)} m · h = {fmtNum(w.height)} m · montanți {w.members.stud.section.b}×{w.members.stud.section.h} la {fmtNum(w.stud_spacing, 3)} m{dbl && w.frame?.kind === "double" ? ` · grosime ${w.frame.thickness} mm, ${w.frame.studs_per_face} montanți pe față la îmbinări` : ""}</span>
     </div>
-    <div role="tablist" class="tabs">
-      <button role="tab" aria-selected={tab === "results"} class:active={tab === "results"} onclick={() => (tab = "results")}>Rezultate</button>
-      <button role="tab" aria-selected={tab === "editor"} class:active={tab === "editor"} onclick={() => (tab = "editor")}>Montanți și goluri</button>
-      <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-    </div>
+    <Tabs bind:value={tab} tabs={[{ id: "results", label: "Rezultate" }, { id: "editor", label: "Montanți și goluri" }, { id: "data", label: "Date" }]} />
     {#if error}<p class="bad">{error}</p>{/if}
 
     {#if tab === "editor"}
@@ -179,21 +177,7 @@
       {#if !analysis}
         <p class="muted">Se calculează…</p>
       {:else}
-        {#if analysis.ok}<p class="ok small">Toate verificările trec (utilizarea maximă {pct(analysis.max_utilization)}).</p>
-        {:else}<p class="bad">Nu trec: {#each rows.filter((r) => r.util > 1 + 1e-9) as r, k}{k ? ", " : ""}<button class="link" onclick={() => (sel = r.key)}>{r.name} ({pct(r.util)})</button>{/each}</p>{/if}
-        <table class="input wall-rows small">
-          <thead><tr><th>Element / verificare</th><th>Model</th><th>Combinația determinantă</th><th>Utilizare</th></tr></thead>
-          <tbody>
-            {#each rows as r}
-              <tr class:active={key === r.key}>
-                <td><button class="link" onclick={() => (sel = r.key)}>{r.name}</button></td>
-                <td class="muted">{r.description}</td>
-                <td class="muted mono">{r.combo}</td>
-                <td class="mono {utilClass(r.util)}">{pct(r.util)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <ResultRows {rows} ok={analysis.ok} maxUtilization={analysis.max_utilization} active={key} onselect={(k) => (sel = k)} />
 
         {#if selJoint}
           <JointReportView report={selJoint.report} />
@@ -577,5 +561,4 @@
 
 
 <style>
-  .wall-rows tr.active td { background: #eef4fb; }
 </style>
