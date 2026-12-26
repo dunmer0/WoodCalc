@@ -24,6 +24,10 @@ pub struct PlateMesh {
     pub h: f64,
 }
 
+/// Peste atâtea celule nu mai e o placă de îmbinare, ci o greșeală în date (un contur de sute
+/// de metri): rețeaua nu se mai face, ca programul să nu rămână fără memorie.
+const MAX_CELLS: f64 = 500_000.0;
+
 /// Rețea regulată (pătrate împărțite în două triunghiuri) în interiorul poligonului; se păstrează
 /// pătratele cu centrul în interior (contur în trepte de mărimea ochiului).
 pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
@@ -40,8 +44,12 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
         .iter()
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max);
-    let nx = ((x1 - x0) / h).ceil().max(1.0) as usize;
-    let ny = ((y1 - y0) / h).ceil().max(1.0) as usize;
+    let (cx, cy) = (((x1 - x0) / h).ceil(), ((y1 - y0) / h).ceil());
+    if cx * cy > MAX_CELLS {
+        return PlateMesh::default();
+    }
+    let nx = cx.max(1.0) as usize;
+    let ny = cy.max(1.0) as usize;
     let hx = (x1 - x0) / nx as f64;
     let hy = (y1 - y0) / ny as f64;
     let mut id = vec![usize::MAX; (nx + 1) * (ny + 1)];
@@ -101,48 +109,38 @@ pub fn mesh_polygon(outline: &[P2], h: f64) -> PlateMesh {
     }
 }
 
+/// Distanța de la punct la contur și cel mai apropiat punct de pe contur.
+fn closest_on_outline(outline: &[P2], p: P2) -> (f64, P2) {
+    let n = outline.len();
+    let mut best = (f64::INFINITY, p);
+    for i in 0..n {
+        let (a, b) = (outline[i], outline[(i + 1) % n]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l2 = d[0] * d[0] + d[1] * d[1];
+        let t = if l2 > 0.0 {
+            (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = [a[0] + t * d[0], a[1] + t * d[1]];
+        let dist = (q[0] - p[0]).hypot(q[1] - p[1]);
+        if dist < best.0 {
+            best = (dist, q);
+        }
+    }
+    best
+}
+
 /// Distanța de la punct la cel mai apropiat segment al conturului.
 fn edge_gap(outline: &[P2], p: P2) -> f64 {
-    let n = outline.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (outline[i], outline[(i + 1) % n]);
-            let d = [b[0] - a[0], b[1] - a[1]];
-            let l2 = d[0] * d[0] + d[1] * d[1];
-            let t = if l2 > 0.0 {
-                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            (a[0] + t * d[0] - p[0]).hypot(a[1] + t * d[1] - p[1])
-        })
-        .fold(f64::INFINITY, f64::min)
+    closest_on_outline(outline, p).0
 }
 
 /// Nodurile din afara conturului (rețeaua în trepte) se mută pe cel mai apropiat punct al
 /// conturului, ca marginile oblice să fie drepte; triunghiurile turtite sau întoarse se scot,
 /// iar nodurile rămase fără triunghi se renumerotează.
 fn snap_to_outline(outline: &[P2], nodes: &mut Vec<P2>, tris: &mut Vec<[usize; 3]>, h: f64) {
-    let n = outline.len();
-    let closest = |p: P2| -> P2 {
-        let mut best = (f64::INFINITY, p);
-        for i in 0..n {
-            let (a, b) = (outline[i], outline[(i + 1) % n]);
-            let d = [b[0] - a[0], b[1] - a[1]];
-            let l2 = d[0] * d[0] + d[1] * d[1];
-            let t = if l2 > 0.0 {
-                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let q = [a[0] + t * d[0], a[1] + t * d[1]];
-            let dist = (q[0] - p[0]).hypot(q[1] - p[1]);
-            if dist < best.0 {
-                best = (dist, q);
-            }
-        }
-        best.1
-    };
+    let closest = |p: P2| closest_on_outline(outline, p).1;
     let mut moved = false;
     for p in nodes.iter_mut() {
         if !inside(outline, *p) {
@@ -562,6 +560,13 @@ mod tests {
             b[1] + 2.0 * b[2] - 3.0,
         ];
         assert!(r.iter().all(|x| x.abs() < 1e-12), "{r:?}");
+    }
+
+    /// Un contur de un kilometru (o distanță greșită între tije) nu mai umple memoria.
+    #[test]
+    fn an_absurdly_large_outline_is_not_meshed() {
+        let m = mesh_polygon(&rect(1.0e6, 1.0e6), 10.0);
+        assert!(m.nodes.is_empty() && m.tris.is_empty());
     }
 
     #[test]

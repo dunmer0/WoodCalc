@@ -10,8 +10,8 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::*;
-use crate::fe::{mesh_polygon, PlateMesh, Skyline};
-use crate::shell::{cst_b, Triplets};
+use crate::fe::{mesh_polygon, PlateMesh};
+use crate::shell::{condensed, cst_b, Blocks, Triplets};
 
 /// Raportul E0 / E90 (EN 338: E90,mean ≈ E0,mean / 30)
 const E0_E90: f64 = 30.0;
@@ -191,27 +191,7 @@ impl TimberFe {
         }
         // condensarea pe interfață
         let m2 = 2 * np;
-        let mut first: Vec<usize> = (0..nb).collect();
-        let mut kib: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m2];
-        let mut kii = vec![vec![0.0; m2]; m2];
-        for &(i, j, _) in &tr.t {
-            if i < nb {
-                first[i] = first[i].min(j);
-            }
-        }
-        let mut kbb = Skyline::new(first);
-        for &(i, j, v) in &tr.t {
-            if i < nb {
-                kbb.add(i, j, v);
-            } else if j < nb {
-                kib[i - nb].push((j, v));
-            } else {
-                kii[i - nb][j - nb] += v;
-                if i != j {
-                    kii[j - nb][i - nb] += v;
-                }
-            }
-        }
+        let Blocks { mut kbb, kib, kii } = tr.blocks(nb, m2);
         if !kbb.factor() {
             return Some(Err(format!("{}: rețeaua lemnului e singulară", m.name)));
         }
@@ -226,20 +206,7 @@ impl TimberFe {
                 b
             })
             .collect();
-        let mut k = kii;
-        for a in 0..m2 {
-            for b in 0..m2 {
-                let s: f64 = kib[b].iter().map(|&(j, v)| v * x[a][j]).sum();
-                k[b][a] -= s;
-            }
-        }
-        for a in 0..m2 {
-            for b in 0..a {
-                let v = 0.5 * (k[a][b] + k[b][a]);
-                k[a][b] = v;
-                k[b][a] = v;
-            }
-        }
+        let k = condensed(kii, &kib, &x);
         let holes = pts.iter().map(|p| (*p, 1.5 * dmax)).collect();
         Some(Ok(TimberFe {
             member: mi,
@@ -393,6 +360,7 @@ impl TimberFe {
 mod tests {
     use super::super::tests::u_shoe;
     use super::*;
+    use wc_common::LoadDuration;
 
     fn case(f: AsmForces) -> AsmCase {
         AsmCase {

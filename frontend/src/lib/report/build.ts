@@ -1,10 +1,10 @@
 // Calculează elementele alese pentru breviar și le aduce la o formă comună: date de intrare, figuri,
 // blocuri de verificare (SLU / SLS cu valorile și relațiile din EC5), îmbinări, combinații.
 import { analyzeBeam, analyzeConnector, analyzeFloor, analyzeJoint, analyzeRoof, analyzeTruss, analyzeWall, checkMemberForces, nmDiagram } from "../api";
-import { analyzeNode, memberSize } from "../nodes";
-import { plateText } from "../plateSetup";
-import { analyzeShoe, type Anchors } from "../shoe";
-import { analyzeAssembly } from "../assembly";
+import { analyzeNode, memberSize } from "../nodes/nodes";
+import { plateText } from "../nodes/plateSetup";
+import { analyzeShoe, type Anchors } from "../nodes/shoe";
+import { analyzeAssembly } from "../nodes/assembly";
 import { floorAnalysisInput, seismicSite, wallFloorInput, wallFloorsInput, wallSourceInput, type ElementState, type FloorState, type JointState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import {
   ACTION_KINDS, DEFLECTION_CATEGORIES, LOAD_LEVELS, LTB_SUPPORTS, ltbEffective, DIRECTIONS, FASTENER_KINDS, JOINT_TYPES, PARALLEL_WEBS, ROOF_WEBS, TRUSS_ROLES, durationLabel, fmtNum,
@@ -13,13 +13,13 @@ import {
   type WallAnalysis, type WallSpec, type DesignForces, type AxialMember, type ElementReport, type PanelGirder, type PanelResult,
   type NmDiagram, type NmPoint, eaveText,
 } from "../types";
-import { panelGroups, panelSummary } from "../panel";
-import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structureShell";
-import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure3d";
-import { analyzeNotch } from "../notch";
-import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../seat";
-import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building";
-import { projectActions, snap } from "../util";
+import { panelGroups, panelSummary } from "../element/panel";
+import { DECK_KINDS, deckState, hasShell, loadsOn, WALL_KINDS, wallLen, wallState } from "../structure/structureShell";
+import { analyzeStructure3d, barName, groupLabel, joinedOf, overhangText, SIDES, spacedOf, type Structure3dAnalysis, type StructureSpec, type StructureState } from "../structure/structure3d";
+import { analyzeNotch } from "../joints/notch";
+import { analyzeSeat, SEAT_POSITIONS, seatText, type SeatGeometry, type SeatSpec } from "../joints/seat";
+import { analyzePlanSteelBeam, buildingLoadPaths, loadPathsInput, planBeamInput, wallLength, type LoadPaths, type PlanBeam, type SteelCheck } from "../building/building";
+import { plainActions, projectActions, snap } from "../util";
 
 export type Fig =
   | { kind: "beam"; element: BeamElement; a: BeamAnalysis; actions: Action[] }
@@ -705,7 +705,7 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   const ns = js.node!;
   const s = empty(js.id, "joint", "Nod", js.name);
   const spec = snap(ns.spec);
-  const actions = ns.actions ? snap(ns.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = ns.actions ? plainActions(ns.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeNode(spec, actions, snap(ns.forces).slice(0, actions.length), [], snap(ns.others))
     : await analyzeNode(spec, [], [], snap(ns.direct));
@@ -742,7 +742,7 @@ async function assemblySection(p: Project, js: JointState): Promise<Section> {
   const as = js.assembly!;
   const s = empty(js.id, "joint", "Piesă metalică", js.name);
   const spec = snap(as.spec);
-  const actions = as.actions ? snap(as.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = as.actions ? plainActions(as.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeAssembly(spec, actions, snap(as.forces).slice(0, actions.length), [])
     : await analyzeAssembly(spec, [], [], snap(as.direct));
@@ -767,7 +767,7 @@ async function shoeSection(p: Project, js: JointState): Promise<Section> {
   const ss = js.shoe!;
   const s = empty(js.id, "joint", "Papuc metalic", js.name);
   const spec = snap(ss.spec);
-  const actions = ss.actions ? snap(ss.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null })) : actionsOf(p);
+  const actions = ss.actions ? plainActions(ss.actions) : actionsOf(p);
   const r = js.mode === "actions"
     ? await analyzeShoe(spec, actions, snap(ss.forces).slice(0, actions.length), [])
     : await analyzeShoe(spec, [], [], snap(ss.direct));

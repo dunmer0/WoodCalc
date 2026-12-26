@@ -1,16 +1,17 @@
 // Starea proiectului: acțiunile comune și elementele. Se salvează automat în localStorage
 // și se poate exporta / importa ca fișier JSON.
+import { projectActions } from "./util";
 import { packGeos, sweepGeos, unpackGeos } from "./backdrop/store";
-import { etaScrew, screwFromEta } from "./screwsEta";
-import { ETA_FASTENERS, type EtaConnector } from "./connectorsEta";
+import { etaScrew, screwFromEta } from "./joints/screwsEta";
+import { ETA_FASTENERS, type EtaConnector } from "./joints/connectorsEta";
 import { CONNECTOR_PRODUCTS, defaultFastener, type Action, type SheathingPanel, type ConnectorCase, type ConnectorProduct, type ConnectorSpec, type SeismicSite, type RafterTie, type RoofJoints, type TrussJoints, type BeamElement, type DesignForces, type JointActionForces, type JointCase, type JointSpec, type LoadDuration, type MemberDesign, type RoofSpec, type SnowSite, type TrussSpec, type TrussType, type WindSite, type WallSpec, type WallSourceRef, type VierendeelSpec, type VierendeelDiagonals, type FloorSpec, type FloorKind, type WallFloorRef, type PanelGirder, type CollarWall, type ModuleJoint, type FaceLinks, type PostLine } from "./types";
-import type { NodeState } from "./nodes";
-import type { Building } from "./building";
-import type { ShoeState } from "./shoe";
-import type { AssemblyState } from "./assembly";
+import type { NodeState } from "./nodes/nodes";
+import type { Building } from "./building/building";
+import type { ShoeState } from "./nodes/shoe";
+import type { AssemblyState } from "./nodes/assembly";
 import type { ReportImage } from "./report/capture";
 import type { ExportOptions } from "./export/types";
-import { removeActionFromStructure, type StructureState } from "./structure3d";
+import { removeActionFromStructure, type StructureState } from "./structure/structure3d";
 
 export type ElementMode = "loads" | "direct";
 
@@ -53,7 +54,7 @@ export interface Project {
   /** Clădirea desenată în plan, pe niveluri (pereții din plan sunt legați de `walls`) */
   building?: Building;
   /** Variantele comparate, după id-ul elementului */
-  variants?: Record<string, { key: string; rows: import("./sizing").Variant[] }>;
+  variants?: Record<string, { key: string; rows: import("./design/sizing").Variant[] }>;
   /** Date de identificare pentru breviar (beneficiar, număr, fază …) */
   info: ProjectInfo;
   /** Opțiunile breviarului de calcul, păstrate cu proiectul */
@@ -147,13 +148,13 @@ export interface JointState {
   /** Piesă metalică liberă (plăci în spațiu, editorul 3D) */
   assembly?: AssemblyState;
   /** Chertare (prag), EC5 6.2.2 */
-  notch?: import("./notch").NotchState;
+  notch?: import("./joints/notch").NotchState;
   /** Căprior așezat pe pană, cu crestătură și șuruburi */
-  seat?: import("./seat").SeatState;
+  seat?: import("./joints/seat").SeatState;
   /** Nodul vine dintr-o structură 3D (pentru actualizarea eforturilor și întoarcere) */
   from3d?: { structure: string; node: number; normal: [number, number, number] | null; kind: string;
     /** Îmbinarea acoperă toate nodurile identice ale structurii */
-    cover?: import("./structureJoints").JointCover };
+    cover?: import("./structure/structureJoints").JointCover };
 }
 
 export interface ConnectorState {
@@ -665,7 +666,7 @@ export const defaultSeismic = (): SeismicSettings => ({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function wallSourceInput(p: Project, src: WallSourceRef | null, depth = 0): any {
   if (!src || depth > 2) return null;
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   const site = { actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
   if (src.kind === "posts") {
     const r = p.roofs.find((x) => x.id === src.id);
@@ -700,13 +701,13 @@ export function wallFloorInput(p: Project, ref: WallFloorRef | null | undefined,
 
 /** Datele de calcul complete ale unui perete (sursa de sus, planșeele, acțiunile proiectului). */
 export function wallAnalysisInput(p: Project, ws: WallState, depth = 0): any {
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   return { ...$state.snapshot(ws.wall), source: wallSourceInput(p, ws.source, depth), floor: wallFloorInput(p, ws.floor, depth), floors: wallFloorsInput(p, ws.floors, depth), actions, snow: $state.snapshot(p.snow), wind: $state.snapshot(p.wind) };
 }
 
 /** Datele de calcul ale planșeului, cu pereții de la etaj care stau pe el. */
 export function floorAnalysisInput(p: Project, fs: FloorState, depth = 0): any {
-  const actions = $state.snapshot(p.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
+  const actions = projectActions(p);
   const walls = depth > 2 ? [] : (fs.walls_on ?? []).flatMap((r) => {
     const up = p.walls.find((w) => w.id === r.wall);
     return up ? [{ wall: wallAnalysisInput(p, up, depth + 1), along: r.along, x: r.x, x1: r.x1, x2: r.x2 }] : [];

@@ -1,6 +1,6 @@
 // Geometria fundalurilor: în memorie cât e deschis proiectul, în IndexedDB între sesiuni (salvarea
 // automată din localStorage nu încape modele IFC) și, comprimată, în fișierul .woodcalc.json.
-import type { StructureState } from "../structure3d";
+import type { StructureState } from "../structure/structure3d";
 import { decodeGeo, encodeGeo, type BackdropGeo } from "./types";
 
 const DB = "woodcalc-backdrops", TABLE = "geo";

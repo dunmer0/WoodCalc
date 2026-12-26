@@ -1,7 +1,7 @@
 // Piesele de lemn pentru export: prisme drepte din fiecare element al proiectului. Structurile 3D
 // folosesc piesele și capetele tăiate din cuts.ts (aceeași listă de debitare ca în Model 3D).
-import { barShape, packs, pieces } from "../cuts";
-import { add, barAxes, cross, dot, nodeV, norm, scale, spacedOf, sub, unit, type StructureSpec, type V3 } from "../structure3d";
+import { barShape, packs, pieces } from "../structure/cuts";
+import { add, barAxes, cross, dot, nodeV, norm, scale, spacedOf, sub, unit, type StructureSpec, type V3 } from "../structure/structure3d";
 import type { MemberDesign } from "../types";
 import type { Part } from "./types";
 

@@ -31,6 +31,16 @@ pub fn solve_dense(a: &mut [Vec<f64>], b: &mut [f64], tol: f64) -> Option<Vec<f6
     Some(x)
 }
 
+/// Poziția elementului cu cheia cea mai mare (ultimul dintre cele egale); `None` pe listă goală.
+/// Așa se alege combinația sau ipoteza determinantă.
+pub fn argmax_by<T>(items: &[T], key: impl Fn(&T) -> f64) -> Option<usize> {
+    items
+        .iter()
+        .enumerate()
+        .max_by(|a, b| key(a.1).total_cmp(&key(b.1)))
+        .map(|(i, _)| i)
+}
+
 /// Cea mai mare valoare absolută din matrice.
 pub fn max_abs(a: &[Vec<f64>]) -> f64 {
     a.iter()
@@ -68,6 +78,12 @@ pub fn interp_xy(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn argmax_takes_the_last_of_equal_keys() {
+        assert_eq!(argmax_by(&[1.0, 3.0, 2.0, 3.0], |x| *x), Some(3));
+        assert_eq!(argmax_by(&[] as &[f64], |x| *x), None);
+    }
 
     #[test]
     fn small_system() {

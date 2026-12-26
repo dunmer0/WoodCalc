@@ -1,0 +1,149 @@
+//! Modelul de bare pentru `wc-frame3d`: secțiunile, legăturile de la capete, piesele compuse.
+
+use crate::structure3d::elements::{elements, Element};
+use wc_common::units::m;
+use wc_ec5::{MemberDesign, Stability};
+use wc_frame3d::{EndSprings, Model};
+
+use super::*;
+
+/// `ly`, `lz`, `lt`: distanța dintre reazemele laterale ale elementului pe fiecare direcție [m].
+pub(super) fn member_of(
+    inp: &Structure3dInput,
+    b: usize,
+    ly: f64,
+    lz: f64,
+    lt: f64,
+    held: bool,
+) -> MemberDesign {
+    let bar = &inp.bars[b];
+    let mut md = inp.sections[bar.section].design();
+    md.stability = Stability {
+        l_ef_y: Some(m(bar.beta_y.max(0.01) * ly)),
+        l_ef_z: Some(m(bar
+            .restraint_z
+            .or(held.then_some(0.0))
+            .map_or(f64::INFINITY, |x| x.max(0.01))
+            .min(bar.beta_z.max(0.01) * lz))),
+        l_ef_ltb: if bar.ltb_braced { None } else { Some(m(lt)) },
+        beta_y: None,
+        beta_z: None,
+        ltb_case: None,
+    };
+    md.bearing = None;
+    md
+}
+
+pub(super) fn has_springs(e: &EndSprings) -> bool {
+    [e.ux, e.uy, e.uz, e.rx, e.ry, e.rz]
+        .iter()
+        .any(|k| k.is_some_and(|k| k > 0.0))
+}
+
+/// Modelul pentru SLU: arcurile îmbinărilor cu Ku = 2/3·Kser (EC5 2.2.2); rigid și eliberat
+/// rămân la fel.
+pub(super) fn uls_model(m: &Model, plates: &[panels::Prepared]) -> Model {
+    let ku = |e: EndSprings| {
+        let f = |k: Option<f64>| k.map(|k| k * 2.0 / 3.0);
+        EndSprings {
+            ux: f(e.ux),
+            uy: f(e.uy),
+            uz: f(e.uz),
+            rx: f(e.rx),
+            ry: f(e.ry),
+            rz: f(e.rz),
+        }
+    };
+    let mut o = m.clone();
+    o.panels = panels::shear_panels(plates, true);
+    for b in o.bars.iter_mut() {
+        b.end_i = ku(b.end_i);
+        b.end_j = ku(b.end_j);
+    }
+    o
+}
+
+/// Modelul FE (fără încărcări) pentru structura dată, cu rigiditățile de serviciu (Kser).
+pub fn frame_model(inp: &Structure3dInput) -> Result<Model, Structure3dError> {
+    let mut bars = Vec::with_capacity(inp.bars.len());
+    for (k, b) in inp.bars.iter().enumerate() {
+        if b.i >= inp.nodes.len() || b.j >= inp.nodes.len() {
+            let e = wc_frame3d::FrameError::BadNode { bar: k };
+            return Err(Structure3dError::Frame(e.to_string()));
+        }
+        let g = inp
+            .sections
+            .get(b.section)
+            .ok_or(Structure3dError::BadSection { bar: k })?;
+        let s = g.design().section;
+        let piece = g.member.section;
+        let p = g.member.material.props();
+        bars.push(wc_frame3d::Bar {
+            i: b.i,
+            j: b.j,
+            e: wc_common::units::in_n_mm2(p.e0_mean),
+            g: wc_common::units::in_n_mm2(p.g_mean),
+            area: wc_common::units::in_mm2(s.area()),
+            iy: wc_common::units::in_mm4(s.i_y()),
+            iz: wc_common::units::in_mm4(s.i_z()),
+            // piesele alăturate se răsucesc fiecare în parte
+            it: wc_common::units::in_mm4(piece.i_tor()) * g.pieces.max(1) as f64,
+            kappa: 5.0 / 6.0,
+            shear_y: 0.0,
+            hinge_i: b.hinge_i,
+            hinge_j: b.hinge_j,
+            roll_deg: b.roll_deg,
+            end_i: b.end_i,
+            end_j: b.end_j,
+            tension_only: b.tension_only,
+            compression_only: b.compression_only,
+            ecc_i: None,
+            ecc_j: None,
+        });
+        if let Some(e) = b.ecc.filter(|e| e.calc && (e.y != 0.0 || e.z != 0.0)) {
+            let (Some(ni), Some(nj)) = (inp.nodes.get(b.i), inp.nodes.get(b.j)) else {
+                continue;
+            };
+            let r = wc_frame3d::axes(ni.v(), nj.v(), b.roll_deg);
+            let off: [f64; 3] = std::array::from_fn(|q| (e.y * r[1][q] + e.z * r[2][q]) / 1000.0);
+            let last = bars.last_mut().unwrap();
+            last.ecc_i = Some(off);
+            last.ecc_j = Some(off);
+        }
+    }
+    let mut model = Model {
+        nodes: inp.nodes.clone(),
+        bars,
+        supports: inp.supports.clone(),
+        segments: inp.segments.unwrap_or(8).clamp(2, 40),
+        panels: panels::shear_panels(&panels::prepare(inp), false),
+    };
+    set_built_up(inp, &mut model, false);
+    Ok(model)
+}
+
+/// Pune rigiditatea barelor din mai multe piese pe direcția în care se înșiră ele.
+pub(super) fn set_built_up(inp: &Structure3dInput, model: &mut Model, ultimate: bool) {
+    let n = inp.nodes.len();
+    if inp
+        .sections
+        .iter()
+        .all(|g| spaced::column(g, 1e3).is_none())
+        || inp.bars.iter().any(|b| b.i >= n || b.j >= n)
+    {
+        return;
+    }
+    for (b, c) in spaced::columns(inp, &elements_of(inp, model))
+        .into_iter()
+        .enumerate()
+    {
+        if let Some((c, l)) = c {
+            spaced::set_stiffness(&mut model.bars[b], &c, l, ultimate);
+        }
+    }
+}
+
+pub(super) fn elements_of(inp: &Structure3dInput, model: &Model) -> Vec<Element> {
+    let sections: Vec<usize> = inp.bars.iter().map(|b| b.section).collect();
+    elements(model, &sections)
+}

@@ -1,7 +1,7 @@
 // Șarpantele ca piese puse la locul lor: modelul de calcul are axele concurente (căprior, pană,
 // cosoroabă în același punct), aici penele stau sub căpriori, cosoroabele sub picioarele lor, iar
 // cleștii alături de căpriori. Panourile de acoperiș au generatorul lor.
-import { add, nodeV, scale, unit, type StructureSpec, type V3 } from "../structure3d";
+import { add, nodeV, scale, unit, type StructureSpec, type V3 } from "../structure/structure3d";
 import type { MemberDesign, RoofAnalysis, RoofSpec } from "../types";
 import { addOverhang, plies, prism, structureParts } from "./parts";
 import { at, type Frame } from "./walls";

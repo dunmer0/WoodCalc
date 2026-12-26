@@ -3,14 +3,42 @@
 //! În JSON dimensiunile sunt în mm.
 
 use serde::{Deserialize, Serialize};
-use wc_common::units::{mm, ratio, serde_mm, Area, Length, SecondMoment, SectionModulus};
+use wc_common::units::{in_mm, mm, ratio, serde_mm, Area, Length, SecondMoment, SectionModulus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RawSection")]
 pub struct RectSection {
     #[serde(with = "serde_mm")]
     pub b: Length,
     #[serde(with = "serde_mm")]
     pub h: Length,
+}
+
+/// Secțiunea așa cum vine din JSON, înainte de a fi verificată.
+#[derive(Deserialize)]
+#[serde(expecting = "struct RectSection")]
+struct RawSection {
+    #[serde(with = "serde_mm")]
+    b: Length,
+    #[serde(with = "serde_mm")]
+    h: Length,
+}
+
+impl TryFrom<RawSection> for RectSection {
+    type Error = String;
+
+    /// O secțiune cu o dimensiune nulă, negativă sau nedefinită nu se poate calcula: se oprește
+    /// aici, cu un mesaj clar, în loc să dea rezultate fără sens mai departe.
+    fn try_from(raw: RawSection) -> Result<Self, String> {
+        let (b, h) = (in_mm(raw.b), in_mm(raw.h));
+        if b > 0.0 && h > 0.0 && b.is_finite() && h.is_finite() {
+            Ok(Self { b: raw.b, h: raw.h })
+        } else {
+            Err(format!(
+                "secțiunea trebuie să aibă lățimea și înălțimea pozitive (b = {b} mm, h = {h} mm)"
+            ))
+        }
+    }
 }
 
 impl RectSection {
@@ -81,5 +109,14 @@ mod tests {
         assert!((in_mm4(s.i_y()) - 66_666_666.666_67).abs() < 1e-1);
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(json, r#"{"b":100.0,"h":200.0}"#);
+        assert_eq!(serde_json::from_str::<RectSection>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn a_section_without_positive_dimensions_is_refused() {
+        for json in [r#"{"b":-100.0,"h":200.0}"#, r#"{"b":100.0,"h":0.0}"#] {
+            let err = serde_json::from_str::<RectSection>(json).unwrap_err();
+            assert!(err.to_string().contains("pozitive"), "{json}: {err}");
+        }
     }
 }

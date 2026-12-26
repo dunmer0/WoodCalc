@@ -1,6 +1,6 @@
 // Fundalul în scena three.js și prinderea cursorului pe liniile lui.
 import * as THREE from "three";
-import type { V3 } from "../structure3d";
+import type { V3 } from "../structure/structure3d";
 import { backdropMatrix, robustBox, segCross, toModel, visibleParts, type Backdrop, type BackdropGeo } from "./types";
 
 export interface BackdropItem { b: Backdrop; geo: BackdropGeo }

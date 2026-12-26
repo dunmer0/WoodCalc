@@ -15,7 +15,7 @@ use super::*;
 use crate::fe::{mesh_polygon, PlateMesh, Skyline, E_STEEL};
 use crate::geometry::{cross, norm, sub};
 use crate::recovery::{l2_project, von_mises, zz_estimate};
-use crate::shell::{shell_k_local, shell_stress, Triplets};
+use crate::shell::{condensed, shell_k_local, shell_stress, Blocks, Triplets};
 
 const NONE: usize = usize::MAX;
 
@@ -64,7 +64,7 @@ pub(super) struct ShellModel {
 }
 
 /// Deformația plastică limită (EN 1993-1-5 Anexa C.8, nota 1: 5%).
-pub(super) const EPS_PL_LIM: f64 = 0.05;
+const EPS_PL_LIM: f64 = 0.05;
 
 /// Latura ochiului unei plăci: ~250 de pătrate, între 5 și 20 mm, cel puțin 3 pe latura mică.
 fn mesh_h(p: &AsmPlate) -> f64 {
@@ -643,31 +643,15 @@ impl ShellModel {
         let remap = |d: usize| if d < nb { map[d] } else { d };
 
         // ---- condensarea ----
-        let mut first: Vec<usize> = (0..nb).collect();
-        let mut kib: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
-        let mut kii = vec![vec![0.0; m]; m];
         for t in tr.t.iter_mut() {
             let (a, b) = (remap(t.0), remap(t.1));
             *t = (a.max(b), a.min(b), t.2);
         }
-        for &(i, j, _) in &tr.t {
-            if i < nb {
-                first[i] = first[i].min(j);
-            }
-        }
-        let mut kbb = Skyline::new(first);
-        for &(i, j, v) in &tr.t {
-            if i < nb {
-                kbb.add(i, j, v);
-            } else if j < nb {
-                kib[i - nb].push((j, v));
-            } else {
-                kii[i - nb][j - nb] += v;
-                if i != j {
-                    kii[j - nb][i - nb] += v;
-                }
-            }
-        }
+        let Blocks {
+            mut kbb,
+            mut kib,
+            kii,
+        } = tr.blocks(nb, m);
         if !kbb.factor() {
             return Err("matricea plăcilor e singulară".into());
         }
@@ -707,20 +691,7 @@ impl ShellModel {
                 e.0 = inv[e.0];
             }
         }
-        let mut s = kii;
-        for a in 0..m {
-            for b in 0..m {
-                let d: f64 = kib[b].iter().map(|&(j, v)| v * x[a][j]).sum();
-                s[b][a] -= d;
-            }
-        }
-        for a in 0..m {
-            for b in 0..a {
-                let v = 0.5 * (s[a][b] + s[b][a]);
-                s[a][b] = v;
-                s[b][a] = v;
-            }
-        }
+        let s = condensed(kii, &kib, &x);
         let ef = match ef_in {
             Some(e) => e.to_vec(),
             None => meshes.iter().map(|m| vec![1.0; m.tris.len()]).collect(),
@@ -1350,10 +1321,10 @@ impl ShellModel {
 }
 
 /// Câte ipoteze (cele mai solicitate în plăci) primesc analiza de flambaj.
-pub(super) const BUCKLE_CASES: usize = 3;
+const BUCKLE_CASES: usize = 3;
 
 /// Factorul de reducere χ (EN 1993-1-1 6.3.1.2, curba c, α = 0,49) pentru zvelteţea λ̄.
-pub(super) fn chi_c(lam: f64) -> f64 {
+fn chi_c(lam: f64) -> f64 {
     if lam <= 0.2 {
         return 1.0;
     }
@@ -1684,6 +1655,7 @@ pub(super) fn plastic_case(
 mod tests {
     use super::super::tests::u_shoe;
     use super::*;
+    use wc_common::LoadDuration;
 
     fn case(f: AsmForces) -> AsmCase {
         AsmCase {

@@ -1,10 +1,10 @@
 // Detaliile de îmbinare desenate la scară, din datele de calcul: vedere în planul îmbinării și
 // secțiune prin tije, pentru îmbinările simple, noduri, chertări, papuci și piese metalice.
-import { analyzeAssembly } from "../assembly";
-import { analyzeNode, memberSize, type NodeSpec, type P2 } from "../nodes";
+import { analyzeAssembly } from "../nodes/assembly";
+import { analyzeNode, memberSize, type NodeSpec, type P2 } from "../nodes/nodes";
 import type { JointState, Project } from "../project.svelte";
-import { analyzeShoe, type Plate3, type V3 } from "../shoe";
-import type { StepJointSpec } from "../notch";
+import { analyzeShoe, type Plate3, type V3 } from "../nodes/shoe";
+import type { StepJointSpec } from "../joints/notch";
 import { fmtNum, type Fastener, type JointSpec } from "../types";
 import { fastenerHw, perFace } from "./hardware";
 import type { Detail, Entity, Layer } from "./types";

@@ -1,10 +1,18 @@
 use super::*;
-use crate::structure3d_templates::{
+use crate::structure3d::panels::PanelBracing;
+use crate::structure3d::spaced::PieceSpacing;
+use crate::structure3d::templates::{
     garage, gazebo, GarageParams, GarageRoof, GazeboParams, TemplateActions, TemplateModel,
 };
+use wc_actions::Action;
 use wc_actions::ActionKind;
+use wc_common::CheckResult;
+use wc_ec5::sls::DeflectionCategory;
+use wc_frame3d::{Dir, EndSprings, Node, Support};
+use wc_loads::snow::SnowSite;
 use wc_loads::snow::{ExposureCondition, ImportanceClass};
 use wc_loads::wind::TerrainCategory;
+use wc_loads::wind::WindSite;
 
 fn actions() -> Vec<Action> {
     vec![
@@ -85,6 +93,55 @@ fn slender_garage() -> Structure3dInput {
     assert_eq!(inp.sections[0].name, "Stâlpi");
     inp.sections[0].member.section = wc_materials::RectSection::mm(150.0, 150.0);
     inp
+}
+
+fn garage_with_brace(brace: f64) -> TemplateModel {
+    garage(&GarageParams {
+        length: 6.0,
+        width: 3.5,
+        height: 2.5,
+        roof: GarageRoof::Duopitch,
+        slope_deg: 25.0,
+        post_spacing: 3.0,
+        rafter_spacing: 0.75,
+        brace,
+        roof_dead: 0.5,
+        actions: tpl_actions(),
+    })
+    .unwrap()
+}
+
+/// O contrafișă de sub 5 cm nu se mai pune: înainte, nodurile ei se confundau cu ale stâlpului
+/// și șablonul se oprea cu o panică.
+#[test]
+fn a_tiny_brace_is_left_out_of_the_garage() {
+    let none = garage_with_brace(0.0);
+    let tiny = garage_with_brace(1e-6);
+    assert_eq!(tiny.nodes.len(), none.nodes.len());
+    assert_eq!(tiny.bars.len(), none.bars.len());
+    assert!(garage_with_brace(0.6).bars.len() > none.bars.len());
+}
+
+/// O bară legată de un nod care nu există dă o eroare, nu o panică.
+#[test]
+fn a_bar_on_a_missing_node_is_an_error() {
+    let mut inp = slender_garage();
+    inp.bars[3].i = inp.nodes.len() + 5;
+    let err = analyze_structure3d(&inp).unwrap_err();
+    assert_eq!(err.to_string(), "bara 4 leagă un nod inexistent");
+}
+
+/// Fără nicio acțiune în proiect nu e nimic de calculat: eroare cu explicație, nu panică.
+#[test]
+fn a_structure_without_actions_is_an_error() {
+    let mut inp = slender_garage();
+    inp.actions.clear();
+    inp.surfaces.clear();
+    inp.bar_loads.clear();
+    inp.point_loads.clear();
+    inp.node_loads.clear();
+    let err = analyze_structure3d(&inp).unwrap_err();
+    assert!(err.to_string().contains("nicio acțiune"), "{err}");
 }
 
 #[test]
@@ -204,10 +261,10 @@ fn roof_fixture(name: &str) -> crate::roof::PurlinRoofInput {
 }
 
 /// Streșinile găsite automat pe un acoperiș trecut în 3D: (lățimea, la fronton)
-fn found_overhangs(t: crate::structure3d_templates::TemplateModel) -> Vec<(f64, bool)> {
+fn found_overhangs(t: crate::structure3d::templates::TemplateModel) -> Vec<(f64, bool)> {
     let mut inp = input(t);
-    inp.wind_zones = Some(crate::structure3d_climate::WindZones {
-        kind: crate::structure3d_climate::WindKind::Enclosed { dominant: None },
+    inp.wind_zones = Some(crate::structure3d::climate::WindZones {
+        kind: crate::structure3d::climate::WindKind::Enclosed { dominant: None },
         z_e: None,
         area: None,
         overhang: Default::default(),
@@ -218,7 +275,7 @@ fn found_overhangs(t: crate::structure3d_templates::TemplateModel) -> Vec<(f64, 
 }
 
 fn roof_equilibrium(roof: &crate::roof::PurlinRoofInput, label: &str) {
-    let t = crate::structure3d_roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(roof, &tpl_actions()).unwrap();
     let inp = input(t);
     let r = analyze_structure3d(&inp).unwrap();
 
@@ -243,7 +300,7 @@ fn roof_with_ridge_purlin_and_braces_converts() {
     let roof = roof_fixture("braces");
     roof_equilibrium(&roof, "pană de coamă + contrafișe");
     // ca în calculul 2D: sub încărcări verticale căpriorii nu împing în peretele apei A
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     let walls: Vec<usize> = t
         .supports
         .iter()
@@ -272,7 +329,7 @@ fn roof_with_ridge_hinge_and_collar_converts() {
 fn gable_roof_overhang_is_found() {
     let mut roof = roof_fixture("braces");
     roof.geometry.overhang = 0.7;
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     let found = found_overhangs(t);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().all(|&(x, g)| !g && (x - 0.7).abs() < 1e-6));
@@ -302,13 +359,13 @@ fn hip_member(roof: &crate::roof::PurlinRoofInput) -> wc_ec5::MemberDesign {
 fn hip_roof_converts_with_purlin_ring() {
     let mut roof = roof_fixture("braces");
     roof.geometry.purlin_x = Some(2.0);
-    roof.hip = Some(crate::hip_roof::HipRoof {
+    roof.hip = Some(crate::roof::hip::HipRoof {
         length: 12.0,
         end_slope_deg: None,
         hip: hip_member(&roof),
     });
     roof_equilibrium(&roof, "patru ape + pană intermediară");
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     assert_eq!(t.surfaces.len(), 4);
     assert_eq!(
         t.bars
@@ -348,13 +405,13 @@ fn hip_roof_has_overhang_all_around() {
     let w = roof.geometry.span;
     let tan = roof.geometry.slope_deg.to_radians().tan();
     for end in [None, Some(60.0)] {
-        roof.hip = Some(crate::hip_roof::HipRoof {
+        roof.hip = Some(crate::roof::hip::HipRoof {
             length: 12.0,
             end_slope_deg: end,
             hip: hip_member(&roof),
         });
         roof_equilibrium(&roof, "patru ape cu streașină");
-        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
         assert!(t.warnings.is_empty());
         // streașina e la aceeași cotă; pe apele de capăt mai abrupte iese mai puțin
         let oe = end.map_or(0.6, |a: f64| 0.6 * tan / a.to_radians().tan());
@@ -394,7 +451,7 @@ fn gable_and_valley_roofs_have_overhang() {
     let mut roof = roof_fixture("braces");
     roof.geometry.purlin_x = Some(1.8);
     roof.geometry.overhang = 0.5;
-    roof.outline = Some(crate::generated_roof::RoofOutline {
+    roof.outline = Some(crate::roof::generated::RoofOutline {
         slopes: vec![None, None, None, None, Some(90.0), None],
         points: vec![
             [0.0, 0.0],
@@ -407,7 +464,7 @@ fn gable_and_valley_roofs_have_overhang() {
         hip: hip_member(&roof),
     });
     roof_equilibrium(&roof, "L cu fronton și streașină");
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     // conturul deplasat cu 0,5 m, fără latura frontonului
     let exp = 11.0 * 7.0 + 6.0 * 4.5;
     let r = analyze_structure3d(&input(t.clone())).unwrap();
@@ -428,13 +485,13 @@ fn gable_and_valley_roofs_have_overhang() {
     roof.geometry.frame_bays = 3;
     roof.geometry.frame_spacing = 4.0;
     for valleys in [1usize, 2] {
-        roof.valley = Some(crate::valley_roof::ValleyRoof {
+        roof.valley = Some(crate::roof::valley::ValleyRoof {
             wing_span: roof.geometry.span * 0.8,
             valleys,
             valley: hip_member(&roof),
         });
         roof_equilibrium(&roof, "aripă cu streașină");
-        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
         assert!(t.warnings.is_empty());
         assert!(t.nodes.iter().any(|n| n.z < -1e-3));
         let found = found_overhangs(t);
@@ -452,7 +509,7 @@ fn overhang_that_does_not_fit_is_reported() {
     roof.geometry.purlin_x = None;
     roof.geometry.overhang = 2.0;
     // o retragere de 1 m: streașina de 2 m nu încape între laturi
-    roof.outline = Some(crate::generated_roof::RoofOutline {
+    roof.outline = Some(crate::roof::generated::RoofOutline {
         slopes: vec![None; 8],
         points: vec![
             [0.0, 0.0],
@@ -466,7 +523,7 @@ fn overhang_that_does_not_fit_is_reported() {
         ],
         hip: hip_member(&roof),
     });
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
     assert!(t.nodes.iter().all(|n| n.z > -1e-6));
 }
@@ -475,7 +532,7 @@ fn overhang_that_does_not_fit_is_reported() {
 fn pyramid_roof_converts() {
     let mut roof = roof_fixture("braces");
     roof.geometry.purlin_x = None;
-    roof.hip = Some(crate::hip_roof::HipRoof {
+    roof.hip = Some(crate::roof::hip::HipRoof {
         length: roof.geometry.span,
         end_slope_deg: None,
         hip: hip_member(&roof),
@@ -495,13 +552,13 @@ fn outline_roof_with_gable_converts() {
         [5.0, 11.0],
         [0.0, 11.0],
     ];
-    roof.outline = Some(crate::generated_roof::RoofOutline {
+    roof.outline = Some(crate::roof::generated::RoofOutline {
         slopes: vec![None, None, None, None, Some(90.0), None],
         points: pts,
         hip: hip_member(&roof),
     });
     roof_equilibrium(&roof, "contur în L cu fronton");
-    let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+    let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
     assert!(t.bars.iter().any(|b| b.name.starts_with("Dolie")));
 }
 
@@ -512,7 +569,7 @@ fn valley_roof_converts_as_l_and_t() {
         roof.geometry.purlin_x = Some(2.0);
         roof.geometry.frame_bays = 3;
         roof.geometry.frame_spacing = 4.0;
-        roof.valley = Some(crate::valley_roof::ValleyRoof {
+        roof.valley = Some(crate::roof::valley::ValleyRoof {
             wing_span: roof.geometry.span * 0.8,
             valleys,
             valley: hip_member(&roof),
@@ -525,7 +582,7 @@ fn valley_roof_converts_as_l_and_t() {
                 "aripi în T"
             },
         );
-        let t = crate::structure3d_roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
+        let t = crate::structure3d::roof::from_purlin_roof(&roof, &tpl_actions()).unwrap();
         let n = t
             .bars
             .iter()
@@ -845,14 +902,14 @@ fn spaced_post(l: f64, n: f64, parts: usize) -> Structure3dInput {
             ..bar.clone()
         })
         .collect();
-    let mut g = crate::structure3d_templates::group("Stâlp", 60.0, 160.0, None);
+    let mut g = crate::structure3d::templates::group("Stâlp", 60.0, 160.0, None);
     g.pieces = 2;
     g.spacing = Some(PieceSpacing {
         gap: 60.0,
         pack: 300.0,
         step: 0.9,
         joint: wc_ec5::spaced::PackJoint::Nailed,
-        fasteners: Some(crate::structure3d_spaced::PackFasteners {
+        fasteners: Some(crate::structure3d::spaced::PackFasteners {
             fastener: Fastener::new(FastenerKind::NailRing, 4.0, 90.0, 600.0),
             rows: 3,
             per_row: 4,
@@ -919,7 +976,7 @@ fn spaced_post_critical_load_matches_lambda_ef() {
     inp.second_order = true;
     inp.segments = Some(12);
     let r = analyze_structure3d(&inp).unwrap();
-    let c = crate::structure3d_spaced::spaced_column(&inp.sections[0], 3000.0).unwrap();
+    let c = crate::structure3d::spaced::spaced_column(&inp.sections[0], 3000.0).unwrap();
     let e = 11000.0;
     let annex = std::f64::consts::PI.powi(2) * e * c.area()
         / c.lambda_ef(3000.0, wc_common::LoadDuration::MediumTerm)
@@ -968,7 +1025,7 @@ fn joined_post(l: f64, n: f64, parts: usize) -> Structure3dInput {
     let mut inp = spaced_post(l, n, parts);
     let g = &mut inp.sections[0];
     g.spacing = None;
-    g.joined = Some(crate::structure3d_spaced::PieceJoining {
+    g.joined = Some(crate::structure3d::spaced::PieceJoining {
         fastener: wc_connections::fastener::Fastener::bolt(12.0, 400.0),
         rows: 2,
         step: 300.0,
@@ -1019,7 +1076,7 @@ fn joined_post_critical_load_uses_ku() {
     inp.segments = Some(12);
     let r = analyze_structure3d(&inp).unwrap();
     let Some(wc_ec5::BuiltUp::Joined(c)) =
-        crate::structure3d_spaced::column(&inp.sections[0], 3000.0)
+        crate::structure3d::spaced::column(&inp.sections[0], 3000.0)
     else {
         panic!()
     };
@@ -1032,7 +1089,7 @@ fn joined_post_critical_load_uses_ku() {
 
 #[test]
 fn node_from_structure_gives_bar_end_forces_in_node_plane() {
-    use crate::structure3d_nodes::{node_from_structure, structure_node_planes, Node3dKind};
+    use crate::structure3d::nodes::{node_from_structure, structure_node_planes, Node3dKind};
     // consolă în L: stâlp încastrat la bază, grindă rigidă spre +X, forță de 10 kN în jos la capăt
     let mut inp = input(
         garage(&GarageParams {
@@ -1127,7 +1184,7 @@ fn node_from_structure_gives_bar_end_forces_in_node_plane() {
         m.angle_deg
     );
     // modulul de noduri îl poate calcula
-    let rep = crate::nodes::analyze_node(&r.input);
+    let rep = crate::joints::nodes::analyze_node(&r.input);
     assert!(!rep.cases.is_empty());
 }
 
@@ -1145,7 +1202,7 @@ fn post_with_beam_in_the_gap() -> Structure3dInput {
         ..post.clone()
     };
     inp.bars = vec![bar(0, 1, 0, false), bar(1, 2, 0, false), bar(1, 3, 1, true)];
-    let beam = crate::structure3d_templates::group("Grindă", 60.0, 160.0, None);
+    let beam = crate::structure3d::templates::group("Grindă", 60.0, 160.0, None);
     inp.sections.push(beam);
     inp.supports[1].node = 2;
     inp.supports.push(Support {
@@ -1170,7 +1227,7 @@ fn post_with_beam_in_the_gap() -> Structure3dInput {
 
 #[test]
 fn beam_passes_between_the_pieces_of_a_spaced_post() {
-    use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
+    use crate::structure3d::nodes::{node_from_structure, structure_joints, Node3dKind};
     use wc_nodes::Link;
     let inp = post_with_beam_in_the_gap();
     // oricare ar fi alcătuirea cerută, grinda trece prin gol și se prinde cu buloane prin tot
@@ -1192,7 +1249,7 @@ fn beam_passes_between_the_pieces_of_a_spaced_post() {
         ));
         // grupul e centrat pe axa stâlpului
         assert!((beam.end + g.a3 + g.a1 * (g.per_row as f64 - 1.0) / 2.0).abs() < 1e-9);
-        let rep = crate::nodes::analyze_node(&r.input);
+        let rep = crate::joints::nodes::analyze_node(&r.input);
         assert_eq!(rep.groups[0].shear_planes, 2);
         assert!(rep.max_utilization <= 1.0 + 1e-9, "{}", rep.max_utilization);
         assert!(r.notes.iter().any(|n| n.contains("trece printre")));
@@ -1204,7 +1261,7 @@ fn beam_passes_between_the_pieces_of_a_spaced_post() {
     wide.sections[1].member.section.b = wc_common::units::mm(100.0);
     let r = node_from_structure(&wide, 1, None, Node3dKind::Plates).unwrap();
     assert!(r.input.spec.plate.is_some());
-    assert!(crate::nodes::analyze_node(&r.input).max_utilization > 1.0);
+    assert!(crate::joints::nodes::analyze_node(&r.input).max_utilization > 1.0);
     // stâlpul rotit cu 90°: golul e în planul nodului
     let mut turned = inp.clone();
     turned.bars[0].roll_deg = 90.0;
@@ -1218,8 +1275,8 @@ fn beam_passes_between_the_pieces_of_a_spaced_post() {
 
 #[test]
 fn rafters_sit_on_the_purlins() {
-    use crate::seat::{analyze_seat, structure_seats, SeatForceSet};
-    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use crate::joints::seat::{analyze_seat, structure_seats, SeatForceSet};
+    use crate::structure3d::nodes::{structure_joints, Node3dKind};
     use wc_connections::seat::SeatPosition;
     let mut inp = input(
         garage(&GarageParams {
@@ -1339,8 +1396,8 @@ fn rafters_sit_on_the_purlins() {
 
 #[test]
 fn hip_rafters_sit_on_the_corner_of_the_ring() {
-    use crate::seat::structure_seats;
-    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use crate::joints::seat::structure_seats;
+    use crate::structure3d::nodes::{structure_joints, Node3dKind};
     use wc_connections::seat::SeatPosition;
     for sides in [4, 6, 8] {
         let mut inp = input(
@@ -1399,9 +1456,9 @@ fn hip_rafters_sit_on_the_corner_of_the_ring() {
 
 #[test]
 fn tied_rafter_and_collar_put_only_their_sum_on_the_purlin() {
-    use crate::seat::structure_seats;
-    use crate::structure3d_library::{mansard, MansardParams};
-    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use crate::joints::seat::structure_seats;
+    use crate::structure3d::library::{mansard, MansardParams};
+    use crate::structure3d::nodes::{structure_joints, Node3dKind};
     let inp = input(
         mansard(&MansardParams {
             length: 6.0,
@@ -1440,8 +1497,8 @@ fn tied_rafter_and_collar_put_only_their_sum_on_the_purlin() {
 
 #[test]
 fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
-    use crate::nodes::{analyze_node, ForceSet};
-    use crate::structure3d_nodes::{node_from_structure, structure_joints, Node3dKind};
+    use crate::joints::nodes::{analyze_node, ForceSet};
+    use crate::structure3d::nodes::{node_from_structure, structure_joints, Node3dKind};
     let inp = input(
         garage(&GarageParams {
             length: 6.0,
@@ -1465,7 +1522,7 @@ fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
         .sum();
     assert!(groups.len() * 3 < places, "{} / {places}", groups.len());
     // fiecare bară e prinsă la fiecare capăt unde se întâlnește cu altele, în nod sau pe pană
-    let seats = crate::seat::structure_seats(&inp).unwrap();
+    let seats = crate::joints::seat::structure_seats(&inp).unwrap();
     for n in 0..inp.nodes.len() {
         let bars = inp.bars.iter().filter(|b| b.i == n || b.j == n).count();
         let has = groups
@@ -1516,8 +1573,8 @@ fn identical_nodes_are_grouped_and_keep_their_own_utilization() {
 
 #[test]
 fn rotated_bars_give_the_same_joints_as_swapped_sections() {
-    use crate::seat::structure_seats;
-    use crate::structure3d_nodes::{structure_joints, Node3dKind};
+    use crate::joints::seat::structure_seats;
+    use crate::structure3d::nodes::{structure_joints, Node3dKind};
     // fiecare bară rotită cu 90° și cu b, h schimbate între ele e aceeași structură
     let mut inp = input(
         garage(&GarageParams {
@@ -1580,7 +1637,7 @@ fn rotated_bars_give_the_same_joints_as_swapped_sections() {
 
 #[test]
 fn joint_takes_the_section_as_it_lies() {
-    use crate::structure3d_nodes::{node_from_structure, Node3dKind};
+    use crate::structure3d::nodes::{node_from_structure, Node3dKind};
     let corner = |x: f64, y: f64| {
         let nodes = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 3.0], [x, y, 3.0]];
         let mut inp = plain(100.0, 200.0, nodes, &[(0, 1), (1, 2)]);

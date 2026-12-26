@@ -10,182 +10,23 @@
 //! - `both_faces`: îmbinarea se repetă simetric pe cealaltă față (eclise / plăci pe ambele fețe,
 //!   cuie bătute din ambele părți); numărul de tije se dublează.
 
-use serde::{Deserialize, Serialize};
-use wc_common::{v, CheckResult, LoadDuration, ServiceClass, Value};
+use wc_common::{v, CheckResult};
 use wc_materials::coefficients::{k_mod, GAMMA_M_CONNECTIONS};
-use wc_materials::StrengthClass;
 
 use crate::axial::{axial_capacity, AxialCapacity};
 use crate::capacity::{f_h_k, johansen, Mode, ShearCapacity, ShearConfig};
-use crate::fastener::{Fastener, FastenerKind};
+use crate::fastener::FastenerKind;
 use crate::slip::k_ser;
 use crate::spacing::{k_ef, min_spacing, opposite_faces, MinSpacing};
+
+mod types;
+pub use types::*;
+#[cfg(test)]
+mod tests;
 
 /// NP 005-2022 4.5.1: factorul de suprarezistență și factorul de degradare.
 pub const GAMMA_RD: f64 = 1.2;
 pub const BETA_SD: f64 = 0.8;
-
-/// Alcătuirea îmbinării.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum JointType {
-    /// Lemn-lemn, o tăietură: piesa 1 sub cap, piesa 2 în vârf
-    TimberSingle,
-    /// Lemn-lemn, două tăieri: piesa 1 = cele două piese laterale (fiecare de grosime t),
-    /// piesa 2 = piesa centrală
-    TimberDouble,
-    /// Oțel-lemn, o tăietură: placă de oțel pe o față a piesei 1 (și piesa de beton a unei ancore)
-    SteelSingle { plate_t: f64 },
-    /// Oțel-lemn, două plăci exterioare, piesa 1 la mijloc (buloane / dorni)
-    SteelOuter { plate_t: f64 },
-    /// Oțel-lemn, placă în fanta piesei 1 (t = lățimea totală a piesei 1)
-    SteelCenter { plate_t: f64 },
-}
-
-impl JointType {
-    pub fn is_steel(&self) -> bool {
-        !matches!(self, JointType::TimberSingle | JointType::TimberDouble)
-    }
-    pub fn shear_planes(&self) -> usize {
-        match self {
-            JointType::TimberSingle | JointType::SteelSingle { .. } => 1,
-            _ => 2,
-        }
-    }
-    pub fn label(&self) -> &'static str {
-        match self {
-            JointType::TimberSingle => "lemn-lemn, o tăietură",
-            JointType::TimberDouble => "lemn-lemn, două tăieri",
-            JointType::SteelSingle { .. } => "oțel-lemn, o tăietură",
-            JointType::SteelOuter { .. } => "oțel-lemn, plăci exterioare",
-            JointType::SteelCenter { .. } => "oțel-lemn, placă în fantă",
-        }
-    }
-}
-
-/// O piesă de lemn din îmbinare. Dimensiuni în mm.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct JointMember {
-    pub material: StrengthClass,
-    /// Grosimea străpunsă de tije [mm]
-    pub t: f64,
-    /// Înălțimea piesei, perpendicular pe fibre, în planul îmbinării [mm]
-    pub h: f64,
-}
-
-/// Datele îmbinării.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JointSpec {
-    pub joint: JointType,
-    pub fastener: Fastener,
-    pub member1: JointMember,
-    /// Piesa 2 (doar lemn-lemn)
-    #[serde(default)]
-    pub member2: Option<JointMember>,
-    /// Unghiul dintre fibrele piesei 2 și ale piesei 1 [°]
-    #[serde(default)]
-    pub angle_deg: f64,
-    #[serde(default)]
-    pub both_faces: bool,
-    pub rows: usize,
-    pub per_row: usize,
-    /// a1 (în lungul fibrelor), a2 (între rânduri), a3 (până la capătul piesei 1) [mm]
-    pub a1: f64,
-    pub a2: f64,
-    pub a3: f64,
-    pub service_class: ServiceClass,
-    /// Verificările NP 005 pentru îmbinări disipative (DCM / DCH)
-    #[serde(default)]
-    pub seismic: bool,
-    /// Îmbinarea e la capătul piesei 2 (forța ⊥ fibre merge pe o singură parte, EC5 8.1.4(2))
-    #[serde(default)]
-    pub member2_end: bool,
-    /// Distanțele dintre găuri sunt date de piesa metalică (agrementul producătorului, ETA):
-    /// nu se mai compară cu minimele EC5
-    #[serde(default)]
-    pub skip_spacing: bool,
-    /// Banda metalică (ancoră de căprior, platbandă): se verifică la întindere pe secțiunea netă
-    #[serde(default)]
-    pub strap: Option<Strap>,
-}
-
-/// Bandă metalică perforată. Dimensiuni în mm, fu în N/mm².
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Strap {
-    pub width: f64,
-    pub t: f64,
-    pub hole_d: f64,
-    /// Găuri pe o secțiune transversală
-    pub holes_across: usize,
-    pub f_u: f64,
-}
-
-impl Strap {
-    /// Ruperea pe secțiunea netă: 0,9·fu·Anet / γM2 (SR EN 1993-1-1 6.2.3) [N]
-    pub fn n_rd(&self) -> f64 {
-        let a = (self.width - self.holes_across as f64 * self.hole_d).max(0.0) * self.t;
-        0.9 * self.f_u * a / crate::axial::GAMMA_M2
-    }
-}
-
-/// O ipoteză de calcul pentru îmbinare (valori de calcul). Forțe în kN, moment în kNm.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JointCase {
-    pub name: String,
-    pub duration: LoadDuration,
-    /// În lungul fibrelor piesei 1
-    #[serde(default)]
-    pub n: f64,
-    /// Perpendicular pe fibrele piesei 1, în planul îmbinării
-    #[serde(default)]
-    pub v: f64,
-    /// Momentul în centrul grupului
-    #[serde(default)]
-    pub m: f64,
-    /// Forța axială totală în tije (întindere ≥ 0)
-    #[serde(default)]
-    pub f_ax: f64,
-    /// Ipoteza vine din gruparea seismică (la îmbinările disipative se aplică βsd)
-    #[serde(default)]
-    pub seismic: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JointCaseResult {
-    pub name: String,
-    pub duration: LoadDuration,
-    /// Forța laterală pe tija cea mai solicitată [kN] și unghiurile ei față de fibre [°]
-    pub f_max: f64,
-    pub alpha1: f64,
-    pub alpha2: f64,
-    pub checks: Vec<CheckResult>,
-    pub utilization: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JointReport {
-    pub title: String,
-    /// Numărul total de tije și planurile de forfecare pe tijă
-    pub fasteners: usize,
-    pub shear_planes: usize,
-    /// Distanța la margine rezultată (grup centrat) [mm]
-    pub a4: f64,
-    /// Mărimi pentru raport: d, My,Rk, fh, Fax,Rk, Kser …
-    pub values: Vec<Value>,
-    /// Modurile de cedare la unghiul din ipoteza determinantă (pe un plan, kN)
-    pub modes: Vec<Mode>,
-    /// Fv,Rk pe tijă (toate planurile) la unghiul determinant [kN]
-    pub f_v_rk: f64,
-    /// Kser pe tijă și plan [N/mm] și rigiditatea întregii îmbinări [kN/mm]
-    pub k_ser: f64,
-    pub k_ser_joint: f64,
-    /// Verificări care nu depind de ipoteză (grosimi, pătrunderi, NP 005)
-    pub geometry: Vec<CheckResult>,
-    pub cases: Vec<JointCaseResult>,
-    pub governing: Option<usize>,
-    pub max_utilization: f64,
-    pub notes: Vec<String>,
-}
 
 /// Grosimile efective (t1, t2) pentru formulele Johansen și pătrunderea în piesa din vârf.
 struct Thick {
@@ -197,6 +38,7 @@ struct Thick {
 
 fn thicknesses(s: &JointSpec) -> Thick {
     let f = &s.fastener;
+    // `.min(..).max(0.0)` în loc de `clamp`: o grosime negativă din date nu oprește programul
     let long = matches!(f.kind, FastenerKind::Bolt | FastenerKind::Dowel) || f.length <= 0.0;
     let m1 = s.member1.t;
     let m2 = s.member2.map(|m| m.t).unwrap_or(0.0);
@@ -205,7 +47,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t2 = if long {
                 m2
             } else {
-                (f.length - m1).clamp(0.0, m2)
+                (f.length - m1).min(m2).max(0.0)
             };
             Thick {
                 cfg_t1: m1,
@@ -218,7 +60,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t1 = if long {
                 m1
             } else {
-                (f.length - m1 - m2).clamp(0.0, m1)
+                (f.length - m1 - m2).min(m1).max(0.0)
             };
             Thick {
                 cfg_t1: t1,
@@ -231,7 +73,7 @@ fn thicknesses(s: &JointSpec) -> Thick {
             let t1 = if long {
                 m1
             } else {
-                (f.length - plate_t).clamp(0.0, m1)
+                (f.length - plate_t).min(m1).max(0.0)
             };
             Thick {
                 cfg_t1: t1,
@@ -266,7 +108,39 @@ struct Ctx<'a> {
     axial: AxialCapacity,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    /// Densitățile, grosimile de calcul și capacitatea axială a tijei pentru alcătuirea `s`.
+    fn new(s: &'a JointSpec) -> Self {
+        let p1 = s.member1.material.props();
+        let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
+        let rho2 = if s.joint.is_steel() { None } else { s.member2 }
+            .map(|m| wc_common::units::in_kg_m3(m.material.props().rho_k))
+            .unwrap_or(rho1);
+        let th = thicknesses(s);
+        let (rho_point, rho_head) = match s.joint {
+            JointType::TimberSingle => (rho2, rho1),
+            JointType::TimberDouble => (rho1, rho1),
+            _ => (rho1, 1e6),
+        };
+        let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
+        let axial = axial_capacity(
+            &s.fastener,
+            rho_point,
+            rho_head,
+            th.t_pen,
+            th.t_head,
+            90.0,
+            fc90,
+        );
+        Ctx {
+            s,
+            th,
+            rho1,
+            rho2,
+            axial,
+        }
+    }
+
     fn shear(&self, a1: f64, a2: f64) -> (ShearCapacity, f64, f64) {
         let f = &self.s.fastener;
         let fh1 = f_h_k(f, self.rho1, a1);
@@ -309,29 +183,8 @@ pub struct FastenerShear {
 
 /// Capacitatea Johansen a unei tije din îmbinarea `s`, la unghiurile α1 (piesa 1) și α2 (piesa 2).
 pub fn fastener_shear(s: &JointSpec, alpha1: f64, alpha2: f64) -> FastenerShear {
-    let f = &s.fastener;
-    let p1 = s.member1.material.props();
-    let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
-    let steel = s.joint.is_steel();
-    let rho2 = if steel { None } else { s.member2 }
-        .map(|m| wc_common::units::in_kg_m3(m.material.props().rho_k))
-        .unwrap_or(rho1);
-    let th = thicknesses(s);
-    let (rho_point, rho_head) = match s.joint {
-        JointType::TimberSingle => (rho2, rho1),
-        JointType::TimberDouble => (rho1, rho1),
-        _ => (rho1, 1e6),
-    };
-    let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
-    let axial = axial_capacity(f, rho_point, rho_head, th.t_pen, th.t_head, 90.0, fc90);
-    let (t1, t2) = (th.cfg_t1, th.cfg_t2);
-    let ctx = Ctx {
-        s,
-        th,
-        rho1,
-        rho2,
-        axial,
-    };
+    let ctx = Ctx::new(s);
+    let (t1, t2) = (ctx.th.cfg_t1, ctx.th.cfg_t2);
     let (cap, fh1, fh2) = ctx.shear(alpha1, alpha2);
     FastenerShear {
         cap,
@@ -367,28 +220,11 @@ pub fn positions(rows: usize, per_row: usize, a1: f64, a2: f64) -> Vec<(f64, f64
 pub fn check_joint(s: &JointSpec, cases: &[JointCase]) -> JointReport {
     let f = &s.fastener;
     let p1 = s.member1.material.props();
-    let rho1 = wc_common::units::in_kg_m3(p1.rho_k);
     let steel = s.joint.is_steel();
     let m2 = if steel { None } else { s.member2 };
     let p2 = m2.map(|m| m.material.props());
-    let rho2 = p2
-        .map(|p| wc_common::units::in_kg_m3(p.rho_k))
-        .unwrap_or(rho1);
-    let th = thicknesses(s);
-    let (rho_point, rho_head) = match s.joint {
-        JointType::TimberSingle => (rho2, rho1),
-        JointType::TimberDouble => (rho1, rho1),
-        _ => (rho1, 1e6),
-    };
-    let fc90 = wc_common::units::in_n_mm2(p1.f_c90_k);
-    let axial = axial_capacity(f, rho_point, rho_head, th.t_pen, th.t_head, 90.0, fc90);
-    let ctx = Ctx {
-        s,
-        th,
-        rho1,
-        rho2,
-        axial,
-    };
+    let ctx = Ctx::new(s);
+    let (rho1, rho2) = (ctx.rho1, ctx.rho2);
     let planes = s.joint.shear_planes();
     let faces = if s.both_faces { 2 } else { 1 };
     let rows = s.rows.max(1);
@@ -834,227 +670,4 @@ pub fn required_per_row(
         }
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn c24(t: f64, h: f64) -> JointMember {
-        JointMember {
-            material: StrengthClass::C24,
-            t,
-            h,
-        }
-    }
-
-    fn spec() -> JointSpec {
-        JointSpec {
-            joint: JointType::TimberDouble,
-            fastener: Fastener::bolt(12.0, 400.0),
-            member1: c24(40.0, 160.0),
-            member2: Some(c24(100.0, 180.0)),
-            angle_deg: 0.0,
-            both_faces: false,
-            rows: 1,
-            per_row: 2,
-            a1: 84.0,
-            a2: 48.0,
-            a3: 100.0,
-            service_class: ServiceClass::SC2,
-            seismic: false,
-            member2_end: false,
-            skip_spacing: false,
-            strap: None,
-        }
-    }
-
-    fn case(n: f64) -> JointCase {
-        JointCase {
-            name: "test".into(),
-            duration: LoadDuration::ShortTerm,
-            n,
-            v: 0.0,
-            m: 0.0,
-            f_ax: 0.0,
-            seismic: false,
-        }
-    }
-
-    #[test]
-    fn double_shear_bolts_capacity() {
-        let s = spec();
-        let r = check_joint(&s, &[case(10.0)]);
-        // capacitatea de calcul pe îmbinare = kmod·2·Fv,Rk·nef/γM
-        let f = &s.fastener;
-        let fh = f_h_k(f, 350.0, 0.0);
-        let cap = johansen(
-            f,
-            ShearConfig::TimberDouble {
-                t1: 40.0,
-                t2: 100.0,
-                fh1: fh,
-                fh2: fh,
-            },
-            r.values
-                .iter()
-                .find(|x| x.symbol == "Fax,Rk")
-                .unwrap()
-                .value
-                * 1000.0,
-        );
-        let nef = k_ef(f, 2, 84.0, 0.0);
-        let rd = 0.9 * 2.0 * cap.f_v_rk * nef / 1.3;
-        let lat = &r.cases[0].checks[0];
-        assert!(
-            (lat.utilization - 5000.0 / rd).abs() < 1e-9,
-            "{} vs {}",
-            lat.utilization,
-            5000.0 / rd
-        );
-        assert_eq!(r.fasteners, 2);
-        assert_eq!(r.shear_planes, 2);
-        assert!((r.a4 - 80.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn perpendicular_force_uses_k90_and_splitting() {
-        let mut s = spec();
-        s.angle_deg = 90.0;
-        let r = check_joint(&s, &[case(8.0)]);
-        let c = &r.cases[0];
-        assert!((c.alpha1 - 0.0).abs() < 1e-9);
-        assert!((c.alpha2 - 90.0).abs() < 1e-9);
-        assert!(c
-            .checks
-            .iter()
-            .any(|k| k.reference.starts_with("EC5 8.1.4")));
-    }
-
-    #[test]
-    fn moment_group() {
-        // 2 × 2 buloane, M = 1 kNm: forța pe tijă = M·r/Σr²
-        let mut s = spec();
-        s.joint = JointType::TimberSingle;
-        s.member1 = c24(100.0, 200.0);
-        s.rows = 2;
-        s.per_row = 2;
-        s.a1 = 200.0;
-        s.a2 = 100.0;
-        let mut c = case(0.0);
-        c.m = 1.0;
-        let r = check_joint(&s, &[c]);
-        let rr = (100.0f64 * 100.0 + 50.0 * 50.0).sqrt();
-        let exp = 1e6 * rr / (4.0 * rr * rr) / 1000.0;
-        assert!(
-            (r.cases[0].f_max - exp).abs() < 1e-9,
-            "{} vs {exp}",
-            r.cases[0].f_max
-        );
-    }
-
-    #[test]
-    fn required_count_grows_with_force() {
-        let s = spec();
-        let (n1, _) = required_per_row(&s, &[case(5.0)], 20).unwrap();
-        let (n2, _) = required_per_row(&s, &[case(20.0)], 20).unwrap();
-        assert!(n2 > n1, "{n1} {n2}");
-    }
-
-    #[test]
-    fn spacing_violation_detected() {
-        let mut s = spec();
-        s.a1 = 30.0;
-        let r = check_joint(&s, &[case(1.0)]);
-        let sp = r.cases[0]
-            .checks
-            .iter()
-            .find(|c| c.title.starts_with("Distanțe"))
-            .unwrap();
-        assert!(sp.utilization > 1.0);
-    }
-
-    #[test]
-    fn seismic_hierarchy() {
-        let mut s = spec();
-        s.seismic = true;
-        let r = check_joint(&s, &[case(1.0)]);
-        assert!(r.geometry.iter().any(|c| c.reference.starts_with("NP 005")));
-        // în gruparea seismică capacitatea zonei disipative scade cu βsd
-        let mut c = case(1.0);
-        c.duration = LoadDuration::Instantaneous;
-        let lateral = |r: &JointReport| {
-            r.cases[0]
-                .checks
-                .iter()
-                .find(|k| k.title.starts_with("Capacitatea laterală"))
-                .expect("verificarea tijei")
-                .utilization
-        };
-        let base = lateral(&check_joint(&s, std::slice::from_ref(&c)));
-        c.seismic = true;
-        let seis = lateral(&check_joint(&s, &[c]));
-        assert!((seis * BETA_SD - base).abs() < 1e-9, "{base} {seis}");
-    }
-
-    #[test]
-    fn nailed_steel_plate_both_faces() {
-        let mut f = Fastener::new(FastenerKind::NailRing, 4.0, 50.0, 600.0);
-        f.predrilled = false;
-        let s = JointSpec {
-            joint: JointType::SteelSingle { plate_t: 2.0 },
-            fastener: f,
-            member1: c24(80.0, 120.0),
-            member2: None,
-            angle_deg: 0.0,
-            both_faces: true,
-            rows: 3,
-            per_row: 4,
-            a1: 40.0,
-            a2: 28.0,
-            a3: 60.0,
-            service_class: ServiceClass::SC2,
-            seismic: false,
-            member2_end: false,
-            skip_spacing: false,
-            strap: None,
-        };
-        let r = check_joint(&s, &[case(20.0)]);
-        assert_eq!(r.fasteners, 24);
-        assert!(
-            r.cases[0].f_max > 0.8 && r.cases[0].f_max < 0.85,
-            "{}",
-            r.cases[0].f_max
-        );
-        assert!(r.k_ser_joint > 0.0);
-    }
-
-    #[test]
-    fn bolt_uplift() {
-        let s = JointSpec {
-            joint: JointType::SteelSingle { plate_t: 12.0 },
-            fastener: Fastener::bolt(12.0, 400.0),
-            member1: c24(150.0, 150.0),
-            member2: None,
-            angle_deg: 0.0,
-            both_faces: false,
-            rows: 1,
-            per_row: 1,
-            a1: 0.0,
-            a2: 0.0,
-            a3: 500.0,
-            service_class: ServiceClass::SC2,
-            seismic: false,
-            member2_end: false,
-            skip_spacing: false,
-            strap: None,
-        };
-        let mut c = case(0.0);
-        c.v = 3.0;
-        c.f_ax = 4.0;
-        let r = check_joint(&s, &[c]);
-        let checks = &r.cases[0].checks;
-        assert!(checks.iter().any(|c| c.title.contains("șaibă")));
-        assert!(checks.iter().any(|c| c.title.contains("Ruperea tijei")));
-    }
 }

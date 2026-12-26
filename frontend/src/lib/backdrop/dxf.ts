@@ -1,7 +1,7 @@
 // Planul arhitectului din DXF ca desen de fundal: spre deosebire de importul de bare, se citesc și
 // blocurile (oricât de imbricate), arcele, curbele, cotele și textele.
-import { cross, scale, unit, type V3 } from "../structure3d";
-import { dxfPairs, dxfSection, dxfUnit, headerVar, num, str, type DxfEntity, type Pair } from "../dxfRead";
+import { cross, scale, unit, type V3 } from "../structure/structure3d";
+import { dxfPairs, dxfSection, dxfUnit, headerVar, num, str, type DxfEntity, type Pair } from "../structure/dxfRead";
 import { GeoBuilder } from "./build";
 import type { BackdropGeo } from "./types";
 

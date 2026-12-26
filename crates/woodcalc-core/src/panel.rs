@@ -25,7 +25,7 @@ use wc_ec5::{check_member, DesignForces, MemberDesign, MemberReport, Stability};
 use wc_materials::RectSection;
 
 use crate::joints::RoofJointResult;
-use crate::vierendeel::{unit_frame, VierendeelJoint, VierendeelSpec};
+use crate::wall::vierendeel::{unit_frame, VierendeelJoint, VierendeelSpec};
 use crate::wall::WallMemberResult;
 
 use wc_common::GRAVITY;
@@ -140,7 +140,7 @@ pub struct PanelResult {
     pub joint: Option<RoofJointResult>,
     /// Prinderea axială (șuruburi în capul traversei)
     #[serde(default)]
-    pub screws: Option<crate::vierendeel::VierendeelJointResult>,
+    pub screws: Option<crate::wall::vierendeel::VierendeelJointResult>,
     pub notes: Vec<String>,
     pub max_utilization: f64,
 }
@@ -159,7 +159,7 @@ pub fn joint_k_r(pg: &PanelGirder, chord: &MemberDesign) -> f64 {
         }
         let per_row = (pg.count / 2) as f64;
         let t_pen = (pg.fastener.length - in_mm(chord.section.h)).max(0.0);
-        let k = crate::vierendeel::screw_axial_k_ser(&pg.fastener, t_pen) * 2.0 / 3.0;
+        let k = crate::wall::vierendeel::screw_axial_k_ser(&pg.fastener, t_pen) * 2.0 / 3.0;
         let r = pg.a1 / 2.0;
         return 2.0 * per_row * k * r * r / 1e6;
     }
@@ -413,7 +413,7 @@ pub fn check_posts(
 ) -> (
     WallMemberResult,
     Option<RoofJointResult>,
-    Option<crate::vierendeel::VierendeelJointResult>,
+    Option<crate::wall::vierendeel::VierendeelJointResult>,
 ) {
     let lines = pg.lines.max(1) as f64;
     let (t, _) = top_bottom(pg, top);
@@ -428,7 +428,7 @@ pub fn check_posts(
     post.bearing = None;
     let mut best: Option<WallMemberResult> = None;
     let mut cases = Vec::new();
-    let mut axial_best: Option<crate::vierendeel::VierendeelJointResult> = None;
+    let mut axial_best: Option<crate::wall::vierendeel::VierendeelJointResult> = None;
     // nodul cu pătrunderea cea mai mică (talpa cea mai groasă sub capul șurubului)
     let (_, bch) = top_bottom(pg, top);
     let head_chord = if bch.section.h > t.section.h {
@@ -443,7 +443,7 @@ pub fn check_posts(
         chord_layers: 1,
         post: pg.post.clone(),
         joint: VierendeelJoint::Screwed,
-        screws: Some(crate::vierendeel::VierendeelScrews {
+        screws: Some(crate::wall::vierendeel::VierendeelScrews {
             fastener: pg.fastener,
             per_row: (pg.count / 2).max(1),
             lever: pg.a1,
@@ -492,11 +492,16 @@ pub fn check_posts(
         }
         if pg.joint_kind == PanelJointKind::Axial {
             // N din traversă: + întindere (cuplul + întinderea smulg șuruburile)
-            let checks =
-                crate::vierendeel::joint_checks(&vspec, c, pn, pm, in_mm(vspec.chord.section.h));
+            let checks = crate::wall::vierendeel::joint_checks(
+                &vspec,
+                c,
+                pn,
+                pm,
+                in_mm(vspec.chord.section.h),
+            );
             let u = checks.iter().map(|x| x.utilization).fold(0.0, f64::max);
             if axial_best.as_ref().is_none_or(|b| u > b.max_utilization) {
-                axial_best = Some(crate::vierendeel::VierendeelJointResult {
+                axial_best = Some(crate::wall::vierendeel::VierendeelJointResult {
                     combination: c.name.clone(),
                     m: pm,
                     n: pn,

@@ -163,7 +163,7 @@ fn starting_point_does_not_matter_much() {
 
 #[test]
 fn garage_structure_is_sized_with_the_frame_model() {
-    use crate::structure3d_templates::{garage, GarageParams};
+    use crate::structure3d::templates::{garage, GarageParams};
     let p: GarageParams = serde_json::from_value(json!({
         "length": 6.0, "width": 3.5, "height": 2.5, "roof": "duopitch", "slope_deg": 25.0, "post_spacing": 3.0,
         "rafter_spacing": 0.75, "brace": 0.6, "roof_dead": 0.5,

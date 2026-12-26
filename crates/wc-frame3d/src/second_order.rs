@@ -116,21 +116,7 @@ impl<'a> SecondOrder<'a> {
             adj[b.i].push(b.j);
             adj[b.j].push(b.i);
         }
-        let has_bar: Vec<bool> = adj.iter().map(|a| !a.is_empty()).collect();
-        let panels: Vec<PanelB> = model
-            .panels
-            .iter()
-            .map(|p| panel_b(model, p, &|n| n < nn && has_bar[n]))
-            .collect();
-        for p in &panels {
-            for (a, _) in &p.nodes {
-                adj[*a].extend(p.nodes.iter().map(|x| x.0).filter(|b| b != a));
-            }
-        }
-        for a in adj.iter_mut() {
-            a.sort_unstable();
-            a.dedup();
-        }
+        let panels = panels_with_adjacency(model, &mut adj);
         let mut held = vec![[false; 6]; nn];
         // reazemele elastice și cele care doar apasă rămân ecuații
         for s in &model.supports {

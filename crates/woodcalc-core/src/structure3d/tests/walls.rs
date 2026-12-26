@@ -1,7 +1,7 @@
 //! Pereții din structură: reazemele date barelor și forțele date înapoi.
 
 use super::*;
-use crate::structure3d_walls::StructWall;
+use crate::structure3d::walls::StructWall;
 
 fn wall(name: &str, a: [f64; 2], b: [f64; 2]) -> StructWall {
     StructWall {

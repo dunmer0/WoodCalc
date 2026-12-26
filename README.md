@@ -10,20 +10,37 @@ Vezi [docs/ROADMAP.md](docs/ROADMAP.md) pentru plan.
 
 ```
 crates/
-  wc-common      tipuri comune: unități (uom), clase de exploatare, durată, rezultate verificări
-  wc-materials   clase de rezistență (EN 338, EN 14080), secțiuni, kmod/kdef/γM/kh
-  wc-actions     acțiuni, factori ψ, combinații CR 0-2012
-  wc-ec5         verificări SLU și SLS (EC5)
-  wc-statics     calcul static 2D pe bare (metoda deplasărilor), modele de grinzi
-  wc-loads       încărcări din norme: zăpadă CR 1-1-3/2012, vânt CR 1-1-4/2012
-  wc-truss       geometria parametrică a fermelor (de acoperiș și cu tălpi paralele)
-  wc-takeoff     modelul de export (piese, plăci, feronerie), extrasul de materiale și fișierul Excel
-  wc-drawing     planșe: vederi cu linii ascunse, cote, mărci, cartuș; PDF (prin interfață) și DXF
-  wc-ifc         export IFC4 / IFC2x3 al pieselor
-  woodcalc-core  fațadă: re-exportă crate-urile și adaugă fluxurile compuse
-app/src-tauri    aplicația Tauri: doar comenzi subțiri peste woodcalc-core
-frontend/        interfața Svelte 5 + Vite + TypeScript (separată de Rust)
+  wc-common       tipuri comune: unități (uom), clase de exploatare, durată, rezultate verificări, geometrie
+  wc-materials    clase de rezistență (EN 338, EN 14080), secțiuni, kmod/kdef/γM/kh, oțel
+  wc-section      secțiuni compuse (poligon, secțiune transformată, Anexa B)
+  wc-actions      acțiuni, factori ψ, combinații CR 0-2012, căutarea acțiunilor (lookup)
+  wc-loads        încărcări din norme: zăpadă CR 1-1-3/2012, vânt CR 1-1-4/2012, seism
+  wc-statics      calcul static 2D pe bare (metoda deplasărilor), modele de grinzi
+  wc-frame3d      calcul static 3D pe bare (ordinul 1 și 2, diafragme)
+  wc-ec5          verificări SLU și SLS (EC5)
+  wc-connections  îmbinări cu tije (EC5 cap. 8), conectori, rezemări, chertări
+  wc-nodes        noduri cu plăci metalice: resorturi pe tije, plăci și lemn în element finit
+  wc-steel        grinzi de oțel (EC3)
+  wc-truss        geometria parametrică a fermelor (de acoperiș și cu tălpi paralele)
+  wc-roofgen      acoperișuri pe contur (schelet drept, pante diferite)
+  wc-building     clădirea pe niveluri: descărcarea pereților și planșeelor
+  wc-sizing       dimensionarea automată a secțiunilor și compararea variantelor
+  wc-takeoff      modelul de export (piese, plăci, feronerie), extrasul de materiale și fișierul Excel
+  wc-drawing      planșe: vederi cu linii ascunse, cote, mărci, cartuș; PDF (prin interfață) și DXF
+  wc-ifc          export IFC4 / IFC2x3 al pieselor
+  woodcalc-core   fațadă: re-exportă crate-urile și adaugă fluxurile compuse, pe domenii:
+                  beam_analysis, roof, truss, wall, floor, building, joints, structure3d, sizing;
+                  ipc.rs = singura poartă a comenzilor (o comandă nouă = un braț în `dispatch`)
+app/src-tauri     aplicația Tauri: o singură comandă subțire peste woodcalc-core::ipc
+frontend/         interfața Svelte 5 + Vite + TypeScript (separată de Rust)
+  src/lib/        api, invoke, types, util, project, ui (starea comună) și un dosar pe domeniu:
+                  ui (piese generale), app, element, design, roof, truss, wall, floor, building,
+                  joints, nodes, structure, model, backdrop, export, report
 ```
+
+Cum e scris un calcul: fișierul domeniului (de exemplu `roof.rs`) ține funcția principală, scurtă,
+care cheamă pe rând pașii numiți din dosarul cu același nume (`roof/rafters.rs`, `roof/purlins.rs`,
+`roof/plates.rs`…). Tipurile de date stau în `types.rs`, testele în `tests.rs`.
 
 Toate calculele stau în crate-urile Rust; frontend-ul doar afișează și apelează comenzile Tauri.
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   // O îmbinare în breviar: alcătuirea, schița cotată, modurile Johansen, ipoteza determinantă.
-  import JointSketch from "../JointSketch.svelte";
+  import JointSketch from "../joints/JointSketch.svelte";
   import type { ReportLevel } from "../project.svelte";
   import { durationLabel, fmtNum, pct, utilClass } from "../types";
   import { jointSpecText, type JointItem } from "./build";

@@ -1,9 +1,9 @@
 // Pereți și planșee ca piese: montanți, tălpi, goluri cu buiandrugi, rigle, diagonale, grinzi, podină.
 // Aceleași poziții ca în desenul peretelui (WallDrawing) și în vederea 3D a clădirii.
-import { add, scale, type V3 } from "../structure3d";
+import { add, scale, type V3 } from "../structure/structure3d";
 import type { FloorState, WallState } from "../project.svelte";
 import type { FloorKind, FloorSpec, MemberDesign, WallAnalysis, WallSpec } from "../types";
-import { inOpening, studPositions } from "../wallGeometry";
+import { inOpening, studPositions } from "../wall/wallGeometry";
 import { fastenerHw } from "./hardware";
 import { prism, plies } from "./parts";
 import type { Hardware, PanelArea, Part } from "./types";

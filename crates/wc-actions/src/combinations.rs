@@ -212,17 +212,22 @@ fn push_unique(out: &mut Vec<Combination>, c: Combination) {
     }
 }
 
+/// Acțiunile care pot fi pe rând predominante într-un set de variabile; fără variabile rămâne
+/// o singură situație, fără acțiune predominantă.
+fn leaders(set: &[usize]) -> Vec<Option<usize>> {
+    if set.is_empty() {
+        vec![None]
+    } else {
+        set.iter().map(|&i| Some(i)).collect()
+    }
+}
+
 /// SLU, gruparea fundamentală (CR 0-2012, 6.4.3.2 și Tabel 7.2).
 /// Acțiunile permanente se iau toate cu γG,sup sau toate cu γG,inf.
 pub fn uls_fundamental(actions: &[Action]) -> Vec<Combination> {
     let mut out = Vec::new();
     for set in variable_subsets(actions) {
-        let leaders: Vec<Option<usize>> = if set.is_empty() {
-            vec![None]
-        } else {
-            set.iter().map(|&i| Some(i)).collect()
-        };
-        for leading in leaders {
+        for leading in leaders(&set) {
             for g in [GAMMA_G_SUP, GAMMA_G_INF] {
                 if set.is_empty() && g == GAMMA_G_INF {
                     continue;
@@ -306,12 +311,7 @@ pub fn uls(actions: &[Action]) -> Vec<Combination> {
 pub fn sls(actions: &[Action], kind: CombinationKind) -> Vec<Combination> {
     let mut out = Vec::new();
     for set in variable_subsets(actions) {
-        let leaders: Vec<Option<usize>> = if set.is_empty() {
-            vec![None]
-        } else {
-            set.iter().map(|&i| Some(i)).collect()
-        };
-        for leading in leaders {
+        for leading in leaders(&set) {
             let factors: Vec<f64> = actions
                 .iter()
                 .enumerate()

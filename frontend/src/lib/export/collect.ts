@@ -2,14 +2,14 @@
 // alături când nu sunt în plan), plăci și feronerie. De aici ies extrasul, planșele și IFC-ul.
 import { invoke } from "../invoke";
 import { analyzeRoof, analyzeTruss, analyzeWall } from "../api";
-import { analyzePlanSteelBeam, beamName, elementOf, topLevel, wallLength, type PlanBeam } from "../building";
-import { roofFrame, structureFromBuilding, trussStructure } from "../buildingStructure";
+import { analyzePlanSteelBeam, beamName, elementOf, topLevel, wallLength, type PlanBeam } from "../building/building";
+import { roofFrame, structureFromBuilding, trussStructure } from "../building/buildingStructure";
 import { seismicSite, wallAnalysisInput, type ElementState, type FloorState, type Project, type RoofState, type TrussState, type WallState } from "../project.svelte";
 import { settings } from "../report/settings.svelte";
-import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure3d";
+import { add, newStructure, scale, structureFromRoof, type StructureSpec, type V3 } from "../structure/structure3d";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
-import { hasShell, wallFrame } from "../structureShell";
+import { hasShell, wallFrame } from "../structure/structureShell";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";

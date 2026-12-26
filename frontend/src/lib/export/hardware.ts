@@ -1,11 +1,11 @@
 // Feroneria pentru extras: tije cu nume de comandă, plăci, conectori și ancore, din îmbinările
 // calculate (ale proiectului, ale șarpantelor și ale fermelor).
-import { analyzeNode, overallB, timberGrip, type FastenerGroup, type NodeSpec, type P2 } from "../nodes";
+import { analyzeNode, overallB, timberGrip, type FastenerGroup, type NodeSpec, type P2 } from "../nodes/nodes";
 import type { JointState } from "../project.svelte";
-import { analyzeShoe, type Anchors } from "../shoe";
+import { analyzeShoe, type Anchors } from "../nodes/shoe";
 import { fmtNum, type Fastener, type JointSpec, type RoofAnalysis, type RoofJointResult, type RoofSpec, type TrussAnalysis, type TrussSpec } from "../types";
-import { joiningCount, packs } from "../cuts";
-import { groupB, joinedOf, spacedOf, type StructureSpec } from "../structure3d";
+import { joiningCount, packs } from "../structure/cuts";
+import { groupB, joinedOf, spacedOf, type StructureSpec } from "../structure/structure3d";
 import type { Hardware } from "./types";
 import { snap } from "../util";
 

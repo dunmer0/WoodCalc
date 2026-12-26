@@ -1,5 +1,5 @@
 // Adună puncte, segmente și triunghiuri pe straturi și niveluri, apoi le pune în tablourile din `BackdropGeo`.
-import type { V3 } from "../structure3d";
+import type { V3 } from "../structure/structure3d";
 import type { BackdropGeo, BackdropPart, BackdropText } from "./types";
 
 const MAX_POINTS = 12_000_000;

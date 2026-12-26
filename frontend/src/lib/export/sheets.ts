@@ -1,6 +1,6 @@
 // Ce vederi intră pe planșe: planurile nivelurilor, vederile fiecărei șarpante / structuri și
 // elevațiile pereților, fermelor și grinzilor.
-import { unit, type V3 } from "../structure3d";
+import { unit, type V3 } from "../structure/structure3d";
 import type { Collected } from "./collect";
 import type { Part, SheetGroup, ViewSpec } from "./types";
 

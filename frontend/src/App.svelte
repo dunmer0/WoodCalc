@@ -1,39 +1,42 @@
 <script lang="ts">
-  import { expandable } from "./lib/expandable";
+  import Tabs from "./lib/ui/Tabs.svelte";
+  import { expandable } from "./lib/ui/expandable";
   import { onMount } from "svelte";
   import { analyzeBeam, listMaterials } from "./lib/api";
-  import BeamScheme from "./lib/BeamScheme.svelte";
-  import ChecksPanel from "./lib/ChecksPanel.svelte";
-  import CombosTable from "./lib/CombosTable.svelte";
-  import Diagram from "./lib/Diagram.svelte";
-  import NmPanel from "./lib/NmPanel.svelte";
-  import DirectPanel from "./lib/DirectPanel.svelte";
-  import ElementData from "./lib/ElementData.svelte";
+  import BeamScheme from "./lib/element/BeamScheme.svelte";
+  import ChecksPanel from "./lib/element/ChecksPanel.svelte";
+  import CombosTable from "./lib/element/CombosTable.svelte";
+  import Diagram from "./lib/element/Diagram.svelte";
+  import NmPanel from "./lib/element/NmPanel.svelte";
+  import DirectPanel from "./lib/element/DirectPanel.svelte";
+  import ElementData from "./lib/element/ElementData.svelte";
   import { openProject, persist, store, seismicSite } from "./lib/project.svelte";
-  import ProjectDialog from "./lib/ProjectDialog.svelte";
-  import Crumb from "./lib/Crumb.svelte";
-  import SettingsDialog from "./lib/SettingsDialog.svelte";
+  import ProjectDialog from "./lib/app/ProjectDialog.svelte";
+  import Crumb from "./lib/ui/Crumb.svelte";
+  import SettingsDialog from "./lib/app/SettingsDialog.svelte";
   import ReportDialog from "./lib/report/ReportDialog.svelte";
   import ExportDialog from "./lib/export/ExportDialog.svelte";
   import { captureView } from "./lib/report/capture";
-  import RoofView from "./lib/RoofView.svelte";
-  import TrussView from "./lib/TrussView.svelte";
-  import JointView from "./lib/JointView.svelte";
-  import ConnectorView from "./lib/ConnectorView.svelte";
-  import NodeView from "./lib/NodeView.svelte";
-  import NotchView from "./lib/NotchView.svelte";
-  import SeatView from "./lib/SeatView.svelte";
-  import ShoeView from "./lib/ShoeView.svelte";
-  import AssemblyView from "./lib/AssemblyView.svelte";
-  import WallView from "./lib/WallView.svelte";
-  import FloorView from "./lib/FloorView.svelte";
-  import BuildingView from "./lib/BuildingView.svelte";
-  import StructureView from "./lib/StructureView.svelte";
-  import { syncLinkedStructures } from "./lib/structureLink";
-  import Sidebar from "./lib/Sidebar.svelte";
-  import { checkForUpdate, installUpdate, updateState } from "./lib/updater.svelte";
-  import FileMenu from "./lib/FileMenu.svelte";
+  import RoofView from "./lib/roof/RoofView.svelte";
+  import TrussView from "./lib/truss/TrussView.svelte";
+  import JointView from "./lib/joints/JointView.svelte";
+  import ConnectorView from "./lib/joints/ConnectorView.svelte";
+  import NodeView from "./lib/nodes/NodeView.svelte";
+  import NotchView from "./lib/joints/NotchView.svelte";
+  import SeatView from "./lib/joints/SeatView.svelte";
+  import ShoeView from "./lib/nodes/ShoeView.svelte";
+  import AssemblyView from "./lib/nodes/AssemblyView.svelte";
+  import WallView from "./lib/wall/WallView.svelte";
+  import FloorView from "./lib/floor/FloorView.svelte";
+  import BuildingView from "./lib/building/BuildingView.svelte";
+  import StructureView from "./lib/structure/StructureView.svelte";
+  import { syncLinkedStructures } from "./lib/structure/structureLink";
+  import Sidebar from "./lib/app/Sidebar.svelte";
+  import { checkForUpdate, installUpdate, updateState } from "./lib/app/updater.svelte";
+  import FileMenu from "./lib/app/FileMenu.svelte";
   import { layout, ui } from "./lib/ui.svelte";
+  import { autoRecalc } from "./lib/ui/recalc.svelte";
+  import { projectActions } from "./lib/util";
   import ModelIcon from "./lib/model/Icon.svelte";
   import { fmtNum, type BeamAnalysis, type CheckResult, type MaterialEntry } from "./lib/types";
 
@@ -86,38 +89,28 @@
   });
 
   // Recalcul automat (cu întârziere) la orice schimbare a elementului sau a acțiunilor
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKey = "";
-  $effect(() => {
-    if (!el || el.mode !== "loads") return;
-    const key = JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]);
-    if (key === lastKey) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => recalc(key), 250);
-  });
-
-  async function recalc(key = JSON.stringify([el!.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic])) {
-    lastKey = key;
-    const current = el!;
-    try {
-      const actions = $state.snapshot(store.project.actions).map((a) => ({ ...a, exclusive_group: a.exclusive_group || null }));
-      const r = await analyzeBeam($state.snapshot(current.beam), actions, $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
-      analysis = r;
-      analysisError = "";
-      selectedCombo = r.governing;
-      current.lastUtil = r.max_utilization;
-    } catch (e) {
-      analysis = null;
-      analysisError = String(e);
-    }
-  }
-
-  $effect(() => {
+  const calc = autoRecalc({
+    key: () => (el && el.mode === "loads" ? JSON.stringify([el.beam, store.project.actions, store.project.snow, store.project.wind, store.project.seismic]) : null),
     // la schimbarea elementului selectat, golim rezultatele vechi
-    store.view.kind; store.view.index;
-    analysis = null;
-    lastKey = "";
-    directChecks = [];
+    reset: () => {
+      analysis = null;
+      directChecks = [];
+    },
+    run: async (stale) => {
+      const current = el!;
+      try {
+        const r = await analyzeBeam($state.snapshot(current.beam), projectActions(store.project), $state.snapshot(store.project.snow), $state.snapshot(store.project.wind), seismicSite(store.project));
+        if (stale()) return;
+        analysis = r;
+        analysisError = "";
+        selectedCombo = r.governing;
+        current.lastUtil = r.max_utilization;
+      } catch (e) {
+        if (stale()) return;
+        analysis = null;
+        analysisError = String(e);
+      }
+    },
   });
 
   const groups = $derived.by(() => {
@@ -165,7 +158,7 @@
       {/if}
     </div>
     <div id="mode-slot"></div>
-    <FileMenu onrecalc={() => { lastKey = ""; if (el) recalc(); }} />
+    <FileMenu onrecalc={calc.now} />
     <button class="outline" onclick={() => openProject("loads")}>Date proiect</button>
     <div class="spacer"></div>
     {#if updateState.current && !layout.modeling}<span class="muted small version" title="Versiunea instalată">v{updateState.current}</span>{/if}
@@ -240,12 +233,7 @@
         {#if el.mode === "direct"}
           <DirectPanel bind:el={store.project.elements[store.view.index]} actions={store.project.actions} {materials} bind:checks={directChecks} />
         {:else}
-          <div role="tablist" class="tabs">
-            <button role="tab" aria-selected={tab === "diagrams"} class:active={tab === "diagrams"} onclick={() => (tab = "diagrams")}>Rezultate</button>
-            <button role="tab" aria-selected={tab === "data"} class:active={tab === "data"} onclick={() => (tab = "data")}>Date</button>
-            <button role="tab" aria-selected={tab === "nm"} class:active={tab === "nm"} onclick={() => (tab = "nm")}>Interacțiune N–M</button>
-            <button role="tab" aria-selected={tab === "combos"} class:active={tab === "combos"} onclick={() => (tab = "combos")}>Combinații ({analysis?.combos.length ?? 0})</button>
-          </div>
+          <Tabs bind:value={tab} tabs={[{ id: "diagrams", label: "Rezultate" }, { id: "data", label: "Date" }, { id: "nm", label: "Interacțiune N–M" }, { id: "combos", label: `Combinații (${analysis?.combos.length ?? 0})` }]} />
 
           {#if analysisError}<p class="bad">{analysisError}</p>{/if}
 

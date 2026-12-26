@@ -1,7 +1,7 @@
 // Modelul IFC al arhitectului ca fundal: triunghiurile fiecărui element (web-ifc) și muchiile lui
 // vizibile, grupate pe tip de element și pe nivel. Rulează în `ifc.worker.ts`.
 import * as WebIFC from "web-ifc";
-import type { V3 } from "../structure3d";
+import type { V3 } from "../structure/structure3d";
 import { GeoBuilder } from "./build";
 import type { BackdropGeo } from "./types";
 
