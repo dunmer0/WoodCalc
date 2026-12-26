@@ -141,6 +141,10 @@ export interface SWall {
   racking: boolean;
   /** capătul de sus e ținut ⟂ pe perete (planșeu, acoperiș, pereți transversali) */
   hold_out: boolean;
+  /** rigiditatea în planul lui [kN/mm], din calculul peretelui (plăcile cu lunecarea tijelor); null = rigid */
+  k_plane?: number | null;
+  /** ales de utilizator: peretele rămâne rigid în planul lui, orice rigiditate ar avea */
+  rigid?: boolean;
   /** aria de fațadă pentru vântul din planul peretelui, împărțită automat */
   facade: boolean;
 }

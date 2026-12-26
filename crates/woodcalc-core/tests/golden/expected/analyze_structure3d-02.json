@@ -4,7 +4,7 @@
 "ok.actions[].kind": ["permanent","snow","wind","wind","imposed_residential"],
 "ok.actions[].name": ["G","S","W+","W−","Q"],
 "ok.assumptions[].reference": {"hash":"5fe4185aba5e6e0e","texts":12},
-"ok.assumptions[].text": {"hash":"7c0a748ce1fa5919","texts":12},
+"ok.assumptions[].text": {"hash":"f724708c243560bf","texts":12},
 "ok.assumptions[].topic": {"hash":"e9fd43bb03c55180","texts":12},
 "ok.bars[].cantilever": {"hash":"90ac5fc7492413a5","texts":154},
 "ok.bars[].combo": {"abs":2926.0,"max":19.0,"min":19.0,"n":154,"sum":2926.0},

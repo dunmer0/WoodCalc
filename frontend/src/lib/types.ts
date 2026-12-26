@@ -689,6 +689,8 @@ export interface RackingResult {
   facade_pressure: number; facade_force: number; wind_action: number | null; method: RackingMethod;
   fastener: PanelFastenerCap; fastener2: PanelFastenerCap | null; s0: number | null; k_s: number | null;
   segments: RackingSegment[]; combination: string; f_f_rd: number; f_v_ed: number; f_v_rd: number; checks: CheckResult[]; max_utilization: number;
+  /** Rigiditatea peretelui în planul lui, la talpa de sus [kN/mm] */
+  stiffness?: number;
 }
 export interface PanelFastenerCap { f_h1: number; f_h2: number; t2: number; f_v_rk: number; shear: { modes: Mode[] } }
 export interface WallAnalysis {

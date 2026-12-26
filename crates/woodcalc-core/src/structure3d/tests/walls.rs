@@ -150,3 +150,59 @@ fn seismic_forces_reach_the_walls() {
     let x = r.walls[0].h_seismic + r.walls[1].h_seismic;
     assert!(x >= base * 0.999 && x < 1.3 * base, "{x} {base}");
 }
+
+#[test]
+fn wall_with_real_stiffness_moves_and_shares_the_force() {
+    // o grindă pe talpa unui perete cu 2 kN/mm în planul lui, împinsă cu 10 kN în lungul lui
+    let mut inp = plain(
+        100.0,
+        200.0,
+        vec![[0.0, 0.0, 3.0], [6.0, 0.0, 3.0]],
+        &[(0, 1)],
+    );
+    inp.self_weight = false;
+    inp.node_loads = vec![StructNodeLoad {
+        action: 2,
+        node: 0,
+        f: [10.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }];
+    let mut w = wall("Sud", [0.0, 0.0], [6.0, 0.0]);
+    w.k_plane = Some(2.0);
+    inp.walls = vec![w];
+    let r = analyze_structure3d(&inp).unwrap();
+    // peretele ia toată forța și se deplasează cu F/K = 5 mm (grinda se scurtează foarte puțin)
+    assert!((r.walls[0].h[2] - 10.0).abs() < 1e-6, "{:?}", r.walls[0].h);
+    let u = r.cases[2].displacements[1][0];
+    assert!((u - 5.0).abs() < 0.1, "{u}");
+    // rigid: nicio deplasare
+    inp.walls[0].k_plane = None;
+    let rigid = analyze_structure3d(&inp).unwrap();
+    assert!(rigid.cases[2].displacements[1][0].abs() < 1e-6);
+    assert!((rigid.walls[0].h[2] - 10.0).abs() < 1e-6);
+
+    // doi pereți paraleli legați printr-o grindă: forța se împarte după rigiditate
+    let mut two = plain(
+        100.0,
+        200.0,
+        vec![
+            [0.0, 0.0, 3.0],
+            [6.0, 0.0, 3.0],
+            [0.0, 0.2, 3.0],
+            [6.0, 0.2, 3.0],
+        ],
+        &[(0, 1), (2, 3), (0, 2), (1, 3)],
+    );
+    two.self_weight = false;
+    two.node_loads = inp.node_loads.clone();
+    let mut a = wall("A", [0.0, 0.0], [6.0, 0.0]);
+    a.k_plane = Some(3.0);
+    a.thickness = 0.05;
+    let mut b = wall("B", [0.0, 0.2], [6.0, 0.2]);
+    b.k_plane = Some(1.0);
+    b.thickness = 0.05;
+    two.walls = vec![a, b];
+    let r2 = analyze_structure3d(&two).unwrap();
+    let (ha, hb) = (r2.walls[0].h[2], r2.walls[1].h[2]);
+    assert!((ha + hb - 10.0).abs() < 1e-6, "{ha} {hb}");
+    assert!(ha > 2.0 * hb, "{ha} {hb}");
+}

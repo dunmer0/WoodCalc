@@ -639,6 +639,9 @@ export async function analyzeShell(p: Project, st: StructureState, alive: () => 
       return util(ws, w.id, async () => {
         const r = await cached("wall", wallAnalysisInput(p, ws), () => analyzeWallFor(p, ws));
         analyses.set(w.id, r);
+        // rigiditatea în plan a peretelui intră în calculul structurii la rularea următoare (nu depinde de încărcări)
+        const k = w.rigid || !w.racking || !r.racking?.stiffness ? null : Number(r.racking.stiffness.toPrecision(4));
+        if (alive() && (w.k_plane ?? null) !== k) w.k_plane = k;
         return r.max_utilization;
       });
     }),

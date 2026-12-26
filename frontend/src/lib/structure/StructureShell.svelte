@@ -69,9 +69,13 @@
     <label class="inline"><input type="checkbox" bind:checked={w.facade} /> aria de fațadă din model{#if w.facade}: {fmtNum(ws.wall.racking.facade_area)} m²{/if}</label>
     {#if !w.facade}<label class="field"><span>aria de fațadă [m²]</span><input type="number" step="0.5" min="0" bind:value={ws.wall.racking.facade_area} /></label>{/if}
   {/if}
+  {#if ws.wall.racking.enabled}
+    <label class="inline"><input type="checkbox" checked={!!w.rigid} onchange={(e) => (w.rigid = e.currentTarget.checked)} /> rigid în planul lui</label>
+    {#if !w.rigid}<p class="muted small">{#if w.k_plane}Rigiditatea în plan, din plăci și tije: {fmtNum(w.k_plane, 2)} kN/mm. Forțele orizontale se împart între pereți și cadre după rigiditate.{:else}Rigiditatea în plan se ia din calculul peretelui (plăcile cu lunecarea tijelor); până atunci, sau la pereții fără plăci colaborante, peretele e rigid.{/if}</p>{/if}
+  {/if}
   <label class="inline"><input type="checkbox" bind:checked={ws.wall.auto_wind} /> perete exterior (vânt pe fața lui)</label>
   <label class="inline"><input type="checkbox" bind:checked={w.hold_out} /> ținut sus, perpendicular pe el</label>
-  <Hint>Barele reazemă pe perete doar în nodurile lor de pe talpa de sus. Peretele se consideră rigid în planul lui, iar sus e ținut perpendicular de planșeu, de acoperiș sau de pereții transversali; la colțuri forța verticală se împarte egal. Aria de fațadă = lățimea casei perpendiculară pe perete × jumătățile de etaj (plus acoperișul PAECO), împărțită între pereții paraleli după lungimea fără goluri.</Hint>
+  <Hint>Barele reazemă pe perete doar în nodurile lor de pe talpa de sus. În planul lui peretele are rigiditatea plăcilor cu tijele lor (fără deformația ancorajelor) sau e rigid, dacă bifezi; sus e ținut perpendicular de planșeu, de acoperiș sau de pereții transversali; la colțuri forța verticală se împarte egal. Aria de fațadă = lățimea casei perpendiculară pe perete × jumătățile de etaj (plus acoperișul PAECO), împărțită între pereții paraleli după lungimea fără goluri.</Hint>
   <div class="group-title">Ce stă pe el</div>
   {#if on.length}<ul>{#each on as t}<li>{t}</li>{/each}</ul>{:else}<p class="muted">Nimic deocamdată: doar greutatea lui și vântul.</p>{/if}
   {#if react?.nodes.length}
