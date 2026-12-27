@@ -2,94 +2,17 @@
 // secțiune prin tije, pentru îmbinările simple, noduri, chertări, papuci și piese metalice.
 import { orElse } from "../invoke";
 import { analyzeAssembly } from "../nodes/assembly";
-import { analyzeNode, memberSize, type NodeSpec, type P2 } from "../nodes/nodes";
+import type { P2 } from "../nodes/nodes";
 import type { JointState, Project } from "../project.svelte";
 import { analyzeShoe, type Plate3, type V3 } from "../nodes/shoe";
 import type { StepJointSpec } from "../joints/notch";
-import { fmtNum, type Fastener, type JointSpec } from "../types";
+import type { Fastener, JointSpec } from "../types";
 import { fastenerHw, perFace } from "./hardware";
-import type { Detail, Entity, Layer } from "./types";
+import { clip, detail, extent, n0, type Pen } from "./pen";
+import { nodeDetails } from "./nodeDetail";
+import { seatDetail } from "./seatDetail";
+import type { Detail } from "./types";
 import { rad, snap } from "../util";
-
-const SCALES = [2, 5, 10, 20, 25, 50];
-/** Spațiul pe hârtie pentru un detaliu [mm] */
-const MAX: P2 = [185, 118];
-const n0 = (x: number) => fmtNum(x, Math.abs(x - Math.round(x)) < 0.05 ? 0 : 1);
-
-/** Desen în mm reali; textele și cotele au mărimea de pe hârtie, deci depind de scară */
-class Pen {
-  e: Entity[] = [];
-  constructor(readonly s: number) {}
-  line(a: P2, b: P2, l: Layer) { this.e.push({ t: "line", a, b, l }); }
-  poly(p: P2[], l: Layer) { p.forEach((a, i) => this.line(a, p[(i + 1) % p.length], l)); }
-  rect(x0: number, y0: number, x1: number, y1: number, l: Layer) { this.poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], l); }
-  circle(c: P2, r: number, l: Layer) { this.e.push({ t: "circle", c, r, l }); }
-  text(p: P2, s: string, anchor = 0, angle = 0, l: Layer = "texte", h = 2.5) { this.e.push({ t: "text", p, h: h * this.s, s, anchor, angle, l }); }
-  /** Cotă pe orizontală (sub y) sau pe verticală (la x), cu linii ajutătoare */
-  dim(k: 0 | 1, a: number, b: number, at: number, from: number, label = n0(Math.abs(b - a))) {
-    if (Math.abs(b - a) < 0.5) return;
-    const P = (t: number, o: number): P2 => (k === 0 ? [t, o] : [o, t]);
-    const q = 1.2 * this.s, dir = Math.sign(at - from) || 1;
-    this.line(P(a, at), P(b, at), "cote");
-    for (const t of [a, b]) {
-      this.line(P(t, from), P(t, at + dir * q), "cote");
-      this.line([P(t, at)[0] - q * 0.7, P(t, at)[1] - q * 0.7], [P(t, at)[0] + q * 0.7, P(t, at)[1] + q * 0.7], "cote");
-    }
-    const m = (a + b) / 2, narrow = Math.abs(b - a) < label.length * 1.6 * this.s;
-    if (k === 0) this.text([narrow ? Math.max(a, b) + 1.2 * this.s : m, at + 0.8 * this.s], label, narrow ? 0 : 0.5, 0, "cote", 2.2);
-    else this.text([at - 0.8 * this.s, narrow ? Math.max(a, b) + 1.2 * this.s : m], label, narrow ? 0 : 0.5, 90, "cote", 2.2);
-  }
-  /** Linie de ruptură la capătul piesei */
-  brk(x: number, y0: number, y1: number, l: Layer) {
-    const m = (y0 + y1) / 2, d = (y1 - y0) / 14;
-    const pts: P2[] = [[x, y0], [x, m - d], [x - d, m - d / 2], [x + d, m + d / 2], [x, m + d], [x, y1]];
-    pts.slice(1).forEach((p, i) => this.line(pts[i], p, l));
-  }
-}
-
-function extent(e: Entity[]): [P2, P2] {
-  const lo: P2 = [Infinity, Infinity], hi: P2 = [-Infinity, -Infinity];
-  const add = (x: number, y: number) => { lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); };
-  for (const q of e) {
-    if (q.t === "line") { add(...q.a); add(...q.b); }
-    else if (q.t === "circle") { add(q.c[0] - q.r, q.c[1] - q.r); add(q.c[0] + q.r, q.c[1] + q.r); }
-    else if (q.t === "logo") { add(...q.p); add(q.p[0] + q.w, q.p[1] + q.h); }
-    else if (q.angle === 90) { const w = q.s.length * q.h * 0.62; add(q.p[0] - q.h, q.p[1] - w * q.anchor); add(q.p[0], q.p[1] + w * (1 - q.anchor)); }
-    else { const w = q.s.length * q.h * 0.62; add(q.p[0] - w * q.anchor, q.p[1]); add(q.p[0] + w * (1 - q.anchor), q.p[1] + q.h); }
-  }
-  return [lo, hi];
-}
-
-/** Scara cea mai mare la care desenul încape, apoi trecerea în mm pe hârtie */
-function detail(title: string, draw: (p: Pen) => void): Detail | null {
-  for (const s of SCALES) {
-    const p = new Pen(s);
-    draw(p);
-    if (!p.e.length) return null;
-    const [lo, hi] = extent(p.e);
-    const w = (hi[0] - lo[0]) / s, h = (hi[1] - lo[1]) / s;
-    if ((w > MAX[0] || h > MAX[1]) && s !== SCALES[SCALES.length - 1]) continue;
-    const m = (q: P2): P2 => [(q[0] - lo[0]) / s, (q[1] - lo[1]) / s];
-    const entities = p.e.map((q): Entity => (q.t === "line" ? { ...q, a: m(q.a), b: m(q.b) } : q.t === "circle" ? { ...q, c: m(q.c), r: q.r / s } : { ...q, p: m(q.p), h: q.h / s }));
-    return { title, w, h, real: s, entities };
-  }
-  return null;
-}
-
-/** Conturul tăiat de un dreptunghi (Sutherland–Hodgman), pentru piesele care ies din detaliu */
-function clip(p: P2[], lo: P2, hi: P2): P2[] {
-  let out = p;
-  for (const [k, v, sg] of [[0, lo[0], 1], [0, hi[0], -1], [1, lo[1], 1], [1, hi[1], -1]] as const) {
-    const src = out;
-    out = [];
-    src.forEach((a, i) => {
-      const b = src[(i + 1) % src.length], da = (a[k] - v) * sg, db = (b[k] - v) * sg;
-      if (da >= 0) out.push(a);
-      if (da * db < 0) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-    });
-  }
-  return out;
-}
 
 const pinName = (f: Fastener) => fastenerHw(f, 1, "").name;
 const isNail = (f: Fastener) => f.kind === "nail_smooth" || f.kind === "nail_ring" || f.kind === "screw";
@@ -164,42 +87,6 @@ function jointDetail(title: string, s: JointSpec): Detail | null {
   });
 }
 
-async function nodeDetail(title: string, spec: NodeSpec): Promise<Detail | null> {
-  const zero = spec.members.map(() => ({ n: 0, v: 0, m: 0 }));
-  const r = await analyzeNode({ ...spec, plate: spec.plate ? { ...spec.plate, fe: false } : null }, [], [], [{ name: "contur", duration: "short_term", forces: zero }]);
-  return detail(title, (p) => {
-    const pts = r.bolts.map((b) => b.p).concat(r.outline);
-    const reach = Math.max(200, ...pts.map((q) => Math.hypot(...q))) + 120;
-    for (const m of spec.members) {
-      const c = Math.cos(rad(m.angle_deg)), s = Math.sin(rad(m.angle_deg));
-      const W = (x: number, y: number): P2 => [x * c - y * s, x * s + y * c];
-      const x0 = m.continuous ? -reach : m.end, x1 = reach, h = m.h / 2;
-      if (!m.continuous) p.line(W(x0, -h), W(x0, h), "lemn");
-      p.line(W(x0, -h), W(x1, -h), "lemn"); p.line(W(x0, h), W(x1, h), "lemn");
-      p.line(W(x0 - 10, 0), W(x1 + 10, 0), "cote");
-      const flip = c < -1e-6 || (Math.abs(c) < 1e-6 && s < 0);
-      let a = m.angle_deg % 360; if (a > 180) a -= 360; if (flip) a += a > 0 ? -180 : 180;
-      p.text(W(x1 - 4 * p.s, flip ? -h - 1.5 * p.s : h + 1.5 * p.s), m.name, flip ? 0 : 1, a);
-    }
-    if (r.outline.length > 2) {
-      p.poly(r.outline, "metal");
-      const xs = r.outline.map((q) => q[0]), ys = r.outline.map((q) => q[1]);
-      const lo = Math.min(...ys), le = Math.min(...xs);
-      const [bot, lft] = [Math.min(lo, extent(p.e)[0][1]), Math.min(le, extent(p.e)[0][0])];
-      p.dim(0, le, Math.max(...xs), bot - 7 * p.s, lo); p.dim(1, lo, Math.max(...ys), lft - 5 * p.s, le);
-    }
-    for (const b of r.bolts) p.circle(b.p, b.d / 2, "metal");
-    // tijele și distanțele fiecărei piese
-    const y = extent(p.e)[0][1];
-    let k = 1;
-    for (const m of spec.members) {
-      const g = m.group;
-      p.text([-reach, y - 4.5 * k++ * p.s], `${m.name} ${memberSize(m)}${!g ? "" : `: ${Math.max(1, g.rows)}×${Math.max(1, g.per_row)} ${pinName(g.fastener)}${g.per_row > 1 ? `, a1 = ${n0(g.a1)}` : ""}${g.rows > 1 ? `, a2 = ${n0(g.a2)}` : ""}${g.a3 > 0 ? `, a3 = ${n0(g.a3)}` : ""} mm`}`);
-    }
-    if (spec.plate) p.text([-reach, y - 4.5 * k * p.s], `Placă ${n0(spec.plate.t)} mm, fy = ${n0(spec.plate.f_y)} N/mm²: ${{ slot: "în fanta pieselor", outer_both: "pe ambele fețe", outer_one: "pe o față", both_faces_single: "pe ambele fețe, tije din fiecare parte" }[spec.plate.position]}`);
-  });
-}
-
 /** Chertarea: talpa cu pragul, piesa comprimată la unghiul ei și adâncimea pragului */
 function notchDetail(title: string, s: StepJointSpec): Detail | null {
   const a = rad(s.alpha_deg), h = s.strut_h ?? s.chord_h, tv = s.t_v;
@@ -257,30 +144,40 @@ function hull(pts: P2[]): P2[] {
   return [...half(p), ...half([...p].reverse())];
 }
 
-/** Detaliul unei îmbinări din proiect; null când nu are ce arăta (conector din catalog) */
-async function jointOf(j: JointState): Promise<Detail | null> {
-  // reazemul căpriorului are schița lui în breviar
-  if (j.connector || j.seat || j.foundation) return null;
-  if (j.notch) return notchDetail(j.name, snap(j.notch.spec));
-  if (j.node) return nodeDetail(j.name, snap(j.node.spec));
+/** Unde se repetă îmbinarea unui grup de noduri dintr-o structură 3D */
+function placesOf(j: JointState): string {
+  const pl = j.from3d?.cover?.places;
+  if (!pl || pl.length < 2) return "";
+  const names = [...new Set(pl.map((x) => `N${x.node + 1}`))];
+  return `La fel în ${names.length} noduri: ${names.slice(0, 14).join(", ")}${names.length > 14 ? "…" : ""}`;
+}
+
+/** Detaliile unei îmbinări din proiect; niciunul când nu are ce arăta (conector din catalog) */
+async function jointOf(j: JointState): Promise<(Detail | null)[]> {
+  if (j.connector || j.foundation) return [];
+  if (j.seat) return [await seatDetail(j.name, snap(j.seat), placesOf(j))];
+  if (j.notch) return [notchDetail(j.name, snap(j.notch.spec))];
+  if (j.node) return nodeDetails(j.name, snap(j.node.spec), placesOf(j));
   if (j.shoe) {
     const s = snap(j.shoe.spec);
     const r = await analyzeShoe(s, [], [], [{ name: "contur", duration: "short_term", forces: { n: 0, v: 0, m: 0, v_lat: 0 } }]);
-    return metalDetail(j.name, r.plates, [r.member], r.holes, [...r.items.map((i) => `${i.count} × ${i.label}`), ...s.groups.map((g) => `${perFace(g, null)} × ${pinName(g.fastener)}`)]);
+    return [metalDetail(j.name, r.plates, [r.member], r.holes, [...r.items.map((i) => `${i.count} × ${i.label}`), ...s.groups.map((g) => `${perFace(g, null)} × ${pinName(g.fastener)}`)])];
   }
   if (j.assembly) {
     const s = snap(j.assembly.spec), zero = s.members.map(() => ({ n: 0, v: 0, vb: 0, m: 0, mb: 0 }));
     const r = await analyzeAssembly({ ...s, fe: false, fe_timber: false }, [], [], [{ name: "contur", duration: "short_term", forces: zero }]);
-    return metalDetail(j.name, r.plates, r.members, r.holes, [...r.items.map((i) => `${i.count} × ${i.label}`), ...s.groups.map((g) => `${g.points.length} × ${pinName(g.fastener)}`)]);
+    return [metalDetail(j.name, r.plates, r.members, r.holes, [...r.items.map((i) => `${i.count} × ${i.label}`), ...s.groups.map((g) => `${g.points.length} × ${pinName(g.fastener)}`)])];
   }
-  return jointDetail(j.name, snap(j.spec));
+  return [jointDetail(j.name, snap(j.spec))];
 }
 
 /** Detaliile îmbinărilor alese; `roofJoints` = îmbinările calculate ale șarpantelor */
 export async function jointDetails(p: Project, ids: Set<string>, roofJoints: { title: string; spec: JointSpec }[]): Promise<Detail[]> {
-  const own = await Promise.all(p.joints.filter((j) => ids.has(j.id)).map((j) => jointOf(j).catch(orElse(null))));
+  const own = await Promise.all(p.joints.filter((j) => ids.has(j.id)).map((j) => jointOf(j).catch(orElse([] as (Detail | null)[]))));
   // aceeași îmbinare la mai multe șarpante: un singur detaliu
   const seen = new Set<string>();
   const roofs = roofJoints.filter((j) => { const k = JSON.stringify(j.spec); return !seen.has(k) && !!seen.add(k); });
-  return [...roofs.map((j) => jointDetail(j.title, j.spec)), ...own].filter((d): d is Detail => !!d);
+  const all = [...roofs.map((j) => jointDetail(j.title, j.spec)), ...own.flat()].filter((d): d is Detail => !!d);
+  // numerotate, ca să poată fi chemate de pe vederi
+  return all.map((d, i) => ({ ...d, title: `D${i + 1} · ${d.title}` }));
 }

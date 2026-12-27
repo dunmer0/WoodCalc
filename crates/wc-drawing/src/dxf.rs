@@ -190,14 +190,25 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail], logo: Option<&Bitmap>) -> Strin
     w.g(2, "TABLES");
     w.g(0, "TABLE");
     w.g(2, "LTYPE");
-    w.g(70, 1);
-    w.g(0, "LTYPE");
-    w.g(2, "CONTINUOUS");
-    w.g(70, 0);
-    w.g(3, "Solid line");
-    w.g(72, 65);
-    w.g(73, 0);
-    w.g(40, "0.0");
+    w.g(70, 3);
+    // numele, descrierea, lungimea tiparului și segmentele lui (minus = pauză) [mm]
+    let types: [(&str, &str, &[f64]); 3] = [
+        ("CONTINUOUS", "Solid line", &[]),
+        ("DASHED", "__ __ __", &[4.0, -2.0]),
+        ("DASHDOT", "__ . __ .", &[8.0, -2.0, 0.0, -2.0]),
+    ];
+    for (name, text, pattern) in types {
+        w.g(0, "LTYPE");
+        w.g(2, name);
+        w.g(70, 0);
+        w.g(3, text);
+        w.g(72, 65);
+        w.g(73, pattern.len());
+        w.g(40, format!("{:.1}", pattern.iter().map(|x| x.abs()).sum::<f64>()));
+        for x in pattern {
+            w.g(49, format!("{x:.1}"));
+        }
+    }
     w.g(0, "ENDTAB");
     w.g(0, "TABLE");
     w.g(2, "LAYER");
@@ -206,18 +217,9 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail], logo: Option<&Bitmap>) -> Strin
         w.g(0, "LAYER");
         w.g(2, l.name());
         w.g(70, 0);
-        w.g(
-            62,
-            match l {
-                Layer::Lemn => 7,
-                Layer::Metal => 5,
-                Layer::Cote => 8,
-                Layer::Marci => 1,
-                Layer::Texte => 7,
-                Layer::Cartus => 9,
-            },
-        );
-        w.g(6, "CONTINUOUS");
+        let (color, line) = l.dxf_style();
+        w.g(62, color);
+        w.g(6, line);
     }
     w.g(0, "ENDTAB");
     w.g(0, "TABLE");

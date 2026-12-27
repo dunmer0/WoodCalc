@@ -29,7 +29,7 @@ export interface Takeoff {
 }
 
 export type P2 = [number, number];
-export type Layer = "lemn" | "metal" | "cote" | "marci" | "texte" | "cartus";
+export type Layer = "lemn" | "metal" | "cote" | "marci" | "texte" | "cartus" | "axe" | "ascuns" | "hasura" | "pozitii";
 export type Entity =
   | { t: "line"; a: P2; b: P2; l: Layer }
   | { t: "circle"; c: P2; r: number; l: Layer }

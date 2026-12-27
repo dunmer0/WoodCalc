@@ -25,16 +25,28 @@ pub enum Layer {
     Marci,
     Texte,
     Cartus,
+    /// Axe: linie-punct, subțire
+    Axe,
+    /// Muchii acoperite (placa din fantă, piesa din spate): linie întreruptă
+    Ascuns,
+    /// Hașura lemnului secționat
+    Hasura,
+    /// Bulinele de poziție din detalii și liniile lor
+    Pozitii,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 6] = [
+    pub const ALL: [Layer; 10] = [
         Self::Lemn,
         Self::Metal,
         Self::Cote,
         Self::Marci,
         Self::Texte,
         Self::Cartus,
+        Self::Axe,
+        Self::Ascuns,
+        Self::Hasura,
+        Self::Pozitii,
     ];
 
     pub fn name(self) -> &'static str {
@@ -45,6 +57,23 @@ impl Layer {
             Self::Marci => "WC_MARCI",
             Self::Texte => "WC_TEXTE",
             Self::Cartus => "WC_CARTUS",
+            Self::Axe => "WC_AXE",
+            Self::Ascuns => "WC_ASCUNS",
+            Self::Hasura => "WC_HASURA",
+            Self::Pozitii => "WC_POZITII",
+        }
+    }
+
+    /// Culoarea AutoCAD și tipul de linie din DXF
+    pub fn dxf_style(self) -> (u8, &'static str) {
+        match self {
+            Self::Lemn | Self::Texte => (7, "CONTINUOUS"),
+            Self::Metal => (5, "CONTINUOUS"),
+            Self::Cote | Self::Hasura => (8, "CONTINUOUS"),
+            Self::Marci | Self::Pozitii => (1, "CONTINUOUS"),
+            Self::Cartus => (9, "CONTINUOUS"),
+            Self::Axe => (8, "DASHDOT"),
+            Self::Ascuns => (8, "DASHED"),
         }
     }
 }
