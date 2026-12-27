@@ -12,7 +12,7 @@
 
   // dreptunghiul fiecărei piese, în mm (coordonate globale, y în sus)
   const shapes = $derived(
-    spec.members.map((m) => {
+    spec.members.map((m, k) => {
       const e = dirOf(m.angle_deg), n: P2 = [-e[1], e[0]];
       const g = m.group;
       const per = Math.max(1, g?.per_row ?? 1);
@@ -21,10 +21,14 @@
       const x0 = m.continuous ? -len : m.end;
       const x1 = m.continuous ? len : m.end + len;
       const pt = (x: number, y: number): P2 => [e[0] * x + n[0] * y, e[1] * x + n[1] * y];
-      const corners = [pt(x0, -m.h / 2), pt(x1, -m.h / 2), pt(x1, m.h / 2), pt(x0, m.h / 2)];
+      // conturul din calcul are capătul tăiat la fața piesei pe care stă și pragul chertării
+      const corners = report?.shapes?.[k]?.length ? report.shapes[k] : [pt(x0, -m.h / 2), pt(x1, -m.h / 2), pt(x1, m.h / 2), pt(x0, m.h / 2)];
       return { corners, axis: [pt(x0 - 20, 0), pt(x1 + 20, 0)] as [P2, P2], label: pt(x1 - 0.12 * len, m.h / 2 + 18), tip: pt(x1, 0), e };
     }),
   );
+
+  // piesele așezate se desenează peste cele pe care stau, ca pragul să se vadă
+  const order = $derived([...spec.members.keys()].sort((a, b) => Number(!!spec.members[a].fit) - Number(!!spec.members[b].fit)));
 
   const view = $derived.by(() => {
     const pts: P2[] = shapes.flatMap((s) => s.corners);
@@ -76,10 +80,14 @@
     </pattern>
   </defs>
 
-  {#each shapes as s, i}
+  {#each order as i}
+    {@const s = shapes[i]}
     <polygon points={poly(s.corners)} fill={i === spec.bearing ? "url(#nd-hatch)" : "#f1e3cf"} stroke="#8a5a2b" stroke-width="1.2" />
     {#if i === spec.bearing}<polygon points={poly(s.corners)} fill="#f1e3cf" opacity="0.55" stroke="none" />{/if}
     <line x1={X(s.axis[0])} y1={Y(s.axis[0])} x2={X(s.axis[1])} y2={Y(s.axis[1])} stroke="#8a5a2b" stroke-dasharray="8 4 2 4" stroke-width="0.8" />
+  {/each}
+  {#each report?.pockets ?? [] as p}
+    <polyline points={poly(p.outline)} fill="none" stroke="#5b3a17" stroke-width="2.2" stroke-linejoin="round" />
   {/each}
 
   {#if fe}

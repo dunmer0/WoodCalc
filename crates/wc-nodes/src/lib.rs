@@ -20,6 +20,7 @@ mod brittle;
 mod convergence;
 mod defaults;
 pub mod fe;
+pub mod fit;
 pub mod geometry;
 pub mod node;
 pub mod perforated;
@@ -32,6 +33,7 @@ pub mod solver;
 pub mod steel;
 pub mod v3;
 
+pub use fit::{EndFit, FitContact};
 pub use node::{
     check_node, FastenerGroup, Link, MemberForces, NodeCase, NodeMember, NodePlate, NodeReport,
     NodeSpec, PlatePosition,

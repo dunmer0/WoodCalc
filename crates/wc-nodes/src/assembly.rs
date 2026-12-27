@@ -66,6 +66,8 @@ struct Fx {
     /// Coordonatele pe piesă: s în lungul fibrelor, y transversal pe față
     s: f64,
     y: f64,
+    /// În lungul fibrelor de la originea piesei (la capătul oblic `s` e față de tăietură)
+    along: f64,
     face: f64,
     t_pen: f64,
 }
@@ -114,21 +116,28 @@ fn plate_area(p: &AsmPlate) -> f64 {
 
 /// Verifică piesa metalică pentru ipotezele date.
 pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
-    // ce trece prin contactul dintre grindă și stâlp nu mai trece prin tije
+    // ce trece prin contactul dintre grindă și stâlp nu mai trece prin tije; la fel ce apasă pe
+    // fața piesei pe care stă un capăt tăiat la față sau chertat
+    let mut seated: Vec<Vec<CheckResult>> = vec![Vec::new(); given.len()];
     let relieved: Vec<AsmCase>;
-    let cases = match &sp.rest {
-        Some(q) => {
-            relieved = given
-                .iter()
-                .map(|c| {
-                    let mut c = c.clone();
+    let cases = if sp.rest.is_some() || !sp.fits.is_empty() {
+        relieved = given
+            .iter()
+            .zip(&mut seated)
+            .map(|(c, k)| {
+                let mut c = c.clone();
+                let (sc, f) = (sp.service_class, &mut c.forces);
+                let done = crate::fit::relieve_ends(&sp.fits, &sp.fit_ends, f, sc, c.duration);
+                k.extend(done.into_iter().map(|(_, k)| k));
+                if let Some(q) = &sp.rest {
                     q.relieve_ends(&mut c.forces);
-                    c
-                })
-                .collect();
-            &relieved[..]
-        }
-        None => given,
+                }
+                c
+            })
+            .collect();
+        &relieved[..]
+    } else {
+        given
     };
     let mut notes: Vec<String> = Vec::new();
     let mut geometry: Vec<CheckResult> = Vec::new();
@@ -136,23 +145,52 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
     let drawn = drawing::drawing(sp, &prep);
 
     // ---- ipotezele ----
-    // ce adaugă oricum verificarea contactului la utilizarea fiecărei ipoteze
-    let contact: Vec<Option<CheckResult>> = match &sp.rest {
-        Some(q) => given
-            .iter()
-            .map(|c| {
-                let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
-                q.check(p, sp.service_class, c.duration)
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    let floor: Vec<Option<f64>> = contact
+    // ce adaugă oricum verificările de contact la utilizarea fiecărei ipoteze
+    let pressed: Vec<Option<CheckResult>> = given
         .iter()
-        .map(|k| k.as_ref().map(|k| k.utilization))
+        .map(|c| {
+            let q = sp.rest.as_ref()?;
+            let p = c.forces.get(q.post).map_or(0.0, |f| f.p);
+            q.check(p, sp.service_class, c.duration)
+        })
         .collect();
+    let floor: Vec<Option<f64>> = pressed
+        .iter()
+        .zip(&seated)
+        .map(|(p, k)| p.iter().chain(k).map(|k| k.utilization).reduce(f64::max))
+        .collect();
+    let floor = if floor.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        floor
+    };
+    geometry.extend(crate::fit::geometry(&sp.fits));
+    // aceleași ipoteze fără contactul capetelor așezate, pentru cele care nu trec cu el
+    let plain: Vec<AsmCase> = if sp.fits.is_empty() {
+        Vec::new()
+    } else {
+        let mut plain = given.to_vec();
+        if let Some(q) = &sp.rest {
+            plain.iter_mut().for_each(|c| q.relieve_ends(&mut c.forces));
+        }
+        plain
+    };
+    let rest_floor: Vec<Option<f64>> = pressed
+        .iter()
+        .map(|p| p.as_ref().map(|k| k.utilization))
+        .collect();
+    let seated_at: Vec<bool> = seated.iter().map(|k| !k.is_empty()).collect();
+    let chosen: Vec<std::sync::atomic::AtomicBool> =
+        given.iter().map(|_| Default::default()).collect();
+    let alt = run::Unseated {
+        cases: &plain,
+        floor: &rest_floor,
+        seated: &seated_at,
+        chosen: &chosen,
+    };
+    let alt = (!sp.fits.is_empty()).then_some(&alt);
     let run_all = |prep: &Prepared, notes: &mut Vec<String>| {
-        run::run_cases(sp, prep, given, cases, &floor, notes)
+        run::run_cases(sp, prep, given, cases, &floor, alt, notes)
     };
     let mut case_notes = Vec::new();
     let mut out = run_all(&prep, &mut case_notes);
@@ -172,10 +210,16 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
             shellfe::buckling_cases(sp, &prep, el, &mut out, &mut notes);
         }
     }
-    for (r, k) in out.iter_mut().zip(contact) {
-        if let Some(k) = k {
-            r.utilization = r.utilization.max(k.utilization);
-            r.groups.push(("Contact".into(), vec![k]));
+    let unseated: Vec<bool> = chosen.into_iter().map(|c| c.into_inner()).collect();
+    for (i, (r, p)) in out.iter_mut().zip(pressed).enumerate() {
+        let mut k: Vec<CheckResult> = p.into_iter().collect();
+        if !unseated[i] {
+            k.append(&mut seated[i]);
+        }
+        if !k.is_empty() {
+            let us = k.iter().map(|k| k.utilization);
+            r.utilization = us.fold(r.utilization, f64::max);
+            r.groups.push(("Contact".into(), k));
         }
     }
     let mut governing = None;
@@ -194,6 +238,7 @@ pub fn check_assembly(sp: &AssemblySpec, given: &[AsmCase]) -> AssemblyReport {
         notes.push(format!("Tensiunile pe elemente finite se afișează pentru cele mai solicitate {FIELD_CASES} ipoteze; verificările se fac în toate."));
     }
     method_notes(sp, &prep, &mut notes);
+    crate::node::fit_notes(&sp.fits, &mut notes);
     AssemblyReport {
         plates: drawn.plates,
         holes: drawn.holes,

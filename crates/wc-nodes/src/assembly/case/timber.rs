@@ -328,7 +328,7 @@ impl System<'_> {
             }
         }
         if g.staggered {
-            let pts: Vec<P2> = idx.iter().map(|&i| [pr.fx[i].s, pr.fx[i].y]).collect();
+            let pts: Vec<P2> = idx.iter().map(|&i| [pr.fx[i].along, pr.fx[i].y]).collect();
             if let Some((u, pair)) = closest_pair(&pts, req[0], req[1]) {
                 us = us.max(u);
                 sv.extend(pair);

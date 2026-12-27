@@ -87,6 +87,7 @@ pub(crate) fn node_spec(sp: &ShoeSpec) -> NodeSpec {
             end: 0.0,
             // capătul tăiat paralel cu placa de bază: s0(y) = −y·tanθ
             end_cut_deg: -sp.member.angle_deg,
+            fit: None,
             group: it.next(),
             extra_groups: it.collect(),
             pieces: 1,

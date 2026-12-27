@@ -11,6 +11,7 @@ use super::*;
 pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, String> {
     use crate::node::{check_node, group_local, unheld_members, Link, PlatePosition};
     // placa perforată: conturul și tijele din găurile ei
+    let ns = &crate::fit::fitted(ns);
     let (resolved, _) = crate::perforated::resolve(ns);
     if let Some(&i) = unheld_members(ns, &resolved).first() {
         return Err(format!(
@@ -73,6 +74,11 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
             up,
             length: 600.0f64.max(4.0 * m.h),
             continuous: m.continuous,
+            end_tan: if m.continuous {
+                0.0
+            } else {
+                m.end_cut_deg.to_radians().tan()
+            },
         });
         for g in m.groups() {
             if let Link::Timber { .. } = g.link {
@@ -114,6 +120,7 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
             }
         }
     }
+    let fits = crate::fit::contacts(ns);
     Ok(AssemblySpec {
         spacing: SpacingCheck::All,
         plate_plastic: true,
@@ -134,11 +141,19 @@ pub fn node_to_assembly(ns: &crate::node::NodeSpec) -> Result<AssemblySpec, Stri
         fe_timber: true,
         support: (ns.bearing < ns.members.len()).then_some(ns.bearing),
         rest: contact(ns),
+        fit_ends: if fits.is_empty() {
+            vec![]
+        } else {
+            let end = |m: &crate::node::NodeMember| if m.continuous { 0.0 } else { m.end };
+            ns.members.iter().map(end).collect()
+        },
+        fits,
     })
 }
 
 /// Eforturile nodului (în originea nodului) aduse în capătul fiecărei piese.
 pub fn node_forces(ns: &crate::node::NodeSpec, f: &[crate::node::MemberForces]) -> Vec<AsmForces> {
+    let ns = &crate::fit::fitted(ns);
     ns.members
         .iter()
         .enumerate()
@@ -243,6 +258,8 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
     }
     AssemblySpec {
         rest: None,
+        fits: vec![],
+        fit_ends: vec![],
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
@@ -258,6 +275,7 @@ pub fn shoe_to_assembly(sh: &crate::shoe::ShoeSpec) -> AssemblySpec {
             up: [-th.cos(), 0.0, th.sin()],
             length: sh.side.length + 250.0,
             continuous: false,
+            end_tan: 0.0,
         }],
         groups,
         contacts: vec![AsmContact {
