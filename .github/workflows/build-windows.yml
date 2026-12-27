@@ -2,7 +2,7 @@ name: Build Windows
 
 # Installerele Windows (.msi și .exe NSIS) ale aplicației Tauri.
 # - rulare manuală (Actions → Build Windows → Run workflow): installerele apar ca artefact „WoodCalc-windows”
-# - push pe main: versiunea devine 0.2.<nr. rulare>, se publică Release-ul v0.2.<nr> semnat,
+# - push pe main: versiunea devine 0.9.<nr. rulare>, se publică Release-ul v0.9.<nr> semnat,
 #   cu latest.json; aplicația instalată îl găsește la pornire și se actualizează singură.
 #   Necesită secretul TAURI_SIGNING_PRIVATE_KEY (cheia privată a updater-ului).
 on:
@@ -44,7 +44,7 @@ jobs:
       - name: Versiune
         shell: bash
         run: |
-          echo "APP_VERSION=0.2.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=0.9.${{ github.run_number }}" >> "$GITHUB_ENV"
           if [ "$RELEASE" = "true" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::warning::Lipsește secretul TAURI_SIGNING_PRIVATE_KEY: se face doar artefactul, fără Release și fără actualizare automată."
             echo "RELEASE=false" >> "$GITHUB_ENV"
