@@ -50,7 +50,7 @@ export function structureParts(s: StructureSpec): Part[] {
     const nm = s.bars[k0].name || `Bara ${k0 + 1}`;
     const part: Part = {
       name: pc.bars.length > 1 ? nm.replace(/ · 1$|a+$/, "") : nm, group: g.name, material: g.member.material, b: g.member.section.b, h: g.member.section.h,
-      length: pc.length, angles: angles.every((a) => a === "drept") ? "" : angles.sort().join(" / "), o: add(mid, scale(x, t0)), x, y, z: ez, cuts,
+      length: pc.length, angles: angles.every((a) => a === "drept") ? "" : angles.sort().join(" / "), o: add(mid, scale(x, t0)), x, y, z: ez, cuts, bars: pc.bars,
     };
     out.push(...plies(part, Math.max(1, g.pieces ?? 1), spacedOf(g)?.gap ?? 0));
   }

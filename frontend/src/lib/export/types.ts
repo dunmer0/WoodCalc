@@ -7,6 +7,12 @@ export interface CutPlane { n: V3; q: V3 }
 export interface Part {
   name: string; group: string; material: string; b: number; h: number; length: number; angles: string;
   o: V3; x: V3; y: V3; z: V3; cuts: CutPlane[];
+  /** Găurile care se dau înainte de montaj: x de la începutul piesei, y și z de la axă [mm] */
+  holes?: { x: number; y: number; z: number; axis: "y" | "z"; d: number }[];
+  /** Crestăturile: conturul scos, în planul x–z al piesei [mm] */
+  notches?: { outline: [number, number][]; note: string }[];
+  /** Barele structurii 3D din care e făcută piesa (doar în interfață) */
+  bars?: number[];
 }
 export interface PanelArea { name: string; area: number }
 export type HardwareKind = "connector" | "plate" | "fastener" | "anchor";
@@ -36,7 +42,7 @@ export type Entity =
   | { t: "text"; p: P2; h: number; s: string; anchor: number; angle: number; l: Layer }
   | { t: "logo"; p: P2; w: number; h: number; l: Layer };
 export interface ViewSpec { title: string; sources: string[]; u: V3; v: V3; cut?: number | null; dims?: boolean }
-export interface SheetGroup { title: string; views: ViewSpec[]; table: boolean }
+export interface SheetGroup { title: string; views: ViewSpec[]; table: boolean; pieces?: boolean }
 export type Paper = "A4" | "A3" | "A2" | "A1";
 export interface SheetsRequest { model: ExportModel; groups: SheetGroup[]; paper: Paper; scale: number | null; details: Detail[]; title_block: TitleBlock | null; logo: Bitmap | null }
 /** Celulă din cartuș: titlul mic și conținutul, text liber cu câmpuri („{nr} / {total}”) */
@@ -68,5 +74,7 @@ export interface ExportOptions {
   counts: Record<string, number>;
   waste: number; paper: Paper; scale: number | null; schema: IfcSchema;
   table: boolean; details: boolean; axo: boolean;
+  /** Desenul de execuție al fiecărei piese (lipsă = da) */
+  pieces?: boolean;
 }
-export const defaultExportOptions = (): ExportOptions => ({ counts: {}, waste: 10, paper: "A3", scale: null, schema: "IFC4", table: true, details: true, axo: true });
+export const defaultExportOptions = (): ExportOptions => ({ counts: {}, waste: 10, paper: "A3", scale: null, schema: "IFC4", table: true, details: true, axo: true, pieces: true });

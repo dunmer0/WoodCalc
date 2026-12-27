@@ -4,9 +4,11 @@
 //! 2. [`view`]: proiecția ortogonală, cu liniile ascunse eliminate exact, cotele și mărcile;
 //! 3. [`sheet`]: alegerea scării, așezarea vederilor pe formate, tabelul de piese;
 //! 4. [`title`]: chenarul și cartușul;
-//! 5. [`dxf`]: aceleași planșe în DXF, cu geometria la mărimea reală în mm.
+//! 5. [`piece`]: desenul de execuție al fiecărei piese, cu găuri și crestături;
+//! 6. [`dxf`]: aceleași planșe în DXF, cu geometria la mărimea reală în mm.
 
 pub mod dxf;
+pub mod piece;
 pub mod sheet;
 pub mod solid;
 pub mod title;

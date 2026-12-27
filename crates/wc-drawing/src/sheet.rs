@@ -6,6 +6,7 @@ use wc_takeoff::{takeoff::Marks, ExportModel};
 
 use crate::dxf::Bitmap;
 use crate::dxf::Detail;
+use crate::piece::piece;
 use crate::title::{frame, TitleBlock};
 use crate::view::{build, View, ViewSpec};
 use crate::{text_width, Entity, Layer};
@@ -39,6 +40,9 @@ pub struct SheetGroup {
     /// Tabelul cu piesele surselor din vederi
     #[serde(default)]
     pub table: bool,
+    /// Desenul de execuție al fiecărei piese (o dată pe marcă), pe foile de după vederi
+    #[serde(default)]
+    pub pieces: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,8 +189,24 @@ pub fn sheets(req: &SheetsRequest) -> Vec<Sheet> {
                 None => out.extend(table_sheets(req, g, &rows, area, org)),
             }
         }
+        if g.pieces {
+            let title = format!("{} – piese", g.title);
+            out.extend(detail_sheets(
+                &group_pieces(req, &marks, g),
+                &title,
+                [w, h],
+                area,
+                org,
+            ));
+        }
     }
-    out.extend(detail_sheets(req, area, org));
+    out.extend(detail_sheets(
+        &req.details,
+        "Detalii de îmbinare",
+        [w, h],
+        area,
+        org,
+    ));
     let n = out.len();
     for (i, s) in out.iter_mut().enumerate() {
         s.number = i + 1;
@@ -197,18 +217,54 @@ pub fn sheets(req: &SheetsRequest) -> Vec<Sheet> {
     out
 }
 
+/// Piesele unei grupe de vederi, câte una pe marcă, cu bucățile adunate; în ordinea mărcilor.
+fn group_pieces(req: &SheetsRequest, marks: &Marks, g: &SheetGroup) -> Vec<Detail> {
+    let mut seen: Vec<(String, &wc_takeoff::Part, u32)> = Vec::new();
+    for s in req
+        .model
+        .sources
+        .iter()
+        .filter(|s| g.views.iter().any(|v| v.sources.contains(&s.id)))
+    {
+        for p in &s.parts {
+            let mk = marks.of(p);
+            match seen.iter_mut().find(|r| r.0 == mk) {
+                Some(r) => r.2 += s.count.max(1),
+                None => seen.push((mk, p, s.count.max(1))),
+            }
+        }
+    }
+    seen.sort_by_key(|r| r.0[1..].parse::<u32>().unwrap_or(0));
+    seen.iter().map(|(mk, p, n)| piece(p, mk, *n)).collect()
+}
+
+/// Desenele pieselor din toate grupele care le cer, pentru DXF.
+pub fn piece_details(req: &SheetsRequest) -> Vec<Detail> {
+    let marks = Marks::new(&req.model);
+    let mut out: Vec<Detail> = Vec::new();
+    for g in req.groups.iter().filter(|g| g.pieces) {
+        for d in group_pieces(req, &marks, g) {
+            // aceeași marcă în două grupe: o singură dată
+            let mark = |t: &str| t.split(" · ").next().unwrap_or_default().to_string();
+            if !out.iter().any(|o| mark(&o.title) == mark(&d.title)) {
+                out.push(d);
+            }
+        }
+    }
+    out
+}
+
 /// Foile cu detalii: fiecare detaliu cu titlul și scara lui deasupra.
-fn detail_sheets(req: &SheetsRequest, area: P2, org: P2) -> Vec<Sheet> {
+fn detail_sheets(details: &[Detail], title: &str, paper: P2, area: P2, org: P2) -> Vec<Sheet> {
     let (gap, head) = (8.0, 9.0);
     let fit = |d: &Detail| {
         1f64.min((area[0] - gap) / d.w)
             .min((area[1] - gap - head) / d.h)
     };
-    let sizes: Vec<P2> = req
-        .details
+    let sizes: Vec<P2> = details
         .iter()
         .map(|d| {
-            let title = text_width(&d.title, 3.5) + 14.0; // și scara
+            let title = text_width(&d.title, 3.0) + 14.0; // și scara
             [
                 (d.w * fit(d)).max(title.min(area[0] - gap)) + gap,
                 d.h * fit(d) + gap + head,
@@ -218,10 +274,10 @@ fn detail_sheets(req: &SheetsRequest, area: P2, org: P2) -> Vec<Sheet> {
     let Some(pos) = pack(&sizes, area).filter(|p| !p.is_empty()) else {
         return Vec::new();
     };
-    let [w, h] = req.paper.size();
+    let [w, h] = paper;
     let mut out: Vec<Sheet> = (0..=pos[pos.len() - 1].0)
         .map(|_| Sheet {
-            title: "Detalii de îmbinare".into(),
+            title: title.into(),
             number: 0,
             w,
             h,
@@ -230,7 +286,7 @@ fn detail_sheets(req: &SheetsRequest, area: P2, org: P2) -> Vec<Sheet> {
             entities: Vec::new(),
         })
         .collect();
-    for (d, (pg, at)) in req.details.iter().zip(&pos) {
+    for (d, (pg, at)) in details.iter().zip(&pos) {
         let k = fit(d);
         let o = [org[0] + at[0], org[1] + at[1]];
         let e = &mut out[*pg].entities;
@@ -243,7 +299,7 @@ fn detail_sheets(req: &SheetsRequest, area: P2, org: P2) -> Vec<Sheet> {
         };
         e.push(Entity::Text {
             p: [o[0], o[1] + d.h * k + 3.0],
-            h: 3.5,
+            h: 3.0,
             s: format!("{}{scale}", d.title),
             anchor: 0.0,
             angle: 0.0,
@@ -453,6 +509,7 @@ mod tests {
                     },
                 ],
                 table: true,
+                pieces: false,
             }],
             paper: Paper::A3,
             scale: None,

@@ -204,7 +204,10 @@ pub fn dxf(sheets: &[Sheet], details: &[Detail], logo: Option<&Bitmap>) -> Strin
         w.g(3, text);
         w.g(72, 65);
         w.g(73, pattern.len());
-        w.g(40, format!("{:.1}", pattern.iter().map(|x| x.abs()).sum::<f64>()));
+        w.g(
+            40,
+            format!("{:.1}", pattern.iter().map(|x| x.abs()).sum::<f64>()),
+        );
         for x in pattern {
             w.g(49, format!("{x:.1}"));
         }

@@ -8,5 +8,8 @@ pub mod model;
 pub mod takeoff;
 pub mod xlsx;
 
-pub use model::{CutPlane, ExportModel, Hardware, HardwareKind, Info, PanelArea, Part, Source};
+pub use model::{
+    CutPlane, ExportModel, Hardware, HardwareKind, HoleAxis, Info, PanelArea, Part, PartHole,
+    PartNotch, Source,
+};
 pub use takeoff::{takeoff, HardwareRow, PanelRow, SectionTotal, Takeoff, WoodRow};

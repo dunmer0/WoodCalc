@@ -165,6 +165,7 @@
         <label class="row"><span>Scara</span><select bind:value={o.scale}><option value={null}>automat</option>{#each SCALES as x}<option value={x}>1:{x}</option>{/each}</select></label>
         <label class="inline"><input type="checkbox" bind:checked={o.table} /> Tabelul pieselor</label>
         <label class="inline"><input type="checkbox" bind:checked={o.axo} /> Axonometrii</label>
+        <label class="inline"><input type="checkbox" checked={o.pieces !== false} onchange={(e) => (o.pieces = e.currentTarget.checked)} /> Desenul fiecărei piese</label>
         <label class="inline"><input type="checkbox" bind:checked={o.details} /> Detalii de îmbinare</label>
         <button class="outline" onclick={() => (titleOpen = true)}>Cartușul și sigla…</button>
         <div class="actions">

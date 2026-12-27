@@ -227,6 +227,8 @@ pub(crate) mod tests {
             y,
             z: cross3(x, y),
             cuts: vec![],
+            holes: vec![],
+            notches: vec![],
         }
     }
 

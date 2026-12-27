@@ -49,6 +49,41 @@ pub struct Part {
     pub z: V3,
     #[serde(default)]
     pub cuts: Vec<CutPlane>,
+    /// Găurile tijelor care se dau înainte de montaj (buloane, dornuri, șuruburi cu gaură pregătită)
+    #[serde(default)]
+    pub holes: Vec<PartHole>,
+    /// Chertările și crestăturile, ca material scos
+    #[serde(default)]
+    pub notches: Vec<PartNotch>,
+}
+
+/// Fața piesei din care se dă gaura: `Y` = prin lățimea b (se vede în vederea laterală), `Z` = prin
+/// înălțimea h (se vede de sus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HoleAxis {
+    Y,
+    Z,
+}
+
+/// O gaură, în axele piesei: `x` de la începutul ei, `y` și `z` de la axa secțiunii [mm].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartHole {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub axis: HoleAxis,
+    pub d: f64,
+}
+
+/// Material scos din piesă pe toată lățimea ei: conturul în planul x–z al piesei [mm], cu `x` de la
+/// începutul ei și `z` de la axa secțiunii.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartNotch {
+    pub outline: Vec<[f64; 2]>,
+    /// „crestătură 30”
+    #[serde(default)]
+    pub note: String,
 }
 
 impl Part {
@@ -77,6 +112,26 @@ impl Part {
     /// Volumul net de debitat [m³] (fără scăderea tăieturilor înclinate)
     pub fn volume(&self) -> f64 {
         self.b * self.h * 1e-6 * self.length
+    }
+
+    /// Amprenta prelucrărilor (găuri, crestături), la milimetru: două piese cu aceeași secțiune și
+    /// lungime, dar găurite altfel, nu pot purta aceeași marcă.
+    pub fn work(&self) -> String {
+        let mut w: Vec<String> = self
+            .holes
+            .iter()
+            .map(|h| format!("g{:?}{:.0}/{:.0}/{:.0}/{:.0}", h.axis, h.d, h.x, h.y, h.z))
+            .chain(self.notches.iter().map(|n| {
+                let pts: Vec<String> = n
+                    .outline
+                    .iter()
+                    .map(|p| format!("{:.0},{:.0}", p[0], p[1]))
+                    .collect();
+                format!("c{}", pts.join(";"))
+            }))
+            .collect();
+        w.sort();
+        w.join(" ")
     }
 
     /// Lungimea rotunjită în sus la centimetru, ca în lista de debitare [m]

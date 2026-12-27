@@ -394,9 +394,12 @@ fn dispatch(cmd: &str, args: &Value) -> Result<Value, String> {
         }
         "export_dxf" => {
             let i: crate::drawing::sheet::SheetsRequest = arg(args, "request")?;
+            // detaliile de îmbinare, apoi desenele pieselor
+            let mut details = i.details.clone();
+            details.extend(crate::drawing::sheet::piece_details(&i));
             to(serde_json::to_value(crate::drawing::dxf::dxf(
                 &crate::drawing::sheet::sheets(&i),
-                &i.details,
+                &details,
                 i.logo.as_ref(),
             )))
         }
