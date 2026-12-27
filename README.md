@@ -76,6 +76,6 @@ păstrate. Când o schimbare de rezultate este dorită, vezi
 
 Workflow-ul `.github/workflows/build-windows.yml` construiește installerele (`.msi` și `.exe`) pe `windows-latest`:
 - la cerere (Actions → Build Windows → Run workflow), installerele se descarcă din pagina rulării (artefactul `WoodCalc-windows`);
-- la fiecare push pe `main` se publică Release-ul `v0.2.N` semnat; aplicația instalată se actualizează singură (secretul `TAURI_SIGNING_PRIVATE_KEY` trebuie setat).
+- la fiecare push pe `main` se publică Release-ul `v0.9.N` semnat; aplicația instalată se actualizează singură (secretul `TAURI_SIGNING_PRIVATE_KEY` trebuie setat).
 
 Local: `cd app/src-tauri && node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build`.
