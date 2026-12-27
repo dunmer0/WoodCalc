@@ -11,6 +11,7 @@ import { pieces } from "../structure/cuts";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
 import { hasShell, wallFrame } from "../structure/structureShell";
+import { addFeatures } from "./features";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
 import type { ExportModel, ExportOptions, Info, Part, Source, SourceKind } from "./types";
@@ -52,14 +53,16 @@ function steelBars(s: StructureSpec, profiles: SteelProfile[]): Source["hardware
   return [...rows.values()].map((r) => ({ kind: "connector" as const, name: r.name, count: r.count, mass: r.mass, place: s.name }));
 }
 
-function structureSources(p: Project, profiles: SteelProfile[]): Collected[] {
+function structureSources(p: Project, profiles: SteelProfile[]): Promise<Collected[]> {
   const tl = topLevel(p);
-  return (p.structures ?? []).map((st) => {
+  return Promise.all((p.structures ?? []).map(async (st) => {
     const s = snap(st.spec);
     const placed = !!s.source?.building || p.building?.roof?.id === st.id || !!s.wall_links?.length;
     const out = source(st.id, "structure", s.name, { placed, ...(hasShell(s) ? { group: st.id } : {}) });
     if (placed && tl) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
     out.parts = structureParts(s);
+    // găurile și crestăturile din îmbinările structurii; fără ele piesele rămân simple
+    await addFeatures(out.parts, s, p.joints, st.id).catch(orElse(undefined));
     out.hardware = [...packHardware(s), ...steelBars(s, profiles)];
     if (s.sections.some((g) => g.steel)) out.notes.push("barele de oțel sunt în extras la feronerie; nu apar în planșe și în IFC");
     const roof = s.source?.kind === "roof" ? p.roofs.find((r) => r.id === s.source!.id)?.roof : null;
@@ -70,7 +73,7 @@ function structureSources(p: Project, profiles: SteelProfile[]): Collected[] {
       if ((roof.hip || roof.outline || roof.valley) && roof.geometry.overhang > 0.01) out.notes.push("modelul 3D se oprește la axa pereților: streașina nu e în lungimea căpriorilor");
     }
     return out;
-  });
+  }));
 }
 
 async function roofSource(p: Project, rs: RoofState): Promise<Collected> {
@@ -267,7 +270,7 @@ export async function collect(p: Project): Promise<Collected[]> {
     try { return await run(); } catch (e) { return source(id, kind, name, { count: 0, proposed: 0, error: String(e instanceof Error ? e.message : e) }); }
   }));
   const profiles = (p.structures ?? []).some((st) => st.spec.sections.some((g) => g.steel)) ? await steelProfiles().catch(() => [] as SteelProfile[]) : [];
-  const all = [...structureSources(p, profiles), ...rest];
+  const all = [...(await structureSources(p, profiles)), ...rest];
   layAside(all);
   return all;
 }

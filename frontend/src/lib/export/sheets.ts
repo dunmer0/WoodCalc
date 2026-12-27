@@ -21,10 +21,11 @@ function along(parts: Part[], group?: RegExp): V3 | null {
 const name = (s: Collected, count: number) => (count > 1 ? `${s.name} (${count} buc.)` : s.name);
 
 /** `counts[id]` = bucățile fiecărei surse (0 = nu intră) */
-export function sheetGroups(all: Collected[], count: (s: Collected) => number, o: { table: boolean; axo: boolean }): SheetGroup[] {
+export function sheetGroups(all: Collected[], count: (s: Collected) => number, o: { table: boolean; axo: boolean; pieces?: boolean }): SheetGroup[] {
   const on = all.filter((s) => s.parts.length && count(s) > 0);
   const out: SheetGroup[] = [];
-  const add = (title: string, views: ViewSpec[]) => { if (views.length) out.push({ title, views, table: o.table }); };
+  // desenul pieselor: la structuri, șarpante și ferme (pereții și planșeele au piese drepte, din tabel)
+  const add = (title: string, views: ViewSpec[], pieces = false) => { if (views.length) out.push({ title, views, table: o.table, pieces: pieces && o.pieces !== false }); };
   const elevation = (s: Collected): ViewSpec => ({ title: name(s, count(s)), sources: [s.id], u: along(s.parts) ?? X, v: Z, dims: true });
 
   // nivelurile, de jos în sus: planul pereților și grinzilor, planșeul, elevațiile
@@ -48,10 +49,10 @@ export function sheetGroups(all: Collected[], count: (s: Collected) => number, o
       views.push({ title: "Vedere pe deschidere", sources: [s.id], u: side, v: Z, dims: true }, { title: "Vedere în lung", sources: [s.id], u: ridge, v: Z, dims: true });
     } else views.push({ title: "Vedere din față (X–Z)", sources: [s.id], u: X, v: Z, dims: true }, { title: "Vedere laterală (Y–Z)", sources: [s.id], u: Y, v: Z, dims: true });
     if (o.axo) views.push({ title: "Axonometrie", sources: [s.id], u: ISO[0], v: ISO[1], dims: false });
-    add(name(s, count(s)), views);
+    add(name(s, count(s)), views, true);
   }
   const trusses = on.filter((s) => s.kind === "truss");
-  add("Ferme", trusses.map((s) => ({ ...elevation(s), u: along(s.parts, /tal|Tal/) ?? X })));
+  add("Ferme", trusses.map((s) => ({ ...elevation(s), u: along(s.parts, /tal|Tal/) ?? X })), true);
   const loose = on.filter((s) => !s.placed);
   add("Pereți", loose.filter((s) => s.kind === "wall").map(elevation));
   add("Planșee", loose.filter((s) => s.kind === "floor").map((s) => ({ title: name(s, count(s)), sources: [s.id], u: X, v: Y, dims: true })));
