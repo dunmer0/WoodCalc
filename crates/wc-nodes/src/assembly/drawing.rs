@@ -127,7 +127,15 @@ fn members(sp: &AssemblySpec, prep: &Prepared) -> Vec<Vec<V3>> {
                     c.push(add3(
                         m.origin,
                         add3(
-                            scale3(e, s),
+                            // capătul din nod tăiat oblic (la fața piesei pe care stă)
+                            scale3(
+                                e,
+                                if s == 0.0 {
+                                    a * m.h / 2.0 * m.end_tan
+                                } else {
+                                    s
+                                },
+                            ),
                             add3(scale3(nh, a * m.h / 2.0), scale3(bd, b * m.b / 2.0)),
                         ),
                     ));

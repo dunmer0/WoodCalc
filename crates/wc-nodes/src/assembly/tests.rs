@@ -46,6 +46,8 @@ pub(super) fn u_shoe() -> AssemblySpec {
     };
     AssemblySpec {
         rest: None,
+        fits: vec![],
+        fit_ends: vec![],
         spacing: SpacingCheck::All,
         plate_plastic: true,
         plate_buckling: true,
@@ -65,6 +67,7 @@ pub(super) fn u_shoe() -> AssemblySpec {
             up: [1.0, 0.0, 0.0],
             length: 600.0,
             continuous: false,
+            end_tan: 0.0,
         }],
         groups: vec![AsmGroup {
             plate: 1,

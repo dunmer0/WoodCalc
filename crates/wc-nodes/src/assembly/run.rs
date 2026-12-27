@@ -9,7 +9,7 @@
 //!   gigabyți de memorie.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::shellfe::{self, BUCKLE_CASES};
@@ -19,6 +19,27 @@ use wc_common::LoadDuration;
 
 /// Rezultatul unei ipoteze și notele ei.
 type Done = (AsmCaseResult, Vec<String>);
+
+/// Aceleași ipoteze fără contactul capetelor așezate pe altă piesă ([`crate::fit`]). Contactul e
+/// o cale în plus, deci starea cu toate forțele în tije rămâne în echilibru: o ipoteză care nu
+/// trece cu el se calculează și așa, iar dacă iese mai bine rămâne aceea și e notată în `chosen`.
+pub(super) struct Unseated<'a> {
+    pub cases: &'a [AsmCase],
+    /// Utilizarea contactelor rămase (grinda pe stâlp)
+    pub floor: &'a [Option<f64>],
+    /// Ipotezele în care contactul capetelor a luat ceva
+    pub seated: &'a [bool],
+    pub chosen: &'a [AtomicBool],
+}
+
+/// Utilizarea după care se compară două stări ale aceleiași ipoteze.
+fn rank(r: &AsmCaseResult, floor: Option<f64>) -> f64 {
+    if r.mechanism {
+        f64::INFINITY
+    } else {
+        r.utilization.max(floor.unwrap_or(0.0))
+    }
+}
 
 /// Calculează toate ipotezele. `given` sunt ipotezele așa cum au fost date, `cases` aceleași
 /// după ce contactul și-a luat partea (ele se calculează). `floor[i]` este utilizarea pe care
@@ -30,14 +51,31 @@ pub(super) fn run_cases(
     given: &[AsmCase],
     cases: &[AsmCase],
     floor: &[Option<f64>],
+    alt: Option<&Unseated>,
     notes: &mut Vec<String>,
 ) -> Vec<AsmCaseResult> {
     let (unique, group_of) = distinct(given);
-    let final_u = |u: f64, i: usize| match floor.get(i).copied().flatten() {
+    let plain = |i: usize| alt.is_some_and(|a| a.chosen[i].load(Ordering::Relaxed));
+    let floor_of = |i: usize| match alt {
+        Some(a) if plain(i) => a.floor.get(i).copied().flatten(),
+        _ => floor.get(i).copied().flatten(),
+    };
+    let final_u = |u: f64, i: usize| match floor_of(i) {
         Some(k) => u.max(k),
         None => u,
     };
-    let mut done = run_distinct(sp, prep, cases, &unique, &final_u);
+    if let Some(a) = alt {
+        a.chosen
+            .iter()
+            .for_each(|c| c.store(false, Ordering::Relaxed));
+    }
+    let mut done = run_distinct(sp, prep, cases, &unique, alt, floor, &final_u);
+    // dublurile au aceeași stare ca ipoteza identică
+    if let Some(a) = alt {
+        for (i, &g) in group_of.iter().enumerate() {
+            a.chosen[i].store(plain(unique[g]), Ordering::Relaxed);
+        }
+    }
 
     // ipotezele care își păstrează câmpurile, de data aceasta dintre toate (și dublurile)
     let mut keep = Keep::new(sp.plate_buckling && prep.shell.is_some());
@@ -105,6 +143,8 @@ fn run_distinct(
     prep: &Prepared,
     cases: &[AsmCase],
     unique: &[usize],
+    alt: Option<&Unseated>,
+    floor: &[Option<f64>],
     final_u: &(impl Fn(f64, usize) -> f64 + Sync),
 ) -> Vec<Done> {
     let one = |c: &AsmCase, notes: &mut Vec<String>| {
@@ -135,7 +175,18 @@ fn run_distinct(
                     let g = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = unique.get(g) else { break };
                     let mut n = Vec::new();
-                    let r = one(&cases[i], &mut n);
+                    let mut r = one(&cases[i], &mut n);
+                    if let Some(a) = alt.filter(|a| a.seated[i]) {
+                        let with = rank(&r, floor.get(i).copied().flatten());
+                        if with > 1.0 {
+                            let mut n2 = Vec::new();
+                            let r2 = one(&a.cases[i], &mut n2);
+                            if rank(&r2, a.floor.get(i).copied().flatten()) < with {
+                                (r, n) = (r2, n2);
+                                a.chosen[i].store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
                     // pe măsură ce vin rezultatele, cele care nu mai pot fi printre cele
                     // păstrate își lasă câmpurile mari
                     let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());

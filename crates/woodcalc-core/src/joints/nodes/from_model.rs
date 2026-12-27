@@ -60,6 +60,7 @@ pub(crate) fn member(
         group: None,
         extra_groups: vec![],
         end_cut_deg: 0.0,
+        fit: None,
         pieces: 1,
         gap: 0.0,
     }
@@ -96,6 +97,9 @@ fn ang_diff(a: f64, b: f64) -> f64 {
 /// Distanța de la nod la capătul fiecărei piese care se termină în nod, ca să nu intre în piesele
 /// continue și în reazem [mm, rotunjit la 10]. Între ele, piesele care se termină în nod se
 /// consideră tăiate după cum se întâlnesc (nu se depărtează), ca grupurile să rămână lângă nod.
+/// Piesa se așază pe cea care o oprește cel mai departe de nod, tăiată la fața ei, fără spațiu
+/// între ele ([`wc_nodes::fit`]); `end` rămâne capătul tăiat drept, pentru piesele care nu se pot
+/// așeza (distanțate, aproape paralele).
 pub(crate) fn clear_ends(members: &mut [NodeMember], bearing: usize) {
     let snapshot: Vec<NodeMember> = members.to_vec();
     for (i, m) in members.iter_mut().enumerate() {
@@ -103,15 +107,23 @@ pub(crate) fn clear_ends(members: &mut [NodeMember], bearing: usize) {
             continue;
         }
         let mut end: f64 = 0.0;
+        let mut on = None;
         for (j, o) in snapshot.iter().enumerate() {
             if j == i || !(o.continuous || j == bearing) {
                 continue;
             }
             let th = ang_diff(m.angle_deg, o.angle_deg).to_radians();
             let s = th.sin().abs().max(0.15);
-            end = end.max((o.h / 2.0 + m.h / 2.0 * th.cos().abs()) / s);
+            let clear = (o.h / 2.0 + m.h / 2.0 * th.cos().abs()) / s;
+            if clear > end {
+                end = clear;
+                on = Some(j);
+            }
         }
         m.end = ((end.min(3000.0) + 5.0) / 10.0).ceil() * 10.0;
+        // prinsă lemn pe lemn, piesa stă alături de cealaltă, nu pe fața ei
+        let lapped = m.groups().any(|g| matches!(g.link, Link::Timber { .. }));
+        m.fit = on.filter(|_| !lapped).map(wc_nodes::EndFit::flush);
     }
 }
 

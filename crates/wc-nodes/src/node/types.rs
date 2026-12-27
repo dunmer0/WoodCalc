@@ -149,6 +149,10 @@ pub struct NodeMember {
     /// la `end + y·tan(unghi)` pe rândul de la y local
     #[serde(default)]
     pub end_cut_deg: f64,
+    /// Capătul așezat pe altă piesă: tăiat la fața ei sau chertat în ea ([`crate::fit`]); atunci
+    /// `end` și `end_cut_deg` vin din geometrie
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<crate::fit::EndFit>,
     #[serde(default)]
     pub group: Option<FastenerGroup>,
     /// Alte grupuri de tije pe aceeași piesă (alt tip de tijă, altă alcătuire)
@@ -296,4 +300,10 @@ pub struct NodeReport {
     /// Plăcuța perforată: poziția folosită și toate găurile ei
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perforated: Option<PerforatedInfo>,
+    /// Conturul fiecărei piese în planul nodului [mm], cu capetele tăiate la față și cu pragurile
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<Vec<P2>>,
+    /// Locașurile pragurilor în piesele care primesc
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pockets: Vec<crate::fit::Pocket>,
 }

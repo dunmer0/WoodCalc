@@ -52,6 +52,9 @@ pub struct AsmMember {
     /// Piesa trece prin nod (fără capăt în nod)
     #[serde(default)]
     pub continuous: bool,
+    /// Capătul tăiat oblic: e la `y·end_tan` de origine, pe fibra de la y (în lungul lui `up`)
+    #[serde(default, skip_serializing_if = "crate::node::zero")]
+    pub end_tan: f64,
 }
 
 /// Alcătuirea unui grup de tije față de piesă.
@@ -124,6 +127,12 @@ pub struct AssemblySpec {
     /// Grinda care stă pe stâlp (din nod): apăsarea trece prin contact
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rest: Option<Contact>,
+    /// Capetele pieselor așezate pe altă piesă (din nod): ce apasă trece prin contact
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fits: Vec<crate::fit::FitContact>,
+    /// Distanța de la nod la capătul fiecărei piese [mm], pentru `fits`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fit_ends: Vec<f64>,
     /// Când se verifică distanțele minime ale tijelor (EC5 Tabel 8.2–8.6)
     #[serde(default)]
     pub spacing: SpacingCheck,

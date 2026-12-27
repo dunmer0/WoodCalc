@@ -300,6 +300,8 @@ pub(crate) fn unheld_members(given: &NodeSpec, resolved: &NodeSpec) -> Vec<usize
 
 /// Verifică nodul pentru ipotezele date.
 pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
+    let (shapes, pockets) = crate::fit::outlines(spec);
+    let spec = &crate::fit::fitted(spec);
     let (resolved, perforated) = resolve(spec);
     let unheld = unheld_members(spec, &resolved);
     let spec = &resolved;
@@ -318,6 +320,8 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             notes: vec!["Nodul nu are piese.".into()],
             plate_mesh: None,
             perforated,
+            shapes,
+            pockets,
         };
     }
     for mi in unheld {
@@ -371,13 +375,13 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
     }
     let mut out_cases = Vec::with_capacity(cases.len());
     let rest = contact(spec);
-    for c in cases {
-        wc_common::cancel::point();
-        let mut left = c.clone();
+    let fits = crate::fit::contacts(spec);
+    geometry.extend(crate::fit::geometry(&fits));
+    let solve = |mut left: NodeCase| {
         if let Some(q) = &rest {
             q.relieve(&mut left.forces);
         }
-        let mut r = run_case(
+        run_case(
             spec,
             &members,
             &prepared,
@@ -389,7 +393,27 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             bearing,
             &left,
             fe_plate.as_ref(),
-        );
+        )
+    };
+    for c in cases {
+        wc_common::cancel::point();
+        let mut left = c.clone();
+        let mut seated =
+            crate::fit::relieve_all(&fits, &mut left.forces, spec.service_class, c.duration);
+        let mut r = solve(left);
+        // Contactul capetelor așezate e o cale în plus: starea cu toate forțele în tije rămâne
+        // în echilibru, deci unde ipoteza nu trece cu el se ia aceea, dacă e mai bună.
+        if !seated.is_empty() {
+            let pressed = seated.iter().map(|(_, k)| k.utilization);
+            let with = pressed.fold(case_rank(&r), f64::max);
+            if with > 1.0 {
+                let plain = solve(c.clone());
+                if case_rank(&plain) < with {
+                    r = plain;
+                    seated.clear();
+                }
+            }
+        }
         let press = rest.as_ref().and_then(|q| {
             let p = c.forces.get(q.post)?.p;
             Some((q.post, q.check(p, spec.service_class, c.duration)?))
@@ -398,6 +422,11 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
             r.utilization = r.utilization.max(k.utilization);
             r.members[post].utilization = r.members[post].utilization.max(k.utilization);
             r.members[post].checks.push(k);
+        }
+        for (mi, k) in seated {
+            r.utilization = r.utilization.max(k.utilization);
+            r.members[mi].utilization = r.members[mi].utilization.max(k.utilization);
+            r.members[mi].checks.push(k);
         }
         out_cases.push(r);
     }
@@ -418,6 +447,7 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         fe_plate.is_some(),
         &mut notes,
     );
+    fit_notes(&fits, &mut notes);
 
     NodeReport {
         bolts,
@@ -430,6 +460,17 @@ pub fn check_node(spec: &NodeSpec, cases: &[NodeCase]) -> NodeReport {
         notes,
         plate_mesh: fe_plate.map(|f| f.mesh),
         perforated,
+        shapes,
+        pockets,
+    }
+}
+
+/// Utilizarea după care se compară două stări ale aceleiași ipoteze (mecanismul e cel mai rău).
+fn case_rank(r: &NodeCaseResult) -> f64 {
+    if r.mechanism {
+        f64::INFINITY
+    } else {
+        r.utilization
     }
 }
 
@@ -454,6 +495,19 @@ fn governing(out_cases: &[NodeCaseResult]) -> Option<(usize, f64)> {
         }
     }
     gov
+}
+
+/// Observațiile despre capetele așezate pe altă piesă.
+pub(crate) fn fit_notes(fits: &[crate::fit::FitContact], notes: &mut Vec<String>) {
+    if fits.iter().any(|c| c.step.is_none()) {
+        notes.push("Capăt tăiat la fața piesei pe care stă: apăsarea perpendiculară pe față trece prin contact (fără frecare), iar tijele duc forța din lungul feței, momentul și întinderea. Cere tăietură strânsă, fără spațiu între piese.".into());
+    }
+    if fits.iter().any(|c| c.step.is_some()) {
+        notes.push("Capăt chertat (prag): compresiunea din axa piesei trece prin prag, iar tijele duc forța tăietoare, momentul și întinderea. Secțiunea slăbită de prag a piesei care primește nu se verifică aici; lemnul din fața pragului se ia cel mult 8·t_v.".into());
+    }
+    if !fits.is_empty() {
+        notes.push("Contactul e o cale în plus față de tije: într-o ipoteză care nu trece cu el, verificarea se face cu toate forțele în tije (ca la piesele neașezate), dacă așa iese mai bine. Verificările de contact apar doar în ipotezele în care el a fost luat în calcul.".into());
+    }
 }
 
 /// Observațiile despre metoda de calcul folosită.

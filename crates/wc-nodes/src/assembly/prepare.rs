@@ -174,7 +174,7 @@ fn end_s(
         let gap = pf.local(p0)[2] - side * sp.plates[c.plate].t / 2.0;
         return -gap / den;
     }
-    0.0
+    y * m.end_tan
 }
 
 /// Tijele tuturor grupurilor, pregătite pentru calcul.
@@ -319,6 +319,7 @@ fn group_fasteners(
             js: js.clone(),
             s: dot3(rel, e) - end_s(sp, frames, mframes, g.member, dot3(rel, nh), dot3(rel, bd)),
             y: dot3(rel, wdir),
+            along: dot3(rel, e),
             face,
             t_pen,
         });

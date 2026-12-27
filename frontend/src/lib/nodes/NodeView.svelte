@@ -19,7 +19,7 @@
   import PiecesSection from "./PiecesSection.svelte";
   import PlateSetup from "./PlateSetup.svelte";
   import { applySetup, fixProblem, PLATE_FIXES, plateText, setupOf } from "./plateSetup";
-  import { analyzeNode, defaultGroup, newMember, PLATE_STEELS, zeroForces, type Link, type NodeMember, type NodeReport, type P2 } from "./nodes";
+  import { analyzeNode, defaultGroup, flushFit, newMember, proposedStep, seatTarget, PLATE_STEELS, zeroForces, type Link, type NodeMember, type NodeReport, type P2 } from "./nodes";
   import { seismicSite, select, store, type JointState, type Project } from "../project.svelte";
   import { structureNode, type Node3dKind, type StructureState } from "../structure/structure3d";
   import { JointPlanner, nodeList } from "../structure/structureJoints";
@@ -162,6 +162,11 @@
         else if (l.target > i) l.target -= 1;
       }
     }
+    for (const m of s.members) {
+      if (!m.fit) continue;
+      if (m.fit.on === i) m.fit = null;
+      else if (m.fit.on > i) m.fit.on -= 1;
+    }
     if (s.rest) {
       if (s.rest.post === i) s.rest = null;
       else if (s.rest.post > i) s.rest.post -= 1;
@@ -175,6 +180,16 @@
   function setPieces(m: NodeMember, n: number) {
     m.pieces = Math.min(4, Math.max(1, Math.round(n || 1)));
     m.gap = m.pieces > 1 ? m.gap || m.b : 0;
+  }
+  // capătul piesei: drept, tăiat la fața altei piese sau chertat în ea
+  const endValue = (m: NodeMember) => (!m.fit ? "square" : m.fit.t_v > 0 ? m.fit.step : "flush");
+  function setEnd(i: number, v: string) {
+    const s = ns!.spec, m = s.members[i];
+    if (v === "square") { m.fit = null; return; }
+    const on = m.fit?.on ?? seatTarget(s, i);
+    if (on < 0) return;
+    const f = m.fit ?? flushFit(on);
+    m.fit = { ...f, t_v: v === "flush" ? 0 : f.t_v || proposedStep(s.members[on].h), step: v === "heel" ? "heel" : "front" };
   }
   function linkValue(l: Link): string {
     return l.kind === "plate" ? "plate" : `${l.target}:${l.double ? (l.center ? "dc" : "d") : "s"}`;
@@ -421,7 +436,26 @@
             <label><span>Unghiul axei [°]</span><input type="number" step="1" bind:value={m.angle_deg} /></label>
             <label class="inline" title="Piesa trece prin nod (talpă continuă)"><input type="checkbox" bind:checked={m.continuous} /> Continuă prin nod</label>
             {#if !m.continuous}
-              <label><span>Capătul piesei, de la nod [mm]</span><input type="number" step="5" bind:value={m.end} /></label>
+              <label title="Tăiat la față = piesa stă pe fața celeilalte, fără spațiu între ele. Chertat = intră în ea cu un prag, care duce compresiunea."><span>Capătul piesei</span>
+                <select value={endValue(m)} onchange={(e) => setEnd(i, e.currentTarget.value)}>
+                  <option value="square">tăiat drept, la distanța dată</option>
+                  <option value="flush" disabled={!m.fit && seatTarget(ns.spec, i) < 0}>tăiat la fața altei piese</option>
+                  <option value="front" disabled={!m.fit && seatTarget(ns.spec, i) < 0}>chertat, prag frontal</option>
+                  <option value="heel" disabled={!m.fit && seatTarget(ns.spec, i) < 0}>chertat, prag la călcâi</option>
+                </select>
+              </label>
+              {#if m.fit}
+                <label><span>Stă pe</span>
+                  <select bind:value={m.fit.on}>{#each ns.spec.members as o, k}{#if k !== i}<option value={k}>{o.name}</option>{/if}{/each}</select>
+                </label>
+                {#if m.fit.t_v > 0}
+                  <label title="Cel mult h/4 din piesa care primește până la 50°, h/6 de la 60°"><span>Adâncimea pragului t<sub>v</sub> [mm]</span><input type="number" min="5" step="5" bind:value={m.fit.t_v} /></label>
+                  <label title="De la prag până la capătul piesei care primește. 0 = din geometrie; în calcul intră cel mult 8·tv."><span>Lemnul din fața pragului l<sub>v</sub> [mm] (0 = automat)</span><input type="number" min="0" step="10" bind:value={m.fit.l_v} /></label>
+                {/if}
+                <label class="inline" title={m.fit.t_v > 0 ? "Compresiunea din piesă trece prin prag; tijele duc forța tăietoare, momentul și întinderea. Debifat = tijele duc tot." : "Apăsarea perpendiculară pe față trece prin contact; tijele duc forța din lungul feței, momentul și întinderea. Debifat = tijele duc tot."}><input type="checkbox" bind:checked={m.fit.contact} /> Apăsarea trece prin contact</label>
+              {:else}
+                <label><span>Capătul piesei, de la nod [mm]</span><input type="number" step="5" bind:value={m.end} /></label>
+              {/if}
             {/if}
             <label class="inline"><input type="checkbox" checked={!!m.group} onchange={(e) => toggleGroup(i, e.currentTarget.checked)} /> Are tije</label>
           </div>

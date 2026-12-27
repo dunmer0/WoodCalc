@@ -38,9 +38,23 @@ export interface NodeMember {
   group: FastenerGroup | null;
   extra_groups?: FastenerGroup[];
   end_cut_deg?: number;
+  /** Capătul așezat pe altă piesă, fără spațiu între ele; atunci `end` vine din geometrie */
+  fit?: EndFit | null;
   /** Piese distanțate: numărul lor și golul dintre ele [mm]; `b` e grosimea unei piese */
   pieces?: number;
   gap?: number;
+}
+/** `on` = piesa pe care stă; `t_v` = adâncimea pragului [mm], 0 = doar tăiată la fața ei;
+ *  `l_v` = lemnul din fața pragului [mm], 0 = din geometrie; `contact` = apăsarea trece prin contact */
+export interface EndFit { on: number; t_v: number; step: "front" | "heel"; l_v: number; contact: boolean }
+export const flushFit = (on: number): EndFit => ({ on, t_v: 0, step: "front", l_v: 0, contact: true });
+/** Adâncimea propusă a pragului: h/5 din piesa care primește, la 5 mm, cel puțin 15 */
+export const proposedStep = (onH: number) => Math.max(15, Math.floor(onH / 5 / 5) * 5);
+/** Piesa pe care s-ar așeza piesa i: reazemul sau piesa continuă cea mai apropiată de perpendiculară */
+export function seatTarget(s: NodeSpec, i: number): number {
+  const sin = (k: number) => Math.abs(Math.sin(((s.members[i].angle_deg - s.members[k].angle_deg) * Math.PI) / 180));
+  const ok = s.members.map((_, k) => k).filter((k) => k !== i && (s.members[k].continuous || k === s.bearing) && sin(k) >= 0.17);
+  return ok.length ? ok.reduce((a, k) => (sin(k) > sin(a) ? k : a)) : -1;
 }
 export const isSplit = (m: NodeMember | undefined) => (m?.pieces ?? 1) > 1 && (m?.gap ?? 0) > 0;
 /** Grosimea peste toate piesele și golurile dintre ele [mm] */
@@ -84,6 +98,10 @@ export interface NodeReport {
   /** plăcuța perforată: poziția folosită și toate găurile ei */
   perforated?: PerforatedInfo;
   plate_mesh?: PlateMesh;
+  /** conturul fiecărei piese în planul nodului [mm], cu capetele tăiate la față și cu pragurile */
+  shapes?: P2[][];
+  /** locașurile pragurilor în piesele care primesc */
+  pockets?: { member: number; outline: P2[] }[];
 }
 
 /** Eforturile altui nod cu aceeași alcătuire, pe aceleași acțiuni (`name` apare în fața ipotezelor) */
@@ -134,8 +152,8 @@ export function newNode(name: string): JointState {
   const j = newJoint(name);
   const chord: NodeMember = { ...newMember(0, 0), name: "Talpă", h: 200, continuous: true, end: 0, group: { ...defaultGroup(), a3: 0, per_row: 3 } };
   // capetele diagonalelor deasupra tălpii: end·sin50° − h/2·cos50° ≥ h_talpă/2
-  const d1: NodeMember = { ...newMember(1, 50), name: "Diagonala stânga", angle_deg: 130, end: 210, group: { ...defaultGroup(), a3: 90 } };
-  const d2: NodeMember = { ...newMember(2, 50), name: "Diagonala dreapta", end: 210, group: { ...defaultGroup(), a3: 90 } };
+  const d1: NodeMember = { ...newMember(1, 50), name: "Diagonala stânga", angle_deg: 130, end: 210, fit: flushFit(0), group: { ...defaultGroup(), a3: 90 } };
+  const d2: NodeMember = { ...newMember(2, 50), name: "Diagonala dreapta", end: 210, fit: flushFit(0), group: { ...defaultGroup(), a3: 90 } };
   j.node = {
     spec: {
       members: [chord, d1, d2],
@@ -155,7 +173,7 @@ export function newNode(name: string): JointState {
 export function newPlateNode(name: string): JointState {
   const j = newJoint(name);
   const beam: NodeMember = { ...newMember(0, 0), name: "Grindă", h: 200, continuous: true, end: 0 };
-  const post: NodeMember = { ...newMember(1, -90), name: "Stâlp", h: 120, end: 100 };
+  const post: NodeMember = { ...newMember(1, -90), name: "Stâlp", h: 120, end: 100, fit: flushFit(0) };
   const spec: NodeSpec = { members: [beam, post], plate: null, bearing: 0, service_class: "SC2", plastic: true, slip_limit: 10 };
   applySetup(spec, { place: "both", perforated: true, fix: "nail" });
   j.node = {

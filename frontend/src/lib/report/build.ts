@@ -754,6 +754,10 @@ async function nodeSection(p: Project, js: JointState): Promise<Section> {
   if (spec.plate) s.data.push(["Placa", `${plateText(spec.plate)} · fy ${spec.plate.f_y} / fu ${spec.plate.f_u} N/mm² · ${spec.plate.outline.length ? `contur dat (${spec.plate.outline.length} colțuri)` : r.perforated ? `centrul la (${f2(r.perforated.cx, 0)}; ${f2(r.perforated.cy, 0)}) mm de nod, lungimea la ${f2(r.perforated.angle_deg, 0)}°` : "contur automat"}${spec.plate.fe ? ` · elemente finite (CST, stare plană de tensiune${r.plate_mesh ? `, ${r.plate_mesh.tris.length} triunghiuri, ochi ${Math.round(r.plate_mesh.h * 10) / 10} mm` : ""})` : " · corp rigid"}`]);
   s.data.push(["Clasa de serviciu", spec.service_class.slice(2)], ["Reazem", spec.members[spec.bearing]?.name ?? ""]);
   if (spec.rest) s.data.push(["Contact", `grinda stă pe ${spec.members[spec.rest.post]?.name ?? "stâlp"}: apăsarea trece direct, tijele duc forța orizontală, momentul și ridicarea`]);
+  for (const m of spec.members) {
+    const f = m.continuous ? null : m.fit, on = f ? spec.members[f.on]?.name ?? "" : "";
+    if (f) s.data.push([`Capătul: ${m.name}`, `${f.t_v > 0 ? `chertat în ${on}, ${f.step === "heel" ? "prag la călcâi" : "prag frontal"}, t_v = ${f.t_v} mm` : `tăiat la fața piesei ${on}, fără spațiu`}${f.contact ? " · apăsarea trece prin contact" : " · tijele duc tot"}`]);
+  }
   const g = r.governing !== null ? r.cases[r.governing] : null;
   if (g) {
     s.tables.push({ title: `Forțele pe tije · ${g.name}`, head: ["Piesa", "F [kN]", "α [°]", "F_{v,Rd} [kN]", "Utilizare"], rows: g.bolts.map((b, i) => [spec.members[r.bolts[i].member]?.name ?? "", f2(b.f_abs), f2(b.alpha1, 0), f2(b.rd), `${Math.round(b.utilization * 100)}%${b.plastic ? " (plastic)" : ""}`]) });

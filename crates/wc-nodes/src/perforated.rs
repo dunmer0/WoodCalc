@@ -415,6 +415,7 @@ mod tests {
             continuous: false,
             end: 0.0,
             end_cut_deg: 0.0,
+            fit: None,
             group: Some(g.clone()),
             extra_groups: vec![],
             pieces: 1,

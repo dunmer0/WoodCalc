@@ -475,6 +475,7 @@ fn slide_between(
         let end = if m.continuous { 0.0 } else { a3 };
         m.group = Some(bolt_group(f, rows, per, a1, a2, end, link));
         if !m.continuous {
+            m.fit = None;
             m.end = if butt {
                 5.0
             } else {

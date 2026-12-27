@@ -15,6 +15,7 @@ fn c24(name: &str, angle: f64, continuous: bool, group: Option<FastenerGroup>) -
         group,
         extra_groups: vec![],
         end_cut_deg: 0.0,
+        fit: None,
         pieces: 1,
         gap: 0.0,
     }
