@@ -339,7 +339,7 @@ export const analyzeStructure3d = (spec: StructureSpec, actions: Action[], snow:
 
 /** Fișierul SAF al structurii și ce trebuie știut despre el */
 export interface SafExport { file: number[]; notes: string[]; nodes: number; members: number; supports: number; hinges: number; cases: number; combinations: number; loads: number }
-export const exportSaf = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, info: { project: string; number: string; exact_loads: boolean }) =>
+export const exportSaf = (spec: StructureSpec, actions: Action[], snow: SnowSite | null, wind: WindSite | null, seismic: SeismicSite | null, info: { project: string; number: string; exact_loads: boolean; model_only: boolean }) =>
   invoke<SafExport>("export_saf", { input: structureInput(spec, actions, snow, wind, seismic), info: { ...info, stamp: new Date().toISOString().slice(0, 19) } });
 
 /** Un plan prin nod în care stau cel puțin două bare */

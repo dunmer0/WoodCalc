@@ -31,6 +31,10 @@ pub struct SafInfo {
     /// altfel, înlocuite cu trapeze echivalente
     #[serde(default)]
     pub exact_loads: bool,
+    /// Doar modelul (noduri, bare, secțiuni, articulații, reazeme), fără cazuri, combinații și
+    /// încărcări: pentru cine pune încărcările independent în celălalt program
+    #[serde(default)]
+    pub model_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,17 +133,19 @@ pub fn saf_model(
     sections(inp, &kept, &mut out, &mut notes);
     members(inp, &lengths, &kept, &mut out, &mut notes);
     supports(inp, &mut out, &mut notes);
-    let case_names = load_cases(&actions, &cases, &mut out);
-    all_loads(
-        &model,
-        &lengths,
-        &kept,
-        &cases,
-        &case_names,
-        info.exact_loads,
-        &mut out,
-    );
-    all_combinations(&actions, combos, &case_names, &mut out);
+    if !info.model_only {
+        let case_names = load_cases(&actions, &cases, &mut out);
+        all_loads(
+            &model,
+            &lengths,
+            &kept,
+            &cases,
+            &case_names,
+            info.exact_loads,
+            &mut out,
+        );
+        all_combinations(&actions, combos, &case_names, &mut out);
+    }
 
     if !model.panels.is_empty() {
         notes.push(
@@ -155,7 +161,7 @@ pub fn saf_model(
                 .into(),
         );
     }
-    if inp.second_order {
+    if inp.second_order && !info.model_only {
         notes.push(
             "Calculul de ordinul 2 cu imperfecțiuni se pornește din celălalt program; în fișier \
              sunt doar încărcările de ordinul 1."
@@ -188,7 +194,7 @@ pub fn saf_model(
                 .into(),
         );
     }
-    if !info.exact_loads && !inp.surfaces.is_empty() {
+    if !info.exact_loads && !info.model_only && !inp.surfaces.is_empty() {
         notes.push(format!(
             "Încărcările suprafețelor ajung pe bare în bucăți de câțiva centimetri; în fișier \
              sunt trapeze cu aceeași rezultantă, în același punct, deci reacțiunile sunt aceleași. \
@@ -199,11 +205,16 @@ pub fn saf_model(
             short(MOMENT_TOLERANCE * 100.0).replace('.', ","),
         ));
     }
-    notes.push(
+    notes.push(if info.model_only {
+        "Fișierul are doar modelul. În celălalt program pornește greutatea proprie a barelor și \
+         pune separat învelitoarea, zăpada și vântul, pe suprafețe de acoperiș; compară întâi \
+         suma reacțiunilor pe fiecare caz cu cea din WoodCalc."
+            .to_string()
+    } else {
         "Greutatea proprie a barelor este deja în primul caz permanent, ca încărcare pe bare: \
          nu o mai adăuga automat în celălalt program."
-            .into(),
-    );
+            .to_string()
+    });
     notes.extend(warnings);
     Ok((out, notes))
 }

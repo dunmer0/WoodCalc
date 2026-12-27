@@ -246,3 +246,29 @@ fn simplified_loads_are_far_fewer_and_the_model_is_whole() {
         "fișiere diferite"
     );
 }
+
+#[test]
+fn model_only_leaves_out_cases_combinations_and_loads() {
+    let input = carport();
+    let info = json!({ "project": "Probă", "stamp": "2026-12-26T21:30:00", "model_only": true });
+    let bare =
+        woodcalc_core::ipc::run("export_saf", &json!({ "input": input, "info": info })).unwrap();
+    let full = export(&input, false);
+    for count in ["cases", "combinations", "loads"] {
+        assert_eq!(bare[count], 0, "{count}");
+    }
+    for count in ["nodes", "members", "supports", "hinges"] {
+        assert_eq!(bare[count], full[count], "{count}");
+    }
+    let book = sheets(file(&bare));
+    for sheet in book.keys() {
+        assert!(
+            !sheet.contains("Load") && !sheet.contains("Action"),
+            "foaie de încărcări în fișierul doar cu modelul: {sheet}"
+        );
+    }
+    assert_eq!(
+        book["StructuralCurveMember"],
+        sheets(file(&full))["StructuralCurveMember"]
+    );
+}
