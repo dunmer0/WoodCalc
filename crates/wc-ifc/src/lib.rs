@@ -523,6 +523,8 @@ mod tests {
             y,
             z,
             cuts,
+            holes: vec![],
+            notches: vec![],
         };
         ExportModel {
             info: Info {

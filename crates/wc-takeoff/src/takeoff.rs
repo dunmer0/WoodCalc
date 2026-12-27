@@ -65,7 +65,7 @@ pub struct Takeoff {
     pub notes: Vec<String>,
 }
 
-type Key = (String, String, i64, i64, i64, String);
+type Key = (String, String, i64, i64, i64, String, String);
 
 fn key(p: &Part) -> Key {
     let r = |x: f64| (x * 10.0).round() as i64;
@@ -76,6 +76,7 @@ fn key(p: &Part) -> Key {
         r(p.h),
         -((p.cut_length() * 100.0).round() as i64), // întâi piesele lungi
         p.angles.clone(),
+        p.work(),
     )
 }
 
@@ -227,6 +228,8 @@ pub(crate) mod tests {
             y: [0.0, 1.0, 0.0],
             z: [0.0, 0.0, 1.0],
             cuts: vec![],
+            holes: vec![],
+            notches: vec![],
         }
     }
 

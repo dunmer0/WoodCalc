@@ -43,7 +43,7 @@ export async function seatDrawing(spec: SeatSpec): Promise<NodeDrawing | null> {
 }
 
 /** Axele planului: u orizontală dacă se poate, w = n × u (ca în calculul nodului) */
-function basis(n: V3): [V3, V3] {
+export function basis(n: V3): [V3, V3] {
   const u: V3 = Math.abs(n[2]) > 0.999 ? [1, 0, 0] : unit(cross([0, 0, 1], n));
   return [u, cross(n, u)];
 }
@@ -53,7 +53,7 @@ function orient(n: V3): V3 {
   return w[2] < 0 ? scale(n, -1) : n;
 }
 /** Planul nodului: cel dat sau cel cu cele mai multe bare */
-function nodePlane(s: StructureSpec, n: number, given: V3 | null): V3 | null {
+export function nodePlane(s: StructureSpec, n: number, given: V3 | null): V3 | null {
   // semnul contează: nodurile în oglindă sunt văzute din spate
   if (given && norm(given) > 1e-9) return unit(given);
   const p = nodeV(s.nodes[n]);
