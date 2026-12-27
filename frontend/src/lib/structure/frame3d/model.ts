@@ -3,11 +3,11 @@
 // încărcările și grila planului de lucru. Totul se pune în `root`, în ordinea de mai jos.
 import * as THREE from "three";
 import { fmtNum } from "../../types";
-import { barShape, packs, plyCorners } from "../cuts";
+import { barShape, half, packs, plyCorners, type StepNotch } from "../cuts";
 import type { JointGlyph } from "../joints3d";
 import { fromSurface, surfaceFrame } from "../openingFrame";
 import { shellEdges, shellObjects, type ShellItem, type ShellMode } from "../shellMesh";
-import { add, barAxes, barName, combined, cross, eccOffset, groupB, nodeV, scale, spacedOf, sub, type Grid, type Station, type Structure3dAnalysis, type StructureSpec, type V3 } from "../structure3d";
+import { add, barAxes, barName, combined, cross, dot, eccOffset, groupB, nodeV, scale, spacedOf, sub, type Grid, type Station, type Structure3dAnalysis, type StructureSpec, type V3 } from "../structure3d";
 import { SECTION_COLORS, UTIL_COLOR, axisName, isSel, openedPart, v3, type Display, type Pick, type Tool, type WorkPlane } from "./types";
 import { gridPoints } from "./workplane";
 
@@ -30,6 +30,8 @@ export type ModelInput = {
   /** Acțiunea ale cărei încărcări se desenează (săgeți) */
   loadAction: number | null;
   joints: JointGlyph[];
+  /** Pragurile chertate din îmbinări: ciocul barei și locașul din piesa în care intră */
+  notches: StepNotch[];
   showJoints: boolean;
   shell: ShellItem[];
   shellMode: ShellMode;
@@ -102,6 +104,7 @@ export function drawModel(root: THREE.Group, input: ModelInput): Model {
   d.thin = d.diagram || d.deformed;
 
   drawBars(d);
+  drawNotches(d);
   drawPacks(d);
   if (d.showJoints && !d.thin) drawJoints(d);
   if (d.diagram) drawDiagrams(d);
@@ -155,7 +158,7 @@ function drawBars(d: Draw) {
     // oțelul, în gri-albastru
     const color = display === "util" ? UTIL_COLOR(util) : g?.steel ? 0x6f8196 : SECTION_COLORS[b.section % SECTION_COLORS.length];
     // forma cu capetele tăiate (coamă, la fața barei, vertical la streașină)
-    const shape = barShape(spec, k);
+    const shape = barShape(spec, k, d.notches);
     const geo = shape ? prismGeometry(...(spacedOf(g) ? plyCorners(shape.corners, g) : [shape.corners])) : new THREE.BoxGeometry(L, bw, hh);
     const mat = new THREE.MeshLambertMaterial({ color, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin });
     const mesh = new THREE.Mesh(geo, mat);
@@ -186,6 +189,38 @@ function drawBars(d: Draw) {
       root.add(s);
     }
   });
+}
+
+/** Pragurile chertate: ciocul, în culoarea barei lui, și conturul locașului pe fețele piesei chertate */
+function drawNotches(d: Draw) {
+  const { spec, root, thin, barHidden, display, analysis } = d;
+  for (const x of d.notches) {
+    const b = spec.bars[x.bar];
+    if (!b || barHidden(x.bar)) continue;
+    const p = x.profile, tip = p;
+    // cu 1 mm mai lat decât bara, ca să se vadă și când piesele au aceeași lățime
+    const hw = half(spec, x.bar, x.normal) + 0.001;
+    const side = (f: number) => tip.map((q) => add(q, scale(x.normal, f)));
+    const lo = side(-hw), hi = side(hw), pos: number[] = [];
+    for (let q = 1; q + 1 < tip.length; q++) pos.push(...lo[0], ...lo[q + 1], ...lo[q], ...hi[0], ...hi[q], ...hi[q + 1]);
+    for (let q = 0; q < tip.length; q++) { const r = (q + 1) % tip.length; pos.push(...lo[q], ...lo[r], ...hi[r], ...lo[q], ...hi[r], ...hi[q]); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const a = analysis?.bars[x.bar], util = a ? Math.max(a.max_utilization, a.sls_utilization) : null;
+    const color = display === "util" ? UTIL_COLOR(util) : SECTION_COLORS[b.section % SECTION_COLORS.length];
+    root.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, transparent: !!thin, opacity: thin ? 0.25 : 1, depthWrite: !thin })));
+    // locașul, pe cele două fețe ale piesei în care e tăiat
+    const lines: V3[] = [];
+    const on = spec.bars[x.on];
+    for (const f of on && !barHidden(x.on) ? [-1, 1] : []) {
+      const c = add(nodeV(spec.nodes[x.node]), eccOffset(on, nodeV(spec.nodes[on.i]), nodeV(spec.nodes[on.j])));
+      const off = dot(sub(c, p[0]), x.normal) + f * (half(spec, x.on, x.normal) + 0.0015);
+      for (let q = 0; q + 1 < p.length; q++) lines.push(add(p[q], scale(x.normal, off)), add(p[q + 1], scale(x.normal, off)));
+    }
+    for (const f of [-hw, hw]) for (let q = 0; q + 1 < p.length; q++) lines.push(add(p[q], scale(x.normal, f)), add(p[q + 1], scale(x.normal, f)));
+    root.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines.map(v3)), new THREE.LineBasicMaterial({ color: 0x4a3420, transparent: true, opacity: 0.75 })));
+  }
 }
 
 /** Fururile dintre piesele distanțate */

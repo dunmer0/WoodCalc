@@ -9,6 +9,7 @@
   import { backdropBox, backdropObject, disposeBackdrops, type BackdropItem } from "../backdrop/scene";
   import { cutNormal, halfSpaces, inside, CUT_TOL, type HalfSpace } from "./section3d";
   import SectionBar from "./SectionBar.svelte";
+  import type { StepNotch } from "./cuts";
   import type { JointGlyph } from "./joints3d";
   import { pieceOnRay, shellEdges, type ShellItem, type ShellMode } from "./shellMesh";
   import type { SurfaceFrame } from "./openingFrame";
@@ -61,6 +62,7 @@
     onopening,
     ondimdelete,
     joints = [],
+    notches = [],
     shell = [],
     shellMode = "solid",
     onwall,
@@ -75,6 +77,8 @@
     backdrops?: BackdropItem[];
     /** Îmbinările din noduri (plăci, tije), colorate după utilizare */
     joints?: JointGlyph[];
+    /** Pragurile chertate din îmbinări (ciocul și locașul lui) */
+    notches?: StepNotch[];
     /** Pereții și panourile desenate în model */
     shell?: ShellItem[];
     shellMode?: ShellMode;
@@ -289,7 +293,7 @@
   function rebuild() {
     if (!renderer) return;
     clear();
-    const m = drawModel(root, { spec, analysis, display, factors, selection, hidden, showNodes, showSurfaces, showValues, grid, plane, tool, loadAction, joints, showJoints: ui.joints3d, shell, shellMode });
+    const m = drawModel(root, { spec, analysis, display, factors, selection, hidden, showNodes, showSurfaces, showValues, grid, plane, tool, loadAction, joints, notches, showJoints: ui.joints3d, shell, shellMode });
     pickables = m.pickables;
     packMeshes = m.packMeshes;
     nodeHidden = m.nodeHidden;
@@ -1002,7 +1006,7 @@
 
   $effect(() => {
     JSON.stringify(spec.nodes); JSON.stringify(spec.bars); JSON.stringify(spec.supports); JSON.stringify(spec.surfaces); JSON.stringify(spec.sections);
-    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; ui.joints3d; shell; shellMode;
+    analysis; display; factors; selection; showValues; showSurfaces; showNodes; JSON.stringify(grid); plane.kind; plane.value; tool; loadAction; postTop; JSON.stringify(spec.bar_loads); JSON.stringify(spec.node_loads); hidden; JSON.stringify(spec.dims ?? []); joints; notches; ui.joints3d; shell; shellMode;
     rebuild();
   });
   // unealta: rotirea cu stânga e oprită la selecția cu dreptunghi; la schimbare se renunță la bara în lucru

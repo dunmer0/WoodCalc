@@ -3,12 +3,12 @@
   import { fmtNum } from "../types";
   import Modal from "../ui/Modal.svelte";
   import { downloadCsv } from "../wall/wallBase";
-  import { cutList } from "./cuts";
+  import { cutList, type StepNotch } from "./cuts";
   import type { StructureSpec } from "./structure3d";
 
-  let { spec, open = $bindable() }: { spec: StructureSpec; open: boolean } = $props();
+  let { spec, notches = [], open = $bindable() }: { spec: StructureSpec; notches?: StepNotch[]; open: boolean } = $props();
 
-  const cuts = $derived(cutList(spec));
+  const cuts = $derived(cutList(spec, notches));
   function cutsCsv() {
     const rows = [["Secțiune", "Bucăți", "Lungime de debitare [m]", "Tăieturi", "Bare"], ...cuts.map((r) => [r.section, String(r.count), fmtNum(r.length), r.angles, r.bars.join(", ")])];
     downloadCsv(`${spec.name} - debitare.csv`, rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\n"));
@@ -16,7 +16,7 @@
 </script>
 
 <Modal bind:open title="Listă de debitare" width={900}>
-  <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). Fără adaosuri pentru chertări sau prelucrare.</p>
+  <p class="muted small">Lungimea de debitare = muchia cea mai lungă a piesei, rotunjită în sus la cm, cu capetele tăiate ca în modelul 3D (coamă în unghi, la fața barei de care se prinde, vertical la streașină). La piesele chertate cu prag, lungimea merge până la vârful ciocului, iar la piesa în care intră sunt trecute locașurile. Fără adaosuri pentru prelucrare.</p>
   <table class="cuts">
     <thead><tr><th>Secțiune</th><th>Buc.</th><th>Lungime [m]</th><th>Tăieturi</th><th>Bare</th></tr></thead>
     <tbody>
