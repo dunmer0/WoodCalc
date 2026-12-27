@@ -317,15 +317,17 @@ pub fn workbook(m: &Model) -> Result<Vec<u8>, XlsxError> {
                     GroupKind::Variable => "Variable",
                     GroupKind::Seismic => "Seismic",
                 };
-                let relation = match (x.kind, x.exclusive) {
-                    (GroupKind::Permanent, _) => Empty,
-                    (_, true) => t("Exclusive"),
-                    (_, false) => t("Standard"),
+                // „Relation” este obligatorie la orice grupă (FEM-Design refuză rândul fără ea).
+                // „Standard” nu schimbă nimic la import: combinațiile sunt scrise una câte una.
+                let relation = if x.exclusive && x.kind != GroupKind::Permanent {
+                    "Exclusive"
+                } else {
+                    "Standard"
                 };
                 vec![
                     t(&x.name),
                     t(kind),
-                    relation,
+                    t(relation),
                     if x.kind == GroupKind::Variable {
                         t(&x.load_type)
                     } else {
