@@ -299,6 +299,8 @@ fn values_land_in_their_columns() {
     assert_eq!(cell("RelConnectsStructuralMember", 1, "Position"), "End");
     assert_eq!(cell("RelConnectsStructuralMember", 1, "fix"), "Rigid");
     assert_eq!(cell("RelConnectsStructuralMember", 1, "fiy"), "Free");
+    // obligatorie la orice grupă, și la cea permanentă (FEM-Design refuză rândul fără ea)
+    assert_eq!(cell("StructuralLoadGroup", 1, "Relation"), "Standard");
     assert_eq!(cell("StructuralLoadGroup", 2, "Relation"), "Exclusive");
     assert_eq!(cell("StructuralLoadCase", 2, "Duration"), "Instantaneous");
     assert_eq!(cell("StructuralLoadCombination", 2, "Load Factor 2"), "1.5");
