@@ -18,6 +18,37 @@ export interface BarShape {
   ext: [number, number];
 }
 
+/** Un prag chertat: capătul barei `bar` intră în bara `on` (din îmbinarea nodului, vezi notches.ts) */
+export interface StepNotch {
+  node: number; bar: number; end: 0 | 1;
+  /** Bara în care e tăiat locașul (−1 dacă nu e găsită) */
+  on: number;
+  /** Adâncimea pragului [mm]; `heel` = prag la călcâi */
+  tv: number; heel: boolean;
+  /** Profilul în spațiu: vârf → fund → călcâi (vârful și călcâiul sunt pe fața piesei chertate) [m] */
+  profile: V3[];
+  /** Normala planului nodului și direcția barei, de la nod spre interiorul ei */
+  normal: V3; dir: V3;
+  /** Cât trece ciocul dincolo de nod, pe axa barei [m] */
+  reach: number;
+}
+const notchAt = (notches: StepNotch[], k: number, end: number) => notches.find((x) => x.bar === k && x.end === end);
+/** Fața piesei chertate, ca tăietură a capătului (prin vârf și călcâi) */
+function notchFace(x: StepNotch): Cut {
+  const a = x.profile[0], e = unit(sub(x.profile[x.profile.length - 1], a));
+  const n = unit(sub(x.dir, scale(e, dot(x.dir, e))));
+  return { n, q: a, kind: "la fața barei", other: x.on < 0 ? null : x.on };
+}
+/** Cele două fețe ale ciocului (pragul și fundul), ca plane cu normala spre interiorul barei */
+export function nosePlanes(x: StepNotch): { n: V3; q: V3 }[] {
+  const p = x.profile, inside = add(scale(add(p[0], p[p.length - 1]), 0.5), scale(x.dir, 0.02));
+  return p.slice(1).map((b, i) => {
+    const a = p[i], e = unit(sub(b, a));
+    const c = sub(inside, a), n = unit(sub(c, scale(e, dot(c, e))));
+    return { n, q: a };
+  });
+}
+
 const sect = (s: StructureSpec, b: SBar) => {
   const g = s.sections[b.section];
   return { bw: groupB(g) / 1000, h: (g?.member.section.h ?? 100) / 1000 };
@@ -38,7 +69,7 @@ function armsAt(s: StructureSpec, n: number, skip: number): Arm[] {
   return out;
 }
 /** Jumătatea secțiunii barei k pe direcția u [m] */
-function half(s: StructureSpec, k: number, u: V3): number {
+export function half(s: StructureSpec, k: number, u: V3): number {
   const b = s.bars[k];
   const [, ey, ez] = barAxes(nodeV(s.nodes[b.i]), nodeV(s.nodes[b.j]), b.roll_deg);
   const { bw, h } = sect(s, b);
@@ -131,7 +162,8 @@ function endCut(s: StructureSpec, k: number, node: number, p: V3, d: V3): Cut {
   return faceCut(s, big, d) ?? square;
 }
 
-export function barShape(s: StructureSpec, k: number): BarShape | null {
+/** `notches` = pragurile chertate: capătul se taie la fața din îmbinare (ciocul se adaugă peste) */
+export function barShape(s: StructureSpec, k: number, notches: StepNotch[] = []): BarShape | null {
   const b = s.bars[k];
   const ni = s.nodes[b.i], nj = s.nodes[b.j];
   if (!ni || !nj) return null;
@@ -141,8 +173,9 @@ export function barShape(s: StructureSpec, k: number): BarShape | null {
   if (L < 1e-6) return null;
   const [ex, ey, ez] = barAxes(nodeV(ni), nodeV(nj), b.roll_deg);
   const { bw, h } = sect(s, b);
-  const ci = endCut(s, k, b.i, pi, ex);
-  const cj = endCut(s, k, b.j, pj, scale(ex, -1));
+  const ni0 = notchAt(notches, k, 0), nj0 = notchAt(notches, k, 1);
+  const ci = ni0 ? notchFace(ni0) : endCut(s, k, b.i, pi, ex);
+  const cj = nj0 ? notchFace(nj0) : endCut(s, k, b.j, pj, scale(ex, -1));
   const offs: V3[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => add(scale(ey, (a * bw) / 2), scale(ez, (c * h) / 2)));
   const tOf = (c: Cut, o: V3, fallback: number) => {
     const den = dot(c.n, ex);
@@ -235,8 +268,15 @@ export interface CutRow { section: string; count: number; length: number; bars: 
  * Piesele: barele în prelungire, din aceeași grupă, continue în nodul comun (fără articulație)
  * sunt o singură piesă (pana împărțită la fiecare căprior, stâlpul împărțit la contrafișă).
  */
-export function pieces(s: StructureSpec): { bars: number[]; length: number; angles: [number, number]; kinds: [CutKind, CutKind]; ext: [number, number] }[] {
-  const shapes = s.bars.map((_, k) => barShape(s, k));
+export interface Piece {
+  bars: number[]; length: number; angles: [number, number]; kinds: [CutKind, CutKind]; ext: [number, number];
+  /** Pragul chertat de la fiecare capăt (dacă e) și cu cât lungește el piesa [m] */
+  steps: [StepNotch | undefined, StepNotch | undefined]; nose: [number, number];
+  /** Locașurile tăiate în piesă pentru pragurile altora */
+  pockets: StepNotch[];
+}
+export function pieces(s: StructureSpec, notches: StepNotch[] = []): Piece[] {
+  const shapes = s.bars.map((_, k) => barShape(s, k, notches));
   const dirOf = (k: number) => { const b = s.bars[k]; return unit(sub(nodeV(s.nodes[b.j]), nodeV(s.nodes[b.i]))); };
   /** bara care continuă bara k prin capătul ei (i sau j), dacă e una */
   const next = (k: number, atJ: boolean): { k: number; atJ: boolean } | null => {
@@ -255,7 +295,7 @@ export function pieces(s: StructureSpec): { bars: number[]; length: number; angl
     return null;
   };
   const used = new Set<number>();
-  const out: { bars: number[]; length: number; angles: [number, number]; kinds: [CutKind, CutKind]; ext: [number, number] }[] = [];
+  const out: Piece[] = [];
   s.bars.forEach((_, k0) => {
     if (used.has(k0) || !shapes[k0]) return;
     // mergi înapoi până la capătul lanțului
@@ -270,20 +310,36 @@ export function pieces(s: StructureSpec): { bars: number[]; length: number; angl
     const sf = shapes[first.k]!, sl = shapes[last.k]!;
     const e0 = first.rev ? 1 : 0, e1 = last.rev ? 0 : 1;
     const axis = chain.reduce((a, c) => a + (shapes[c.k]?.axis ?? 0), 0);
-    const length = chain.length === 1 ? sf.cut : axis + sf.ext[e0] + sl.ext[e1];
-    out.push({ bars: chain.map((c) => c.k), length, angles: [sf.angles[e0], sl.angles[e1]], kinds: [sf.ends[e0].kind, sl.ends[e1].kind], ext: [sf.ext[e0], sl.ext[e1]] });
+    const steps: Piece["steps"] = [notchAt(notches, first.k, e0), notchAt(notches, last.k, e1)];
+    // ciocul trece de fața piesei chertate: lungimea se măsoară până la vârful lui
+    const nose = steps.map((x, q) => (x ? Math.max(0, x.reach - (q ? sl.ext[e1] : sf.ext[e0])) : 0)) as [number, number];
+    const length = (chain.length === 1 ? sf.cut : axis + sf.ext[e0] + sl.ext[e1]) + nose[0] + nose[1];
+    const bars = chain.map((c) => c.k);
+    out.push({ bars, length, angles: [sf.angles[e0], sl.angles[e1]], kinds: [sf.ends[e0].kind, sl.ends[e1].kind], ext: [sf.ext[e0], sl.ext[e1]], steps, nose, pockets: notches.filter((x) => bars.includes(x.on)) });
   });
   return out;
 }
 
 /** Lista de debitare: piesele cu aceeași secțiune, lungime (la cm) și tăieturi, numărate împreună */
-export function cutList(s: StructureSpec): CutRow[] {
+/** Capătul piesei, în cuvinte: unghiul tăieturii și pragul chertat */
+export function endText(pc: Piece, q: number): string {
+  const x = pc.steps[q], cut = pc.angles[q] ? `${pc.angles[q]}° (${pc.kinds[q]})` : "drept";
+  return x ? `${cut} + prag ${x.heel ? "la călcâi " : ""}${Math.round(x.tv)} mm` : cut;
+}
+/** Locașurile piesei, numărate pe adâncimi: „2 locașuri de 30 mm” */
+export function pocketText(pc: Piece): string {
+  const by = new Map<number, number>();
+  for (const x of pc.pockets) by.set(Math.round(x.tv), (by.get(Math.round(x.tv)) ?? 0) + 1);
+  return [...by].sort((a, c) => a[0] - c[0]).map(([tv, n]) => `${n === 1 ? "un locaș" : `${n} locașuri`} de ${tv} mm`).join(", ");
+}
+
+export function cutList(s: StructureSpec, notches: StepNotch[] = []): CutRow[] {
   const rows = new Map<string, CutRow>();
-  for (const pc of pieces(s)) {
+  for (const pc of pieces(s, notches)) {
     const g = s.sections[s.bars[pc.bars[0]].section];
     if (!g) continue;
     const L = Math.ceil(pc.length * 100 - 1e-6) / 100;
-    const angles = pc.angles.map((a, q) => (a ? `${a}° (${pc.kinds[q]})` : "drept")).sort().join(" / ");
+    const angles = [[0, 1].map((q) => endText(pc, q)).sort().join(" / "), pocketText(pc)].filter(Boolean).join(" · ");
     const section = `${g.name} · ${groupLabel(g)}`;
     const key = `${section}|${L}|${angles}`;
     const r = rows.get(key) ?? { section, count: 0, length: L, bars: [], angles };

@@ -19,7 +19,9 @@ export interface JointGlyph {
 
 /** Conturul plăcii și tijele la locul lor, în planul nodului [mm] (din calcul: la plăcuțele perforate
  *  tijele stau în găuri, iar poziția plăcuței o alege programul) */
-export interface NodeDrawing { outline: P2[]; bolts: BoltInfo[]; seat?: SeatGeometry }
+export interface NodeDrawing { outline: P2[]; bolts: BoltInfo[]; seat?: SeatGeometry;
+  /** Locașurile pragurilor chertate: profilul vârf → fund → călcâi */
+  pockets?: { member: number; outline: P2[] }[] }
 const drawings = new Map<string, Promise<NodeDrawing | null>>();
 export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
   const s = spec.plate ? { ...spec, plate: { ...spec.plate, fe: false } } : spec;
@@ -27,7 +29,7 @@ export function nodeDrawing(spec: NodeSpec): Promise<NodeDrawing | null> {
   let d = drawings.get(key);
   if (!d) {
     if (drawings.size > 300) drawings.clear();
-    d = analyzeNode(s, [], [], []).then((r) => ({ outline: r.outline, bolts: r.bolts }), (e) => {
+    d = analyzeNode(s, [], [], []).then((r) => ({ outline: r.outline, bolts: r.bolts, pockets: r.pockets }), (e) => {
       // un calcul oprit nu se ține minte ca „fără desen”
       if (wasStopped(e)) drawings.delete(key);
       return null;
@@ -147,7 +149,7 @@ function glyphsOfSeat(sp: SeatSpec, g: SeatGeometry, o: V3, u: V3, w: V3, n: V3)
 }
 
 /** Cât sunt ridicate în desen [m] piesele din planul nodului, dacă toate stau la fel; altfel 0 */
-function lift(s: StructureSpec, node: number, n: V3): number {
+export function lift(s: StructureSpec, node: number, n: V3): number {
   let up: number | null = null;
   for (const b of s.bars) {
     if (b.i !== node && b.j !== node) continue;

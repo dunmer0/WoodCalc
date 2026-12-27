@@ -2,6 +2,7 @@
 // de montaj (buloane, dornuri, șuruburi cu gaură pregătită) și crestăturile căpriorilor așezați pe
 // pane. Ajung în desenul fiecărei piese, cotate de la capătul ei.
 import type { JointState } from "../project.svelte";
+import type { StepNotch } from "../structure/cuts";
 import { basis, jointGlyphs, nodeDrawing, nodePlane, seatDrawing, type NodeDrawing } from "../structure/joints3d";
 import { add, dot, nodeV, scale, sub, type StructureSpec, type V3 } from "../structure/structure3d";
 import type { Fastener } from "../types";
@@ -27,7 +28,20 @@ function hole(p: Part, P: V3, axis: V3, d: number) {
   if (!list.some((o) => o.axis === h.axis && Math.abs(o.x - h.x) < 1.5 && Math.abs(o.y - h.y) < 1.5 && Math.abs(o.z - h.z) < 1.5)) list.push(h);
 }
 
-export async function addFeatures(parts: Part[], s: StructureSpec, joints: JointState[], id: string) {
+/** Locașurile pragurilor chertate, în piesele în care sunt tăiate (văzute din lateral) */
+function addPockets(parts: Part[], notches: StepNotch[]) {
+  for (const x of notches) {
+    for (const p of parts.filter((q) => q.bars?.includes(x.on) && Math.abs(dot(x.normal, q.y)) > 0.9)) {
+      const outline = x.profile.map((P): [number, number] => [Math.round(dot(sub(P, p.o), p.x) * 1000), Math.round(dot(sub(P, p.o), p.z) * 1000)]);
+      const list = (p.notches ??= []);
+      if (!list.some((q) => Math.abs(q.outline[0][0] - outline[0][0]) < 2 && Math.abs(q.outline[0][1] - outline[0][1]) < 2))
+        list.push({ outline, note: `locaș prag ${Math.round(x.tv)}` });
+    }
+  }
+}
+
+export async function addFeatures(parts: Part[], s: StructureSpec, joints: JointState[], id: string, notches: StepNotch[] = []) {
+  addPockets(parts, notches);
   const mine = joints.filter((j) => j.from3d?.structure === id && (j.node || j.seat));
   if (!mine.length) return;
   const drawn: Record<string, NodeDrawing | null> = {};

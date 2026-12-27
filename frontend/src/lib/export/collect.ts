@@ -11,6 +11,7 @@ import { pieces } from "../structure/cuts";
 import type { RoofSpec, TrussLayout } from "../types";
 import { fastenerHw, jointHardware, packHardware, roofHardware, trussHardware } from "./hardware";
 import { hasShell, wallFrame } from "../structure/structureShell";
+import { stepNotchesOf } from "../structure/notches";
 import { addFeatures } from "./features";
 import { prism, structureParts } from "./parts";
 import { panelRoofParts, roofParts, structurePlates } from "./roofs";
@@ -60,9 +61,11 @@ function structureSources(p: Project, profiles: SteelProfile[]): Promise<Collect
     const placed = !!s.source?.building || p.building?.roof?.id === st.id || !!s.wall_links?.length;
     const out = source(st.id, "structure", s.name, { placed, ...(hasShell(s) ? { group: st.id } : {}) });
     if (placed && tl) Object.assign(out, { storey: "Acoperiș", elevation: tl.elevation + tl.height });
-    out.parts = structureParts(s);
+    // pragurile chertate din îmbinări: ciocul la capătul piesei, locașul în piesa în care intră
+    const notches = await stepNotchesOf(s, p.joints, st.id).catch(orElse([]));
+    out.parts = structureParts(s, notches);
     // găurile și crestăturile din îmbinările structurii; fără ele piesele rămân simple
-    await addFeatures(out.parts, s, p.joints, st.id).catch(orElse(undefined));
+    await addFeatures(out.parts, s, p.joints, st.id, notches).catch(orElse(undefined));
     out.hardware = [...packHardware(s), ...steelBars(s, profiles)];
     if (s.sections.some((g) => g.steel)) out.notes.push("barele de oțel sunt în extras la feronerie; nu apar în planșe și în IFC");
     const roof = s.source?.kind === "roof" ? p.roofs.find((r) => r.id === s.source!.id)?.roof : null;

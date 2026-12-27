@@ -36,6 +36,7 @@
   import ToolOptions from "./ToolOptions.svelte";
   import { addOpening, carryOpenings, nextOpeningName, openingOf, rafterSection } from "./openingFrame";
   import { checkModel, type ModelIssue } from "./modelCheck";
+  import { stepNotches } from "./notches";
   import { jointGlyphs, nodeDrawing, seatDrawing, type NodeDrawing } from "./joints3d";
   import { affineOf, copyAsGroup, detach, moveInstances, syncGroups, ungroup } from "./groups";
   import StructureShell from "./StructureShell.svelte";
@@ -297,6 +298,8 @@
       .then((d) => { if (my === drawSeq) jointDrawings = Object.fromEntries(d); });
   });
   const glyphs = $derived(spec && st ? jointGlyphs(spec, p.joints, st.id, jointDrawings) : []);
+  /** Pragurile chertate din îmbinări, pentru forma barelor și lista de debitare */
+  const notches = $derived(spec && st ? stepNotches(spec, p.joints, st.id, jointDrawings) : []);
   /** Încărcările implicite ale unei suprafețe noi (aceleași reguli ca la șabloane) */
   function defaultSurfaceLoads(): SurfaceLoad[] {
     const a = templateActions($state.snapshot(p.actions), spec!.template.cp_pressure, spec!.template.cp_suction);
@@ -1132,7 +1135,7 @@
         <ToolRail bind:this={rail} {active} {disabled} {badges} onrun={run} />
         <div class="stage">
           <div class="vp">
-            <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} snapStep={o.snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} snaps={o.snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} onhint={(t) => (hint = t)} onanchor={(a) => (anchor = a)} {tools}
+            <Frame3D bind:this={frame} {spec} backdrops={backItems} {analysis} display="section" {selection} {showSurfaces} onpick={pick} ondblpick={openPick} {tool} {plane} {grid} snapStep={o.snapStep} ondraw={onDraw} onnode={onNodeTool} onbox={onBox} onsurface={onSurface} onload={onLoadPick} onpost={onPost} onview={onView} {postTop} {hidden} snaps={o.snaps} ontransform={onTransform} onmovenode={onMoveNode} onbarlength={onBarLength} onfill={onFill} onroof={onRoof} oncontext={onContext} onstretch={onStretch} onedge={onEdge} onmeasure={onMeasure} onopening={onOpening} ondimdelete={(k) => spec.dims?.splice(k, 1)} joints={glyphs} {notches} {shell} {shellMode} onwall={onWallDraw} ondeck={onDeckDraw} onhint={(t) => (hint = t)} onanchor={(a) => (anchor = a)} {tools}
               loadAction={tool === "load" ? o.loadActionPick : o.shownLoads} />
             {#if tool === "select" && anchor && selActions.length}<SelectionBar at={anchor} actions={selActions} minTop={topH ? topH + 20 : 8} />{/if}
             <div class="over">
@@ -1517,7 +1520,7 @@
   <ChecksPanel {groups} />
   {/if}
   {#if spec && cutsOpen}
-    <CutListModal {spec} bind:open={cutsOpen} />
+    <CutListModal {spec} {notches} bind:open={cutsOpen} />
   {/if}
   {#if spec && safOpen}
     <SafExportModal {spec} bind:open={safOpen} />
