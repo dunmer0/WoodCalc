@@ -5,7 +5,7 @@
 //! ipoteze de calcul date direct. Marginile betonului pentru ancore se iau din talpă.
 
 use serde::{Deserialize, Serialize};
-use wc_actions::{combinations, Action, CombinationKind};
+use wc_actions::{combinations, Action, ActionKind, CombinationKind};
 use wc_common::{v, CheckResult};
 use wc_foundation::{
     check_footing, size_footing, Footing, FootingCase, FootingKind, FootingReport,
@@ -85,7 +85,11 @@ pub fn foundation_cases(inp: &FoundationInput) -> Vec<FootingCase> {
             .into_iter()
             .map(|c| {
                 let mut s = FoundationForces::default();
-                for (f, e) in c.factors.iter().zip(&inp.forces[..n]) {
+                // la ridicare, permanentele care apasă intră cu γ_G;stb = 0,9
+                let mut uplift = 0.0;
+                for ((f, e), a) in c.factors.iter().zip(&inp.forces[..n]).zip(&inp.actions) {
+                    let stab = a.kind == ActionKind::Permanent && e.n > 0.0 && *f > 0.0;
+                    uplift += if stab { 0.9 } else { *f } * e.n;
                     s.n += f * e.n;
                     s.hx += f * e.hx;
                     s.hy += f * e.hy;
@@ -100,6 +104,7 @@ pub fn foundation_cases(inp: &FoundationInput) -> Vec<FootingCase> {
                     hy: s.hy,
                     mx: s.mx,
                     my: s.my,
+                    uplift_n: (c.kind != CombinationKind::UlsSeismic).then_some(uplift),
                 }
             })
             .collect()

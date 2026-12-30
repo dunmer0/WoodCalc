@@ -16,12 +16,15 @@ export interface Footing {
   /** poziția stâlpului față de centrul tălpii [m] */
   offset_x: number; offset_y: number;
   /** presiunea convențională de calcul [kPa] */
-  p_conv: number; mu: number; gamma_c: number; extra_weight: number;
+  p_conv: number; mu: number;
+  /** coeficientul parțial pe frecare: 1 pentru μ de calcul (NP 112 Anexa G), 1,25 pentru μ caracteristic (M2) */
+  gamma_mu?: number;
+  gamma_c: number; extra_weight: number;
   limits: FootingLimits;
 }
 /** Reacțiunea unei acțiuni (caracteristică) sau a unei ipoteze (de calcul): kN, kNm */
 export interface FoundationForces { n: number; hx: number; hy: number; mx: number; my: number }
-export interface FootingCase extends FoundationForces { name: string; seismic: boolean }
+export interface FootingCase extends FoundationForces { name: string; seismic: boolean; uplift_n?: number | null }
 export interface FootingCaseResult {
   name: string; seismic: boolean; n_total: number; e_x: number; e_y: number; p_mean: number; p_max: number; active: number;
   checks: CheckResult[]; utilization: number;
@@ -52,7 +55,7 @@ export function newFoundationState(p: Project, strip = false): FoundationState {
   if (forces[0]) forces[0].n = strip ? 25 : 30;
   if (forces[1]) forces[1].n = strip ? 10 : 15;
   return {
-    footing: { kind: strip ? "strip" : "pad", b: strip ? 0.5 : 0.8, l: strip ? 1 : 0.8, h: 0.6, offset_x: 0, offset_y: 0, p_conv: 200, mu: 0.4, gamma_c: 25, extra_weight: 0, limits: defaultLimits() },
+    footing: { kind: strip ? "strip" : "pad", b: strip ? 0.5 : 0.8, l: strip ? 1 : 0.8, h: 0.6, offset_x: 0, offset_y: 0, p_conv: 200, mu: 0.4, gamma_mu: 1, gamma_c: 25, extra_weight: 0, limits: defaultLimits() },
     anchors: null,
     mode: "actions",
     actions: null,

@@ -31,6 +31,7 @@
   $effect(() => {
     if (!fs) return;
     fs.footing.limits ??= defaultLimits();
+    fs.footing.gamma_mu ??= 1;
     if (!fs.actions) while (fs.forces.length < p.actions.length) fs.forces.push(zeroForces());
   });
 
@@ -187,7 +188,7 @@
             <label><span>Altă greutate pe talpă [{fs.footing.kind === "strip" ? "kN/m" : "kN"}]</span><input type="number" min="0" step="0.5" bind:value={fs.footing.extra_weight} /></label>
           </div>
           <button class="small" onclick={size}>Alege lățimea minimă</button>
-          <Hint>„Alege lățimea minimă” caută cel mai mic B (din 5 în 5 cm) la care trec toate verificările tălpii; la talpa izolată L crește odată cu B, în același raport. Greutatea tălpii se adaugă singură.</Hint>
+          <Hint>„Alege lățimea minimă” caută cel mai mic B (din 5 în 5 cm) la care trec toate verificările tălpii; la talpa izolată L crește odată cu B, în același raport, iar p<sub>conv</sub> rămâne cel dat (corecția de lățime se reface de mână dacă B se schimbă mult). Greutatea tălpii se adaugă singură.</Hint>
         </fieldset>
 
         <fieldset id="fd-s2" class="sec">
@@ -195,13 +196,19 @@
           <div class="grid">
             <label><span>p<sub>conv</sub> de calcul [kPa]</span><input type="number" min="10" step="10" bind:value={fs.footing.p_conv} /></label>
             <label><span>Frecarea talpă–teren μ</span><input type="number" min="0" max="1" step="0.05" bind:value={fs.footing.mu} /></label>
+            <label><span>Coeficient parțial pe frecare γ<sub>μ</sub></span><input type="number" min="1" step="0.05" bind:value={fs.footing.gamma_mu} /></label>
             <label><span>p<sub>ef</sub> / p<sub>conv</sub> cel mult</span><input type="number" min="0.5" step="0.05" bind:value={fs.footing.limits.mean} /></label>
             <label><span>p<sub>max</sub> / p<sub>conv</sub>, excentric pe o direcție</span><input type="number" min="0.5" step="0.05" bind:value={fs.footing.limits.one_way} /></label>
             <label><span>pe două direcții</span><input type="number" min="0.5" step="0.05" bind:value={fs.footing.limits.two_way} /></label>
             <label><span>Adaos în gruparea seismică</span><input type="number" min="0" step="0.05" bind:value={fs.footing.limits.seismic_bonus} /></label>
             <label><span>(e<sub>x</sub>/B)² + (e<sub>y</sub>/L)² cel mult</span><input type="number" min="0.01" step="0.01" bind:value={fs.footing.limits.eccentricity} /></label>
           </div>
-          <Hint>p<sub>conv</sub> se ia din studiul geotehnic, cu corecțiile de lățime și de adâncime deja făcute (NP 112, Anexa D). Limitele implicite: 1,0 / 1,2 / 1,4 din p<sub>conv</sub>, cu 0,2 în plus în gruparea seismică, și rezultanta ținută în zona în care cel puțin jumătate din talpă apasă (1/9). Schimbă-le dacă geotehnicianul cere altceva.</Hint>
+          <Hint>
+            p<sub>conv</sub> se ia din studiul geotehnic, cu corecțiile de lățime și de adâncime deja făcute (NP 112-2014, Anexa D: p<sub>conv</sub> = p̄<sub>conv</sub> + C<sub>B</sub> + C<sub>D</sub>, valorile de bază fiind pentru B = 1 m și D = 2 m; la adâncimi mai mici corecția scade presiunea).
+            Limitele implicite sunt cele din tabelul I.5: 1,0 / 1,2 / 1,4 din p<sub>conv</sub>, cu 0,2 în plus în gruparea seismică, și 1/9 la excentricitate (I.14a). Separat se verifică aria comprimată: toată talpa în gruparea fundamentală; peste 75% în cea seismică, cu aria efectivă peste 50% (I.6.1.1).
+            Frecarea μ, orientativ (tabelul G.1): argile 0,20–0,30 după consistență; argile nisipoase, nisipuri argiloase, pământuri prăfoase 0,30; nisip fin 0,40; nisip mijlociu și mare 0,45; pietriș 0,50; stâncă 0,60. Lunecarea se verifică cu H ≤ μ·N/γ<sub>μ</sub>: γ<sub>μ</sub> = 1,0 pentru valorile din tabelul G.1 (γ<sub>R;h</sub> = 1,0 în anexa națională SR EN 1997-1, tabelul A.5 (RO)); pune 1,25 dacă μ este tan δ caracteristic din încercări (setul M2).
+            La ridicare, încărcările permanente care apasă și greutatea tălpii intră cu 0,9 (tabelul A.15 (RO)).
+          </Hint>
         </fieldset>
 
         <fieldset id="fd-s3" class="sec">
