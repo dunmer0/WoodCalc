@@ -114,3 +114,48 @@ fn strip_ignores_y_and_sizing_finds_the_smallest_width() {
     assert!((s.b - 0.45).abs() < 1e-9, "{}", s.b);
     assert!(size_footing(&f, &[case(5000.0, 0.0, 0.0, 0.0)], 3.0).is_none());
 }
+
+/// Tabelul E.1 din NP 112: ω = p_ef,max·A/V, în sâmbure și în afara lui.
+#[test]
+fn contact_matches_np112_table_e1() {
+    for (el, eb, omega) in [
+        (0.0, 0.10, 1.60),
+        (0.06, 0.08, 1.84),
+        (0.0, 0.20, 2.22),
+        (0.0, 0.32, 3.70),
+        (0.10, 0.10, 2.20),
+        (0.10, 0.20, 2.99),
+        (0.18, 0.18, 3.61),
+        (0.20, 0.20, 4.14),
+        (0.24, 0.22, 5.15),
+        (0.16, 0.30, 5.43),
+    ] {
+        let (b, l) = (1.2, 2.0);
+        let c = contact(b, l, b * l, eb * b, el * l);
+        assert!(
+            (c.p_max - omega).abs() < 0.01 * omega,
+            "e_L/L = {el}, e_B/B = {eb}: {} față de {omega}",
+            c.p_max
+        );
+    }
+}
+
+/// NP 112 I.6.1.1 (3): talpa întreagă în gruparea fundamentală; 75% și 50% în cea seismică.
+#[test]
+fn compressed_area_limits() {
+    // N = 87,5 + 12,5 = 100 kN, deci e_x = M/100
+    let mut c = case(87.5, 0.0, 0.0, 0.0);
+    let run = |c: &FootingCase, title: &str| check(&check_case(&pad(), c), title).utilization;
+    c.mx = 100.0 / 6.0;
+    assert!((run(&c, "Toată talpa") - 1.0).abs() < 1e-9);
+    // e = B/4: aria comprimată 1,5·(1 − 0,5) = 75%, aria efectivă 50%, ambele chiar la limită
+    c.mx = 25.0;
+    assert!((run(&c, "Toată talpa") - 1.5).abs() < 1e-9);
+    c.seismic = true;
+    assert!((run(&c, "Aria comprimată") - 1.0).abs() < 1e-9);
+    assert!((run(&c, "Aria efectivă") - 1.0).abs() < 1e-9);
+    // pe două direcții, e/B = e/L = 0,15: A' = 0,7² = 49%
+    c.mx = 15.0;
+    c.my = 15.0;
+    assert!((run(&c, "Aria efectivă") - 0.51 / 0.5).abs() < 1e-9);
+}

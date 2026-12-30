@@ -1,10 +1,10 @@
 {
-"ok.b": [0.85],
+"ok.b": [1.1],
 "ok.extra_weight": [0.0],
 "ok.gamma_c": [25.0],
 "ok.h": [0.6],
 "ok.kind": ["pad"],
-"ok.l": [0.85],
+"ok.l": [1.1],
 "ok.limits.eccentricity": [0.111111111111],
 "ok.limits.mean": [1.0],
 "ok.limits.one_way": [1.2],

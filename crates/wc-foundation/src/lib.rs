@@ -1,12 +1,14 @@
 //! Tălpi de fundație sub structuri de lemn: presiunea pe teren din reacțiunile calculate, cu
-//! metoda presiunilor convenționale (NP 112), pentru tălpi izolate (dreptunghiulare) și continue
+//! metoda presiunilor convenționale (NP 112-2014, I.6.1.4), pentru tălpi izolate (dreptunghiulare) și continue
 //! (pe metru de lungime).
 //!
 //! Ce se verifică, la fiecare ipoteză de calcul:
 //! - presiunea medie `p_ef ≤ p_conv` și presiunea maximă `p_ef,max ≤ 1,2·p_conv` (excentricitate pe
-//!   o direcție) sau `1,4·p_conv` (pe două); în gruparea seismică limitele cresc cu 0,2·p_conv;
-//! - excentricitatea rezultantei: `(e_x/B)² + (e_y/L)² ≤ 1/9` (cel puțin jumătate din talpă apasă);
-//! - lunecarea pe talpă: `H ≤ μ·N`;
+//!   o direcție) sau `1,4·p_conv` (pe două); în gruparea seismică limitele cresc cu 0,2·p_conv (tabelul I.5);
+//! - excentricitatea rezultantei: `(e_x/B)² + (e_y/L)² ≤ 1/9` (I.14a);
+//! - aria comprimată (I.6.1.1 (3)): toată talpa în gruparea fundamentală; în cea seismică peste
+//!   75% din talpă, iar aria efectivă `A' = (B − 2e_x)·(L − 2e_y)` peste 50%;
+//! - lunecarea pe talpă: `H ≤ μ·N` (I.23, I.24, fără împingerea pământului de pe fețe);
 //! - ridicarea: forța în sus cel mult 0,9 × greutatea fundației.
 //!
 //! Presiunea maximă se calculează pe distribuția liniară fără întinderi (terenul nu trage de
@@ -213,6 +215,56 @@ fn state(f: &Footing, c: &FootingCase, g: f64) -> State {
     }
 }
 
+/// Aria comprimată a bazei, NP 112 I.6.1.1 (3).
+fn compressed_area(f: &Footing, seismic: bool, s: &State, checks: &mut Vec<CheckResult>) {
+    let (rx, ry) = (s.e_x.abs() / f.b, s.e_y.abs() / f.length());
+    if !seismic {
+        // A_c = A cât timp rezultanta e în sâmburele central
+        let k = 6.0 * (rx + ry);
+        checks.push(CheckResult::new(
+            "NP 112 I.6.1.1 (3.1)",
+            "Toată talpa apasă pe teren (A_c = A)",
+            k,
+            vec![
+                v("e_x", s.e_x, "m"),
+                v("e_y", s.e_y, "m"),
+                v("6·e_x/B + 6·e_y/L", k, ""),
+                v("limita", 1.0, ""),
+                v("A_c/A", s.contact.active * 100.0, "%"),
+            ],
+        ));
+        return;
+    }
+    // utilizarea se măsoară pe partea de talpă pierdută: 0 la talpa întreagă, 1 la limită
+    let reduced = (1.0 - 2.0 * rx).max(0.0) * (1.0 - 2.0 * ry).max(0.0);
+    for (title, name, ratio, min) in [
+        (
+            "Aria comprimată, peste 75% din talpă",
+            "A_c/A",
+            s.contact.active,
+            0.75,
+        ),
+        (
+            "Aria efectivă (redusă), peste 50% din talpă",
+            "A'/A",
+            reduced,
+            0.5,
+        ),
+    ] {
+        checks.push(CheckResult::new(
+            "NP 112 I.6.1.1 (3.2)",
+            title,
+            (1.0 - ratio) / (1.0 - min),
+            vec![
+                v("e_x", s.e_x, "m"),
+                v("e_y", s.e_y, "m"),
+                v(name, ratio * 100.0, "%"),
+                v("minimum", min * 100.0, "%"),
+            ],
+        ));
+    }
+}
+
 /// Verifică talpa la o ipoteză.
 pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
     let lim = &f.limits;
@@ -248,7 +300,11 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
     if heavy.n > 1e-9 {
         let p_mean = heavy.n / area;
         checks.push(CheckResult::new(
-            "NP 112, presiuni convenționale",
+            if c.seismic {
+                "NP 112 (I.18)"
+            } else {
+                "NP 112 (I.17)"
+            },
             "Presiunea medie pe teren",
             utilization(p_mean, (lim.mean + bonus) * f.p_conv),
             vec![
@@ -264,7 +320,12 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
         let k = if two { lim.two_way } else { lim.one_way } + bonus;
         if pm.e_x.abs() > 1e-6 * b || pm.e_y.abs() > 1e-6 * l {
             checks.push(CheckResult::new(
-                "NP 112, presiuni convenționale",
+                match (two, c.seismic) {
+                    (false, false) => "NP 112 (I.19)",
+                    (false, true) => "NP 112 (I.20)",
+                    (true, false) => "NP 112 (I.21)",
+                    (true, true) => "NP 112 (I.22)",
+                },
                 if two {
                     "Presiunea maximă (excentricitate pe două direcții)"
                 } else {
@@ -288,7 +349,7 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
         let e = (light.e_x / b).powi(2) + (light.e_y / l).powi(2);
         if e > 1e-12 {
             checks.push(CheckResult::new(
-                "NP 112, excentricitatea rezultantei",
+                "NP 112 (I.14a)",
                 "Rezultanta rămâne în zona admisă a tălpii",
                 utilization(e, lim.eccentricity),
                 vec![
@@ -299,6 +360,7 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
                     v("limita", lim.eccentricity, ""),
                 ],
             ));
+            compressed_area(f, c.seismic, light, &mut checks);
         }
         let h = if f.kind == FootingKind::Strip {
             c.hx.abs()
@@ -307,7 +369,7 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
         };
         if h > 1e-9 {
             checks.push(CheckResult::new(
-                "lunecare pe talpă",
+                "NP 112 (I.23), (I.24)",
                 "Lunecarea: frecarea pe teren ține forța orizontală",
                 utilization(h, f.mu * light.n),
                 vec![
@@ -356,7 +418,11 @@ pub fn check_footing(f: &Footing, cases: &[FootingCase]) -> FootingReport {
             .into(),
     );
     notes.push(
-        "Nu se verifică aici: tasările, capacitatea portantă pe parametrii de forfecare ai terenului, armarea sau raportul H/B al blocului de beton."
+        "Metoda presiunilor convenționale e admisă la proiectarea finală numai pentru construcții obișnuite, nesensibile la tasări diferențiale și fără restricții de deformații, pe teren favorabil (NP 112 tabelul I.4); altfel fundația se calculează cu metoda directă."
+            .into(),
+    );
+    notes.push(
+        "Nu se verifică aici: tasările, capacitatea portantă pe parametrii de forfecare ai terenului, armarea sau înălțimea minimă a blocului de beton simplu (NP 112 tabelul II.4)."
             .into(),
     );
     FootingReport {

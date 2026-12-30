@@ -187,7 +187,7 @@
             <label><span>Altă greutate pe talpă [{fs.footing.kind === "strip" ? "kN/m" : "kN"}]</span><input type="number" min="0" step="0.5" bind:value={fs.footing.extra_weight} /></label>
           </div>
           <button class="small" onclick={size}>Alege lățimea minimă</button>
-          <Hint>„Alege lățimea minimă” caută cel mai mic B (din 5 în 5 cm) la care trec toate verificările tălpii; la talpa izolată L crește odată cu B, în același raport. Greutatea tălpii se adaugă singură.</Hint>
+          <Hint>„Alege lățimea minimă” caută cel mai mic B (din 5 în 5 cm) la care trec toate verificările tălpii; la talpa izolată L crește odată cu B, în același raport, iar p<sub>conv</sub> rămâne cel dat (corecția de lățime se reface de mână dacă B se schimbă mult). Greutatea tălpii se adaugă singură.</Hint>
         </fieldset>
 
         <fieldset id="fd-s2" class="sec">
@@ -201,7 +201,11 @@
             <label><span>Adaos în gruparea seismică</span><input type="number" min="0" step="0.05" bind:value={fs.footing.limits.seismic_bonus} /></label>
             <label><span>(e<sub>x</sub>/B)² + (e<sub>y</sub>/L)² cel mult</span><input type="number" min="0.01" step="0.01" bind:value={fs.footing.limits.eccentricity} /></label>
           </div>
-          <Hint>p<sub>conv</sub> se ia din studiul geotehnic, cu corecțiile de lățime și de adâncime deja făcute (NP 112, Anexa D). Limitele implicite: 1,0 / 1,2 / 1,4 din p<sub>conv</sub>, cu 0,2 în plus în gruparea seismică, și rezultanta ținută în zona în care cel puțin jumătate din talpă apasă (1/9). Schimbă-le dacă geotehnicianul cere altceva.</Hint>
+          <Hint>
+            p<sub>conv</sub> se ia din studiul geotehnic, cu corecțiile de lățime și de adâncime deja făcute (NP 112-2014, Anexa D: p<sub>conv</sub> = p̄<sub>conv</sub> + C<sub>B</sub> + C<sub>D</sub>, valorile de bază fiind pentru B = 1 m și D = 2 m; la adâncimi mai mici corecția scade presiunea).
+            Limitele implicite sunt cele din tabelul I.5: 1,0 / 1,2 / 1,4 din p<sub>conv</sub>, cu 0,2 în plus în gruparea seismică, și 1/9 la excentricitate (I.14a). Separat se verifică aria comprimată: toată talpa în gruparea fundamentală; peste 75% în cea seismică, cu aria efectivă peste 50% (I.6.1.1).
+            Frecarea μ, orientativ (tabelul G.1): argile 0,20–0,30 după consistență; argile nisipoase, nisipuri argiloase, pământuri prăfoase 0,30; nisip fin 0,40; nisip mijlociu și mare 0,45; pietriș 0,50; stâncă 0,60.
+          </Hint>
         </fieldset>
 
         <fieldset id="fd-s3" class="sec">

@@ -124,7 +124,7 @@ SR EN 1995-1-1:2004 + A1:2008 + AC:2006 + NB:2008, NP 005-2022 și CR 0-2012.
 - [x] Plăci multi-cui la nodurile fermelor (EC5 8.8; `wc-connections::punched`): ancorarea și placa pe linia îmbinării, cu proprietățile date de producător; lungimea plăcii aleasă pe fiecare bară
 - [ ] Eclise din lemn / placaj la noduri
 - [x] Ruperea în bloc și forfecarea în rând (EC5 Anexa A; `wc-connections::block`) la îmbinările cu plăci de oțel, la capetele barelor de fermă și în nodurile metalice
-- [x] Fundații (`wc-foundation`, `woodcalc-core::foundation`): talpă izolată sau continuă pe reacțiunile calculate, presiuni convenționale (NP 112), ridicare, lunecare, ancore în beton pe grup (SR EN 1992-4)
+- [x] Fundații (`wc-foundation`, `woodcalc-core::foundation`): talpă izolată sau continuă pe reacțiunile calculate, presiuni convenționale (NP 112), ridicare, lunecare, ancore în beton pe grup (SR EN 1992-4); limitele verificate pe textul NP 112-2014 (tabelul I.5, I.14a, ω din tabelul E.1), cu aria comprimată după I.6.1.1 (3)
 - [ ] Fundații: tasări, capacitate portantă pe parametrii terenului, armarea tălpii
 - [ ] Îmbinări tradiționale (chertări), dacă e nevoie
 - [x] Gruparea seismică CR 0 (G + AEd + ψ2·Q), kmod instantaneu; seism simplificat P100-1 pe căpriori / bare de fermă
