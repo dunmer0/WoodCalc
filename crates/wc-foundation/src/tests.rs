@@ -10,6 +10,7 @@ fn pad() -> Footing {
         offset_y: 0.0,
         p_conv: 200.0,
         mu: 0.4,
+        gamma_mu: 1.0,
         gamma_c: 25.0,
         extra_weight: 0.0,
         limits: Limits::default(),
@@ -158,4 +159,25 @@ fn compressed_area_limits() {
     c.mx = 15.0;
     c.my = 15.0;
     assert!((run(&c, "Aria efectivă") - 0.51 / 0.5).abs() < 1e-9);
+}
+
+/// SR EN 1997-1/NB: γ_G;stb = 0,9 și pe permanentele structurii; M2 pe frecare.
+#[test]
+fn uplift_with_reduced_permanent_and_factored_friction() {
+    // combinația 1,0·G + 1,5·W = 10 − 15 = −5; la ridicare G intră cu 0,9: 9 − 15 = −6
+    let mut c = case(-5.0, 0.0, 0.0, 0.0);
+    c.uplift_n = Some(-6.0);
+    let r = check_case(&pad(), &c);
+    assert!((check(&r, "Ridicarea").utilization - 6.0 / (0.9 * 12.5)).abs() < 1e-12);
+    // apăsare în combinație, dar ridicare cu 0,9·G
+    let mut c = case(0.5, 0.0, 0.0, 0.0);
+    c.uplift_n = Some(-0.5);
+    assert!(check_case(&pad(), &c)
+        .checks
+        .iter()
+        .any(|k| k.title.starts_with("Ridicarea")));
+    let mut f = pad();
+    f.gamma_mu = 1.25;
+    let r = check_case(&f, &case(100.0, 10.0, 0.0, 0.0));
+    assert!((check(&r, "Lunecarea").utilization - 10.0 * 1.25 / (0.4 * 112.5)).abs() < 1e-12);
 }

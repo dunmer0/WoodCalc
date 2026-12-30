@@ -8,8 +8,11 @@
 //! - excentricitatea rezultantei: `(e_x/B)² + (e_y/L)² ≤ 1/9` (I.14a);
 //! - aria comprimată (I.6.1.1 (3)): toată talpa în gruparea fundamentală; în cea seismică peste
 //!   75% din talpă, iar aria efectivă `A' = (B − 2e_x)·(L − 2e_y)` peste 50%;
-//! - lunecarea pe talpă: `H ≤ μ·N` (I.23, I.24, fără împingerea pământului de pe fețe);
-//! - ridicarea: forța în sus cel mult 0,9 × greutatea fundației.
+//! - lunecarea pe talpă: `H ≤ μ·N/γ_μ` (I.23, I.24, fără împingerea pământului de pe fețe);
+//!   γ_R;h = 1,0 (SR EN 1997-1/NB tabelul A.5 (RO)), iar γ_μ e 1,0 pentru μ din Anexa G și 1,25
+//!   (setul M2, pe tan δ) când μ e o valoare caracteristică din încercări;
+//! - ridicarea: forța în sus, cu permanentele stabilizatoare luate cu 0,9, cel mult 0,9 ×
+//!   greutatea fundației (γ_G;stb = 0,9, SR EN 1997-1/NB tabelul A.15 (RO)).
 //!
 //! Presiunea maximă se calculează pe distribuția liniară fără întinderi (terenul nu trage de
 //! talpă): formulele închise cât timp rezultanta e în sâmburele central sau excentricitatea e pe
@@ -110,6 +113,10 @@ pub struct Footing {
     /// Coeficientul de frecare talpă–teren
     #[serde(default = "mu")]
     pub mu: f64,
+    /// Coeficientul parțial pe frecare: 1,0 când μ e valoare de calcul (NP 112 Anexa G), 1,25
+    /// (M2, pe tan δ) când μ e valoare caracteristică
+    #[serde(default = "one")]
+    pub gamma_mu: f64,
     /// Greutatea specifică a betonului [kN/m³]
     #[serde(default = "gamma_c")]
     pub gamma_c: f64,
@@ -155,6 +162,10 @@ pub struct FootingCase {
     pub mx: f64,
     #[serde(default)]
     pub my: f64,
+    /// Forța verticală pentru verificarea la ridicare, cu încărcările permanente stabilizatoare
+    /// luate cu 0,9 [kN]; fără ea se folosește `n`
+    #[serde(default)]
+    pub uplift_n: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -285,13 +296,14 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
     let heavy = &st[0];
 
     // ridicarea
-    if c.n < 0.0 {
+    let up = -c.uplift_n.unwrap_or(c.n);
+    if up > 0.0 {
         checks.push(CheckResult::new(
-            "CR 0-2012 (echilibru), 0,9·G",
+            "NP 112 (I.10), SR EN 1997-1/NB tab. A.15 (RO)",
             "Ridicarea: greutatea fundației ține forța în sus",
-            utilization(-c.n, 0.9 * w),
+            utilization(up, 0.9 * w),
             vec![
-                v("N↑", -c.n, "kN"),
+                v("N↑", up, "kN"),
                 v("G_f", w, "kN"),
                 v("0,9·G_f", 0.9 * w, "kN"),
             ],
@@ -371,12 +383,13 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
             checks.push(CheckResult::new(
                 "NP 112 (I.23), (I.24)",
                 "Lunecarea: frecarea pe teren ține forța orizontală",
-                utilization(h, f.mu * light.n),
+                utilization(h, f.mu / f.gamma_mu * light.n),
                 vec![
                     v("H", h, "kN"),
                     v("μ", f.mu, ""),
+                    v("γ_μ", f.gamma_mu, ""),
                     v("N + G_f", light.n, "kN"),
-                    v("μ·N", f.mu * light.n, "kN"),
+                    v("μ·N/γ_μ", f.mu / f.gamma_mu * light.n, "kN"),
                 ],
             ));
         }
@@ -400,8 +413,8 @@ pub fn check_case(f: &Footing, c: &FootingCase) -> FootingCaseResult {
 /// Verifică talpa la toate ipotezele.
 pub fn check_footing(f: &Footing, cases: &[FootingCase]) -> FootingReport {
     let mut notes = Vec::new();
-    if !(f.b > 0.0 && f.length() > 0.0 && f.h > 0.0 && f.p_conv > 0.0) {
-        notes.push("Dimensiunile tălpii și p_conv trebuie să fie pozitive.".into());
+    if !(f.b > 0.0 && f.length() > 0.0 && f.h > 0.0 && f.p_conv > 0.0 && f.gamma_mu > 0.0) {
+        notes.push("Dimensiunile tălpii, p_conv și γ_μ trebuie să fie pozitive.".into());
         return FootingReport {
             title: String::new(),
             weight: 0.0,

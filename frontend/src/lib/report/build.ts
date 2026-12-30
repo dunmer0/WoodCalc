@@ -840,7 +840,7 @@ async function foundationSection(p: Project, js: JointState): Promise<Section> {
   s.data.push(
     ["Talpa", `${strip ? `B = ${f2(f.b)} m, pe metru de perete` : `${f2(f.b)} × ${f2(f.l)} m`} · h = ${f2(f.h)} m · beton ${f2(f.gamma_c, 0)} kN/m³ · greutate ${f2(r.footing.weight)} kN${strip ? "/m" : ""}`],
     ["Poziția încărcării", `la ${f2(f.offset_x)}${strip ? "" : ` / ${f2(f.offset_y)}`} m de centrul tălpii`],
-    ["Terenul", `p_{conv} = ${f2(f.p_conv, 0)} kPa · limite ${f2(f.limits.mean)} / ${f2(f.limits.one_way)} / ${f2(f.limits.two_way)} · p_{conv} (+${f2(f.limits.seismic_bonus)} în gruparea seismică) · frecare μ = ${f2(f.mu)}`],
+    ["Terenul", `p_{conv} = ${f2(f.p_conv, 0)} kPa · limite ${f2(f.limits.mean)} / ${f2(f.limits.one_way)} / ${f2(f.limits.two_way)} · p_{conv} (+${f2(f.limits.seismic_bonus)} în gruparea seismică) · frecare μ = ${f2(f.mu)}${(f.gamma_mu ?? 1) !== 1 ? `, γ_μ = ${f2(f.gamma_mu ?? 1)}` : ""}`],
   );
   if (fs.anchors) s.data.push(["Ancore", anchorsText(fs.anchors)]);
   if (fs.source) s.data.push(["Reacțiuni", `din ${fs.source.label}`]);
