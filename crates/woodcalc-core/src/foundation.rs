@@ -275,6 +275,7 @@ mod tests {
                 offset_y: 0.0,
                 p_conv: 250.0,
                 mu: 0.4,
+                gamma_mu: 1.0,
                 gamma_c: 25.0,
                 extra_weight: 0.0,
                 limits: Limits::default(),
